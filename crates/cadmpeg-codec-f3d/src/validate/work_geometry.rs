@@ -68,16 +68,10 @@ pub(super) fn valid_work_point_construction(
                     header.is_some_and(|header| {
                         header.class_tag == selection.class_tag
                             && selection.asset_id_offset() > header.byte_offset
-                    }) && u32::try_from(selection.primary_identity)
-                        .ok()
-                        .and_then(|identity| identity.checked_add(1))
+                    }) && ctx
+                        .entity_scopes
+                        .work_plane(native_stream, selection.primary_identity)
                         == Some(selection.work_plane_scope_record_index)
-                        && native.design_parameter_scopes.iter().any(|plane| {
-                            design_stream(&plane.id) == native_stream
-                                && plane.kind()
-                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
-                                && plane.record_index == selection.work_plane_scope_record_index
-                        })
                 }
                 Some(
                     records::feature::work_geometry::DesignWorkPointInputCarrier::OriginPlane {
@@ -249,6 +243,8 @@ fn valid_input_selections(
         })
 }
 
+/// Whether the plane entity of the frame of `scope` is absent, or a constructed
+/// plane entity.
 fn valid_plane_entity(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -256,7 +252,7 @@ fn valid_plane_entity(
 ) -> bool {
     use crate::design::decode::{
         operands::work_constructions::stream_registrations,
-        placement_construction::work_planes::is_entity_before_scope,
+        placement_construction::work_planes::is_plane_entity,
     };
     let Some(entity) = scope
         .work_plane_frame()
@@ -268,10 +264,9 @@ fn valid_plane_entity(
         .strip_prefix("f3d:")
         .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .is_some_and(|entry| {
-            is_entity_before_scope(
+            is_plane_entity(
                 &stream_registrations(&ctx.native.design_types, &entry),
                 entity,
-                scope.record_index,
             )
         })
 }

@@ -42,6 +42,7 @@ mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
 mod frames;
+mod notes;
 mod presentations;
 mod zones;
 
@@ -78,11 +79,13 @@ pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
     products: &BTreeMap<u64, ProductDefinitionId>,
+    prototypes: &BTreeMap<u64, ProductDefinitionId>,
     aspects: &mut Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
-    if !exchange.has_entity_matching(is_pmi_entity_name) {
+    let notes = notes::properties(exchange);
+    if notes.is_empty() && !exchange.has_entity_matching(is_pmi_entity_name) {
         return Ok(StageOutcome {
             value: Outcome::default(),
             claims: Claims::default(),
@@ -869,6 +872,15 @@ pub(super) fn decode(
         &mut typed,
         ctx,
     )?);
+    notes::Reader {
+        exchange,
+        by_shape: products,
+        by_definition: prototypes,
+        aspects,
+        typed: &mut typed,
+        losses: &mut losses,
+    }
+    .read(notes, ir, &mut annotations, ctx)?;
     let hidden = hidden_presentation_annotation_ids(exchange, ctx)?;
     let presentations = presentations::read(
         presentations::Source {

@@ -2,7 +2,7 @@
 
 use crate::loss::IgesLossCode;
 use crate::test_support::{
-    assert_lossless, assert_single_loss, assert_valid_model, decode, mentions,
+    assert_lossless, assert_single_loss, assert_valid_model, code_count, decode, mentions,
 };
 use std::io::Cursor;
 
@@ -19,9 +19,9 @@ use crate::test_support::test_drawing_and_trimming::{
 };
 use crate::test_support::test_owned::{explicit_void_solid_file, owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
-    explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_with_options,
-    explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file_with_outer_flag,
-    two_solids_of_one_shell_file,
+    explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_extended,
+    explicit_tetrahedron_solid_file_with_options, explicit_tetrahedron_solid_file_with_transform,
+    explicit_vertex_loop_file_with_outer_flag, two_solids_of_one_shell_file,
 };
 use crate::IgesCodec;
 
@@ -119,6 +119,95 @@ fn closed_shell_loops_about_the_face_use_normals_are_read_so() {
             Sense::Forward
         ]
     );
+}
+
+/// The tetrahedron solid with the normals of its first `count` supports turned
+/// into the solid. Its face uses keep the sense they had.
+fn tetrahedron_with_turned_supports(count: usize) -> Vec<u8> {
+    [
+        ("123,0,0,-1;", "123,0,0,1;"),
+        ("123,0,-1,0;", "123,0,1,0;"),
+        ("123,-1,0,0;", "123,1,0,0;"),
+    ]
+    .into_iter()
+    .take(count)
+    .fold(explicit_tetrahedron_solid_file(), |bytes, (from, to)| {
+        with_parameters(bytes, from, to)
+    })
+}
+
+/// The first face of the tetrahedron, in the plane z = 0, lies on an offset by 1
+/// against z whose indicator is zero. Its vertices are on the offset of a
+/// support at z = 1 and not on that of a support at z = 0.5.
+#[test]
+fn the_vertices_of_a_face_show_the_side_of_its_offset_surface() {
+    for (height, assumed) in [("1", 0), ("0.5", 1)] {
+        let file = explicit_tetrahedron_solid_file_extended(
+            false,
+            false,
+            vec![
+                OwnedTestEntity::new(
+                    128,
+                    0,
+                    "SUPPORT",
+                    "00010000",
+                    format!("128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,{height},0,1,{height},1,0,{height},1,1,{height},0,1,0,1;"),
+                ),
+                OwnedTestEntity::new(140, 0, "OFFSET", "00010000", "140,0,0,0,1,57;"),
+            ],
+        );
+        let result = decode(with_parameters(file, "510,13,1,1,37;", "510,59,1,1,37;"));
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::OffsetSideAssumed),
+            assumed,
+            "{:#?}",
+            result.report().losses
+        );
+        if assumed == 0 {
+            assert_eq!(result.ir().geometry.faces.len(), 4);
+            assert_lossless(&result);
+            assert_valid_model(result.ir());
+        }
+    }
+}
+
+fn face_senses(ir: &CadIr) -> Vec<Sense> {
+    ir.geometry.faces.iter().map(|face| face.sense).collect()
+}
+
+#[test]
+fn a_face_sense_that_contradicts_its_loop_in_a_closed_shell_is_reversed() {
+    let stated = decode(explicit_tetrahedron_solid_file());
+    let result = decode(tetrahedron_with_turned_supports(1));
+
+    assert_single_loss(&result, IgesLossCode::FaceSenseAssumed);
+    assert!(mentions(result.report(), "1 face uses of a closed shell"));
+    assert_eq!(
+        face_senses(result.ir()),
+        [
+            Sense::Reversed,
+            Sense::Forward,
+            Sense::Forward,
+            Sense::Forward
+        ]
+    );
+    assert_eq!(
+        result.ir().geometry.coedges,
+        stated.ir().geometry.coedges,
+        "the loops keep their traversal"
+    );
+    assert_outer_loops_counterclockwise_about_oriented_normal(result.ir());
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn face_senses_stay_as_stated_where_the_loops_have_no_majority() {
+    for turned in [2, 3] {
+        let result = decode(tetrahedron_with_turned_supports(turned));
+        assert_lossless(&result);
+        assert_eq!(face_senses(result.ir()), [Sense::Forward; 4], "{turned}");
+        assert_valid_model(result.ir());
+    }
 }
 
 #[test]

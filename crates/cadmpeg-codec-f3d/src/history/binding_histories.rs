@@ -5,46 +5,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
 use cadmpeg_f3d_native::history_records::chain::checkpoint_spacing;
-use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-
-pub(crate) enum BindingHistories<'a> {
-    Release(&'a mut [AsmHistory]),
-    Shared(&'a [AsmHistory]),
-}
-
-impl BindingHistories<'_> {
-    pub(super) fn get(&self) -> &[AsmHistory] {
-        match self {
-            Self::Release(histories) => histories,
-            Self::Shared(histories) => histories,
-        }
-    }
-
-    pub(super) fn reborrow(&mut self) -> BindingHistories<'_> {
-        match self {
-            Self::Release(histories) => BindingHistories::Release(histories),
-            Self::Shared(histories) => BindingHistories::Shared(histories),
-        }
-    }
-
-    pub(super) fn advance(&mut self, history_index: usize, state_index: usize) {
-        if let Self::Release(histories) = self {
-            if let Some(history) = histories.get_mut(history_index) {
-                history.advance_topology(state_index);
-            }
-        }
-    }
-
-    pub(super) fn retain(&mut self, history_index: usize, state_index: usize) {
-        if let Self::Release(histories) = self {
-            if let Some(history) = histories.get_mut(history_index) {
-                history.retain_topology(state_index);
-            }
-        }
-    }
-}
-
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) fn scope_index(
@@ -211,7 +173,7 @@ fn visit_chunk<J>(
 }
 
 pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
-    histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     jobs: Vec<(usize, usize, J)>,
     independent: bool,
     visit: impl Fn(&[AsmHistory], usize, usize, &AsmHistoricalTopology, Vec<J>, &mut R) + Sync,
@@ -227,29 +189,31 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
 
 fn visit_histories_with_topology_workers<J: Send, R: Send + Default>(
     workers: usize,
-    histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     mut jobs: Vec<(usize, usize, J)>,
     independent: bool,
     visit: impl Fn(&[AsmHistory], usize, usize, &AsmHistoricalTopology, Vec<J>, &mut R) + Sync,
 ) -> Vec<R> {
-    if let BindingHistories::Shared(all) = histories {
-        if independent && workers > 1 && jobs.len() > 1 {
-            let (chunks, plan) = plan_topology_chunks(all, jobs, workers);
-            if chunks.len() > 1 {
-                return plan.run(all, |wait| {
-                    Schedule::at_once(plan.visitors()).map_owned(chunks, |chunk| {
-                        let history = chunk.history;
-                        wait(history, chunk.checkpoint);
-                        let mut result = R::default();
-                        visit_chunk(all.get(history), chunk.jobs, |state, topology, group| {
-                            visit(all, history, state, topology, group, &mut result);
-                        });
-                        result
-                    })
-                });
-            }
-            jobs = unplanned(chunks);
+    if independent && workers > 1 && jobs.len() > 1 {
+        let (chunks, plan) = plan_topology_chunks(histories, jobs, workers);
+        if chunks.len() > 1 {
+            return plan.run(histories, |wait| {
+                Schedule::at_once(plan.visitors()).map_owned(chunks, |chunk| {
+                    let history = chunk.history;
+                    wait(history, chunk.checkpoint);
+                    let mut result = R::default();
+                    visit_chunk(
+                        histories.get(history),
+                        chunk.jobs,
+                        |state, topology, group| {
+                            visit(histories, history, state, topology, group, &mut result);
+                        },
+                    );
+                    result
+                })
+            });
         }
+        jobs = unplanned(chunks);
     }
     let mut result = R::default();
     visit_state_topologies(histories, jobs, |all, history, state, topology, group| {
@@ -342,19 +306,15 @@ fn visit_histories_with_topology_ctx_workers<J: Sync, R: Send + Default>(
         jobs = unplanned(chunks);
     }
     let mut result = R::default();
-    visit_state_topologies(
-        BindingHistories::Shared(histories),
-        jobs,
-        |all, history, state, topology, group| {
-            let group: Vec<&J> = group.iter().collect();
-            visit(ctx, all, history, state, topology, &group, &mut result);
-        },
-    );
+    visit_state_topologies(histories, jobs, |all, history, state, topology, group| {
+        let group: Vec<&J> = group.iter().collect();
+        visit(ctx, all, history, state, topology, &group, &mut result);
+    });
     vec![result]
 }
 
 fn visit_state_topologies<J>(
-    histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     jobs: Vec<(usize, usize, J)>,
     mut visit: impl FnMut(&[AsmHistory], usize, usize, &AsmHistoricalTopology, Vec<J>),
 ) {
@@ -370,7 +330,7 @@ fn visit_state_topologies<J>(
 }
 
 pub(super) fn visit_state_groups_oldest_first<J>(
-    mut histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
     mut jobs: Vec<(usize, usize, J)>,
     mut visit: impl FnMut(&[AsmHistory], usize, usize, Vec<J>),
 ) {
@@ -378,7 +338,6 @@ pub(super) fn visit_state_groups_oldest_first<J>(
     jobs.sort_by_cached_key(|&(history_index, state_index, _)| {
         let order = orders.entry(history_index).or_insert_with(|| {
             histories
-                .get()
                 .get(history_index)
                 .and_then(AsmHistory::states_oldest_first)
                 .into_iter()
@@ -398,9 +357,7 @@ pub(super) fn visit_state_groups_oldest_first<J>(
         {
             group.push(job);
         }
-        histories.advance(history_index, state_index);
-        visit(histories.get(), history_index, state_index, group);
-        histories.retain(history_index, state_index);
+        visit(histories, history_index, state_index, group);
     }
 }
 
@@ -544,7 +501,7 @@ pub(crate) fn bind_related_history_sweep(
     }
 
     let batches = visit_histories_with_topology(
-        BindingHistories::Shared(histories),
+        histories,
         fused_jobs,
         independent,
         |all, history_index, previous_index, topology, group, out: &mut FusedBatch| {
@@ -739,6 +696,7 @@ pub(crate) struct PostRelatedHistoryOutputs {
     pub(crate) shell_wall_selections: Vec<super::shell_walls::ShellWallSelection>,
     pub(crate) vertex_losses:
         Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError>,
+    pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) datum_inputs: Result<(), cadmpeg_core::CodecError>,
     pub(crate) sketch_derivations: Result<(), cadmpeg_core::CodecError>,
 }
@@ -949,9 +907,13 @@ fn bind_post_related_history_sweep_workers(
                 );
             }
             if !mirror_group.is_empty() {
-                for job in mirror_group {
-                    out.mirrors
-                        .push(super::selection::visit_mirror_face_plane_job(topology, job));
+                if let Some(history) = all.get(history_index) {
+                    for job in mirror_group {
+                        out.mirrors
+                            .push(super::selection::visit_mirror_face_plane_job(
+                                history, topology, job,
+                            ));
+                    }
                 }
             }
             if !derivation_group.is_empty() {
@@ -1001,7 +963,7 @@ fn bind_post_related_history_sweep_workers(
         super::vertex_recipes::finish_vertex_recipe_history(vertex_plan, vertex_outcomes, scopes);
     let datum_inputs =
         super::datum_inputs::finish_datum_inputs(datum_picks, datum_outcomes, scopes);
-    super::selection::finish_mirror_selection_planes(
+    let mirror_losses = super::selection::finish_mirror_selection_planes(
         mirror_plan,
         mirror_outcomes,
         scopes,
@@ -1013,6 +975,7 @@ fn bind_post_related_history_sweep_workers(
     Ok(PostRelatedHistoryOutputs {
         shell_wall_selections,
         vertex_losses,
+        mirror_losses,
         datum_inputs,
         sketch_derivations: sketch_derivations_out,
     })
@@ -1142,7 +1105,7 @@ fn bind_tail_history_sweep_workers(
 
     let batches = visit_histories_with_topology_workers(
         workers,
-        BindingHistories::Shared(histories),
+        histories,
         fused_jobs,
         true,
         |all, history_index, previous_index, topology, group, out: &mut TailBatch| {
@@ -1313,7 +1276,7 @@ fn bind_tail_history_sweep_workers(
     );
     if !followup_jobs.is_empty() {
         let followup_batches = visit_histories_with_topology(
-            BindingHistories::Shared(histories),
+            histories,
             followup_jobs,
             true,
             |_all,
@@ -1359,17 +1322,13 @@ mod tests {
         let jobs: Vec<(usize, usize, usize)> = (0..state_count).map(|i| (0, i, i)).collect();
 
         let mut expected = Vec::new();
-        visit_state_groups_oldest_first(
-            BindingHistories::Shared(&histories),
-            jobs.clone(),
-            |_, _, state_index, group| {
-                expected.push((state_index, group));
-            },
-        );
+        visit_state_groups_oldest_first(&histories, jobs.clone(), |_, _, state_index, group| {
+            expected.push((state_index, group));
+        });
 
         let parallel_chunks: Vec<Vec<(usize, Vec<usize>)>> = visit_histories_with_topology_workers(
             4,
-            BindingHistories::Shared(&histories),
+            &histories,
             jobs,
             true,
             |_, _, state_index, topology, group, out: &mut Vec<(usize, Vec<usize>)>| {

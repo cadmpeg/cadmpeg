@@ -242,7 +242,7 @@ fn orientation_type_follows_the_segment_major_and_value_zero() {
         (18, (2, 0), false),
         (20, (1, 0), false),
         (20, (2, 0), false),
-        (28, (1, 0), false),
+        (28, (1, 0), true),
         (28, (2, 0), false),
         (32, (1, 0), false),
         (32, (2, 0), false),
@@ -257,7 +257,7 @@ fn orientation_type_follows_the_segment_major_and_value_zero() {
             "major {major} orientation {orientation:?}"
         );
         if !admitted {
-            let reason = if [19, 23, 25, 29, 30, 31].contains(&major) {
+            let reason = if [19, 23, 25, 28, 29, 30, 31].contains(&major) {
                 NativeReason::Slot(9)
             } else {
                 NativeReason::OrientationMajor(major)

@@ -127,9 +127,7 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
         .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())
         .collect::<Vec<_>>();
     assert_eq!(unprojected.len(), 1);
-    assert!(unprojected[0]
-        .message
-        .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
+    assert!(unprojected[0].message.contains(&curves[0].id));
 }
 
 fn circle(scope: &str, record_index: u32, owner: u32, fixed: bool) -> SketchCurveIdentity {
@@ -187,7 +185,5 @@ fn a_fixed_circle_without_a_planar_entity_keeps_its_unprojected_loss() {
         .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())
         .collect::<Vec<_>>();
     assert_eq!(unprojected.len(), 1);
-    assert!(unprojected[0]
-        .message
-        .starts_with(&format!("1 circular sketch curve(s) in {scope} store")));
+    assert!(unprojected[0].message.contains(&curves[0].id));
 }

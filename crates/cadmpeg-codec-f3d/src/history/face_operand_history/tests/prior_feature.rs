@@ -74,10 +74,20 @@ pub(super) fn transition_case(
     kind: DesignFeatureKind,
     group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     deleted: i64,
+    flags: (bool, bool),
+    edit: impl FnOnce(&mut DesignFaceOperand),
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    transition_between(kind, group, deletion_topologies(deleted), flags, edit)
+}
+
+/// [`transition_case`] for an operation that turns `previous` into `result`.
+pub(super) fn transition_between(
+    kind: DesignFeatureKind,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+    (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     (complete, linked): (bool, bool),
     edit: impl FnOnce(&mut DesignFaceOperand),
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    let (previous, result) = deletion_topologies(deleted);
     let mut operand = four_face_bounded_operand();
     if !complete {
         operand.recipe_nodes.pop();

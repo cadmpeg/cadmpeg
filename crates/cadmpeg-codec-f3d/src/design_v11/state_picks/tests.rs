@@ -675,6 +675,11 @@ mod tail_bodies {
     pub(super) const CREATOR: u32 = 3;
 
     pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
+        history_of_states(&[before, created, created])
+    }
+
+    /// The history whose state `n` holds the bodies `held[n]`.
+    pub(super) fn history_of_states(held: &[&[i64]]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
             state.1 = Some(bodies_topology(bodies));
@@ -692,11 +697,14 @@ mod tail_bodies {
             0,
             None,
             false,
-            vec![
-                state(2, Some(1), created),
-                state(1, Some(0), created),
-                state(0, None, before),
-            ],
+            held.iter()
+                .enumerate()
+                .rev()
+                .map(|(index, bodies)| {
+                    let state_id = i64::try_from(index).unwrap();
+                    state(state_id, (state_id > 0).then_some(state_id - 1), bodies)
+                })
+                .collect(),
         )
     }
 
@@ -1858,4 +1866,5 @@ mod paged_bits;
 mod pattern_edge_source;
 mod sketch_derivation_candidates;
 mod surface_extend_tail;
+mod sweep_path;
 mod tangent_chain_set;

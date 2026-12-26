@@ -82,6 +82,16 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     };
     if direction.is_none() {
         source.unstated("the drilling direction");
+    } else if control == Some(1)
+        && stored
+            .extent
+            .as_ref()
+            .is_some_and(|extent| extent.leading_word.is_none())
+    {
+        source.assume(
+            F3dLossCode::HoleDirectionControlAssumed,
+            "its direction control 1 is read as in the later type versions, as travel along the normal of its carrier (DR-471)",
+        );
     }
     let shape = HoleShape::Bore(bore(stored, diameter, source));
     let extent = extent(stored, source);

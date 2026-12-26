@@ -509,6 +509,12 @@ current levels require those matrices and representative fixtures.
 - A `Solid`, `GSMBiDim`, `GSMMonoDim`, or `GSMZeroDim` record transfers as stored
   geometry. It names the transferred body that the naming report gives as its
   result (`catia.md` §7.7). A stored curve or point names no body.
+- A geometric tolerance and a datum target the current faces, edges, or plane
+  that the components of their shape aspects select. The linked feature control
+  frame gives the zone, the modifiers, the unit basis, and the texts beside the
+  frame, and the typed parameters give the lengths (`catia.md` §7.3.1). A
+  constructed component and a tolerance without a readable frame keep their
+  losses.
 - Native camera programs and their associated catalogs remain retained native
   records. Camera names and view/capture field-class labels do not create design
   configurations, annotation ownership, capture membership, active TPS-view

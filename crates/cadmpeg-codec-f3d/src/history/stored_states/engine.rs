@@ -21,18 +21,24 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::incremental::{
     decode_whole_state_local, decode_whole_unit_local, ArenaKind, AsmIncrementalEngine,
-    AsmRewindCheckpoint, AsmSlotChange, AsmStepInput, AsmStepOutput, OrderKey, SlotRecord,
+    AsmRewindCheckpoint, AsmSlotChange, AsmStepError, AsmStepInput, AsmStepOutput, OrderKey,
+    SlotRecord, WaveExecutionOutput, WaveStepInput,
 };
 use cadmpeg_asm::brep::units::{Origins, TableDelta};
 use cadmpeg_asm::brep::{AsmBrep, LocalAsmBrep};
+use cadmpeg_asm::history::SlotVersions;
 use cadmpeg_asm::ids::BrepIdScope;
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::units::Tolerances;
 
+use super::retention::F3dRetentionState;
+use super::row_snapshot::RowSnapshot;
 use super::sketch_regions::SketchRegionState;
+use super::table::{StateArchive, TableRecord};
 
 /// The environment variable that turns the shadow oracle on outside tests.
 ///
@@ -188,19 +194,32 @@ fn apply_member_prefix(prefix: &str, body: &BodyId) -> Result<BodyId, CodecError
         .map_err(CodecError::malformed)
 }
 
+/// Outcome of decoding a record table directly from [`SlotVersions`] without
+/// constructing a dense [`RecordTable`].
+pub(super) enum HotUnitOutcome {
+    /// Whole-table admission rejected the state (`empty`, `unread`, `dangling`,
+    /// or slot/index mismatch — identical to legacy `RecordTable` returning `None`).
+    IncompleteTable,
+    /// Unit decode completed (incremental, retry-as-state-purpose, or link failure).
+    Result(UnitDecodeResult),
+}
+
 /// The F3D side of the incremental engine at the last state it decoded: the
-/// ASM engine and the sketch-region state of its rows.
+/// ASM engine, per-region sketch state, witness reachability graph, and
+/// post-retention subset/admission state.
 #[derive(Clone)]
 pub(super) struct F3dEngineSnapshot {
     asm: AsmIncrementalEngine,
     sketch_regions: SketchRegionState<OrderKey>,
+    retention: F3dRetentionState,
 }
 
 impl F3dEngineSnapshot {
-    fn new(scope: Option<BrepIdScope>) -> Self {
+    fn new(scope: Option<BrepIdScope>, tolerances: Tolerances) -> Self {
         Self {
             asm: AsmIncrementalEngine::new(cadmpeg_f3d_native::ids::ID_FORMAT, scope),
             sketch_regions: SketchRegionState::new(),
+            retention: F3dRetentionState::new(tolerances),
         }
     }
 }
@@ -209,25 +228,33 @@ impl F3dEngineSnapshot {
 #[derive(Clone, Default)]
 pub(super) struct F3dIncrementalDecoder {
     scope: Option<BrepIdScope>,
+    tolerances: Tolerances,
     snapshot: Option<F3dEngineSnapshot>,
     unapplied: Vec<i64>,
 }
 
 impl F3dIncrementalDecoder {
-    /// Creates a decoder authorized to mint directly into `namespace` when
-    /// [`BrepIdScope::try_new`] accepts it, falling back to unqualified local
+    /// Creates a production decoder authorized to mint directly into `namespace`
+    /// when [`BrepIdScope::try_new`] accepts it, falling back to unqualified local
     /// minting (without refusing upfront) when `namespace` is invalid.
-    #[cfg(test)]
-    pub(super) fn with_namespace(namespace: Option<&str>) -> Self {
+    pub(super) fn new(namespace: Option<&str>, tolerances: Tolerances) -> Self {
         Self {
             scope: BrepIdScope::try_new(cadmpeg_f3d_native::ids::ID_FORMAT, namespace),
+            tolerances,
             snapshot: None,
             unapplied: Vec::new(),
         }
     }
 
-    /// Body selector matching this decoder's active [`BrepIdScope`].
+    /// Creates a decoder authorized to mint directly into `namespace` when
+    /// [`BrepIdScope::try_new`] accepts it, falling back to unqualified local
+    /// minting (without refusing upfront) when `namespace` is invalid.
     #[cfg(test)]
+    pub(super) fn with_namespace(namespace: Option<&str>) -> Self {
+        Self::new(namespace, Tolerances::default())
+    }
+
+    /// Body selector matching this decoder's active [`BrepIdScope`].
     pub(super) fn body_selector<'a>(
         &self,
         namespace: Option<&'a str>,
@@ -235,6 +262,365 @@ impl F3dIncrementalDecoder {
     ) -> GraphBodySelector<'a> {
         GraphBodySelector::for_scope(self.scope.as_ref(), namespace, prefix)
     }
+
+    /// Whether this decoder currently has an initialized incremental snapshot.
+    pub(super) fn is_initialized(&self) -> bool {
+        self.snapshot.is_some()
+    }
+
+    /// Whether this decoder has no pending unapplied slot changes from an earlier
+    /// fallback or link failure (required before launching a batched wave).
+    pub(super) fn has_no_unapplied(&self) -> bool {
+        self.unapplied.is_empty()
+    }
+
+    /// Whether this decoder holds a validated [`BrepIdScope`].
+    pub(super) fn is_scoped(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    /// Whether `body` is currently classified as a sketch-region body by the
+    /// incremental [`SketchRegionState`] (`region_count > 0 && failing_region_count == 0`).
+    pub(super) fn is_sketch_region_body(&self, body: &BodyId) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.sketch_regions.is_sketch_region_body(body))
+    }
+
+    /// Rewinds ASM engine state to `checkpoint` and resets retention sync so
+    /// subsequent steps re-seed cleanly.
+    pub(super) fn rewind_asm(&mut self, checkpoint: &AsmRewindCheckpoint, unapplied: Vec<i64>) {
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            snapshot.asm.rewind(checkpoint);
+            snapshot.retention.reset(self.tolerances);
+        }
+        self.unapplied = unapplied;
+    }
+
+    /// Marks retention unsynced (for example after a `Purpose::State` fallback
+    /// or Stage-2 `Fresh` fallback) without discarding the ASM snapshot.
+    pub(super) fn invalidate_retention(&mut self) {
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            snapshot.retention.reset(self.tolerances);
+        }
+    }
+
+    /// Runs the incremental `WitnessReachGraph` + `RetentionAdmissionState` +
+    /// `RowSnapshot` pipeline on `out` without materializing a dense `AsmBrep`
+    /// or full `Topology`.
+    pub(super) fn retain_and_admit(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        out: &AsmStepOutput,
+        selected_bodies: &[BodyId],
+        prefix: &str,
+        skip_manifest: bool,
+    ) -> Result<Option<(RowSnapshot, bool)>, CodecError> {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return Ok(None);
+        };
+        snapshot.retention.retain_and_admit(
+            ctx,
+            out,
+            selected_bodies,
+            prefix,
+            self.tolerances,
+            skip_manifest,
+        )
+    }
+
+    /// Decodes a pre-planned physical state incrementally using its pre-built
+    /// `O(Δ)` `delta_changes` without cloning a dense `SlotVersions`, falling
+    /// back to `rev_tree.to_slot_versions()` ONLY when a refill or unapplied
+    /// merge is required.
+    pub(super) fn decode_unit_from_planned(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        (pending_delta_slots, planned_slots, delta_changes, rev_tree): (
+            Option<&[i64]>,
+            &[i64],
+            &[AsmSlotChange],
+            &super::row_snapshot::SlotRevisionTree,
+        ),
+        archive: StateArchive<'_>,
+        source: &UnitSource<'_, '_>,
+        workers: usize,
+    ) -> HotUnitOutcome {
+        if self.snapshot.is_some()
+            && self.unapplied.is_empty()
+            && pending_delta_slots == Some(planned_slots)
+        {
+            #[cfg(test)]
+            let forced_fail = forced_unit_failure();
+            #[cfg(not(test))]
+            let forced_fail = false;
+
+            let Some(mut snapshot) = self.snapshot.take() else {
+                return HotUnitOutcome::IncompleteTable;
+            };
+            let slots = planned_slots.to_vec();
+            let input = AsmStepInput {
+                changes: delta_changes.to_vec(),
+                bulletin_duplicates: Vec::new(),
+                bytes: source.bytes,
+                header: Some(source.header),
+                token_table: source.carriers.table(),
+                shared: None,
+                stream: source.stream,
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            };
+            let before = snapshot.asm.checkpoint();
+            let applied = if forced_fail {
+                Err(AsmStepError::Codec(CodecError::malformed(
+                    "a test fails this unit decode",
+                )))
+            } else {
+                snapshot.asm.apply_step(ctx, &input, workers.max(1))
+            };
+            return match applied {
+                Ok(out) => match check_added_links(&out) {
+                    Ok(()) => {
+                        if snapshot.sketch_regions.apply_step(&out).is_err() {
+                            return HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(
+                                "the sketch regions of the engine's rows lost count".to_owned(),
+                            ));
+                        }
+                        self.snapshot = Some(snapshot);
+                        HotUnitOutcome::Result(UnitDecodeResult::Incremental(Box::new(out)))
+                    }
+                    Err(error) => {
+                        snapshot.asm.rewind(&before);
+                        self.snapshot = Some(snapshot);
+                        self.unapplied = slots;
+                        HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(error.to_string()))
+                    }
+                },
+                Err(AsmStepError::Admission(_)) => {
+                    self.snapshot = Some(snapshot);
+                    self.unapplied = slots;
+                    HotUnitOutcome::IncompleteTable
+                }
+                Err(AsmStepError::Codec(error)) => {
+                    self.snapshot = Some(snapshot);
+                    self.unapplied.clone_from(&slots);
+                    HotUnitOutcome::Result(UnitDecodeResult::RetryAsStatePurpose(
+                        RewindCheckpoint {
+                            to: Rewind::Engine {
+                                engine: Box::new(before),
+                                unapplied: slots,
+                            },
+                            reason: error.to_string(),
+                        },
+                    ))
+                }
+            };
+        }
+        let versions = rev_tree.to_slot_versions();
+        self.decode_unit_from_versions(
+            ctx,
+            &versions,
+            pending_delta_slots,
+            archive,
+            source,
+            workers,
+        )
+    }
+
+    /// Decodes `versions` incrementally by materializing ONLY `delta_slots`
+    /// (or all active slots on initial step / refill) from `archive`, without
+    /// maintaining a dense `RecordTable`.
+    pub(super) fn decode_unit_from_versions(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        versions: &SlotVersions,
+        delta_slots: Option<&[i64]>,
+        archive: StateArchive<'_>,
+        source: &UnitSource<'_, '_>,
+        workers: usize,
+    ) -> HotUnitOutcome {
+        #[cfg(test)]
+        let forced_fail = forced_unit_failure();
+        #[cfg(not(test))]
+        let forced_fail = false;
+
+        let (mut snapshot, slots, refill) = match (self.snapshot.take(), delta_slots) {
+            (Some(snapshot), Some(delta)) => {
+                let mut changed = std::mem::take(&mut self.unapplied);
+                changed.extend_from_slice(delta);
+                changed.sort_unstable();
+                changed.dedup();
+                (snapshot, changed, false)
+            }
+            _ => {
+                self.unapplied.clear();
+                (
+                    F3dEngineSnapshot::new(self.scope.clone(), self.tolerances),
+                    Vec::new(),
+                    true,
+                )
+            }
+        };
+
+        let changes = if refill {
+            build_full_slot_changes(versions, archive)
+        } else {
+            build_delta_slot_changes(&slots, versions, archive)
+        };
+
+        let input = AsmStepInput {
+            changes,
+            bulletin_duplicates: Vec::new(),
+            bytes: source.bytes,
+            header: Some(source.header),
+            token_table: source.carriers.table(),
+            shared: None,
+            stream: source.stream,
+            subtype_defs_mutated: false,
+            force_whole_decode: None,
+        };
+        let before = snapshot.asm.checkpoint();
+        let applied = if forced_fail {
+            Err(AsmStepError::Codec(CodecError::malformed(
+                "a test fails this unit decode",
+            )))
+        } else {
+            snapshot.asm.apply_step(ctx, &input, workers.max(1))
+        };
+        match applied {
+            Ok(out) => match check_added_links(&out) {
+                Ok(()) => {
+                    if snapshot.sketch_regions.apply_step(&out).is_err() {
+                        return HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(
+                            "the sketch regions of the engine's rows lost count".to_owned(),
+                        ));
+                    }
+                    self.snapshot = Some(snapshot);
+                    HotUnitOutcome::Result(UnitDecodeResult::Incremental(Box::new(out)))
+                }
+                Err(error) => {
+                    snapshot.asm.rewind(&before);
+                    if !refill {
+                        self.snapshot = Some(snapshot);
+                        self.unapplied = slots;
+                    }
+                    HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(error.to_string()))
+                }
+            },
+            Err(AsmStepError::Admission(_)) => {
+                // Incomplete record table (empty, unread, dangling, or slot mismatch).
+                // Keep engine state rolled back and carry unapplied slots forward so a
+                // later complete state sees the full accumulated slot delta.
+                if !refill {
+                    self.snapshot = Some(snapshot);
+                    self.unapplied = slots;
+                }
+                HotUnitOutcome::IncompleteTable
+            }
+            Err(AsmStepError::Codec(error)) => {
+                let to = if refill {
+                    Rewind::Refill
+                } else {
+                    self.snapshot = Some(snapshot);
+                    self.unapplied.clone_from(&slots);
+                    Rewind::Engine {
+                        engine: Box::new(before),
+                        unapplied: slots,
+                    }
+                };
+                HotUnitOutcome::Result(UnitDecodeResult::RetryAsStatePurpose(RewindCheckpoint {
+                    to,
+                    reason: error.to_string(),
+                }))
+            }
+        }
+    }
+
+    /// Executes a subphase-barriered multi-step wave of `AsmStepInput`s through
+    /// [`AsmIncrementalEngine::apply_wave`] on a checkpointed scratch context so
+    /// per-want admission replays exact `AdditiveTraceTotals` during commit.
+    pub(super) fn execute_asm_wave(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        wave_changes: Vec<Vec<AsmSlotChange>>,
+        source: &UnitSource<'_, '_>,
+        workers: usize,
+    ) -> Result<WaveExecutionOutput, AsmStepError> {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return Err(AsmStepError::Codec(CodecError::malformed(
+                "ASM wave requires an initialized snapshot",
+            )));
+        };
+        let inputs: Vec<WaveStepInput<'_>> = wave_changes
+            .into_iter()
+            .map(|changes| WaveStepInput {
+                changes,
+                bulletin_duplicates: Vec::new(),
+                bytes: source.bytes,
+                header: Some(source.header),
+                token_table: source.carriers.table(),
+                shared: None,
+                stream: source.stream,
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            })
+            .collect();
+        let wave_arena = DecodeArena::new();
+        let wave_ctx = ctx.checkpoint().resume(&wave_arena);
+        let result = snapshot.asm.apply_wave(&wave_ctx, &inputs, workers.max(1));
+        #[cfg(test)]
+        if result.is_ok() {
+            note(|obs| obs.waves += 1);
+        }
+        result
+    }
+
+    /// Commits one pre-decoded wave step output onto `F3dEngineSnapshot`:
+    /// replays its exact `AdditiveTraceTotals` onto `ctx`, verifies
+    /// `check_added_links`, and advances `sketch_regions` in `O(Δ)`.
+    pub(super) fn accept_wave_step_output(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        out: &AsmStepOutput,
+        step_checkpoint: &AsmRewindCheckpoint,
+    ) -> Result<(), WaveStepAcceptError> {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return Err(WaveStepAcceptError::NotInitialized);
+        };
+        if !out.trace_totals().apply_to(ctx) {
+            return Err(WaveStepAcceptError::ResourceLimit);
+        }
+        if let Err(error) = check_added_links(out) {
+            return Err(WaveStepAcceptError::Links(error.to_string()));
+        }
+        snapshot.asm.rewind(step_checkpoint);
+        if snapshot.sketch_regions.apply_step(out).is_err() {
+            self.snapshot = None;
+            return Err(WaveStepAcceptError::Links(
+                "the sketch regions of the engine's rows lost count".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Materializes the active table on demand from `versions` + `archive` and
+    /// decodes it for its state (`Purpose::State`), after a transactional unit
+    /// decode failure handed back `checkpoint`.
+    pub(super) fn retry_as_state_purpose_from_versions(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        checkpoint: RewindCheckpoint,
+        versions: &SlotVersions,
+        archive: StateArchive<'_>,
+        source: &UnitSource<'_, '_>,
+    ) -> Result<UnitDecodeResult, CodecError> {
+        let Some(table) = materialize_table_for_fallback(versions, archive) else {
+            return Err(CodecError::malformed("its record table is incomplete"));
+        };
+        self.invalidate_retention();
+        self.retry_as_state_purpose(ctx, checkpoint, &table, source)
+    }
+
     /// Decodes `table`, which differs from the last table that this decoder
     /// was given by the slots of `delta`.
     pub(super) fn decode_unit(
@@ -278,7 +664,11 @@ impl F3dIncrementalDecoder {
             }
             _ => {
                 self.unapplied.clear();
-                (F3dEngineSnapshot::new(self.scope.clone()), Vec::new(), true)
+                (
+                    F3dEngineSnapshot::new(self.scope.clone(), self.tolerances),
+                    Vec::new(),
+                    true,
+                )
             }
         };
         let changes = if refill {
@@ -439,6 +829,106 @@ impl F3dIncrementalDecoder {
     }
 }
 
+/// Failure reason when accepting a pre-decoded wave step onto `ctx`.
+pub(super) enum WaveStepAcceptError {
+    NotInitialized,
+    ResourceLimit,
+    Links(String),
+}
+
+/// Builds `AsmSlotChange`s for every active slot in `versions` (initial step / refill).
+pub(super) fn build_full_slot_changes(
+    versions: &SlotVersions,
+    archive: StateArchive<'_>,
+) -> Vec<AsmSlotChange> {
+    let mut slots: Vec<i64> = versions.keys().collect();
+    if versions.has_overflow() {
+        slots.sort_unstable();
+    }
+    build_delta_slot_changes(&slots, versions, archive)
+}
+
+/// Builds `AsmSlotChange`s for only the `O(Δ)` slots in `slots`.
+pub(super) fn build_delta_slot_changes(
+    slots: &[i64],
+    versions: &SlotVersions,
+    archive: StateArchive<'_>,
+) -> Vec<AsmSlotChange> {
+    let mut changes = Vec::with_capacity(slots.len());
+    for &slot in slots {
+        let Some(revision) = versions.get(slot) else {
+            changes.push(AsmSlotChange::Remove { slot });
+            continue;
+        };
+        let materialized = match archive {
+            StateArchive::Lease {
+                lease,
+                ledger,
+                authority,
+            } => {
+                let raw = lease.archive();
+                raw.record_key(revision)
+                    .filter(|&key| {
+                        raw.slot_of(key).map(cadmpeg_asm::history::SlotId::get) == Some(slot)
+                    })
+                    .and_then(|key| lease.materialize_as(key, ledger, authority).ok())
+                    .map(SlotRecord::from_archived)
+            }
+            StateArchive::Legacy(legacy) => legacy
+                .get(revision)
+                .filter(|record| i64::try_from(record.index).ok() == Some(slot))
+                .map(|record| SlotRecord::from_record(Arc::new(record.clone()))),
+        };
+        match materialized {
+            Some(record) => changes.push(AsmSlotChange::Upsert { slot, record }),
+            None => changes.push(AsmSlotChange::Unresolved { slot }),
+        }
+    }
+    changes
+}
+
+/// Materializes the complete sorted record table on demand ONLY for rare
+/// `Purpose::State` fallback.
+fn materialize_table_for_fallback<'a>(
+    versions: &SlotVersions,
+    archive: StateArchive<'a>,
+) -> Option<Vec<TableRecord<'a>>> {
+    if versions.is_empty() {
+        return None;
+    }
+    let mut slots: Vec<i64> = versions.keys().collect();
+    if versions.has_overflow() {
+        slots.sort_unstable();
+    }
+    let mut out = Vec::with_capacity(slots.len());
+    for slot in slots {
+        let revision = versions.get(slot)?;
+        let record = match archive {
+            StateArchive::Lease {
+                lease,
+                ledger,
+                authority,
+            } => {
+                let raw = lease.archive();
+                let key = raw.record_key(revision)?;
+                if raw.slot_of(key)?.get() != slot {
+                    return None;
+                }
+                TableRecord::Archived(Arc::new(lease.materialize_as(key, ledger, authority).ok()?))
+            }
+            StateArchive::Legacy(legacy) => {
+                let record = legacy.get(revision)?;
+                if i64::try_from(record.index).ok() != Some(slot) {
+                    return None;
+                }
+                TableRecord::Borrowed(record)
+            }
+        };
+        out.push(record);
+    }
+    Some(out)
+}
+
 enum StepFailure {
     Links(String),
     Unit(String),
@@ -537,6 +1027,16 @@ pub(super) enum Strictness {
     /// in the resource limits left: the oracle counts it and follows the
     /// decode of the table for its state, as the decode by units does.
     Graphs,
+}
+
+/// Whether the shadow oracle was explicitly enabled via [`SHADOW_ORACLE_ENV`].
+pub(super) fn env_shadow_oracle_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os(SHADOW_ORACLE_ENV)
+            .and_then(|v| v.to_str().map(|s| !matches!(s.trim(), "" | "0")))
+            .unwrap_or(false)
+    })
 }
 
 /// The strictness of the shadow oracle, if it runs: always in tests (where
@@ -774,6 +1274,7 @@ impl ShadowOracle {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Observed {
     pub(super) units: usize,
+    pub(super) waves: usize,
     pub(super) link_failures: usize,
     pub(super) state_purposes: usize,
     pub(super) resource_divergences: usize,

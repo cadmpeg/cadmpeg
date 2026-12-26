@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Parse and match counted bounded-face recipes containing explicit edge references.
+//! Parse and match counted bounded-face recipes with a node that names its
+//! edge or one face alone.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
-use super::{fan_matches, has_distinct_edges, sides_hold, ClauseDirection, FaceRecipeIndex};
+use super::{
+    fan_matches, has_distinct_edges, nodes_take_edges, sides_hold, ClauseDirection, FaceRecipeIndex,
+};
 use crate::design::decode::operands::recipe_structure::{
-    edge_recipe_entries, recipe_delimiter, recipe_ordinal_tag,
+    edge_recipe_entries, is_recipe_ordinal_tag, recipe_delimiter, recipe_ordinal_tag,
 };
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
 use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
 use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
+
+const ONE_FACE_OPENER: [i32; 3] = [-1, -1, 1];
 
 type ParsedSide = (DesignTopologyRecipeSide, Vec<i32>);
 type ParsedSideSeq<'w> = (Vec<ParsedSide>, &'w [i32]);
@@ -48,12 +53,17 @@ enum MixedNode {
     EdgeOnly {
         edge_ordinal: i32,
     },
+    /// An edge that no other face uses.
+    OneFace {
+        face_ordinal: i32,
+        sides: Vec<MixedSide>,
+    },
 }
 
 impl MixedNode {
     fn edge_ordinal(&self) -> Option<i32> {
         match self {
-            Self::Pair { .. } => None,
+            Self::Pair { .. } | Self::OneFace { .. } => None,
             Self::EdgePair { edge_ordinal, .. }
             | Self::EdgeFace { edge_ordinal, .. }
             | Self::EdgeOnly { edge_ordinal } => Some(*edge_ordinal),
@@ -75,9 +85,15 @@ pub(super) fn has_mixed_counted_recipe(operand: &DesignFaceOperand) -> bool {
     if header_value == 0 || header_value == operand.recipe_nodes.len() {
         return false;
     }
-    if !operand.recipe_references.iter().any(|reference| {
+    let names_edge = operand.recipe_references.iter().any(|reference| {
         !reference.candidate_edges.is_empty() || !reference.alternate_selector_edges.is_empty()
-    }) {
+    });
+    if !names_edge
+        && !operand
+            .recipe_program
+            .windows(ONE_FACE_OPENER.len())
+            .any(|words| words == ONE_FACE_OPENER)
+    {
         return false;
     }
     let Some(tail) = operand.recipe_program.get(3..) else {
@@ -89,7 +105,7 @@ pub(super) fn has_mixed_counted_recipe(operand: &DesignFaceOperand) -> bool {
     ) || matches!(
         tail,
         [edge_ord, -1, 0, 0, -1, ..] if *edge_ord >= 0
-    ) || matches!(tail, [-1, -1, 2, ..])
+    ) || matches!(tail, [-1, -1, 1 | 2, ..])
 }
 
 fn parse_side_edge_prefix(prefix: &[i32]) -> Option<Vec<i32>> {
@@ -275,7 +291,9 @@ fn parse_mixed_nodes(
                 });
                 stack.push((next, tail));
             }
-            [edge_ord, -1, 2, f0, -1..=1, f1, -1..=1, sc, -1 | 0, tail @ ..] if *edge_ord >= -1 => {
+            [edge_ord, -1, 2, f0, t0, f1, t1, sc, -1 | 0, tail @ ..]
+                if *edge_ord >= -1 && is_recipe_ordinal_tag(*t0) && is_recipe_ordinal_tag(*t1) =>
+            {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,
@@ -305,7 +323,9 @@ fn parse_mixed_nodes(
                     stack.push((next, tail));
                 }
             }
-            [edge_ord, -1, 1, f0, -1..=1, sc, -1 | 0, tail @ ..] if *edge_ord >= 0 => {
+            [edge_ord, -1, 1, f0, t0, sc, -1 | 0, tail @ ..]
+                if *edge_ord >= -1 && is_recipe_ordinal_tag(*t0) =>
+            {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,
@@ -325,10 +345,17 @@ fn parse_mixed_nodes(
                         })
                         .collect();
                     let mut next = nodes.clone();
-                    next.push(MixedNode::EdgeFace {
-                        edge_ordinal: *edge_ord,
-                        face_ordinal: *f0,
-                        sides,
+                    next.push(if *edge_ord >= 0 {
+                        MixedNode::EdgeFace {
+                            edge_ordinal: *edge_ord,
+                            face_ordinal: *f0,
+                            sides,
+                        }
+                    } else {
+                        MixedNode::OneFace {
+                            face_ordinal: *f0,
+                            sides,
+                        }
                     });
                     stack.push((next, tail));
                 }
@@ -519,7 +546,7 @@ fn pair_node_matches(
         let ordinals = structure.sides[side].values().collect::<Vec<_>>();
         Ok(if closed {
             index
-                .closed_edge_fan(edge, vertex)
+                .oriented_fan(edge, vertex, 2)
                 .is_some_and(|fan| fan_matches(&ordinals, &fan, &lanes.faces))
         } else {
             end_faces_match(index, edge, vertex, faces[0], &ordinals, &lanes.faces)
@@ -540,6 +567,10 @@ fn mixed_node_incident_matches(
             MixedNode::Pair { structure, .. } | MixedNode::EdgePair { structure, .. } => {
                 index.node_incident_matches(structure, edge, &lanes.faces)
             }
+            MixedNode::OneFace { .. } => index
+                .edge_faces
+                .slice(edge)
+                .is_some_and(|faces| faces.iter().all(|used| *used == face)),
             MixedNode::EdgeFace { face_ordinal, .. } => {
                 lane_contains(&lanes.faces, *face_ordinal, face)
                     && index
@@ -579,7 +610,42 @@ fn mixed_node_matches(
                 vertex_matches_mixed_side(index, edge, vertex, face, side, lanes, budget)
             })
         }
+        MixedNode::OneFace { sides, .. } => {
+            one_face_node_matches(index, sides, edge, lanes, budget)
+        }
     }
+}
+
+/// Whether the sides of a node hold the ends of `edge`, which one face alone
+/// uses. Each side of a closed edge holds its one vertex.
+fn one_face_node_matches(
+    index: &FaceRecipeIndex,
+    sides: &[MixedSide],
+    edge: i64,
+    lanes: &MixedLanes,
+    budget: &WorkBudget,
+) -> Result<bool, BudgetExhausted> {
+    let Some(vertices) = index.endpoints.get(edge) else {
+        return Ok(false);
+    };
+    let holds = |side: usize, end: usize| -> Result<bool, BudgetExhausted> {
+        let (side, vertex) = (&sides[side], vertices[end]);
+        if !vertex_has_distinct_edges(index, vertex, &side.edge_ordinals, &lanes.edges, budget)? {
+            return Ok(false);
+        }
+        Ok(index
+            .oriented_fan(edge, vertex, 1)
+            .is_some_and(|fan| fan_matches(&side.face_ordinals, &fan, &lanes.faces)))
+    };
+    if vertices[0] != vertices[1] {
+        return sides_hold(sides.len(), vertices, holds);
+    }
+    for side in 0..sides.len() {
+        if !holds(side, 0)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub(super) fn resolve_mixed_boundary_program(
@@ -690,6 +756,10 @@ pub(super) fn resolve_mixed_boundary_program(
                 face_ordinal,
                 sides,
                 ..
+            }
+            | MixedNode::OneFace {
+                face_ordinal,
+                sides,
             } => {
                 let Some(owner_lane) = face_lane(*face_ordinal) else {
                     return Ok(None);
@@ -712,13 +782,26 @@ pub(super) fn resolve_mixed_boundary_program(
     let Some(candidates) = candidates else {
         return Ok(None);
     };
-    index.resolve_nodes(&candidates, &nodes, false, budget, |face, node, edge| {
-        if !mixed_node_incident_matches(index, face, node, edge, &lanes) {
-            return Ok(false);
+    let mut resolved = None;
+    for face in candidates {
+        let Some(edges) = index.distinct_edges(face) else {
+            return Ok(None);
+        };
+        if edges.len() != nodes.len() {
+            continue;
         }
-        if !matches!(node, MixedNode::EdgeOnly { .. }) {
-            index.charge_match(edge, budget)?;
+        let bound = nodes_take_edges(&nodes, &edges, budget, |node, edge| {
+            if !mixed_node_incident_matches(index, face, node, edge, &lanes) {
+                return Ok(false);
+            }
+            if !matches!(node, MixedNode::EdgeOnly { .. }) {
+                index.charge_match(edge, budget)?;
+            }
+            mixed_node_matches(index, face, node, edge, &lanes, budget)
+        })?;
+        if bound && resolved.replace(face).is_some() {
+            return Ok(None);
         }
-        mixed_node_matches(index, face, node, edge, &lanes, budget)
-    })
+    }
+    Ok(resolved)
 }

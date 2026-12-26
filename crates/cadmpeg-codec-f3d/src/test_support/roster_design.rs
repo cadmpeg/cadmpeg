@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use super::component_body_fixture::{body_type, container_type};
+use super::component_body_fixture::{body_type, container_type, selection_fields, selection_type};
 use super::{indexed_header, lp_utf16};
 use cadmpeg_f3d_native::records::body_ownership::roster::{
     OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID,
@@ -26,6 +26,9 @@ pub(crate) const UNLISTED: u32 = 351;
 pub(crate) const CONTAINER: u32 = 501;
 pub(crate) const OTHER_CONTAINER: u32 = 502;
 pub(crate) const THIRD_CONTAINER: u32 = 503;
+const NODE: u32 = 100;
+const REMOVAL: u32 = 710;
+const SELECTION: u32 = 720;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Form {
@@ -68,6 +71,8 @@ pub(crate) struct RosterDesign {
     pub(crate) roster_base: &'static str,
     pub(crate) unread_roster: bool,
     pub(crate) naming_spaces: bool,
+    /// A `RemoveBody` scope selects the browser node of `UNLISTED`.
+    pub(crate) removes_unlisted: bool,
     pub(crate) selectors: [u64; 2],
     pub(crate) owner_container: u32,
     pub(crate) owner_roster: u32,
@@ -92,6 +97,7 @@ impl Default for RosterDesign {
             roster_base: CONTAINER_BASE_GUID,
             unread_roster: false,
             naming_spaces: false,
+            removes_unlisted: false,
             selectors: [0, 1],
             owner_container: CONTAINER,
             owner_roster: ROSTER,
@@ -209,8 +215,8 @@ impl RosterDesign {
         bulk.extend_from_slice(&1793_u64.to_le_bytes());
         bulk.extend_from_slice(&0_u32.to_le_bytes());
         lp_utf16(&mut bulk, blob);
-        start(&bulk, 100);
-        indexed_header(&mut bulk, *b"257", 100);
+        start(&bulk, NODE);
+        indexed_header(&mut bulk, *b"257", NODE);
         bulk.extend_from_slice(&[0; 10]);
         lp_utf16(&mut bulk, "11111111-2222-8333-A444-000000000100");
         bulk.extend_from_slice(&[1, 1]);
@@ -261,6 +267,17 @@ impl RosterDesign {
             start(&bulk, container.record);
             container_record(&mut bulk, *container);
         }
+        if self.removes_unlisted {
+            start(&bulk, REMOVAL);
+            indexed_header(&mut bulk, *b"264", REMOVAL);
+            bulk.extend_from_slice(&[0; 9]);
+            start(&bulk, SELECTION);
+            indexed_header(&mut bulk, *b"265", SELECTION);
+            selection_fields(&mut bulk, SELECTION, NODE..NODE + 1, |bulk, target, _| {
+                local(bulk, u32::try_from(target).unwrap());
+            });
+            local(&mut bulk, REMOVAL);
+        }
         let bodies = [u64::from(LISTED), u64::from(UNLISTED)];
         let owners = [u64::from(OWNER), u64::from(OTHER_OWNER)];
         let containers = self
@@ -273,7 +290,10 @@ impl RosterDesign {
         rosters.extend(self.unread_roster.then_some(u64::from(UNREAD_ROSTER)));
         let components = [u64::from(COMPONENT), u64::from(OTHER_COMPONENT)];
         let roots = components.map(|record| record + ROOT_OF_COMPONENT);
-        let types = [
+        let nodes = [u64::from(NODE)];
+        let removals = [u64::from(REMOVAL)];
+        let selections = [u64::from(SELECTION)];
+        let mut types = vec![
             (
                 crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
                 crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
@@ -286,7 +306,7 @@ impl RosterDesign {
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 "Fusion",
-                &[100][..],
+                &nodes[..],
             ),
             (
                 body_type().0,
@@ -325,6 +345,16 @@ impl RosterDesign {
                 if self.naming_spaces { &roots[..] } else { &[] },
             ),
         ];
+        if self.removes_unlisted {
+            types.push((
+                crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID,
+                "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
+                1,
+                "Fusion",
+                &removals[..],
+            ));
+            types.push(selection_type(&selections));
+        }
         let metadata =
             crate::test_support::streams_fixture::design_metastream_with_records(&types, &records);
         (bulk, metadata)

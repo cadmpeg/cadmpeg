@@ -4,6 +4,7 @@
 mod assembly;
 pub(crate) mod body;
 pub(crate) mod body_consumers;
+mod body_recipe_table;
 pub(crate) mod body_reference_tails;
 pub(crate) mod canvas;
 pub(crate) mod component_bodies;

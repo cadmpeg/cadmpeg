@@ -1090,9 +1090,8 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
         panic!("one loss: {losses:#?}");
     };
     assert_eq!(assumed.code, F3dLossCode::SketchFixedPointAssumed.kind());
-    assert!(assumed
-        .message
-        .starts_with(&format!("1 sketch point(s) in {scope} have the form")));
+    assert!(assumed.message.contains(&points[0].id));
+    assert!(!assumed.message.contains(&points[1].id));
 }
 
 #[test]
@@ -1111,6 +1110,7 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1128,6 +1128,7 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
         unassigned.code,
         F3dLossCode::SketchFixedLaneUnassigned.kind()
     );
+    assert!(unassigned.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1269,6 +1270,7 @@ fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss(
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1315,6 +1317,7 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1336,4 +1339,5 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }

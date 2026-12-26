@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Analytic and free-form surface projection.
 
+pub(super) mod offset_side;
+
 use super::composite::{
     bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
     curve_carrier_sequence, CompositeIndex,
@@ -367,6 +369,34 @@ fn equal_arc_length_parameterization(
         Ok(interval_certified_linear_bezier(curve, record, global))
     };
     Ok(constant_speed(first_sequence, first)? && constant_speed(second_sequence, second)?)
+}
+
+/// Whether points at equal parameters of two rails are, within `resolution`,
+/// points at equal fractions of their arc lengths. The rails share a basis and
+/// differ by one vector plus a remainder. The arc lengths of the rails up to a
+/// parameter differ by at most the length of the polygon of the remainder, so a
+/// point moves by at most twice that length.
+fn rails_are_translates(first: &NurbsCurve, second: &NurbsCurve, resolution: f64) -> bool {
+    if first.degree() != second.degree()
+        || first.knots() != second.knots()
+        || !first
+            .weighted_poles()
+            .map(|(_, weight)| weight)
+            .eq(second.weighted_poles().map(|(_, weight)| weight))
+        || first.weighted_poles().any(|(_, weight)| weight <= 0.0)
+    {
+        return false;
+    }
+    let apart: Vec<Vector3> = first
+        .weighted_poles()
+        .zip(second.weighted_poles())
+        .map(|((first, _), (second, _))| second.vector_from(first))
+        .collect();
+    let remainder: f64 = apart
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).norm())
+        .sum();
+    2.0 * remainder <= resolution
 }
 
 fn bounded_evaluable_curve<'a>(
@@ -991,6 +1021,9 @@ fn indicator_normal(
     surface: &SurfaceId,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vector3>, CodecError> {
+    if super::trimming::parameters_are_arc_lengths(index, surface) {
+        return Ok(None);
+    }
     let [u, v] = offset_indicator_parameters(super::trimming::surface_parameter_bounds(
         index, surface, ctx,
     )?);
@@ -1920,9 +1953,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let developable_claim_usable = record
-            .integer(4)
-            .is_some_and(|value| matches!(value, 0 | 1));
+        let developable_claim = record.integer(4).filter(|value| matches!(value, 0 | 1));
         if entry.transform != 0 {
             super::push_geometry_loss(
                 &mut losses,
@@ -1976,26 +2007,6 @@ pub(super) fn project(
             );
             continue;
         };
-        if entry.form == 0
-            && !equal_arc_length_parameterization(
-                ir,
-                [first_sequence, second_sequence],
-                first_interval,
-                second_interval,
-                &records,
-                global,
-            )?
-        {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!(
-                    "equal-arc-length ruled projection has no exact normalized arc-length carrier"
-                ),
-            );
-            continue;
-        }
         if direction_flag == 1 {
             let knot_sum = second.knots()[0] + second.knots()[second.knots().len() - 1];
             second.reverse_parameterization();
@@ -2015,6 +2026,28 @@ pub(super) fn project(
                 );
                 continue;
             }
+        }
+        let rail_parameters_are_stated = entry.form == 1
+            || equal_arc_length_parameterization(
+                ir,
+                [first_sequence, second_sequence],
+                first_interval,
+                second_interval,
+                &records,
+                global,
+            )?;
+        if !rail_parameters_are_stated
+            && !rails_are_translates(&first, &second, global.minimum_resolution_mm())
+        {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!(
+                    "equal-arc-length ruled projection has no exact normalized arc-length carrier"
+                ),
+            );
+            continue;
         }
         let carrier = ruled_surface_carrier(&first, &second);
         let surface = match ruled_carrier_or_loss(carrier)? {
@@ -2050,34 +2083,33 @@ pub(super) fn project(
                     second: second_id,
                     cache: None,
                 },
-                Some(
-                    RecordBounds::try_new([
-                        Some(first_interval[0]),
-                        Some(first_interval[1]),
-                        Some(second_interval[0]),
-                        Some(second_interval[1]),
-                    ])
+                rail_parameters_are_stated
+                    .then(|| {
+                        RecordBounds::try_new([
+                            Some(first_interval[0]),
+                            Some(first_interval[1]),
+                            Some(second_interval[0]),
+                            Some(second_interval[1]),
+                        ])
+                    })
+                    .transpose()
                     .map_err(cadmpeg_core::CodecError::malformed)?,
-                ),
             ),
         )?;
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            if developable_claim_usable {
-                IgesLossCode::RuledDevelopabilityNotTransferred
-            } else {
-                IgesLossCode::RuledDevelopabilityRecovered
-            },
-            format_args!(
-                "{}",
-                if developable_claim_usable {
-                    "Type 118 developability is retained only in the native entity record"
-                } else {
-                    "Type 118 developability claim is unusable; retained the surface defined by its readable rails and direction"
-                }
-            ),
-        );
+        let developability = match developable_claim {
+            Some(0) => None,
+            Some(_) => Some((
+                IgesLossCode::RuledDevelopabilityNotTransferred,
+                "Type 118 developability is retained only in the native entity record",
+            )),
+            None => Some((
+                IgesLossCode::RuledDevelopabilityRecovered,
+                "Type 118 developability claim is unusable; retained the surface defined by its readable rails and direction",
+            )),
+        };
+        if let Some((code, message)) = developability {
+            super::push_attributed_loss(&mut losses, entry, code, format_args!("{message}"));
+        }
         decoded.insert(entry.sequence);
     }
 
@@ -3096,20 +3128,7 @@ pub(super) fn project(
                 },
             };
             if stated_side.is_none() {
-                super::push_attributed_loss(
-                    &mut losses,
-                    entry,
-                    IgesLossCode::OffsetSideAssumed,
-                    format_args!(
-                        "the Type 140 offset indicator is not the unit support normal or its \
-                         negation; the surface is offset to the {} side of its support",
-                        if signed_distance.get() < 0.0 {
-                            "negative"
-                        } else {
-                            "positive"
-                        }
-                    ),
-                );
+                sequences.record_assumed_offset_side(entry.sequence);
             }
             let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
             if let Some(geometry) = placed_support {

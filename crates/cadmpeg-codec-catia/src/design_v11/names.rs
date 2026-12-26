@@ -35,6 +35,9 @@ use crate::operation::{Curve, Operation, Selected, SketchPick};
 use crate::sketch::geometry::projection_mode;
 use crate::sketch::record::SketchRecord;
 
+mod stored;
+mod targets;
+
 const SOLID: &str = "Solid";
 const SURFACE_SOLID: &str = "SurfaceSolid";
 const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
@@ -95,7 +98,7 @@ enum Cell {
     Element(Option<Element>),
     Entity(Entity),
     Plane(FeatureId, PrincipalEntity),
-    Unmade(u32, String),
+    Unmade,
     Placed(Rc<Cell>),
     Unnamed,
 }
@@ -120,12 +123,6 @@ impl Cell {
             other => other,
         }
     }
-}
-
-#[derive(PartialEq, Eq, Hash)]
-enum Identity {
-    Origin(usize),
-    Unmade(u32, String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -543,19 +540,6 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
-    fn identity(&self, cell: &Cell) -> Option<Identity> {
-        match cell {
-            Cell::Entity(entity) => self
-                .origins
-                .get(&entity.origin)
-                .filter(|_| !entity.partial && !entity.assumed)
-                .copied()
-                .map(Identity::Origin),
-            Cell::Unmade(body, key) => Some(Identity::Unmade(*body, key.clone())),
-            _ => None,
-        }
-    }
-
     fn labelled(
         &mut self,
         label: &NamedRecord<'a>,
@@ -923,7 +907,7 @@ impl<'r, 'a> Names<'r, 'a> {
         match outer.as_ref() {
             Cell::Entity(entity) => entity.kind == Some(kind),
             Cell::Unnamed | Cell::Placed(_) => false,
-            Cell::Element(_) | Cell::Plane(..) | Cell::Unmade(..) => true,
+            Cell::Element(_) | Cell::Plane(..) | Cell::Unmade => true,
         }
         .then_some(outer)
     }
@@ -1168,7 +1152,7 @@ impl<'r, 'a> Names<'r, 'a> {
         .filter(|_| kind == NameKind::Face);
         match (solid, sources, stored_index(key)) {
             (Some(solid), [], Some(index)) => made(stored(kind, solid, index), room),
-            (_, [], _) => Some(Cell::Unmade(body, key.to_owned())),
+            (_, [], _) => Some(Cell::Unmade),
             (Some(solid), [Cell::Entity(face)], _) if key.is_empty() && face.kind == Some(kind) => {
                 modified(solid, &[face], room).map(Cell::assume)
             }
@@ -1475,7 +1459,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 }
                 _ => None,
             };
-            if name.is_none() && !matches!(cell, Some(Cell::Unmade(..))) {
+            if name.is_none() && !matches!(cell, Some(Cell::Unmade)) {
                 self.unnamed.insert(face.as_str().to_owned());
             }
             entries.insert(
@@ -1490,45 +1474,6 @@ impl<'r, 'a> Names<'r, 'a> {
             );
         }
         Ok(NameTable::from(entries))
-    }
-
-    pub(super) fn selected_faces(&mut self) -> Result<BTreeMap<u32, Vec<FaceId>>, CodecError> {
-        let mut faces = HashMap::<Identity, Vec<FaceId>>::new();
-        for (face, _, member) in self.current.clone() {
-            self.member(member)?;
-            let cell = self
-                .cells
-                .get(&member)
-                .and_then(Option::as_ref)
-                .map(Rc::as_ref);
-            if let Some(identity) = cell.and_then(|cell| self.identity(cell)) {
-                faces.entry(identity).or_default().push(face);
-            }
-        }
-        let mut selected = BTreeMap::new();
-        let graphs = self.named.graphs().iter();
-        for graph in graphs.filter(|graph| graph.id == self.graph) {
-            for record in self.named.records(graph) {
-                let Some(label) = Some(record)
-                    .filter(|record| FACES.contains(&record.class()))
-                    .and_then(|record| self.named.target(record, "Label"))
-                    .filter(|label| label.class() == "BrpRsur" && !limited(label))
-                else {
-                    continue;
-                };
-                let identity = self
-                    .supported(label, NameKind::Face)?
-                    .and_then(|cell| self.identity(&cell));
-                if let Some(faces) = identity.and_then(|identity| faces.get(&identity)) {
-                    self.ctx.charge_entities(
-                        u64_from_index(faces.len()),
-                        "resolve a CATIA selection of a face",
-                    )?;
-                    selected.insert(record.entity.entity_id, faces.clone());
-                }
-            }
-        }
-        Ok(selected)
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {

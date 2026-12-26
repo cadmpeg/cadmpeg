@@ -222,7 +222,9 @@ fn t19_pass2_hits_memo_when_owned_item_shifts_items_and_matches_unmemoized() {
     );
 
     let materialized = settled
-        .materialize(|_, _| panic!("resident Pass 2 must not replay Pass 1"))
+        .materialize(&design.ir.geometry, |_, _| {
+            panic!("resident Pass 2 must not replay Pass 1")
+        })
         .expect("materialize");
     let PreparedOutcome::Projected(memo_proj) = materialized.outcome else {
         panic!("expected materialized projection");
@@ -538,7 +540,9 @@ fn t19_rejected_pass1_unread_owed_zero_keeps_true_rescued_and_unrescued() {
     .expect("unrescued p2");
     assert!(still_unread.is_unread());
     let materialized = still_unread
-        .materialize(|_, _| panic!("Unread must not call replay"))
+        .materialize(&design.ir.geometry, |_, _| {
+            panic!("Unread must not call replay")
+        })
         .expect("materialize unread");
     assert!(matches!(materialized.outcome, PreparedOutcome::Unread(_)));
 
@@ -578,7 +582,9 @@ fn t19_rejected_pass1_unread_owed_zero_keeps_true_rescued_and_unrescued() {
         "Pass 2 with keeps==true must rescue Unread Pass 1"
     );
     let materialized = rescued
-        .materialize(|_, _| panic!("rescued Resident must not call replay"))
+        .materialize(&design.ir.geometry, |_, _| {
+            panic!("rescued Resident must not call replay")
+        })
         .expect("materialize rescued");
     let PreparedOutcome::Projected(proj) = materialized.outcome else {
         panic!("rescued scope must materialize Projected");
@@ -761,7 +767,7 @@ fn t19_resident_spilled_after_intervening_commit_replays_cleanly_on_pre_checkpoi
     // WITHOUT re-committing trace to `ctx`!
     let mut replay_count = 0_usize;
     let materialized = after_p2
-        .materialize(|receipt, scope_index| {
+        .materialize(&design.ir.geometry, |receipt, scope_index| {
             replay_count += 1;
             assert_eq!(receipt.scan_mode, MemberScanMode::MemberHistoryScan);
             assert_eq!(receipt.owed, expected_owed);
@@ -809,7 +815,9 @@ fn t19_four_retries_sweep_abandoned_walk_ids_and_trim_base_chain_suffixes() {
                     f64::from(u32::try_from(i).expect("small index")),
                 ));
                 StoredChange::Stepped {
-                    delta: Some(Arc::new(d)),
+                    delta: Some(Arc::new(
+                        super::super::steps::CompactChangeDelta::from_state_delta(d),
+                    )),
                     target: StoredTargetMeta::default(),
                 }
             })
@@ -1120,7 +1128,7 @@ fn t19_multi_inert_forwarding_first_owns_delta_and_keeps_checks_all_inert_ids() 
     }
 
     let materialized = pending
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("materialize");
     let PreparedOutcome::Projected(proj) = materialized.outcome else {
         panic!("expected Projected");

@@ -97,6 +97,7 @@ mod full_round_center;
 pub(crate) mod history_bodies;
 pub(crate) mod linked_states;
 mod loop_index;
+mod mirror_result;
 mod output_chain;
 mod own_edge;
 mod recipe_index;

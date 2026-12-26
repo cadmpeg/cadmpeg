@@ -19,7 +19,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
 
 use super::super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
-use super::BoundaryItem;
+use super::{BoundaryItem, BOUNDARY_GAP_FRACTION};
 
 const BOUNDARY_WINDING_SAMPLES: u32 = 64;
 
@@ -37,9 +37,20 @@ const BOUNDARY_AREA_DEGENERATE_FRACTION: f64 = 1.0e-9;
 
 const RING_ORDER_TIE_FRACTION: f64 = 1.0e-9;
 
+/// Minimum Gram determinant ratio for treating a clamped NURBS patch as an
+/// invertible affine plane.
+const AFFINE_GRAM_CONDITION_MIN: f64 = 1.0e-12;
+
+/// Maximum pole departure (as a fraction of patch extent) from Greville linear
+/// precision for an exact affine planar NURBS surface.
+const AFFINE_POLE_TOLERANCE_FRACTION: f64 = 1.0e-12;
+
 /// Equal steps inside a Bézier span of degree three or more at which the
 /// span is evaluated for the extremes it attains.
 const BRACKET_SPAN_SAMPLES: u32 = 16;
+
+/// Equal steps along the end isocurve of a support that may be one point.
+const ISOCURVE_COLLAPSE_STEPS: u32 = 8;
 
 #[cfg(test)]
 thread_local! {
@@ -94,10 +105,6 @@ pub(super) fn polygon_signed_area_twice(points: &[[f64; 2]]) -> f64 {
 
 /// The one axis on which `support` closes, with the parameter length of one
 /// turn around it, or none where the support closes on no axis or on both.
-/// An analytic periodic axis closes over its period. A NURBS axis closes
-/// over its stated parameter range in `stated` where its two isocurves at
-/// the ends of that range agree within `resolution`, the check that the
-/// Type 128 closed flags meet.
 fn support_turn(
     support: &SolvedSurfaceGeometry,
     stated: [Option<[f64; 2]>; 2],
@@ -106,32 +113,7 @@ fn support_turn(
 ) -> Result<Option<(usize, f64)>, CodecError> {
     #[cfg(test)]
     TURN_CLOSURE_CHECKS.with(|checks| checks.set(checks.get() + 1));
-    let lengths = match support {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let mut lengths = [None, None];
-            for (axis, fixed_axis) in [SurfaceParameterAxis::U, SurfaceParameterAxis::V]
-                .into_iter()
-                .enumerate()
-            {
-                let (Some(fixed), Some(varying)) = (stated[axis], stated[1 - axis]) else {
-                    continue;
-                };
-                if super::super::surfaces::surface_boundary_is_closed(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
-                    nurbs,
-                    fixed_axis,
-                    fixed,
-                    varying,
-                    resolution,
-                )? == Some(true)
-                {
-                    lengths[axis] = Some(fixed[1] - fixed[0]);
-                }
-            }
-            lengths
-        }
-        other => other.parameter_periods(),
-    };
+    let lengths = solved_closed_axes(support, stated, resolution, ctx)?;
     Ok(match lengths {
         [Some(length), None] => Some((0, length)),
         [None, Some(length)] => Some((1, length)),
@@ -496,11 +478,26 @@ fn model_boundary_points(
     Ok(Some(points))
 }
 
+/// The diagonal of the box around `points`.
+pub(super) fn points_extent(points: &[Point3]) -> Option<f64> {
+    let origin = points.first().copied()?;
+    let (low, high) = points.iter().fold((origin, origin), |(low, high), point| {
+        (
+            Point3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z)),
+            Point3::new(
+                high.x.max(point.x),
+                high.y.max(point.y),
+                high.z.max(point.z),
+            ),
+        )
+    });
+    Some(high.distance(low))
+}
+
 /// The signed area of the closed polygon through `points` about `normal`:
 /// positive when it runs counterclockwise about it.
 fn polygon_area_about(points: &[Point3], normal: Vector3) -> Option<SignedArea> {
     let origin = points.first().copied()?;
-    let (mut low, mut high) = (origin, origin);
     let mut twice = 0.0;
     for (position, point) in points.iter().enumerate() {
         let next = points[(position + 1) % points.len()];
@@ -508,16 +505,10 @@ fn polygon_area_about(points: &[Point3], normal: Vector3) -> Option<SignedArea> 
             .vector_from(origin)
             .cross(next.vector_from(origin))
             .dot(normal);
-        low = Point3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z));
-        high = Point3::new(
-            high.x.max(point.x),
-            high.y.max(point.y),
-            high.z.max(point.z),
-        );
     }
     Some(SignedArea {
         twice,
-        extent: high.distance(low),
+        extent: points_extent(points)?,
     })
 }
 
@@ -562,36 +553,279 @@ struct InvertedUvImage {
     domain_spans: [Option<f64>; 2],
 }
 
+/// Exact affine planar parameterization `S(u, v) = origin + du * u + dv * v`
+/// proved directly from a non-periodic clamped B-spline surface's Greville
+/// abscissae when all poles match linear precision and weights are constant.
+struct AffineNurbsPlane {
+    origin: Point3,
+    du: Vector3,
+    dv: Vector3,
+    u_bounds: [f64; 2],
+    v_bounds: [f64; 2],
+    aa: f64,
+    ab: f64,
+    bb: f64,
+    inv_det: f64,
+    area_element: f64,
+}
+
+impl AffineNurbsPlane {
+    fn try_from(nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface) -> Option<Self> {
+        if nurbs.u_periodic() || nurbs.v_periodic() {
+            return None;
+        }
+        let u_deg = usize::try_from(nurbs.u_degree()).ok()?;
+        let v_deg = usize::try_from(nurbs.v_degree()).ok()?;
+        let u_count = nurbs.u_count();
+        let v_count = nurbs.v_count();
+        if u_deg == 0 || v_deg == 0 || u_count < 2 || v_count < 2 {
+            return None;
+        }
+        let uk = nurbs.u_knots().as_slice();
+        let vk = nurbs.v_knots().as_slice();
+        if uk.len() != u_count.checked_add(u_deg)?.checked_add(1)?
+            || vk.len() != v_count.checked_add(v_deg)?.checked_add(1)?
+        {
+            return None;
+        }
+        let u0 = uk[u_deg];
+        let u1 = uk[u_count];
+        let v0 = vk[v_deg];
+        let v1 = vk[v_count];
+        if !(u0.is_finite()
+            && u1.is_finite()
+            && v0.is_finite()
+            && v1.is_finite()
+            && u0 < u1
+            && v0 < v1)
+        {
+            return None;
+        }
+        if !uk[..=u_deg].iter().all(|&k| k == u0)
+            || !uk[u_count..].iter().all(|&k| k == u1)
+            || !vk[..=v_deg].iter().all(|&k| k == v0)
+            || !vk[v_count..].iter().all(|&k| k == v1)
+        {
+            return None;
+        }
+        let first_weight = nurbs.weight(0, 0).map(cadmpeg_ir::scalar::NonZeroReal::get);
+        if let Some(w0) = first_weight {
+            if !w0.is_finite() || w0 <= 0.0 {
+                return None;
+            }
+            for i in 0..u_count {
+                for j in 0..v_count {
+                    if nurbs.weight(i, j).map(cadmpeg_ir::scalar::NonZeroReal::get) != Some(w0) {
+                        return None;
+                    }
+                }
+            }
+        }
+        let p00 = nurbs.pole(0, 0)?.get();
+        let p10 = nurbs.pole(u_count - 1, 0)?.get();
+        let p01 = nurbs.pole(0, v_count - 1)?.get();
+        let u_span = u1 - u0;
+        let v_span = v1 - v0;
+        if !(u_span.is_finite() && v_span.is_finite() && u_span > 0.0 && v_span > 0.0) {
+            return None;
+        }
+        let du = p10.vector_from(p00).scale(1.0 / u_span);
+        let dv = p01.vector_from(p00).scale(1.0 / v_span);
+        let origin = p00;
+        let aa = du.dot(du);
+        let ab = du.dot(dv);
+        let bb = dv.dot(dv);
+        let det = aa * bb - ab * ab;
+        let inv_det = 1.0 / det;
+        let area_element = du.cross(dv).norm();
+        let extent = p10.distance(p00).max(p01.distance(p00));
+        if !(du.x.is_finite()
+            && du.y.is_finite()
+            && du.z.is_finite()
+            && dv.x.is_finite()
+            && dv.y.is_finite()
+            && dv.z.is_finite()
+            && aa.is_finite()
+            && ab.is_finite()
+            && bb.is_finite()
+            && det.is_finite()
+            && inv_det.is_finite()
+            && inv_det > 0.0
+            && aa > 0.0
+            && bb > 0.0
+            && det > AFFINE_GRAM_CONDITION_MIN * aa * bb
+            && area_element.is_finite()
+            && area_element > 0.0
+            && extent.is_finite()
+            && extent > 0.0)
+        {
+            return None;
+        }
+        let u_deg_f = f64::from(nurbs.u_degree());
+        let v_deg_f = f64::from(nurbs.v_degree());
+        let mut du_grev = Vec::with_capacity(u_count);
+        for i in 0..u_count {
+            let sum: f64 = uk[(i + 1)..=(i + u_deg)].iter().map(|&k| k - u0).sum();
+            let offset = sum / u_deg_f;
+            if !offset.is_finite() {
+                return None;
+            }
+            du_grev.push(offset);
+        }
+        let mut dv_grev = Vec::with_capacity(v_count);
+        for j in 0..v_count {
+            let sum: f64 = vk[(j + 1)..=(j + v_deg)].iter().map(|&k| k - v0).sum();
+            let offset = sum / v_deg_f;
+            if !offset.is_finite() {
+                return None;
+            }
+            dv_grev.push(offset);
+        }
+        let eps = AFFINE_POLE_TOLERANCE_FRACTION * extent;
+        for (i, &gu) in du_grev.iter().enumerate() {
+            for (j, &gv) in dv_grev.iter().enumerate() {
+                let pole = nurbs.pole(i, j)?.get();
+                let expected = Point3::new(
+                    origin.x + du.x * gu + dv.x * gv,
+                    origin.y + du.y * gu + dv.y * gv,
+                    origin.z + du.z * gu + dv.z * gv,
+                );
+                if !matches!(
+                    pole.distance(expected).partial_cmp(&eps),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                ) {
+                    return None;
+                }
+            }
+        }
+        Some(Self {
+            origin,
+            du,
+            dv,
+            u_bounds: [u0, u1],
+            v_bounds: [v0, v1],
+            aa,
+            ab,
+            bb,
+            inv_det,
+            area_element,
+        })
+    }
+
+    #[inline]
+    fn eval_offset(&self, s: f64, t: f64) -> Point3 {
+        Point3::new(
+            self.origin.x + self.du.x * s + self.dv.x * t,
+            self.origin.y + self.du.y * s + self.dv.y * t,
+            self.origin.z + self.du.z * s + self.dv.z * t,
+        )
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn eval(&self, u: f64, v: f64) -> Point3 {
+        self.eval_offset(u - self.u_bounds[0], v - self.v_bounds[0])
+    }
+
+    #[inline]
+    fn foot(&self, point: Point3) -> ([f64; 2], f64) {
+        let [u0, u1] = self.u_bounds;
+        let [v0, v1] = self.v_bounds;
+        let u_span = u1 - u0;
+        let v_span = v1 - v0;
+        let r = point.vector_from(self.origin);
+        let ru = r.dot(self.du);
+        let rv = r.dot(self.dv);
+        let s_unc = (self.bb * ru - self.ab * rv) * self.inv_det;
+        let t_unc = (self.aa * rv - self.ab * ru) * self.inv_det;
+        if 0.0 <= s_unc && s_unc <= u_span && 0.0 <= t_unc && t_unc <= v_span {
+            return (
+                [u0 + s_unc, v0 + t_unc],
+                self.eval_offset(s_unc, t_unc).distance(point),
+            );
+        }
+        let candidates = [
+            [0.0, (rv / self.bb).clamp(0.0, v_span)],
+            [
+                u_span,
+                ((rv - self.ab * u_span) / self.bb).clamp(0.0, v_span),
+            ],
+            [(ru / self.aa).clamp(0.0, u_span), 0.0],
+            [
+                ((ru - self.ab * v_span) / self.aa).clamp(0.0, u_span),
+                v_span,
+            ],
+        ];
+        let mut best_st = candidates[0];
+        let mut best_dist = self.eval_offset(best_st[0], best_st[1]).distance(point);
+        for st in &candidates[1..] {
+            let d = self.eval_offset(st[0], st[1]).distance(point);
+            if d < best_dist {
+                best_dist = d;
+                best_st = *st;
+            }
+        }
+        ([u0 + best_st[0], v0 + best_st[1]], best_dist)
+    }
+
+    #[inline]
+    fn is_open_at_resolution(&self, resolution: f64) -> bool {
+        let u_len = self.du.scale(self.u_bounds[1] - self.u_bounds[0]).norm();
+        let v_len = self.dv.scale(self.v_bounds[1] - self.v_bounds[0]).norm();
+        u_len > resolution && v_len > resolution
+    }
+}
+
+#[inline]
+fn same_point_bits(a: Point3, b: Point3) -> bool {
+    a.x.to_bits() == b.x.to_bits()
+        && a.y.to_bits() == b.y.to_bits()
+        && a.z.to_bits() == b.z.to_bits()
+}
+
+/// The parameter length of one turn on each axis on which `support` closes.
+/// An analytic periodic axis closes over its period. A NURBS axis closes
+/// over its stated parameter range in `stated` where its two isocurves at
+/// the ends of that range agree within `resolution`, the check that the
+/// Type 128 closed flags meet.
+fn solved_closed_axes(
+    support: &SolvedSurfaceGeometry,
+    stated: [Option<[f64; 2]>; 2],
+    resolution: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<[Option<f64>; 2], CodecError> {
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = support else {
+        return Ok(support.parameter_periods());
+    };
+    let mut lengths = [None, None];
+    for (axis, fixed_axis) in [SurfaceParameterAxis::U, SurfaceParameterAxis::V]
+        .into_iter()
+        .enumerate()
+    {
+        let (Some(fixed), Some(varying)) = (stated[axis], stated[1 - axis]) else {
+            continue;
+        };
+        if super::super::surfaces::surface_boundary_is_closed(
+            EvaluationAdmission::Decode(ctx),
+            nurbs,
+            fixed_axis,
+            fixed,
+            varying,
+            resolution,
+        )? == Some(true)
+        {
+            lengths[axis] = Some(fixed[1] - fixed[0]);
+        }
+    }
+    Ok(lengths)
+}
+
 fn support_closed_axes(
     support: &TrimmedSupport<'_, '_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<[Option<f64>; 2], CodecError> {
     match support.geometry.solved() {
-        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-            let mut lengths = [None, None];
-            for (axis, fixed_axis) in [SurfaceParameterAxis::U, SurfaceParameterAxis::V]
-                .into_iter()
-                .enumerate()
-            {
-                let (Some(fixed), Some(varying)) = (support.stated[axis], support.stated[1 - axis])
-                else {
-                    continue;
-                };
-                if super::super::surfaces::surface_boundary_is_closed(
-                    EvaluationAdmission::Decode(ctx),
-                    nurbs,
-                    fixed_axis,
-                    fixed,
-                    varying,
-                    support.resolution,
-                )? == Some(true)
-                {
-                    lengths[axis] = Some(fixed[1] - fixed[0]);
-                }
-            }
-            Ok(lengths)
-        }
-        Some(other) => Ok(other.parameter_periods()),
+        Some(solved) => solved_closed_axes(solved, support.stated, support.resolution, ctx),
         None => {
             let ([Some(u_bounds), Some(v_bounds)], Some(evaluator)) = (
                 support.stated,
@@ -642,18 +876,54 @@ fn support_closed_axes(
     }
 }
 
-fn invert_model_points_on_surface(
+/// The parameters of `points` on `support`, with the largest distance of a
+/// point from its place there.
+fn invert_model_points_on_solved(
     points: &[Point3],
-    support: &TrimmedSupport<'_, '_>,
+    solved: &SolvedSurfaceGeometry,
+    stated: [Option<[f64; 2]>; 2],
+    fit_tolerance: f64,
+    affine_nurbs: Option<&AffineNurbsPlane>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<InvertedUvImage>, CodecError> {
-    let fit_tolerance = support.fit_tolerance;
-    let stated = support.stated;
-    if !fit_tolerance.is_finite() || fit_tolerance < 0.0 || points.is_empty() {
-        return Ok(None);
-    }
-    match support.geometry.solved() {
-        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+) -> Result<Option<(InvertedUvImage, f64)>, CodecError> {
+    let mut apart = 0.0_f64;
+    match solved {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            if let Some(affine) = affine_nurbs {
+                if let Some(limit) = ctx.resource_refusal() {
+                    return Err(limit.into());
+                }
+                let domain_spans = [
+                    stated[0]
+                        .map(|[a, b]| (b - a).abs())
+                        .or(Some(affine.u_bounds[1] - affine.u_bounds[0])),
+                    stated[1]
+                        .map(|[a, b]| (b - a).abs())
+                        .or(Some(affine.v_bounds[1] - affine.v_bounds[0])),
+                ];
+                let mut uvs = Vec::with_capacity(points.len());
+                for &point in points {
+                    if !point.is_finite() {
+                        return Ok(None);
+                    }
+                    let (uv, distance) = affine.foot(point);
+                    if !matches!(
+                        distance.partial_cmp(&fit_tolerance),
+                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                    ) {
+                        return Ok(None);
+                    }
+                    apart = apart.max(distance);
+                    uvs.push(uv);
+                }
+                return Ok(Some((
+                    InvertedUvImage {
+                        points: uvs,
+                        domain_spans,
+                    },
+                    apart,
+                )));
+            }
             let domain_spans = [
                 stated[0]
                     .or_else(|| {
@@ -675,8 +945,28 @@ fn invert_model_points_on_surface(
                     .map(|[a, b]| (b - a).abs()),
             ];
             let mut uvs = Vec::with_capacity(points.len());
-            let mut seed: Option<Point2> = None;
+            let mut prev_point: Option<Point3> = None;
+            let mut prev_uv: Option<Point2> = None;
+            let mut prev_delta: Option<[f64; 2]> = None;
+            let mut prev_dist: f64 = 0.0;
             for &point in points {
+                if let (Some(last_pt), Some(last_uv)) = (prev_point, prev_uv) {
+                    if same_point_bits(point, last_pt) {
+                        apart = apart.max(prev_dist);
+                        uvs.push([last_uv.u, last_uv.v]);
+                        prev_delta = None;
+                        continue;
+                    }
+                }
+                let predicted = match (prev_uv, prev_delta) {
+                    (Some(last), Some([du, dv])) => {
+                        let small_u = domain_spans[0].is_none_or(|span| du.abs() <= 0.1 * span);
+                        let small_v = domain_spans[1].is_none_or(|span| dv.abs() <= 0.1 * span);
+                        (small_u && small_v).then_some(Point2::new(last.u + du, last.v + dv))
+                    }
+                    _ => None,
+                };
+                let seed = predicted.or(prev_uv);
                 let mut found = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
                     EvaluationAdmission::Decode(ctx),
                     nurbs,
@@ -684,6 +974,15 @@ fn invert_model_points_on_surface(
                     seed,
                 )?
                 .filter(|(_, evaluated)| evaluated.get().distance(point) <= fit_tolerance);
+                if found.is_none() && predicted.is_some() && prev_uv.is_some() {
+                    found = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                        EvaluationAdmission::Decode(ctx),
+                        nurbs,
+                        point,
+                        prev_uv,
+                    )?
+                    .filter(|(_, evaluated)| evaluated.get().distance(point) <= fit_tolerance);
+                }
                 if found.is_none() && seed.is_some() {
                     found = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
                         EvaluationAdmission::Decode(ctx),
@@ -693,23 +992,30 @@ fn invert_model_points_on_surface(
                     )?
                     .filter(|(_, evaluated)| evaluated.get().distance(point) <= fit_tolerance);
                 }
-                let Some((parameters, _)) = found else {
+                let Some((parameters, evaluated)) = found else {
                     return Ok(None);
                 };
-                seed = Some(parameters.get());
+                let dist = evaluated.get().distance(point);
+                apart = apart.max(dist);
+                let next_uv = parameters.get();
+                prev_delta = prev_uv.map(|last| [next_uv.u - last.u, next_uv.v - last.v]);
+                prev_point = Some(point);
+                prev_uv = Some(next_uv);
+                prev_dist = dist;
                 uvs.push([parameters.u, parameters.v]);
             }
-            Ok(Some(InvertedUvImage {
-                points: uvs,
-                domain_spans,
-            }))
+            Ok(Some((
+                InvertedUvImage {
+                    points: uvs,
+                    domain_spans,
+                },
+                apart,
+            )))
         }
-        Some(
-            solved @ (SolvedSurfaceGeometry::Cylinder(_)
-            | SolvedSurfaceGeometry::Cone(_)
-            | SolvedSurfaceGeometry::Sphere(_)
-            | SolvedSurfaceGeometry::Torus(_)),
-        ) => {
+        SolvedSurfaceGeometry::Cylinder(_)
+        | SolvedSurfaceGeometry::Cone(_)
+        | SolvedSurfaceGeometry::Sphere(_)
+        | SolvedSurfaceGeometry::Torus(_) => {
             let domain_spans = stated.map(|bounds| bounds.map(|[a, b]| (b - a).abs()));
             let mut uvs = Vec::with_capacity(points.len());
             for &point in points {
@@ -729,17 +1035,51 @@ fn invert_model_points_on_surface(
                 else {
                     return Ok(None);
                 };
-                if evaluated.get().distance(point) > fit_tolerance {
+                let distance = evaluated.get().distance(point);
+                if distance > fit_tolerance {
                     return Ok(None);
                 }
+                apart = apart.max(distance);
                 uvs.push([parameters.u, parameters.v]);
             }
-            Ok(Some(InvertedUvImage {
-                points: uvs,
-                domain_spans,
-            }))
+            Ok(Some((
+                InvertedUvImage {
+                    points: uvs,
+                    domain_spans,
+                },
+                apart,
+            )))
         }
-        Some(_) => Ok(None),
+        _ => Ok(None),
+    }
+}
+
+fn invert_model_points_on_surface(
+    points: &[Point3],
+    support: &TrimmedSupport<'_, '_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<InvertedUvImage>, CodecError> {
+    let fit_tolerance = support.fit_tolerance;
+    let stated = support.stated;
+    if !fit_tolerance.is_finite() || fit_tolerance < 0.0 || points.is_empty() {
+        return Ok(None);
+    }
+    match support.geometry.solved() {
+        Some(solved) => {
+            let affine = match solved {
+                SolvedSurfaceGeometry::Nurbs(nurbs) => AffineNurbsPlane::try_from(nurbs),
+                _ => None,
+            };
+            let inverted = invert_model_points_on_solved(
+                points,
+                solved,
+                stated,
+                fit_tolerance,
+                affine.as_ref(),
+                ctx,
+            )?;
+            Ok(inverted.map(|(image, _)| image))
+        }
         None => {
             let [Some(u_bounds), Some(v_bounds)] = stated else {
                 return Ok(None);
@@ -833,6 +1173,19 @@ fn invert_model_points_on_surface(
     }
 }
 
+/// The support parameters of points along a model curve, or `None` where one
+/// lies farther from the support than its fit tolerance.
+pub(super) fn model_curve_on_support(
+    (geometry, range): (&CurveGeometry, [f64; 2]),
+    support: &TrimmedSupport<'_, '_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<[f64; 2]>>, CodecError> {
+    let Some(points) = model_curve_points(geometry, range, true, ctx)? else {
+        return Ok(None);
+    };
+    Ok(invert_model_points_on_surface(&points, support, ctx)?.map(|image| image.points))
+}
+
 fn unwrap_recovered_uv(
     raw_uvs: Vec<[f64; 2]>,
     closed_axes: [Option<f64>; 2],
@@ -893,6 +1246,208 @@ fn recovered_model_parameter_area(
         }
     });
     Ok(area)
+}
+
+/// Whether the isocurve of `support` that holds `axis` at `value` is one point
+/// within `resolution`.
+fn isocurve_collapses(
+    support: &SolvedSurfaceGeometry,
+    axis: usize,
+    value: f64,
+    along: [f64; 2],
+    resolution: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    let mut first: Option<Point3> = None;
+    for parameter in sample_parameters_with(along, ISOCURVE_COLLAPSE_STEPS) {
+        let [u, v] = if axis == 0 {
+            [value, parameter]
+        } else {
+            [parameter, value]
+        };
+        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, u, v),
+        )?)?
+        else {
+            return Ok(false);
+        };
+        if first.get_or_insert(point.get()).distance(point.get()) > resolution {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a closed loop on `support` bounds a region on one side only: a
+/// region on the other side needs a boundary of its own. The end isocurves of
+/// a NURBS support that closes on one axis give that boundary unless both
+/// collapse to a point.
+fn loop_bounds_one_region(
+    support: &SolvedSurfaceGeometry,
+    stated: [Option<[f64; 2]>; 2],
+    closed_axes: [Option<f64>; 2],
+    resolution: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    let closed = match (support, closed_axes) {
+        (
+            SolvedSurfaceGeometry::Plane(_)
+            | SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_),
+            _,
+        )
+        | (SolvedSurfaceGeometry::Nurbs(_), [None, None]) => return Ok(true),
+        (SolvedSurfaceGeometry::Nurbs(_), [Some(_), None]) => 0,
+        (SolvedSurfaceGeometry::Nurbs(_), [None, Some(_)]) => 1,
+        _ => return Ok(false),
+    };
+    let (Some(along), Some(ends)) = (stated[closed], stated[1 - closed]) else {
+        return Ok(false);
+    };
+    for end in ends {
+        if !isocurve_collapses(support, 1 - closed, end, along, resolution, ctx)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the parameter area of a loop is larger than an error of `apart`
+/// millimetres in every one of its `points` can give. The area scales to model
+/// space by the least area element of the support at the loop.
+fn area_exceeds_distance(
+    area: SignedArea,
+    points: &[Point3],
+    image: &[[f64; 2]],
+    support: &SolvedSurfaceGeometry,
+    apart: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    let mut element = f64::INFINITY;
+    for &[u, v] in image {
+        let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::surface_partials_solved(
+                EvaluationAdmission::Decode(ctx),
+                support,
+                u,
+                v,
+            ),
+        )?)?
+        else {
+            return Ok(false);
+        };
+        element = element.min(partials.du.cross(partials.dv.get()).norm());
+    }
+    let perimeter: f64 = points
+        .windows(2)
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum();
+    Ok(0.5 * area.twice.abs() * element > perimeter * apart)
+}
+
+/// The winding about the normal of `support` of the loop that `curves` close
+/// in order, where the loop bounds a region on one side only. The curves may
+/// lie apart from a curved support by [`BOUNDARY_GAP_FRACTION`] of the loop
+/// size while the loop encloses more area than that distance can.
+pub(in crate::entities) fn model_loop_winding(
+    curves: &[(&CurveGeometry, [f64; 2], Sense)],
+    outer: bool,
+    support: &SolvedSurfaceGeometry,
+    resolution: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<BoundaryWinding, CodecError> {
+    let unresolved = Ok(winding_from_area(None, outer));
+    let affine_nurbs = match support {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => AffineNurbsPlane::try_from(nurbs),
+        _ => None,
+    };
+    let stated = match support {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => [
+            cadmpeg_ir::eval::nurbs_domain_knots(
+                nurbs.u_degree(),
+                nurbs.u_knots(),
+                nurbs.u_count(),
+            ),
+            cadmpeg_ir::eval::nurbs_domain_knots(
+                nurbs.v_degree(),
+                nurbs.v_knots(),
+                nurbs.v_count(),
+            ),
+        ],
+        _ => [None, None],
+    };
+    let closed_axes = if affine_nurbs
+        .as_ref()
+        .is_some_and(|affine| affine.is_open_at_resolution(resolution))
+    {
+        if let Some(limit) = ctx.resource_refusal() {
+            return Err(limit.into());
+        }
+        [None, None]
+    } else {
+        solved_closed_axes(support, stated, resolution, ctx)?
+    };
+    if !loop_bounds_one_region(support, stated, closed_axes, resolution, ctx)? {
+        return unresolved;
+    }
+    let plane = match support {
+        SolvedSurfaceGeometry::Plane(plane) => Some(*plane.frame().axis().as_raw()),
+        _ => None,
+    };
+    let mut points = Vec::new();
+    for (geometry, range, sense) in curves {
+        let Some(mut run) = model_curve_points(geometry, *range, plane.is_none(), ctx)? else {
+            return unresolved;
+        };
+        if *sense == Sense::Reversed {
+            run.reverse();
+        }
+        points.extend(run);
+    }
+    if let Some(normal) = plane {
+        return Ok(winding_from_area(
+            polygon_area_about(&points, normal),
+            outer,
+        ));
+    }
+    let Some(size) = points_extent(&points) else {
+        return unresolved;
+    };
+    let fit_tolerance = resolution.max(BOUNDARY_GAP_FRACTION * size);
+    let Some((image, apart)) = invert_model_points_on_solved(
+        &points,
+        support,
+        stated,
+        fit_tolerance,
+        affine_nurbs.as_ref(),
+        ctx,
+    )?
+    else {
+        return unresolved;
+    };
+    let Some(uvs) = unwrap_recovered_uv(image.points, closed_axes, image.domain_spans) else {
+        return unresolved;
+    };
+    let Some(area) = closed_parameter_area(&uvs, closed_axes) else {
+        return unresolved;
+    };
+    let area_ok = if let Some(affine) = affine_nurbs.as_ref() {
+        let perimeter: f64 = points
+            .windows(2)
+            .map(|pair| pair[0].distance(pair[1]))
+            .sum();
+        0.5 * area.twice.abs() * affine.area_element > perimeter * apart
+    } else {
+        area_exceeds_distance(area, &points, &uvs, support, apart, ctx)?
+    };
+    if !area_ok {
+        return unresolved;
+    }
+    let area = SignedArea {
+        twice: support_oriented_area(area.twice, support),
+        ..area
+    };
+    Ok(winding_from_area(Some(area), outer))
 }
 
 fn support_oriented_area(twice_area: f64, support: &SolvedSurfaceGeometry) -> f64 {

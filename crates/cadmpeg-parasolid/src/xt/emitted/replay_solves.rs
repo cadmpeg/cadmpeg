@@ -1049,8 +1049,15 @@ impl ReplaySolves {
             Projections::scoped(shared_projections, || read(ctx, item))
         };
         let (speculated, rest) = items.split_at(speculative);
-        let mut starts =
-            ctx.try_map_ordered_with(Schedule::at_once(fork_workers), speculated, read)?;
+        let schedule = if speculated.len() >= 8 {
+            Schedule::at_once(fork_workers)
+        } else {
+            Schedule {
+                workers: fork_workers,
+                ..Schedule::default()
+            }
+        };
+        let mut starts = ctx.try_map_ordered_with(schedule, speculated, read)?;
         drop(permit);
         for item in rest {
             starts.push(read(ctx, item)?);
@@ -1529,6 +1536,70 @@ impl ReplaySolves {
             bytes,
         ) {
             let mut memo = write_lock(&self.shared.intersection_support_uvs);
+            if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
+                memo.entries.insert(
+                    key,
+                    Entry {
+                        result,
+                        trace,
+                        bytes,
+                        used: AtomicU64::new(state),
+                    },
+                );
+                held.bytes += bytes;
+                held.entries += 1;
+            }
+        }
+    }
+
+    pub(crate) fn lookup_point_chart(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+    ) -> Option<PointChartSolve> {
+        let state = self.shared.point_chart_budget.state.load(Ordering::Relaxed);
+        let hit = read_lock(&self.shared.point_charts)
+            .entries
+            .get(key)
+            .map(|entry| {
+                entry.used.store(state, Ordering::Relaxed);
+                (entry.result.clone(), Arc::clone(&entry.trace))
+            });
+        hit.and_then(|(result, trace)| ctx.accept_trace(&trace).then_some(result))
+    }
+
+    pub(crate) fn store_point_chart(
+        &self,
+        ctx: &DecodeContext<'_>,
+        mut key: CompactInputKey,
+        result: PointChartSolve,
+        trace: DecodeTrace,
+    ) {
+        if ctx.resource_refusal().is_some() {
+            return;
+        }
+        let state = self.shared.point_chart_budget.state.load(Ordering::Relaxed);
+        let trace = Arc::new(trace);
+        key.shrink_storage();
+        let Some(heap_bytes) = result.as_ref().map_or(Some(0), |parameters| {
+            u64_from_index(parameters.len()).checked_mul(8)
+        }) else {
+            return;
+        };
+        let Some(bytes) = key
+            .key_bytes()
+            .checked_add(trace.retained_bytes_estimate())
+            .and_then(|sum| sum.checked_add(heap_bytes))
+        else {
+            return;
+        };
+        let mut held = lock(&self.shared.point_chart_budget.held);
+        if self
+            .shared
+            .point_chart_budget
+            .make_room(&mut held, &[&self.shared.point_charts], bytes)
+        {
+            let mut memo = write_lock(&self.shared.point_charts);
             if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
                 memo.entries.insert(
                     key,

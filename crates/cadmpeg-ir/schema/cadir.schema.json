@@ -38592,7 +38592,7 @@
       "description": "The part of an entity that a pick is restricted to.",
       "oneOf": [
         {
-          "description": "An interval in the parameter of the edge's carrier.",
+          "description": "An interval in the parameter of the carrier of an edge or of a spatial-sketch curve.",
           "type": "object",
           "properties": {
             "kind": {
@@ -42218,6 +42218,25 @@
             "kind",
             "dimension",
             "modifiers"
+          ]
+        },
+        {
+          "description": "A requirement that the source states as text.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "note"
+            },
+            "text": {
+              "description": "The text as the source states it, lines separated by LF. It is not\nempty.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
           ]
         },
         {

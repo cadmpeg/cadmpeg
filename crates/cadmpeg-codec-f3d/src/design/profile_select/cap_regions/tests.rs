@@ -712,7 +712,7 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
         loss.code,
         F3dLossCode::FeatureProfileCutRegionsAssumed.kind()
     );
-    assert!(loss.message.starts_with("1 extrude profile selection(s)"));
+    assert_eq!(work.counts()[7], 1);
 }
 
 #[test]

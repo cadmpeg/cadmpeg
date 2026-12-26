@@ -12,12 +12,14 @@ mod bounding_box;
 pub(crate) mod dome;
 pub(crate) mod loft;
 pub(crate) mod pmark_close;
+pub(crate) mod wrap;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;
 mod detail_folder;
 pub(crate) mod dimension;
 mod direction_face;
+pub(crate) mod draft;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod framed_end;
@@ -37,6 +39,7 @@ mod sketched_bend;
 pub(crate) mod split_line;
 pub(crate) mod surface_extension;
 mod sweep_options;
+pub(crate) mod table_pattern;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -1196,7 +1199,7 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
+    bad, MarkOwner, MeshSource, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
     TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
@@ -1525,7 +1528,9 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
         if plane && ref_plane::plndata_at(reader, reader.p)? {
+            let datum = reader.closed_datum();
             reader.ptr(None)?;
+            reader.extend_datum(datum);
         }
         while class == "moFoldUpDownSketchFolder_c"
             && cursor + 1 < count
@@ -3602,7 +3607,7 @@ fn selector_after_zeros(r: &mut Reader<'_>) -> Res<()> {
 /// and a little-endian u16 count.
 const SCOPE_BODIES_LEAD: usize = 14;
 
-const BODY_SELECTOR_IDS: u32 = 4096;
+pub(super) const BODY_SELECTOR_IDS: u32 = 4096;
 
 const THREAD_EDGE_REACH: usize = 200;
 
@@ -3753,6 +3758,8 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         // An end at a face: zero bytes and the face reference after the end condition.
         r.p = face_at;
         let face = r.ptr(None)?;
+        let named = r.entity_in(face_at..r.p);
+        r.turn_faces.push((start, named));
         // The face's handle block and box, the end's values and zero bytes up to the next object.
         let Some(next) = r
             .find(&M12345, r.p, r.p + REVOLVE_FACE_REACH)
@@ -6745,8 +6752,13 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moShell_c")?;
     r.skip(58);
     r.ptr(Some(PMARK))?;
-    if isclass(r, r.p, SUOBLIST)? && !empty_list_at(r, r.p) {
-        return Err(bad("shell: face list after the mark record"));
+    if isclass(r, r.p, SUOBLIST)? {
+        if !empty_list_at(r, r.p) {
+            // The face list stands after the mark record: the block's objects are read in turn.
+            return Err(bad("shell: face list after the mark record"));
+        }
+        // It is the first list of the shell all the same.
+        r.note_empty_list(r.p);
     }
     let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
         return Err(bad("shell tail: no thickness"));
@@ -9403,6 +9415,7 @@ pub(crate) fn meshbody(r: &mut Reader<'_>) -> Res<V> {
     r.expect_zeros(4, "mesh body u32 0")?;
     n.set("extent", list(extent));
     n.set("index", V::from(index));
+    note_imported_mesh(r, &n);
     Ok(n)
 }
 
@@ -9414,5 +9427,15 @@ pub(crate) fn meshcontainer(r: &mut Reader<'_>) -> Res<V> {
     let count = r.u32()?;
     n.set("extent", list(extent));
     n.set("count", V::from(count));
+    note_imported_mesh(r, &n);
     Ok(n)
+}
+
+/// Keep that the mesh of the feature `head` comes from the import itself: its object names no
+/// other mesh.
+fn note_imported_mesh(r: &mut Reader<'_>, head: &V) {
+    let number = head.get("oid").as_int();
+    if let Some(number) = number.and_then(|number| u32::try_from(number).ok()) {
+        r.mesh_sources.push((number, MeshSource::Held));
+    }
 }

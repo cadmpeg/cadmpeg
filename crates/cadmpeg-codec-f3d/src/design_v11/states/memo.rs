@@ -22,9 +22,12 @@ use cadmpeg_ir::topology_arenas;
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::consumed::RankedWant;
-use super::steps::{Change, Source, Target};
+use super::steps::{
+    Change, CompactChange, CompactChangeDelta, CompactSteps, CompactTopologyEdits, RowEdit, Source,
+    Target,
+};
 use super::{
-    attach_bound, merge, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
+    attach_bound, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
     ScopeCurrentIndex, Walk,
 };
 use crate::design_v11::stored::consumed as stored_consumed;
@@ -33,10 +36,10 @@ use crate::history::stored_states;
 use crate::loss::F3dLossCode;
 
 // resource-cap: MAX_MEMO_BYTES = N
-pub(crate) const MAX_MEMO_BYTES: usize = 256 << 20;
+pub(crate) const MAX_MEMO_BYTES: usize = 512 << 20;
 
 // resource-cap: MAX_MANDATORY_CANDIDATE_BYTES = N
-pub(crate) const MAX_MANDATORY_CANDIDATE_BYTES: usize = 256 << 20;
+pub(crate) const MAX_MANDATORY_CANDIDATE_BYTES: usize = 768 << 20;
 
 /// Headroom reserved under `ExecutionAuthority::GlobalCoordinator` before
 /// speculative multi-history waves so a normal serial replay avoids evicting
@@ -154,13 +157,14 @@ impl StoredTargetMeta {
 
 pub(crate) enum StoredChange {
     Stepped {
-        delta: Option<Arc<StateDelta>>,
+        delta: Option<Arc<CompactChangeDelta>>,
         target: StoredTargetMeta,
     },
     Failed(String),
 }
 
-/// Lossless representation of `Walk { read, steps }` stored in [`WalkArena`].
+/// Lossless representation of one history walk stored in [`WalkArena`],
+/// carrying compact [`RowEdit::Historical`] / [`RowEdit::Current`] deltas.
 pub(crate) struct StoredWalkSteps {
     pub(crate) read: stored_states::Read,
     pub(crate) first: StoredTargetMeta,
@@ -170,6 +174,28 @@ pub(crate) struct StoredWalkSteps {
 }
 
 impl StoredWalkSteps {
+    pub(super) fn from_compact_walk(read: stored_states::Read, steps: CompactSteps) -> Self {
+        let changes = steps
+            .changes
+            .into_iter()
+            .map(|change| match change {
+                CompactChange::Stepped(delta, target) => StoredChange::Stepped {
+                    delta: (!delta.is_empty()).then(|| Arc::new(*delta)),
+                    target: StoredTargetMeta::from_target(target),
+                },
+                CompactChange::Failed(reason) => StoredChange::Failed(reason),
+            })
+            .collect();
+        Self {
+            read,
+            first: StoredTargetMeta::from_target(steps.first),
+            unnamed: steps.unnamed,
+            changes,
+            stops_at: steps.stops_at,
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn from_walk(walk: Walk) -> Self {
         let changes = walk
             .steps
@@ -177,7 +203,8 @@ impl StoredWalkSteps {
             .into_iter()
             .map(|change| match change {
                 Change::Stepped(delta, target) => StoredChange::Stepped {
-                    delta: (!state_delta_is_empty(&delta)).then(|| Arc::new(*delta)),
+                    delta: (!state_delta_is_empty(&delta))
+                        .then(|| Arc::new(CompactChangeDelta::from_state_delta(*delta))),
                     target: StoredTargetMeta::from_target(target),
                 },
                 Change::Failed(reason) => StoredChange::Failed(reason),
@@ -192,14 +219,21 @@ impl StoredWalkSteps {
         }
     }
 
-    pub(super) fn into_walk(self) -> Walk {
+    pub(super) fn into_walk(self, global_geometry: &Topology) -> Walk {
         let changes = self
             .changes
             .into_iter()
             .map(|change| match change {
                 StoredChange::Stepped { delta, target } => {
                     let delta = delta
-                        .map(|arc| Arc::try_unwrap(arc).unwrap_or_else(|shared| (*shared).clone()))
+                        .map(|arc| match Arc::try_unwrap(arc) {
+                            Ok(owned) => owned.into_state_delta(global_geometry),
+                            Err(shared) => {
+                                let mut out = StateDelta::default();
+                                shared.as_ref().clone_into_delta(global_geometry, &mut out);
+                                out
+                            }
+                        })
                         .unwrap_or_default();
                     Change::Stepped(Box::new(delta), target.into_target())
                 }
@@ -432,7 +466,7 @@ impl WalkArena {
         self.slots.iter().filter(|slot| slot.is_some()).count()
     }
 
-    pub(crate) fn delta_ref(&self, change: ChangeRef) -> Option<&Arc<StateDelta>> {
+    pub(crate) fn delta_ref(&self, change: ChangeRef) -> Option<&Arc<CompactChangeDelta>> {
         let walk = self.get(change.walk)?;
         let Ok(steps) = &walk.outcome else {
             return None;
@@ -448,20 +482,30 @@ impl WalkArena {
         self.slots.get_mut(idx)?.take()
     }
 
-    /// Takes a [`StateDelta`] out of the arena for final materialization.
-    /// Moves uniquely owned `Arc<StateDelta>` via [`Arc::try_unwrap`] with zero
-    /// cloning; clones only when multiply-referenced.
-    pub(crate) fn take_or_clone_delta(&mut self, change: ChangeRef) -> Option<StateDelta> {
-        let walk = self.get_mut(change.walk)?;
-        let Ok(steps) = &mut walk.outcome else {
-            return None;
+    /// Materializes a [`CompactChangeDelta`] out of the arena into `out`.
+    /// Moves uniquely owned `Arc<CompactChangeDelta>` and uniquely owned
+    /// `RowEdit::Historical(Arc<Row>)` via [`Arc::try_unwrap`] with zero
+    /// cloning; clones multiply-referenced rows and `RowEdit::Current` handles
+    /// directly from `global_geometry`.
+    pub(crate) fn materialize_change_into(
+        &mut self,
+        change: ChangeRef,
+        global_geometry: &Topology,
+        out: &mut StateDelta,
+    ) {
+        let Some(walk) = self.get_mut(change.walk) else {
+            return;
         };
-        match steps.changes.get_mut(change.change)? {
-            StoredChange::Stepped { delta, .. } => {
-                let arc = delta.take()?;
-                Some(Arc::try_unwrap(arc).unwrap_or_else(|shared| (*shared).clone()))
+        let Ok(steps) = &mut walk.outcome else {
+            return;
+        };
+        if let Some(StoredChange::Stepped { delta, .. }) = steps.changes.get_mut(change.change) {
+            if let Some(arc) = delta.take() {
+                match Arc::try_unwrap(arc) {
+                    Ok(owned) => owned.materialize_into(global_geometry, out),
+                    Err(shared) => shared.as_ref().clone_into_delta(global_geometry, out),
+                }
             }
-            StoredChange::Failed(_) => None,
         }
     }
 }
@@ -813,27 +857,22 @@ impl DeferredScopeProjection {
     }
 
     /// Consumes this deferred projection and materializes final `Vec<Evaluation>`
-    /// from `arena`, moving uniquely owned `Arc<StateDelta>` via [`Arc::try_unwrap`]
-    /// and preserving exact post-merge stable lexicographic `sort(&mut delta.records)`.
+    /// from `arena` and `global_geometry`, moving uniquely owned `Arc<Row>` via
+    /// [`Arc::try_unwrap`], resolving [`RowEdit::Current`] handles from
+    /// `global_geometry`, and preserving exact post-merge stable lexicographic
+    /// `sort(&mut delta.records)`.
     pub(crate) fn materialize(
         self,
         arena: &mut WalkArena,
+        global_geometry: &Topology,
     ) -> Result<PreparedScopeProjection, CodecError> {
         let mut evaluations = Vec::with_capacity(self.items.len());
         for item in self.items {
             match item {
                 DeferredItem::Stepped(step) => {
                     let mut delta = StateDelta::default();
-                    let mut first_delta = true;
                     for change_ref in step.delta.changes {
-                        if let Some(mut next_delta) = arena.take_or_clone_delta(change_ref) {
-                            if first_delta {
-                                delta = next_delta;
-                                first_delta = false;
-                            } else {
-                                merge(&mut delta, &mut next_delta);
-                            }
-                        }
+                        arena.materialize_change_into(change_ref, global_geometry, &mut delta);
                     }
                     delta.owners = step.delta.owners;
                     delta.names = step.delta.names;
@@ -1120,8 +1159,13 @@ impl PendingScope {
 
     /// Single final ownership conversion into a materialized [`PreparedScope`].
     /// Drops losing roots and memos FIRST before moving uniquely owned
-    /// `Arc<StateDelta>` via [`Arc::try_unwrap`].
-    pub(crate) fn materialize<F>(mut self, replay_spilled: F) -> Result<PreparedScope, CodecError>
+    /// `RowEdit::Historical(Arc<Row>)` via [`Arc::try_unwrap`] and cloning
+    /// `RowEdit::Current(GlobalRowHandle)` from `global_geometry`.
+    pub(crate) fn materialize<F>(
+        mut self,
+        global_geometry: &Topology,
+        replay_spilled: F,
+    ) -> Result<PreparedScope, CodecError>
     where
         F: FnOnce(
             &ReplayReceipt,
@@ -1142,7 +1186,7 @@ impl PendingScope {
                 let roots = projection.rooted_walks();
                 let no_memo = FastSet::default();
                 self.arena.sweep(&roots, &no_memo);
-                let materialized = projection.materialize(&mut self.arena)?;
+                let materialized = projection.materialize(&mut self.arena, global_geometry)?;
                 self.arena.clear();
                 Ok(PreparedScope::projected(materialized, self.scope_index))
             }
@@ -1171,6 +1215,7 @@ pub(crate) fn digest_losses(losses: &[LossNote]) -> u64 {
     hash
 }
 
+#[cfg(test)]
 pub(crate) fn state_delta_is_empty(delta: &StateDelta) -> bool {
     let mut empty = delta.removed.is_empty() && delta.owners.is_empty() && delta.names.is_empty();
     macro_rules! check {
@@ -1199,29 +1244,33 @@ fn mul_bytes(count: u64, per_item: u64) -> u64 {
     product
 }
 
-pub(crate) fn estimate_topology_bytes(topology: &Topology) -> u64 {
+pub(crate) fn estimate_compact_edits_bytes(edits: &CompactTopologyEdits) -> u64 {
     let mut total = 0_u64;
-    let mut records = 0_u64;
+    let mut historical_records = 0_u64;
     macro_rules! add {
         ($($field:ident $arm:ident),*) => {
             $(
                 add_bytes(
                     &mut total,
-                    u64_from_index(std::mem::size_of_val(topology.$field.as_slice())),
+                    u64_from_index(std::mem::size_of_val(edits.$field.as_slice())),
                 );
-                add_bytes(&mut records, u64_from_index(topology.$field.len()));
+                for edit in &edits.$field {
+                    if let RowEdit::Historical(arc) = edit {
+                        add_bytes(&mut total, u64_from_index(std::mem::size_of_val(&**arc)));
+                        add_bytes(&mut historical_records, 1);
+                    }
+                }
             )*
         };
     }
     topology_arenas!(add);
-    // Include approximate payload overhead for non-empty records (IDs, curves, etc.).
-    add_bytes(&mut total, mul_bytes(records, 64));
+    add_bytes(&mut total, mul_bytes(historical_records, 64));
     total
 }
 
-pub(crate) fn estimate_delta_bytes(delta: &StateDelta) -> u64 {
-    let mut total = u64_from_index(std::mem::size_of::<StateDelta>());
-    add_bytes(&mut total, estimate_topology_bytes(&delta.records));
+pub(crate) fn estimate_delta_bytes(delta: &CompactChangeDelta) -> u64 {
+    let mut total = u64_from_index(std::mem::size_of::<CompactChangeDelta>());
+    add_bytes(&mut total, estimate_compact_edits_bytes(&delta.records));
     add_bytes(
         &mut total,
         mul_bytes(
@@ -1229,11 +1278,6 @@ pub(crate) fn estimate_delta_bytes(delta: &StateDelta) -> u64 {
             u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>()) + 32,
         ),
     );
-    add_bytes(
-        &mut total,
-        mul_bytes(u64_from_index(delta.owners.len()), 64),
-    );
-    add_bytes(&mut total, mul_bytes(u64_from_index(delta.names.len()), 96));
     total
 }
 

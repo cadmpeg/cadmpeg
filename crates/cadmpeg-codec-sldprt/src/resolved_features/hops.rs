@@ -31,7 +31,7 @@ const CLASSES: [(&str, u32, usize); 20] = [
     ("moEndFace3IntSurfIdRep_c", 81, 3),
     ("moFilletSurfIdRep_c", 72, 1),
     ("moSurfaceIdRep_c", 36, 0),
-    ("moWzdHoleSurfIdRep_c", 49, 2),
+    ("moWzdHoleSurfIdRep_c", code::WIZARD_HOLE, 2),
     ("moSweepSideSurfIdRep_c", 46, 2),
     ("moSimpleSurfIdRep_c", 77, 1),
     ("moThinOffsetSurfIdRep_c", 78, 1),
@@ -75,6 +75,7 @@ const WRAPPING_CLASSES: [(&str, u32, usize); 11] = [
 ];
 
 pub(crate) mod code {
+    pub(crate) const WIZARD_HOLE: u32 = 49;
     pub(crate) const CIRCULAR_PATTERN: u32 = 52;
     pub(crate) const COPY: u32 = 53;
     pub(crate) const DERIVED: u32 = 55;

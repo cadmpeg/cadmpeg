@@ -30,6 +30,7 @@ use crate::native::TypedNative;
 use crate::parasolid::{self, Stream, StreamKind};
 
 mod build;
+mod current_bodies;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
 pub(crate) mod ids;

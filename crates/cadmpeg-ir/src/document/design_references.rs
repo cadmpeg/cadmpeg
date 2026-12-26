@@ -149,6 +149,7 @@ fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
         },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
+        | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => false,
     }
 }
@@ -400,6 +401,7 @@ fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
         },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
+        | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => (false, false),
     }
 }

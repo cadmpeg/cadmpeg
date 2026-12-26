@@ -100,12 +100,10 @@ fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
     let structure = with(1, -1);
     assert!(structure.is_some());
     for offset in [1, 3, 8, 10, 16, 18] {
-        for tag in [-1, 0, 1] {
+        for tag in [-1, 0, 1, 2, 7] {
             assert_eq!(with(offset, tag), structure, "{offset} {tag}");
         }
-        for word in [-2, 2] {
-            assert!(with(offset, word).is_none(), "{offset} {word}");
-        }
+        assert!(with(offset, -2).is_none(), "{offset}");
     }
     for offset in [5, 13, 21] {
         assert_eq!(with(offset, 0), structure, "{offset}");
@@ -119,6 +117,40 @@ fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn edge_recipe_takes_the_ordinal_of_each_closing_table_entry_as_a_tag() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let with = |offset: usize, word: i32| {
+        let mut program = EDGE_RECIPE;
+        program[offset] = word;
+        edge_recipe_structure(&ctx, &program).unwrap()
+    };
+    let structure = with(4, -1);
+    assert!(structure.is_some());
+    for offset in [4, 6, 11, 13] {
+        for tag in [2, 7] {
+            assert_eq!(with(offset, tag), structure, "{offset} {tag}");
+        }
+        assert!(with(offset, -2).is_none(), "{offset}");
+    }
+    for delimiter in [8, 24] {
+        assert!(with(delimiter, 2).is_none(), "{delimiter}");
+    }
+    let counted = |tag: i32| {
+        let mut program = vec![0, tag, 2, 1, tag, 2, tag];
+        program.extend(&EDGE_RECIPE[7..]);
+        edge_recipe_structure(&ctx, &program).unwrap()
+    };
+    assert_eq!(counted(2), structure);
+}
+
+#[test]
+fn an_edge_recipe_without_clauses_takes_each_closing_table_ordinal_as_a_tag() {
+    use super::super::recipe_structure::names_faces_without_clauses;
+    assert!(names_faces_without_clauses(&[-1, -1, 2, 0, 2, 1, 3, 0, -1]));
+    assert!(!names_faces_without_clauses(&[-1, -1, 2, 0, 2, 1, 3, 0, 2]));
 }
 
 #[test]

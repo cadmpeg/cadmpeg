@@ -776,15 +776,22 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Need.** We must add golden fixtures to lock the admitted framing and to measure coverage-floor progress for these families.
 
-### OM-66. Current body set beside plain cached-body images
+### OM-66. Assumed body-record states, and parts without decisive body records
 
-**Question.** Which serialized relation selects the current bodies of a part whose partition and plain cached-body streams both carry bodies?
+**Question.** Which serialized relation selects the current bodies of a part whose body records are absent or not decisive, and what do the `blank` and `disposition` fields of a body record state?
 
-**Known.** `siemens_nx.md` §7.2 "A complex part contains current body images and historical or tool bodies" names plain cached tool bodies and requires feature-history operand bindings when `RMFastLoad` membership does not select the current images. When membership selects no body, the decoder withholds the plain-stream bodies of a part that also has partition-stream bodies and charges `history.plain-images-withheld`. The terminal-lineage selector then selects among the remaining bodies; `history.sub-body-composition-unresolved` remains when it does not resolve them.
+**Known.** `siemens_nx.md` §7.2 "The model OM section holds one body record for a body image." defines the record, the segment that it names, and the settled values. When the records are not decisive and membership selects no body, the decoder withholds the plain-stream bodies of a part that also has partition-stream bodies and charges `history.plain-images-withheld`. The terminal-lineage selector then selects among the remaining bodies; `history.sub-body-composition-unresolved` remains when it does not resolve them.
 
-A part can hold one partition solid and ten plain-stream sheets; the partition solid equals the solid of its same-revision STEP export in face count, surface kinds, area, volume, and vertex box, and the plain-stream sheets have no counterpart in that export. A part with an NX-written STEP export can contain one partition body and two to five plain-stream bodies; the export contains only the partition body. No plain-stream body has a body of the same kind and face count in a same-revision STEP export. A plain-stream plane can have no vertices; that comparison excludes it.
+In `nist_ctc_03_asme1_nx1980_rc.prt`, one record names the partition solid with `disposition` `02`. Twelve records name the sheets of the plain streams with `disposition` `81 0f`, and the STEP export of the same revision contains only the solid. Every body image of this part has a record.
 
-**Need.** Identify the serialized state that marks a body image as current, and the rule for parts with several partition streams.
+The decoder reads four other states by assumption, and charges `history.body-record-state-assumed` when a selection uses one:
+
+- `blank` `04`: the part does not export the body.
+- `body_kind` 4: the body has no faces, and the part does not export it.
+- `disposition` as a direct token other than `02`: the same as `02`.
+- A body image that no record names: a historical or tool body.
+
+**Need.** Confirm the four assumed readings. Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4.
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
 
@@ -816,7 +823,7 @@ A part can hold one partition solid and ten plain-stream sheets; the partition s
 
 **Question.** Which rule assigns the canonical persistent name of a current topology entity that belongs to the result `GROUP`s of two or more feature operations?
 
-**Known.** `siemens_nx.md` §7.1 gives the part of each feature as maker, modifier, or collector where the main line of the partition orders the `GROUP`s. The decoder merges the generated names of the features and charges `nx/history.name-merged-from-groups` in these cases: one change creates the `GROUP`s of two features, the change that creates the entity creates none of its `GROUP`s, or a membership is newer than both its `GROUP` and its entity. A `HOLE PACKAGE` and its hole operation can have `GROUP`s of one change.
+**Known.** `siemens_nx.md` §7.1 gives the part of each feature as maker, modifier, or collector where the main line of the partition orders the `GROUP`s. The decoder merges the generated names of the features and charges `nx/history.name-merged-from-groups` in these cases: one change creates the `GROUP`s of two features that are not a `HOLE PACKAGE` and its hole operation, the change that creates the entity creates none of its `GROUP`s, or a membership is newer than both its `GROUP` and its entity. The last case includes a face that a change creates on the surface of an older face of the same `GROUP`s.
 
 A current entity of one result `GROUP` can be older than the `GROUP`, or newer on an older surface. The decoder names it as generated by the feature of the `GROUP`. The first can be a modification of an entity whose maker has no body-write record. The second can be a piece that a later feature splits from a member of the `GROUP`.
 
@@ -954,7 +961,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Does a JT 9 topologically compressed representation declare a count or maximum for its high-degree face-attribute-mask lanes, and which field defines it if present?
 
-**Known.** `siemens_nx.md` §2.3 "The JT 9 topologically compressed representation begins with Int32 Compressed Data Packet Mk. 2" defines the fixed prefix packets, the split packets, the vertex-record header agreement test, and the rule that exactly one lane count must satisfy it. It states that one or more high-degree lanes occur. It gives no count field and no maximum.
+**Known.** `jt.md` §5 "The JT 9 topologically compressed representation begins with Int32 Compressed Data Packet Mk. 2" defines the fixed prefix packets, the split packets, the vertex-record header agreement test, and the rule that exactly one lane count must satisfy it. It states that one or more high-degree lanes occur. It gives no count field and no maximum.
 
 **Need.** We must know the serialized count rule to frame the packet sequence directly. A unique vertex-header agreement does not establish whether the format has a count field or maximum.
 
@@ -962,7 +969,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which JT major versions decode to tessellations, and which reject or yield nothing?
 
-**Known.** `siemens_nx.md` §2.3 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. Scene-graph nodes use the pre-10 framing below major 10 and the byte-wide version at major 10 and later. Tri-strip shape-LOD elements decode at major 9 with pre-10 partition and range-LOD nodes. Shape segments at other majors, and major 10 and later scene segments, pass through decode unhandled.
+**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. Scene-graph nodes use the pre-10 framing below major 10 and the byte-wide version at major 10 and later. Tri-strip shape-LOD elements decode at major 9 with pre-10 partition and range-LOD nodes. Shape segments at other majors, and major 10 and later scene segments, pass through decode unhandled.
 
 **Need.** We must record the version envelope to distinguish an unsupported JT generation from a malformed document.
 
@@ -970,7 +977,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which loss code records the drop of a JT material attribute channel or a physical-material binding that has no neutral transfer?
 
-**Known.** `siemens_nx.md` §2.3 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and transfers only the effective diffuse RGBA value to the tessellation source-object color. The accumulation test covers diffuse inhibit, final, and force behavior. `loss.rs` carries no material or appearance code. AM-10 records the missing physical-material binding.
+**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers only the effective diffuse RGBA value to the tessellation source-object color. The accumulation test covers diffuse inhibit, final, and force behavior. `loss.rs` carries no material or appearance code. AM-10 records the missing physical-material binding.
 
 **Need.** We must add the code before a dropped emission, specular, or material binding becomes a silent loss.
 

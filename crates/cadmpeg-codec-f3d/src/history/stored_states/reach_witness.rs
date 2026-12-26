@@ -17,14 +17,13 @@
 //!     newly added seeds and newly inserted edges from live nodes (even when the suspect set
 //!     is empty), and reports `gained` and `lost` separately.
 
-#![cfg(test)]
-#![cfg_attr(test, allow(dead_code))]
-
 use std::collections::VecDeque;
+use std::hash::{BuildHasher, Hasher};
 
 use cadmpeg_core::decode::{id_from_index, index_from_u32};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::index::FastBuildHasher;
 
 const NONE_POS: u32 = u32::MAX;
 // resource-cap: MAX_NODE_INDEX = N
@@ -45,11 +44,6 @@ impl NodeId {
     pub(crate) fn index(self) -> usize {
         index_from_u32(self.0)
     }
-
-    #[inline]
-    pub(crate) const fn raw(self) -> u32 {
-        self.0
-    }
 }
 
 /// Opaque handle for one directed arc inside [`WitnessReachGraph`].
@@ -63,11 +57,6 @@ impl EdgeId {
     #[inline]
     pub(crate) fn index(self) -> usize {
         index_from_u32(self.0)
-    }
-
-    #[inline]
-    pub(crate) const fn raw(self) -> u32 {
-        self.0
     }
 }
 
@@ -108,6 +97,7 @@ pub(crate) struct ReachUpdate<'a> {
     pub(crate) lost: &'a [NodeId],
 }
 
+#[cfg(test)]
 impl ReachUpdate<'_> {
     #[inline]
     pub(crate) fn is_unchanged(&self) -> bool {
@@ -115,13 +105,275 @@ impl ReachUpdate<'_> {
     }
 }
 
+/// Compact inline-first vector storing up to `4` `u32`-sized handles inline
+/// with zero heap allocation, spilling to `Vec<T>` only for higher fan-out.
+#[derive(Clone, Debug)]
+enum SmallU32Vec<T: Copy> {
+    Inline { len: u8, buf: [T; 4] },
+    Many(Vec<T>),
+}
+
+impl<T: Copy> SmallU32Vec<T> {
+    #[inline]
+    const fn new(dummy: T) -> Self {
+        Self::Inline {
+            len: 0,
+            buf: [dummy; 4],
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Inline { len, buf } => &buf[..usize::from(*len)],
+            Self::Many(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Inline { len, .. } => usize::from(*len),
+            Self::Many(v) => v.len(),
+        }
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    fn get(&self, idx: usize) -> Option<&T> {
+        self.as_slice().get(idx)
+    }
+
+    #[inline]
+    fn push(&mut self, val: T) {
+        match self {
+            Self::Inline { len, buf } => {
+                let n = usize::from(*len);
+                if n < 4 {
+                    buf[n] = val;
+                    *len += 1;
+                } else {
+                    let mut v = Vec::with_capacity(8);
+                    v.extend_from_slice(buf);
+                    v.push(val);
+                    *self = Self::Many(v);
+                }
+            }
+            Self::Many(v) => v.push(val),
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        match self {
+            Self::Inline { len, buf } => {
+                if *len == 0 {
+                    return None;
+                }
+                *len -= 1;
+                Some(buf[usize::from(*len)])
+            }
+            Self::Many(v) => v.pop(),
+        }
+    }
+
+    #[inline]
+    fn swap_remove(&mut self, idx: usize) -> T {
+        match self {
+            Self::Inline { len, buf } => {
+                let last = usize::from(*len) - 1;
+                let removed = buf[idx];
+                buf[idx] = buf[last];
+                *len -= 1;
+                removed
+            }
+            Self::Many(v) => v.swap_remove(idx),
+        }
+    }
+}
+
+impl<T: Copy> std::ops::Index<usize> for SmallU32Vec<T> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.as_slice()[index]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct InternBucket {
+    tag: u32,
+    node: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct NameSpan {
+    start: u32,
+    len: u16,
+}
+
+/// Flat contiguous string interner avoiding per-node `Box<str>` heap allocations.
+#[derive(Clone, Debug, Default)]
+struct StringInterner {
+    buf: Vec<u8>,
+    spans: Vec<NameSpan>,
+    buckets: Vec<InternBucket>,
+    len: usize,
+    overflow: Option<Box<FastMap<Box<str>, NodeId>>>,
+}
+
+impl StringInterner {
+    fn new() -> Self {
+        Self {
+            buf: Vec::new(),
+            spans: vec![NameSpan::default()], // slot 0 = SUPER_ROOT
+            buckets: Vec::new(),
+            len: 0,
+            overflow: None,
+        }
+    }
+
+    fn reserve(&mut self, additional: usize) {
+        self.spans.reserve(additional);
+        if let Some(extra_bytes) = additional.checked_mul(28) {
+            self.buf.reserve(extra_bytes);
+        }
+        let needed_entries = self.len.checked_add(additional).unwrap_or(self.len);
+        let min_buckets = needed_entries
+            .checked_mul(10)
+            .map_or(64, |v| (v / 7).max(64))
+            .next_power_of_two();
+        if min_buckets > self.buckets.len() {
+            self.rehash(min_buckets);
+        }
+    }
+
+    #[inline]
+    fn hash_bytes(bytes: &[u8]) -> (usize, u32) {
+        let mut hasher = FastBuildHasher::default().build_hasher();
+        hasher.write(bytes);
+        let h = hasher.finish();
+        let low = usize::try_from(h & u64::from(u32::MAX)).unwrap_or(0);
+        let tag = u32::try_from(h >> 32).unwrap_or(0);
+        (low, tag)
+    }
+
+    #[inline]
+    fn push_anonymous(&mut self) {
+        self.spans.push(NameSpan::default());
+    }
+
+    #[inline]
+    fn name_bytes(&self, node_raw: u32) -> &[u8] {
+        let span = self.spans[index_from_u32(node_raw)];
+        let start = index_from_u32(span.start);
+        let end = start + usize::from(span.len);
+        &self.buf[start..end]
+    }
+
+    fn get(&self, id: &str) -> Option<NodeId> {
+        let bytes = id.as_bytes();
+        if let Some(ov) = self.overflow.as_deref() {
+            if let Some(&node) = ov.get(id) {
+                return Some(node);
+            }
+        }
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let (low, tag) = Self::hash_bytes(bytes);
+        let mask = self.buckets.len() - 1;
+        let mut idx = low & mask;
+        loop {
+            let b = self.buckets[idx];
+            if b.node == 0 {
+                return None;
+            }
+            if b.tag == tag && self.name_bytes(b.node) == bytes {
+                return Some(NodeId(b.node));
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, id: &str, node: NodeId) {
+        let bytes = id.as_bytes();
+        let node_idx = node.index();
+        if node_idx >= self.spans.len() {
+            self.spans.resize(node_idx + 1, NameSpan::default());
+        }
+        let fits_inline = u16::try_from(bytes.len()).is_ok()
+            && self
+                .buf
+                .len()
+                .checked_add(bytes.len())
+                .and_then(|end| u32::try_from(end).ok())
+                .is_some();
+        if !fits_inline {
+            self.overflow
+                .get_or_insert_with(|| Box::new(FastMap::default()))
+                .insert(id.into(), node);
+            return;
+        }
+        if self.buckets.is_empty() || (self.len + 1) * 10 >= self.buckets.len() * 7 {
+            let next_cap = if self.buckets.is_empty() {
+                64
+            } else {
+                self.buckets.len() * 2
+            };
+            self.rehash(next_cap);
+        }
+        let start = u32::try_from(self.buf.len()).unwrap_or(0);
+        let len = u16::try_from(bytes.len()).unwrap_or(0);
+        self.buf.extend_from_slice(bytes);
+        self.spans[node_idx] = NameSpan { start, len };
+
+        let (low, tag) = Self::hash_bytes(bytes);
+        let mask = self.buckets.len() - 1;
+        let mut idx = low & mask;
+        loop {
+            if self.buckets[idx].node == 0 {
+                self.buckets[idx] = InternBucket { tag, node: node.0 };
+                self.len += 1;
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn rehash(&mut self, new_cap: usize) {
+        let mut next = Vec::with_capacity(new_cap);
+        next.resize(new_cap, InternBucket::default());
+        let mask = new_cap - 1;
+        for b in &self.buckets {
+            if b.node == 0 {
+                continue;
+            }
+            let bytes = self.name_bytes(b.node);
+            let (low, tag) = Self::hash_bytes(bytes);
+            let mut idx = low & mask;
+            while next[idx].node != 0 {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = InternBucket { tag, node: b.node };
+        }
+        self.buckets = next;
+    }
+}
+
 /// Witness-rooted incremental reachability graph with `O(1)` edge unlinking and
 /// `O(1)` witness-child maintenance.
 #[derive(Clone, Debug)]
 pub(crate) struct WitnessReachGraph {
-    names: FastMap<Box<str>, NodeId>,
-    out_edges: Vec<Vec<EdgeId>>,
-    in_edges: Vec<Vec<EdgeId>>,
+    names: StringInterner,
+    out_edges: Vec<SmallU32Vec<EdgeId>>,
+    in_edges: Vec<SmallU32Vec<EdgeId>>,
     edges: Vec<Option<EdgeRecord>>,
     edge_generations: Vec<u32>,
     free_edges: Vec<EdgeId>,
@@ -129,7 +381,7 @@ pub(crate) struct WitnessReachGraph {
     state: Vec<ReachState>,
     witness_parent: Vec<Option<NodeId>>,
     witness_edge: Vec<Option<EdgeId>>,
-    witness_children: Vec<Vec<NodeId>>,
+    witness_children: Vec<SmallU32Vec<NodeId>>,
     witness_child_pos: Vec<u32>,
 
     seed_edges: FastMap<NodeId, EdgeId>,
@@ -157,16 +409,16 @@ impl WitnessReachGraph {
     /// Creates an empty reachability graph initialized with its virtual `SUPER_ROOT`.
     pub(crate) fn new() -> Self {
         Self {
-            names: FastMap::default(),
-            out_edges: vec![Vec::new()],
-            in_edges: vec![Vec::new()],
+            names: StringInterner::new(),
+            out_edges: vec![SmallU32Vec::new(EdgeId(0))],
+            in_edges: vec![SmallU32Vec::new(EdgeId(0))],
             edges: Vec::new(),
             edge_generations: Vec::new(),
             free_edges: Vec::new(),
             state: vec![ReachState::Live],
             witness_parent: vec![None],
             witness_edge: vec![None],
-            witness_children: vec![Vec::new()],
+            witness_children: vec![SmallU32Vec::new(NodeId::SUPER_ROOT)],
             witness_child_pos: vec![NONE_POS],
             seed_edges: FastMap::default(),
             last_seeds: Vec::new(),
@@ -181,42 +433,55 @@ impl WitnessReachGraph {
         }
     }
 
+    /// Pre-reserves node and edge storage before bulk initial seeding.
+    pub(crate) fn reserve_nodes(&mut self, additional_nodes: usize) {
+        self.names.reserve(additional_nodes);
+        self.out_edges.reserve(additional_nodes);
+        self.in_edges.reserve(additional_nodes);
+        self.state.reserve(additional_nodes);
+        self.witness_parent.reserve(additional_nodes);
+        self.witness_edge.reserve(additional_nodes);
+        self.witness_children.reserve(additional_nodes);
+        self.witness_child_pos.reserve(additional_nodes);
+        if let Some(edge_est) = additional_nodes.checked_mul(2) {
+            self.edges.reserve(edge_est);
+            self.edge_generations.reserve(edge_est);
+        }
+    }
+
+    /// Current total number of allocated nodes (including `SUPER_ROOT`).
+    #[inline]
+    pub(crate) fn node_count(&self) -> usize {
+        self.state.len()
+    }
+
     /// Allocates an anonymous node and returns its [`NodeId`].
     pub(crate) fn add_node(&mut self) -> Result<NodeId, CodecError> {
         let idx = self.state.len();
         let raw = id_from_index(idx)
             .filter(|&n| n < MAX_NODE_INDEX)
             .ok_or_else(|| CodecError::malformed("an F3D retention graph holds too many nodes"))?;
-        self.out_edges.push(Vec::new());
-        self.in_edges.push(Vec::new());
+        self.names.push_anonymous();
+        self.out_edges.push(SmallU32Vec::new(EdgeId(0)));
+        self.in_edges.push(SmallU32Vec::new(EdgeId(0)));
         self.state.push(ReachState::Unreachable);
         self.witness_parent.push(None);
         self.witness_edge.push(None);
-        self.witness_children.push(Vec::new());
+        self.witness_children
+            .push(SmallU32Vec::new(NodeId::SUPER_ROOT));
         self.witness_child_pos.push(NONE_POS);
         Ok(NodeId(raw))
     }
 
     /// Interns a string identity into a [`NodeId`].
+    #[inline]
     pub(crate) fn intern(&mut self, id: &str) -> Result<NodeId, CodecError> {
-        if let Some(&node) = self.names.get(id) {
+        if let Some(node) = self.names.get(id) {
             return Ok(node);
         }
         let node = self.add_node()?;
-        self.names.insert(id.into(), node);
+        self.names.insert(id, node);
         Ok(node)
-    }
-
-    /// Looks up a previously interned node by identity.
-    #[inline]
-    pub(crate) fn find(&self, id: &str) -> Option<NodeId> {
-        self.names.get(id).copied()
-    }
-
-    /// Total number of non-root user nodes allocated in the graph.
-    #[inline]
-    pub(crate) fn node_count(&self) -> usize {
-        self.state.len() - usize::from(!self.state.is_empty())
     }
 
     /// Whether `node` is currently reachable from the active seed set.
@@ -226,12 +491,14 @@ impl WitnessReachGraph {
     }
 
     /// Current instrumentation counters.
+    #[cfg(test)]
     #[inline]
     pub(crate) const fn counters(&self) -> ReachCounters {
         self.counters
     }
 
     /// Resets instrumentation counters to zero.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn reset_counters(&mut self) {
         self.counters = ReachCounters::default();
@@ -334,6 +601,7 @@ impl WitnessReachGraph {
 
     /// Convenience helper combining `selected_bodies ∪ { b ∈ live_bodies | b ∉ keyed_bodies }`
     /// as virtual `SUPER_ROOT` seeds.
+    #[cfg(test)]
     pub(crate) fn reach_bodies(
         &mut self,
         selected_bodies: &[NodeId],
@@ -405,7 +673,7 @@ impl WitnessReachGraph {
                 continue;
             }
             let mut anchor: Option<(NodeId, EdgeId)> = None;
-            for &edge in &self.in_edges[s_idx] {
+            for &edge in self.in_edges[s_idx].as_slice() {
                 self.counters.in_edge_scans += 1;
                 if let Some(rec) = self.edges[edge.index()] {
                     if self.state[rec.src.index()] == ReachState::Live {
@@ -586,7 +854,7 @@ impl WitnessReachGraph {
         let mut stack = vec![NodeId::SUPER_ROOT];
         seen[NodeId::SUPER_ROOT.index()] = true;
         while let Some(u) = stack.pop() {
-            for &e in &self.out_edges[u.index()] {
+            for &e in self.out_edges[u.index()].as_slice() {
                 let rec = self.edges[e.index()].expect("live edge in out_edges");
                 if !seen[rec.dst.index()] {
                     seen[rec.dst.index()] = true;
@@ -623,14 +891,14 @@ impl WitnessReachGraph {
             );
         }
         for (u_idx, outs) in self.out_edges.iter().enumerate() {
-            for (pos, &eid) in outs.iter().enumerate() {
+            for (pos, &eid) in outs.as_slice().iter().enumerate() {
                 let rec = self.edges[eid.index()].expect("live edge in out_edges");
                 assert_eq!(rec.src.index(), u_idx);
                 assert_eq!(index_from_u32(rec.out_slot), pos);
             }
         }
         for (v_idx, ins) in self.in_edges.iter().enumerate() {
-            for (pos, &eid) in ins.iter().enumerate() {
+            for (pos, &eid) in ins.as_slice().iter().enumerate() {
                 let rec = self.edges[eid.index()].expect("live edge in in_edges");
                 assert_eq!(rec.dst.index(), v_idx);
                 assert_eq!(index_from_u32(rec.in_slot), pos);

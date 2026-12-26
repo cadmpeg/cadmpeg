@@ -1918,7 +1918,12 @@ fn try_face_weight(owners: &Owners<'_, '_>, face: &Face) -> Option<u64> {
                     .checked_add(poles)?
                     .checked_add(loop_coedge_count)?;
                 let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
-                    base.checked_mul(8)?
+                    let degree_boost = if nurbs.u_degree() > 3 || nurbs.v_degree() > 3 {
+                        16_u64
+                    } else {
+                        8_u64
+                    };
+                    base.checked_mul(degree_boost)?
                 } else {
                     base
                 };

@@ -1722,19 +1722,23 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
         let mut cursor = 0_usize;
         let workers = workers.max(1);
         let batch_cap = workers.max(16);
-        if workers > 1 && tasks.len() >= 2 {
+        if workers > 1 && tasks.len() >= 8 {
             let projections = Projections::current();
             while cursor < tasks.len() && geometry_budget.remaining() >= lane_work {
-                let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
-                    break;
-                };
                 let end = cursor
                     .checked_add(batch_cap)
                     .map_or(tasks.len(), |end| end.min(tasks.len()));
                 let batch = &tasks[cursor..end];
+                if batch.len() < 4 {
+                    break;
+                }
+                let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
+                    break;
+                };
+                let batch_workers = workers.min(batch.len() / 2).max(1);
                 let mut fork_iter = geometry_budget
                     .ctx
-                    .fork_each(workers, batch, |fork, task| {
+                    .fork_each(batch_workers, batch, |fork, task| {
                         let (_, _, serialized, context, owner) = task;
                         let work = GeometryWorkBudget::forked(fork, lane_work, &frozen);
                         let (reaches, unverified_lane) =

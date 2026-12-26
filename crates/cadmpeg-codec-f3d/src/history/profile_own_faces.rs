@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::extrude_target::share_plane;
-use super::face_operand_history::OwnNameFace;
+use super::face_operand_history::{earlier_feature_face, FaceNames, OwnNameFace};
 use super::face_recipe::own_name::faces_with_full_name;
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
@@ -139,8 +139,8 @@ fn name_faces(
     let mut held = HashMap::<i64, usize>::new();
     let mut recipes = None;
     let mut queries = TopologyQueryCache::default();
-    for index in members {
-        let Some(operand) = input.operands.get(*index) else {
+    for member in members {
+        let Some(operand) = input.operands.get(*member) else {
             continue;
         };
         faces.extend(&operand.resolved_face_slots);
@@ -154,12 +154,18 @@ fn name_faces(
             continue;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let own = recipes
-            .get_or_insert_with(|| FaceRecipeIndex::new(topology))
-            .resolve_deleted_own_name(operand, topology, deleted, &work);
-        let face = match own {
-            Ok(Some(face)) => face,
-            Ok(None) => continue,
+        let index = recipes.get_or_insert_with(|| FaceRecipeIndex::new(topology));
+        let own = index.resolve_deleted_own_name(operand, topology, deleted, &work);
+        let (face, sole, names) = match own {
+            Ok(Some((face, sole))) => (face, sole, FaceNames::FirstOperand),
+            Ok(None) => {
+                let named = earlier_feature_face(operand, index, losses)
+                    .filter(|face| deleted.is_empty() || deleted.contains(face));
+                let Some(face) = named else {
+                    continue;
+                };
+                (face, false, FaceNames::EarlierFeatures)
+            }
             Err(BudgetExhausted) => {
                 losses.push(F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that its first prefix operand names; its source recipe is retained.",
@@ -169,25 +175,28 @@ fn name_faces(
             }
         };
         if super::topology_rows::plane_of_face(topology, face).is_some()
-            && OperandLanes::of(operand, topology, &mut queries)
-                .is_some_and(|lanes| lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches)
+            && (sole
+                || OperandLanes::of(operand, topology, &mut queries).is_some_and(|lanes| {
+                    lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches
+                }))
         {
             *held.entry(face).or_default() += 1;
-            named.push((*index, face));
+            named.push((*member, face, names));
         }
     }
-    named.retain(|(_, face)| held.get(face) == Some(&1));
-    faces.extend(named.iter().map(|(_, face)| *face));
+    named.retain(|(_, face, _)| held.get(face) == Some(&1));
+    faces.extend(named.iter().map(|(_, face, _)| *face));
     let tolerances = (input.linear_tolerance, input.angular_tolerance);
     if named.is_empty() || !share_plane(&faces, topology, tolerances) {
         return false;
     }
-    for (index, face) in named {
+    for (index, face, names) in named {
         if let Some(operand) = input.operands.get_mut(index) {
             operand.resolved_face_slots = vec![face];
             input.own_names.push(OwnNameFace {
                 operand: operand.id.clone(),
                 face,
+                names,
             });
         }
     }

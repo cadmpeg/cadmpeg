@@ -65,6 +65,9 @@ GENERATED_ID_OWNERS = {
     "inventor": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-inventor/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
+    "jt": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-jt/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
     "nx": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-nx/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
@@ -105,11 +108,30 @@ GENERATED_ID_OWNERS = {
         Path("crates/cadmpeg-codec-shapr3d/src/dialect/registry_ids.rs"),
         "pub(crate)",
     ),
+    "3dxml": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-3dxml/src/dialect/registry_ids.rs"),
+        "pub(crate)",
+    ),
+    "skp": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-skp/src/dialect/registry_ids.rs"),
+        "pub(crate)",
+    ),
+    "prc": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-prc/src/dialect/registry_ids.rs"),
+        "pub(crate)",
+    ),
+    "rvt": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-rvt/src/dialect/registry_ids.rs"),
+        "pub(crate)",
+    ),
     "step": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-step/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
     "usd": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-usd/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
+    "vwx": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-vwx/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
     "xt": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-xt/src/dialect/registry_ids.rs"), "pub(crate)"
@@ -488,7 +510,10 @@ def check(root: Path, *, generated: bool = True) -> tuple[list[str], str]:
 def rust_constant_name(dialect_id: str) -> str:
     """Derive one stable Rust constant name from a registry id."""
     fmt, local = dialect_id.split(":", 1)
-    return f"{fmt}_{re.sub(r'[^a-z0-9]', '_', local)}".upper()
+    name = f"{fmt}_{re.sub(r'[^a-z0-9]', '_', local)}".upper()
+    if name[0].isdigit():
+        name = f"ID_{name}"
+    return name
 
 
 def render_generated_id_module(

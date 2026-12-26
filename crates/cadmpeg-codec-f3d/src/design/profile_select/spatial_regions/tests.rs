@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrude_travel::TravelSides;
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
@@ -534,35 +534,29 @@ fn the_stored_rings_select_the_profiles_before_a_selection_group() {
 }
 
 #[test]
-fn a_profile_off_the_sketch_plane_reports_the_assumed_start() {
-    let code = crate::loss::F3dLossCode::FeatureExtrudeSpatialProfileStartAssumed.kind();
-    let distance = || crate::test_support::extrusion::distance(1.0);
-    let through = || TravelEnd::ThroughAll;
-    for (height, sides, assumed) in [
-        (0.0, TravelSides::One(distance()), false),
-        (0.5 * TOLERANCE, TravelSides::One(distance()), false),
-        (12.0, TravelSides::One(distance()), true),
-        (-12.0, TravelSides::One(through()), true),
-        (12.0, TravelSides::Two(distance(), through()), true),
-        (12.0, TravelSides::Symmetric(distance()), true),
-        (12.0, TravelSides::Two(through(), through()), false),
-        (12.0, TravelSides::Symmetric(through()), false),
-    ] {
-        let square = vec![vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]]];
-        let (_, _, losses) = bound_at(&square, UP, height, sides.clone());
-        assert_eq!(
-            losses.iter().filter(|loss| loss.code == code).count(),
-            usize::from(assumed),
-            "{height} {sides:?}"
-        );
-        let mut several = square;
-        several.push(vec![vec![(5, 0)]]);
-        let (_, _, losses) = bound_at(&several, UP, height, sides.clone());
-        assert_eq!(
-            losses.iter().filter(|loss| loss.code == code).count(),
-            usize::from(assumed),
-            "several profiles, {height} {sides:?}"
-        );
+fn a_profile_off_the_sketch_plane_binds_as_one_on_it() {
+    use crate::design::profiles::ProfileRef;
+    let sketch = fixture().0.id;
+    let square = vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]];
+    let circle = vec![vec![(5, 0)]];
+    for height in [0.0, 12.0, -12.0] {
+        for (regions, expected) in [
+            (vec![square.clone()], vec![0]),
+            (vec![square.clone(), circle.clone()], vec![0, 1]),
+        ] {
+            let end = crate::test_support::extrusion::distance(1.0);
+            let (profile, _, losses) = bound_at(&regions, UP, height, TravelSides::One(end));
+            assert_eq!(
+                profile,
+                ProfileRef::spatial_sketch_profiles(sketch.clone(), expected).unwrap()
+            );
+            let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+            assert_eq!(
+                codes,
+                [crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()],
+                "{height} {regions:?}"
+            );
+        }
     }
 }
 

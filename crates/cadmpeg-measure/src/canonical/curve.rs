@@ -396,7 +396,7 @@ impl<'ir> CurveChart<'ir> {
                         eval,
                         nurbs,
                         t,
-                        self.placement,
+                        &self.placement,
                         &self.span_cache,
                         local,
                     )? {
@@ -437,7 +437,7 @@ impl<'ir> CurveChart<'ir> {
                         eval,
                         nurbs,
                         t,
-                        self.placement,
+                        &self.placement,
                         &self.span_cache,
                         &mut local,
                     )? {
@@ -486,7 +486,7 @@ impl<'ir> CurveChart<'ir> {
                         eval,
                         nurbs,
                         t,
-                        self.placement,
+                        &self.placement,
                         &self.span_cache,
                         &mut local,
                     )? {

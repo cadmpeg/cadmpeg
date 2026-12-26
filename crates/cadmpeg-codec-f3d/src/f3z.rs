@@ -825,7 +825,7 @@ fn finalize_result(
                         Ok(())
                     } else {
                         let materialized = pending
-                            .materialize(|_, _| {
+                            .materialize(&ir_mut.geometry, |_, _| {
                                 Err(CodecError::malformed(
                                     "non-owning member scope cannot be spilled",
                                 ))
@@ -1061,7 +1061,7 @@ fn finalize_result(
                 .map_err(|error| error.to_string());
             let result = settled.and_then(|pending| {
                 pending
-                    .materialize(|receipt, scope_index| {
+                    .materialize(&ir.geometry, |receipt, scope_index| {
                         replay_spilled_member(&ir, job, scope, receipt, scope_index)
                     })
                     .map_err(|error| error.to_string())

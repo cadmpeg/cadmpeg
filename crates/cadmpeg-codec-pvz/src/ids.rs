@@ -8,7 +8,8 @@
 //! names the same entities in every decode.
 
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId,
+    AppearanceBindingId, AppearanceId, AttributeId, Identity, IdentityKey, OccurrenceId,
+    ProductDefinitionId,
 };
 use cadmpeg_ir::tessellation::TessellationId;
 
@@ -63,6 +64,33 @@ pub(crate) fn appearance(member: &str, base_index: u32) -> AppearanceId {
     AppearanceId::compose(
         &cadmpeg_ir::identity_namespace!("pvz", "model", "appearance"),
         member_key(member).colon(base_index),
+    )
+}
+
+pub(crate) fn exact_record(
+    member: &str,
+    kind: crate::brep::model::RecordKind,
+    index: usize,
+) -> Identity {
+    use crate::brep::model::RecordKind;
+    let namespace = match kind {
+        RecordKind::Surface | RecordKind::EmbeddedSurface => {
+            cadmpeg_ir::identity_namespace!("pvz", "model", "exact-surface-record")
+        }
+        RecordKind::EdgeCurve => {
+            cadmpeg_ir::identity_namespace!("pvz", "model", "exact-edge-record")
+        }
+        RecordKind::Pcurve => {
+            cadmpeg_ir::identity_namespace!("pvz", "model", "exact-pcurve-record")
+        }
+    };
+    Identity::compose(&namespace, member_key(member).colon(index))
+}
+
+pub(crate) fn appearance_reference(member: &str, entry: usize) -> Identity {
+    Identity::compose(
+        &cadmpeg_ir::identity_namespace!("pvz", "model", "appearance-reference"),
+        member_key(member).colon(entry),
     )
 }
 

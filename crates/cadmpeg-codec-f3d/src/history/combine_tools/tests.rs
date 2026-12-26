@@ -169,7 +169,7 @@ fn naming_space(record: u64, context: &str, blobs: &[&str]) -> DesignComponentNa
     DesignComponentNamingSpace {
         id: format!("{STREAM}:component-naming-space#{record}"),
         byte_offset: 0,
-        component_record_index: record,
+        component_record_index: record + 1,
         context_uuid: format!("{record:08}-3333-3333-3333-333333333333")
             .try_into()
             .unwrap(),
@@ -177,6 +177,7 @@ fn naming_space(record: u64, context: &str, blobs: &[&str]) -> DesignComponentNa
         name: None,
         name_offset: None,
         body_context: Some(DesignComponentBodyContext {
+            definition_record_index: record,
             uuid: context.to_owned().try_into().unwrap(),
             uuid_offset: 0,
             blob_names: blobs
@@ -225,6 +226,86 @@ fn charged(
         &mut losses,
     );
     (operands, losses)
+}
+
+/// A further operand with the recipe of the tool, which reads its body in `state`
+/// or took it from the tool.
+#[test]
+fn an_operand_that_took_its_body_from_a_tool_of_another_component_loses_it() {
+    for (state, context, kept) in [
+        (None, CONTEXTS[1], false),
+        (Some(1), CONTEXTS[1], true),
+        (None, CONTEXTS[0], true),
+    ] {
+        let mut copy = operand(301, 1, context, 1);
+        copy.recipe_id = format!("recipe-{TOOL}");
+        copy.resolved_body_state_id = state;
+        if state.is_none() {
+            copy.resolved_body_face_slots.clear();
+        }
+        let mut operands = [
+            operand(TARGET, 1, CONTEXTS[0], 1),
+            operand(TOOL, 3, CONTEXTS[1], 1),
+            copy,
+        ];
+        let links: Links<'_> = &[(5, "1092", 7)];
+        let mut losses = vec![(
+            2,
+            F3dLossCode::HistoricalBodyRecipeHistoryInferred.note("copy"),
+        )];
+        bind_combine_tools(
+            &mut operands,
+            &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
+            &[combine()],
+            &components(),
+            &[
+                history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+                history("b", &[(7, links), (6, links)]),
+            ],
+            &mut losses,
+        );
+        let [_, tool, copy] = operands;
+        assert!(tool.component_body.is_some());
+        assert_eq!(
+            copy.resolved_body_slot,
+            kept.then_some(1),
+            "{state:?} {context}"
+        );
+        assert_eq!(losses.len(), usize::from(kept), "{state:?} {context}");
+    }
+}
+
+/// One operand reads its body in a state of its own, so the copy can come from it.
+#[test]
+fn a_copy_stays_beside_an_operand_that_reads_its_body_in_a_state() {
+    let with_tool_recipe = |record, state| {
+        let mut operand = operand(record, 1, CONTEXTS[1], 1);
+        operand.recipe_id = format!("recipe-{TOOL}");
+        operand.resolved_body_state_id = state;
+        operand
+    };
+    let mut operands = [
+        operand(TARGET, 1, CONTEXTS[0], 1),
+        operand(TOOL, 3, CONTEXTS[1], 1),
+        with_tool_recipe(301, None),
+        with_tool_recipe(401, Some(1)),
+    ];
+    let links: Links<'_> = &[(5, "1092", 7)];
+    bind_combine_tools(
+        &mut operands,
+        &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
+        &[combine()],
+        &components(),
+        &[
+            history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+            history("b", &[(7, links), (6, links)]),
+        ],
+        &mut Vec::new(),
+    );
+    let [_, tool, copy, stated] = operands;
+    assert!(tool.component_body.is_some());
+    assert_eq!(copy.resolved_body_slot, Some(1));
+    assert_eq!(stated.resolved_body_slot, Some(1));
 }
 
 fn components() -> [DesignComponentNamingSpace; 2] {

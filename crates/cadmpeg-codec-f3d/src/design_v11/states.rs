@@ -168,7 +168,10 @@ use memo::{
     MAX_MANDATORY_CANDIDATE_BYTES,
 };
 pub(crate) use memo::{MemberOutcome, MemberScanMode, PendingScope, ReplayReceipt};
-use steps::{Change, Current, CurrentIndex, Source, StepStop, Stepper, Steps, Target};
+use steps::{
+    Change, CompactChangeDelta, CompactTopologyEdits, Current, CurrentIndex, PartialGlobalHandles,
+    Source, StepStop, Stepper, Steps, Target,
+};
 
 #[cfg(test)]
 thread_local! {
@@ -183,6 +186,8 @@ static SPECULATIVE_RESERVATION_DENIALS: AtomicUsize = AtomicUsize::new(0);
 static LATER_FORK_EVICTIONS: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 static WAVE_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static MAX_HEAVY_CONCURRENT_SEEN: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 fn reset_perf_counters() {
@@ -196,6 +201,7 @@ fn reset_wave_counters() {
     SPECULATIVE_RESERVATION_DENIALS.store(0, Relaxed);
     LATER_FORK_EVICTIONS.store(0, Relaxed);
     WAVE_LAUNCHES.store(0, Relaxed);
+    MAX_HEAVY_CONCURRENT_SEEN.store(0, Relaxed);
 }
 
 #[cfg(test)]
@@ -226,6 +232,11 @@ fn later_fork_evictions() -> usize {
 #[cfg(test)]
 fn wave_launches() -> usize {
     WAVE_LAUNCHES.load(Relaxed)
+}
+
+#[cfg(test)]
+fn max_heavy_concurrent_seen() -> usize {
+    MAX_HEAVY_CONCURRENT_SEEN.load(Relaxed)
 }
 
 fn active_ledger() -> MemoryLedger {
@@ -279,19 +290,18 @@ impl ScopeCurrentIndex {
                     scope.definition
                 ))
             })?;
-        let whole = std::ptr::eq(view.records(), &raw const ir.geometry);
+        let whole = view.is_whole_extent() && std::ptr::eq(view.records(), &raw const ir.geometry);
         let owners = view.owners().clone();
         let names = view.names().clone();
-        let extent = if whole {
-            CurrentExtent::Whole
+        let (extent, index) = if whole {
+            let index = CurrentIndex::new_whole(&ir.geometry);
+            (CurrentExtent::Whole, index)
         } else {
-            CurrentExtent::Partial(Box::new(view.into_records()))
+            let handles = PartialGlobalHandles::capture(&view);
+            let topology = view.into_records();
+            let index = CurrentIndex::new_partial(&topology, handles);
+            (CurrentExtent::Partial(Box::new(topology)), index)
         };
-        let records = match &extent {
-            CurrentExtent::Whole => &ir.geometry,
-            CurrentExtent::Partial(topology) => topology,
-        };
-        let index = CurrentIndex::new(records);
         Ok(Self {
             extent,
             owners,
@@ -306,7 +316,7 @@ impl ScopeCurrentIndex {
             CurrentExtent::Partial(topology) => topology,
         };
         ScopeCurrentView {
-            current: Current::from_index(records, &self.index),
+            current: Current::from_index(records, &ir.geometry, &self.index),
             owners: &self.owners,
             names: &self.names,
         }
@@ -323,7 +333,7 @@ impl<'a> ScopeCurrentView<'a> {
     #[cfg(test)]
     fn from_resolved(view: &'a ResolvedStateView<'_>) -> Self {
         Self {
-            current: Current::new(view.records()),
+            current: Current::from_records_only(view.records()),
             owners: view.owners(),
             names: view.names(),
         }
@@ -492,7 +502,7 @@ pub(crate) fn prepare_projection(
         run,
         (Some(0), pending),
     )?;
-    settled.materialize(|receipt, scope_index| {
+    settled.materialize(&ir.geometry, |receipt, scope_index| {
         replay_spilled_pass1(receipt, ir, records, walk, (scope, tails), run, scope_index)
     })
 }
@@ -3143,7 +3153,12 @@ fn earlier_states_deferred<'a>(
     start: &Start,
     space: &str,
     emitted: &[Planned],
-    (current, items, arena): (&'a BTreeSet<BodyId>, &'a [DeferredItem], &'a WalkArena),
+    (current, items, arena, global): (
+        &'a BTreeSet<BodyId>,
+        &'a [DeferredItem],
+        &'a WalkArena,
+        &'a Topology,
+    ),
 ) -> Option<EarlierStates<'a>> {
     let position = entries[start.entry].position;
     let before = entries[..start.entry].iter().rposition(|entry| {
@@ -3201,7 +3216,11 @@ fn earlier_states_deferred<'a>(
                 }
                 for &change_ref in &step.delta.changes {
                     if let Some(delta) = arena.delta_ref(change_ref) {
-                        let inserted = delta.records.bodies.iter().map(|body| &body.id);
+                        let inserted = delta
+                            .records
+                            .bodies
+                            .iter()
+                            .map(|edit| &edit.resolve(&global.bodies).id);
                         held.extend(inserted.filter(counted));
                     }
                 }
@@ -4156,7 +4175,7 @@ impl<'r> Reader<'r, '_> {
                 start,
                 &histories[start.history].space,
                 &planned[..emitted],
-                (&scope.bodies, &items_out[..], arena),
+                (&scope.bodies, &items_out[..], arena, &ir.geometry),
             ) else {
                 continue;
             };
@@ -4730,7 +4749,11 @@ impl<'r> Reader<'r, '_> {
             let stored = arena
                 .take_walk(walk_id)
                 .ok_or_else(|| CodecError::malformed("missing walk slot in arena"))?;
-            out.push(stored.outcome.map(StoredWalkSteps::into_walk));
+            out.push(
+                stored
+                    .outcome
+                    .map(|steps| steps.into_walk(&self.ir.geometry)),
+            );
         }
         Ok(out)
     }
@@ -4756,7 +4779,7 @@ impl<'r> Reader<'r, '_> {
         const HEAVY_BYTES: usize = 4 << 20;
         const SPECULATIVE_TRACE_PAD_BYTES: u64 = 512;
         struct WalkAttempt {
-            walk: Result<Walk, String>,
+            walk: Result<StoredWalkSteps, String>,
             items: Vec<usize>,
             stop: usize,
             cancelled: bool,
@@ -4923,13 +4946,13 @@ impl<'r> Reader<'r, '_> {
                         "the records of its head differ from the current geometry".to_owned()
                     );
                 }
-                Ok(Walk {
+                Ok(StoredWalkSteps::from_compact_walk(
                     read,
-                    steps: stepper.finish(),
-                })
+                    stepper.finish_compact(),
+                ))
             });
             let mut stop = Reach::default();
-            stop.walked(&walk, &items, head, wants, index);
+            stop.walked_stored(&walk, &items, head, wants, index);
             Ok(WalkAttempt {
                 walk,
                 items,
@@ -4986,28 +5009,22 @@ impl<'r> Reader<'r, '_> {
 
         let outer_workers = self.workers;
         let active_outer = AtomicUsize::new(0);
-        let heavy_total_bytes: usize = remaining_heavy
-            .iter()
-            .map(|&i| histories[i].blob.len())
-            .sum();
-        let heavy_concurrent = if remaining_heavy.len() >= 2 && heavy_total_bytes <= (64 << 20) {
-            2
+        let heavy_concurrent = if workers > 1 && remaining_heavy.len() >= 2 {
+            (workers / 2).clamp(2, 8).min(workers)
         } else {
             1
         };
+        #[cfg(test)]
+        if remaining_heavy.len() >= 2 {
+            MAX_HEAVY_CONCURRENT_SEEN.fetch_max(heavy_concurrent, Relaxed);
+        }
         let mut options = ForkOptions {
             workers: workers.max(1),
             max_inflight_weight: Some(NORMAL_WINDOW),
         }
         .with_heavy_weight(u64_from_index(HEAVY_BYTES));
         options.max_heavy_concurrent = heavy_concurrent;
-        let heavy_inner_workers = if heavy_concurrent > 1 {
-            (outer_workers / (heavy_concurrent * 4)).max(1)
-        } else {
-            outer_workers.max(1)
-        };
-        let use_heavy_first =
-            workers > 1 && remaining_heavy.len() > 1 && !remaining_normal.is_empty();
+        let heavy_wave_cap = heavy_concurrent.min(8);
         let active_pool = crate::archive_pool::active_pool();
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5018,7 +5035,6 @@ impl<'r> Reader<'r, '_> {
         let step = (2 * workers.max(1)).clamp(16, 32);
 
         let speculate_batch = |batch: &[usize],
-                               is_heavy_batch: bool,
                                reach_val: usize,
                                work_rem: usize,
                                rev_rem: usize,
@@ -5027,6 +5043,16 @@ impl<'r> Reader<'r, '_> {
             #[cfg(test)]
             WAVE_LAUNCHES.fetch_add(1, Relaxed);
 
+            let batch_heavy_count = batch
+                .iter()
+                .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
+                .count();
+            let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
+            let heavy_inner_workers = if batch_heavy_count == batch.len() {
+                (outer_workers / active_heavy).clamp(1, 8)
+            } else {
+                (outer_workers / (active_heavy * 2)).clamp(1, 4)
+            };
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
@@ -5045,14 +5071,14 @@ impl<'r> Reader<'r, '_> {
                         let local_revision =
                             Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
                         let active = active_outer.load(Relaxed).max(1);
-                        let item_workers =
-                            if is_heavy_batch || histories[index].blob.len() >= HEAVY_BYTES {
-                                heavy_inner_workers
-                            } else if active < outer_workers && batch.len() < outer_workers {
-                                (outer_workers / active).clamp(1, 4)
-                            } else {
-                                1
-                            };
+                        let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
+                        let item_workers = if is_heavy_item {
+                            heavy_inner_workers
+                        } else if active < outer_workers && batch.len() < outer_workers {
+                            (outer_workers / active).clamp(1, 4)
+                        } else {
+                            1
+                        };
                         let attempt = read(
                             local,
                             &local_reader,
@@ -5069,7 +5095,7 @@ impl<'r> Reader<'r, '_> {
                         {
                             return None;
                         }
-                        let stored_walk = attempt.walk.map(StoredWalkSteps::from_walk);
+                        let stored_walk = attempt.walk;
                         let est_bytes = estimate_walk_bytes_with_trace_estimate(
                             &stored_walk,
                             SPECULATIVE_TRACE_PAD_BYTES,
@@ -5080,7 +5106,7 @@ impl<'r> Reader<'r, '_> {
                             SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
                             return Some(SpeculativeOutcome::ReservationDenied);
                         };
-                        if !attempt.cancelled && !is_heavy_batch {
+                        if !attempt.cancelled && !is_heavy_item {
                             shared.fetch_min(attempt.stop, Relaxed);
                         }
                         Some(SpeculativeOutcome::Complete(Box::new(
@@ -5101,26 +5127,6 @@ impl<'r> Reader<'r, '_> {
             let paired = batch.iter().copied().zip(forks).collect();
             (paired, complete)
         };
-
-        // Heavy-first pre-launch when both heavy and normal misses exist.
-        if use_heavy_first {
-            let heavy_batch: Vec<usize> = remaining_heavy.iter().copied().collect();
-            remaining_heavy.clear();
-            let (forks, complete) = speculate_batch(
-                &heavy_batch,
-                true,
-                reach.0,
-                reader.work.remaining(),
-                revision_work.remaining(),
-                config.ledger,
-            );
-            for (idx, fork) in forks {
-                held_heavy.insert(idx, fork);
-            }
-            if !complete {
-                wave_aborted_by_refusal = true;
-            }
-        }
 
         // Shared post-commit helper (single debit on PendingDebit, zero double-debit on AlreadyDebited).
         let commit_post = |reader: &stored_states::StateReader,
@@ -5260,7 +5266,17 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
             } else {
-                // Not held: decide whether to launch a new speculative wave for misses!
+                // Recover from a transient single-history pressure spike once memory
+                // drops back below half of the soft ledger budget.
+                if serial_oversized {
+                    let budget = config.ledger.budget_bytes();
+                    if budget == u64::MAX || config.ledger.live_bytes() <= budget / 2 {
+                        serial_oversized = false;
+                    }
+                }
+                // Not held: decide whether to launch a new bounded speculative wave
+                // in strict `0..histories.len()` order with at most `heavy_wave_cap`
+                // heavy histories in-flight per wave.
                 let pending_misses = remaining_normal.len() + remaining_heavy.len();
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
@@ -5280,47 +5296,41 @@ impl<'r> Reader<'r, '_> {
                     } else {
                         step
                     };
-                    let (batch, is_heavy_batch) = if use_heavy_first {
-                        if remaining_heavy.contains(&index) {
-                            let batch: Vec<usize> =
-                                remaining_heavy.iter().copied().take(wave_cap).collect();
-                            for &i in &batch {
-                                remaining_heavy.remove(&i);
-                            }
-                            (batch, true)
-                        } else {
-                            let batch: Vec<usize> =
-                                remaining_normal.iter().copied().take(wave_cap).collect();
-                            for &i in &batch {
-                                remaining_normal.remove(&i);
-                            }
-                            (batch, false)
+                    let mut merged: Vec<usize> = remaining_normal
+                        .iter()
+                        .chain(remaining_heavy.iter())
+                        .copied()
+                        .collect();
+                    merged.sort_unstable();
+                    let mut batch = Vec::with_capacity(wave_cap.min(merged.len()));
+                    let mut heavy_in_wave = held_heavy.len();
+                    for candidate in merged {
+                        if batch.len() >= wave_cap {
+                            break;
                         }
-                    } else {
-                        let mut merged: Vec<usize> = remaining_normal
-                            .iter()
-                            .chain(remaining_heavy.iter())
-                            .copied()
-                            .collect();
-                        merged.sort_unstable();
-                        merged.truncate(wave_cap);
-                        for &i in &merged {
-                            remaining_normal.remove(&i);
-                            remaining_heavy.remove(&i);
+                        let is_heavy_candidate = remaining_heavy.contains(&candidate);
+                        if is_heavy_candidate {
+                            if heavy_in_wave >= heavy_wave_cap && !batch.is_empty() {
+                                break;
+                            }
+                            heavy_in_wave += 1;
                         }
-                        (merged, false)
-                    };
+                        batch.push(candidate);
+                    }
+                    for &i in &batch {
+                        remaining_normal.remove(&i);
+                        remaining_heavy.remove(&i);
+                    }
                     if batch.len() > 1 {
                         let (forks, complete) = speculate_batch(
                             &batch,
-                            is_heavy_batch,
                             reach.0,
                             reader.work.remaining(),
                             revision_work.remaining(),
                             config.ledger,
                         );
                         for (idx, fork) in forks {
-                            if is_heavy_batch {
+                            if histories[idx].blob.len() >= HEAVY_BYTES {
                                 held_heavy.insert(idx, fork);
                             } else {
                                 held_normal.insert(idx, fork);
@@ -5365,7 +5375,7 @@ impl<'r> Reader<'r, '_> {
             let rev_after = revision_work.consumed();
             let state_used = state_after - state_before.min(state_after);
             let rev_used = rev_after - rev_before.min(rev_after);
-            let stored_outcome = rerun.walk.map(StoredWalkSteps::from_walk);
+            let stored_outcome = rerun.walk;
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
             // Reserve ledger bytes with deterministic later-fork eviction ladder.
@@ -5416,8 +5426,12 @@ impl<'r> Reader<'r, '_> {
                                 break res;
                             }
                         }
-                        serial_oversized = true;
-                        break config.ledger.reserve_mandatory(needed_bytes);
+                        let reservation = config.ledger.reserve_mandatory(needed_bytes);
+                        let budget = config.ledger.budget_bytes();
+                        if budget != u64::MAX && config.ledger.live_bytes() > (budget / 4) * 3 {
+                            serial_oversized = true;
+                        }
+                        break reservation;
                     }
                 }
             };
@@ -5747,7 +5761,7 @@ impl<'r> Reader<'r, '_> {
             let mut record_count = 1_usize;
             for &change_ref in &change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    record_count += len(&delta.records) + delta.removed.len();
+                    record_count += delta.records.len() + delta.removed.len();
                 }
             }
             let count = u64_from_index(record_count);
@@ -5768,7 +5782,7 @@ impl<'r> Reader<'r, '_> {
                         })
                 };
                 self.names_deferred(
-                    (arena, &change_refs),
+                    (arena, &change_refs, &carrying.ir.geometry),
                     (&mut names_delta, &mut named),
                     current,
                     &holds,
@@ -5776,8 +5790,7 @@ impl<'r> Reader<'r, '_> {
                 );
             }
             self.notes_deferred(
-                arena,
-                &change_refs,
+                (arena, &change_refs, &carrying.ir.geometry),
                 &rewrites,
                 current.current(),
                 &sources,
@@ -5789,7 +5802,13 @@ impl<'r> Reader<'r, '_> {
                 .sum::<usize>();
             for &change_ref in &change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    stated_bodies_out.extend(delta.records.bodies.iter().map(|b| b.id.clone()));
+                    stated_bodies_out.extend(
+                        delta
+                            .records
+                            .bodies
+                            .iter()
+                            .map(|edit| edit.resolve(&carrying.ir.geometry.bodies).id.clone()),
+                    );
                 }
             }
             let mut parts = entry.kind.parts();
@@ -6253,8 +6272,7 @@ impl<'r> Reader<'r, '_> {
 
     fn notes_deferred(
         &mut self,
-        arena: &WalkArena,
-        change_refs: &[ChangeRef],
+        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
         rewrites: &FastMap<String, UnknownId>,
         current: &Current<'_>,
         sources: &[&StoredSourceMeta],
@@ -6263,7 +6281,8 @@ impl<'r> Reader<'r, '_> {
         let mut helices = HashSet::<&str>::new();
         for &change_ref in change_refs {
             if let Some(delta) = arena.delta_ref(change_ref) {
-                for curve in &delta.records.procedural_curves {
+                for edit in &delta.records.procedural_curves {
+                    let curve = edit.resolve(&global_geometry.procedural_curves);
                     if matches!(curve.definition(), ProceduralCurveDefinition::Helix(_)) {
                         helices.insert(curve.id.as_str());
                     }
@@ -6274,7 +6293,10 @@ impl<'r> Reader<'r, '_> {
             let mut has_stated_helix = false;
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    if !stated(&delta.records, current, &helices).is_empty() {
+                    if !current
+                        .stated_compact(&delta.records, global_geometry, &helices)
+                        .is_empty()
+                    {
                         has_stated_helix = true;
                         break;
                     }
@@ -6304,7 +6326,7 @@ impl<'r> Reader<'r, '_> {
         if rewrites.is_empty() {
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    for id in stated(&delta.records, current, &noted) {
+                    for id in current.stated_compact(&delta.records, global_geometry, &noted) {
                         stated_ids.insert(id.to_owned());
                     }
                 }
@@ -6316,7 +6338,7 @@ impl<'r> Reader<'r, '_> {
                 .collect();
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    let mut cloned = delta.records.clone();
+                    let mut cloned = delta.records.to_topology(global_geometry);
                     rewrite_unknown_references(&mut cloned, &lookup)?;
                     for id in stated(&cloned, current, &noted) {
                         stated_ids.insert(id.to_owned());
@@ -6353,7 +6375,12 @@ impl<'r> Reader<'r, '_> {
         let mut refs = BTreeSet::new();
         for &change_ref in change_refs {
             if let Some(delta) = arena.delta_ref(change_ref) {
-                refs.extend(referenced(self.ctx, &delta.records, &held)?);
+                refs.extend(referenced_compact(
+                    self.ctx,
+                    &delta.records,
+                    &carrying.ir.geometry,
+                    &held,
+                )?);
             }
         }
         let mut additions = Vec::new();
@@ -6412,7 +6439,7 @@ impl<'r> Reader<'r, '_> {
 
     fn names_deferred(
         &mut self,
-        (arena, change_refs): (&WalkArena, &[ChangeRef]),
+        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
         (names_delta, named): (
             &mut BTreeMap<EntityRef, Option<NameEntry>>,
             &mut BTreeSet<EntityRef>,
@@ -6427,7 +6454,7 @@ impl<'r> Reader<'r, '_> {
         let mut changed = Vec::new();
         for &change_ref in change_refs {
             if let Some(delta) = arena.delta_ref(change_ref) {
-                changed.extend(ids(&delta.records));
+                changed.extend(ids_compact(&delta.records, global_geometry));
             }
         }
         changed.sort_unstable();
@@ -6830,6 +6857,36 @@ fn referenced(
     Ok(referenced)
 }
 
+fn referenced_compact(
+    ctx: &DecodeContext<'_>,
+    edits: &CompactTopologyEdits,
+    global_geometry: &Topology,
+    held: &FastMap<&str, &UnknownRecord>,
+) -> Result<BTreeSet<String>, CodecError> {
+    let mut referenced = BTreeSet::new();
+    macro_rules! visit {
+        ($($field:ident),*) => {$(
+            for edit in &edits.$field {
+                let record = edit.resolve(&global_geometry.$field);
+                record.visit_references(ctx, &mut |target| {
+                    if held.contains_key(target) {
+                        referenced.insert(target.to_owned());
+                    }
+                    Ok(())
+                })?;
+            }
+        )*};
+    }
+    visit!(
+        surfaces,
+        curves,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
+    Ok(referenced)
+}
+
 struct CarryStop<'r, 'c, 'task> {
     ctx: &'task DecodeContext<'c>,
     ir: &'r CadIr,
@@ -6840,7 +6897,7 @@ struct CarryStop<'r, 'c, 'task> {
 }
 
 impl StepStop for CarryStop<'_, '_, '_> {
-    fn stops(&mut self, change: &StateDelta, source: &Source) -> bool {
+    fn stops(&mut self, change: &CompactChangeDelta, source: &Source) -> bool {
         let held = source
             .unknowns
             .iter()
@@ -6849,7 +6906,9 @@ impl StepStop for CarryStop<'_, '_, '_> {
         if held.is_empty() {
             return false;
         }
-        let Ok(referenced) = referenced(self.ctx, &change.records, &held) else {
+        let Ok(referenced) =
+            referenced_compact(self.ctx, &change.records, &self.ir.geometry, &held)
+        else {
             return false;
         };
         for id in referenced {
@@ -6904,6 +6963,7 @@ impl Reach {
         (targets, items)
     }
 
+    #[cfg(test)]
     fn walked(
         &mut self,
         walk: &Result<Walk, String>,
@@ -6914,6 +6974,23 @@ impl Reach {
     ) {
         let stop = match walk {
             Ok(walk) => walk.steps.stops_at.map(|change| items[change]),
+            Err(_) => wants.iter().position(|wants| wants[at] != head),
+        };
+        if let Some(stop) = stop {
+            self.0 = self.0.min(stop);
+        }
+    }
+
+    fn walked_stored(
+        &mut self,
+        walk: &Result<StoredWalkSteps, String>,
+        items: &[usize],
+        head: Option<RankedWant>,
+        wants: &[Vec<Option<RankedWant>>],
+        at: usize,
+    ) {
+        let stop = match walk {
+            Ok(steps) => steps.stops_at.map(|change| items[change]),
             Err(_) => wants.iter().position(|wants| wants[at] != head),
         };
         if let Some(stop) = stop {
@@ -7301,6 +7378,19 @@ fn evaluation_id(stream: &str, record: u64) -> Result<EvaluationId, CodecError> 
     Identity::new(format!("{stream}:evaluation#after-{record}"))
         .map(EvaluationId::from)
         .map_err(CodecError::malformed)
+}
+
+fn ids_compact<'a>(edits: &'a CompactTopologyEdits, global: &'a Topology) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    macro_rules! collect {
+        ($($field:ident $arm:ident),*) => {
+            $(found.extend(edits.$field.iter().map(|e| e.resolve(&global.$field).record_identity()));)*
+        };
+    }
+    topology_arenas!(collect);
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 fn ids(topology: &Topology) -> Vec<&str> {

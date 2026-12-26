@@ -21,6 +21,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
@@ -28,6 +29,7 @@ use super::super::read::Read;
 use super::super::typed::named;
 use super::sizes::ANGLE;
 use super::Reader;
+use crate::carchive::reader::PlaneRelation;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
@@ -113,6 +115,14 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
             bind_face_owner(&mut element, owner);
         }
     }
+    if let (DatumElement::Plane(plane), false) =
+        (&mut element, read.datums.offsets.contains_key(&record.id))
+    {
+        let inputs = placing(&mut reader);
+        if !inputs.is_empty() {
+            plane.inputs = inputs;
+        }
+    }
     let angled = reader.holds("D1", &ANGLE);
     let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
     let losses = &mut reader.out.datums;
@@ -176,6 +186,79 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
         source_settings: NativeOptions::new(),
     })))
 }
+
+/// The references that place the reference plane of `reader`, with their
+/// relations, where the archive walk read them and each names an entity.
+fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
+    let walked = reader.context.read.plane_references(reader.record);
+    let walked = walked.unwrap_or_default().iter();
+    let named = walked.map(|reference| {
+        let entity = reader.entity(reference.entity.as_ref()?)?;
+        Some((reference.relation?, entity))
+    });
+    let Some(named) = named.collect::<Option<Vec<_>>>() else {
+        return Vec::new();
+    };
+    let mut inputs = Vec::new();
+    let mut midway = Vec::new();
+    for (relation, entity) in named {
+        let (relation, value) = match relation {
+            PlaneRelation::Midway => {
+                midway.push(Some(entity));
+                continue;
+            }
+            PlaneRelation::Coincident => (Relation::Coincident, None),
+            PlaneRelation::Parallel => (Relation::Parallel, None),
+            PlaneRelation::Perpendicular => (Relation::Perpendicular, None),
+            PlaneRelation::Tangent => (Relation::Tangent, None),
+            PlaneRelation::Angle(angle) => {
+                let Some(angle) = plane_angle(reader, angle) else {
+                    return Vec::new();
+                };
+                (Relation::Angle, Some(ScalarDimension::Angle(angle)))
+            }
+        };
+        inputs.push(placed_by(reader, relation, vec![Some(entity)], value));
+    }
+    if !midway.is_empty() {
+        inputs.push(placed_by(reader, Relation::Midway, midway, None));
+    }
+    inputs.into_iter().flatten().collect()
+}
+
+/// The input of a plane that lies in `relation` to the `entities`.
+fn placed_by(
+    reader: &mut Reader<'_>,
+    relation: Relation,
+    entities: Vec<Option<Picked>>,
+    value: Option<ScalarDimension>,
+) -> Option<ConstructionInput> {
+    let picks = super::picks::named(entities.into_iter())?;
+    Some(ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation,
+        }),
+        reference: Some(InputReference::Picks(reader.selection(picks))),
+        value,
+        reversed: None,
+    })
+}
+
+/// The `stored` angle of a plane, by its dimension `D1` where that holds it.
+fn plane_angle(reader: &mut Reader<'_>, stored: f64) -> Option<Dimension<Angle>> {
+    let angle = Angle::new(stored)?;
+    let shown = reader.value("D1", &ANGLE, Angle::new);
+    let shown = shown.and_then(|shown| shown.0);
+    if shown.is_some_and(|shown| (shown.get() - stored).abs() <= EPS_PLANE_ANGLE) {
+        return reader.bind("D1", &ANGLE, Some(angle));
+    }
+    Some(Dimension::Literal(angle))
+}
+
+/// How far the stored angle of a plane can lie from that of its dimension, in
+/// radians.
+const EPS_PLANE_ANGLE: f64 = 1.0e-6;
 
 fn bind_face_owner(element: &mut DatumElement, owner: &FeatureId) {
     let DatumElement::Plane(plane) = element else {
@@ -528,7 +611,10 @@ fn unit(direction: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(FiniteVector3::new(direction)?)
 }
 
-fn frame_value((origin, x, y, z): AxesFrame, tolerances: &Tolerances) -> Option<FrameValue> {
+pub(super) fn frame_value(
+    (origin, x, y, z): AxesFrame,
+    tolerances: &Tolerances,
+) -> Option<FrameValue> {
     let frame = FrameValue {
         origin: FinitePoint3::new(origin)?,
         x_axis: UnitVector3::new(x)?,

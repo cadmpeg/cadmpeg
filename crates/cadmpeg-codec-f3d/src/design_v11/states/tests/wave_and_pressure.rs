@@ -15,10 +15,10 @@ use super::super::memo::{
     WorkAccounting,
 };
 use super::super::{
-    add_owned_states_pending, later_fork_evictions, prepare_pending_projection,
-    reset_wave_counters, speculative_reservation_denials, wave_launches, DigestCache,
-    HistorySource, Inputs, PendingOptions, PreparedOutcome, Records, SharedDocumentIds,
-    MAX_DIGEST_CACHE_BYTES,
+    add_owned_states_pending, later_fork_evictions, max_heavy_concurrent_seen,
+    prepare_pending_projection, reset_wave_counters, speculative_reservation_denials,
+    wave_launches, DigestCache, HistorySource, Inputs, PendingOptions, PreparedOutcome, Records,
+    SharedDocumentIds, MAX_DIGEST_CACHE_BYTES,
 };
 use super::memo_and_pending::{
     decode_archive_geometry, lock_perf_counters, make_multi_blob_archive, BULK,
@@ -146,7 +146,7 @@ fn t25_1t_and_16t_both_populate_and_hit_memo_with_exact_work_accounting() {
         .expect("p2");
         let hits = settled.memo.hits();
         let mat = settled
-            .materialize(|_, _| panic!("resident"))
+            .materialize(&design.ir.geometry, |_, _| panic!("resident"))
             .expect("materialize");
         let PreparedOutcome::Projected(proj) = mat.outcome else {
             panic!("expected Projected");
@@ -306,7 +306,7 @@ fn t25_tight_ledger_reservation_denied_later_fork_eviction_and_digest_cache() {
     );
     let one_walk_approx = (total_6_walks / 6).max(1);
     let PreparedOutcome::Projected(proj_1t) = p1_1t
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat 1t")
         .outcome
     else {
@@ -348,7 +348,7 @@ fn t25_tight_ledger_reservation_denied_later_fork_eviction_and_digest_cache() {
         "speculative waves must launch under tight ledger"
     );
     let PreparedOutcome::Projected(proj_par) = p1_par
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat par")
         .outcome
     else {
@@ -472,7 +472,7 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
     };
     let p1_1t = *p1_1t;
     let PreparedOutcome::Projected(proj_1t) = p1_1t
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat 1t")
         .outcome
     else {
@@ -501,7 +501,7 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
     };
     let p1_16t = *p1_16t;
     let PreparedOutcome::Projected(proj_16t) = p1_16t
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat 16t")
         .outcome
     else {
@@ -540,7 +540,7 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
         "tight ledger must trigger speculative denial or later-fork eviction"
     );
     let PreparedOutcome::Projected(proj_tight) = p1_tight
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat tight")
         .outcome
     else {
@@ -584,7 +584,9 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
             first: StoredTargetMeta::default(),
             unnamed: false,
             changes: vec![StoredChange::Stepped {
-                delta: Some(Arc::new(d)),
+                delta: Some(Arc::new(
+                    super::super::steps::CompactChangeDelta::from_state_delta(d),
+                )),
                 target: StoredTargetMeta::default(),
             }],
             stops_at: None,
@@ -744,7 +746,7 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
     )
     .expect("base p2");
     let PreparedOutcome::Projected(base_proj) = base_settled
-        .materialize(|_, _| panic!("resident"))
+        .materialize(&design.ir.geometry, |_, _| panic!("resident"))
         .expect("mat base")
         .outcome
     else {
@@ -800,7 +802,9 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
         tight_settled.arena.live_count()
     );
     let PreparedOutcome::Projected(tight_proj) = tight_settled
-        .materialize(|_, _| panic!("winning Pass 2 must be Resident"))
+        .materialize(&design.ir.geometry, |_, _| {
+            panic!("winning Pass 2 must be Resident")
+        })
         .expect("mat tight")
         .outcome
     else {
@@ -1001,4 +1005,294 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
             assert_eq!(wa.steps, wb.steps);
         }
     }
+}
+
+/// Multi-heavy-history scope with total heavy bytes > 64 MiB launches bounded
+/// concurrent waves (`heavy_concurrent >= 2`, `wave_launches >= 2`), hits
+/// `HistoryWalkMemo` on Pass 2, avoids unnecessary Pass-1 spill, and matches
+/// `1T` bit-for-bit.
+#[test]
+fn multi_heavy_histories_over_64mib_run_concurrent_waves_hit_memo_and_match_1t() {
+    type WalkSummary = (
+        StoredTargetMeta,
+        bool,
+        Option<usize>,
+        Vec<Result<StoredTargetMeta, String>>,
+    );
+    let _perf_guard = lock_perf_counters();
+    let count = 17_usize;
+    let base_smbh = crate::test_support::history_stream::DesignScale {
+        states: 3,
+        bodies: 3,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+
+    // Pad the `asmheader` record payload (right after its version string) with a
+    // `0x09` (8-byte length-prefixed) 4.1 MiB string so every history is a valid
+    // `.smbh` >= 4 MiB and 17 histories total > 69 MiB (> 64 MiB).
+    let version_needle = b"\x0d\x09asmheader\x07\x0d231.6.3.65535";
+    let version_pos = base_smbh
+        .windows(version_needle.len())
+        .position(|w| w == version_needle)
+        .expect("asmheader record");
+    let insert_at = version_pos + version_needle.len();
+    let pad_len = (4_usize << 20) + (128 << 10);
+    let mut heavy_vec = Vec::with_capacity(base_smbh.len() + pad_len + 16);
+    heavy_vec.extend_from_slice(&base_smbh[..insert_at]);
+    heavy_vec.push(0x09);
+    heavy_vec.extend_from_slice(&u64::try_from(pad_len).expect("u64").to_le_bytes());
+    heavy_vec.resize(heavy_vec.len() + pad_len, b'x');
+    heavy_vec.extend_from_slice(&base_smbh[insert_at..]);
+    let heavy_blob: Arc<[u8]> = Arc::from(heavy_vec);
+    assert!(heavy_blob.len() >= (4 << 20));
+    assert!(
+        heavy_blob.len() * count > (64 << 20),
+        "total heavy bytes must exceed 64 MiB"
+    );
+
+    let (zip, _) = make_multi_blob_archive(1, 3);
+    let geometry = decode_archive_geometry(&zip);
+    let mut design = super::design(&["a", "b"], "b", geometry.bodies.clone());
+    design.ir.geometry = geometry;
+    for (stream, _) in design.scope.items.values_mut() {
+        *stream = BULK.to_owned();
+    }
+
+    let arena_dec = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (scan_ctx, root) =
+        DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("scan ctx");
+    let scan = crate::container::scan(&scan_ctx, root).expect("scan");
+    let template = super::super::histories(HistorySource::Member(&scan))
+        .expect("histories")
+        .expect("ok")
+        .into_iter()
+        .next()
+        .expect("template history");
+    let delta_shift = heavy_blob.len() - base_smbh.len();
+    let heavy_boundary = template.blob.history_boundary + delta_shift;
+    let state_ids: Vec<i64> = template.states.keys().copied().collect();
+    let first_state = state_ids[0];
+    let second_state = state_ids[1];
+
+    let stream_names: Vec<String> = (0..count)
+        .map(|i| format!("FusionAssetName[Active]/Breps.BlobParts/BREP.heavy_{i}.smbh"))
+        .collect();
+    let short_names: Vec<String> = (0..count).map(|i| format!("BREP.heavy_{i}.smbh")).collect();
+    let namespaces: Vec<String> = (0..count).map(|i| format!("heavy_{i}")).collect();
+    let histories: Vec<History<'_>> = (0..count)
+        .map(|i| History {
+            blob: HistoryBlob {
+                stream: stream_names[i].as_str(),
+                width: template.blob.width,
+                namespace: Some(namespaces[i].as_str()),
+                history_boundary: heavy_boundary,
+                source: BlobSource::Owned(Arc::clone(&heavy_blob)),
+            },
+            name: short_names[i].as_str(),
+            space: format!("f3d:brep/{}/", namespaces[i]),
+            states: template.states.clone(),
+        })
+        .collect();
+
+    let heads: Vec<Option<i64>> = histories
+        .iter()
+        .map(|h| h.states.keys().next_back().copied())
+        .collect();
+    let spaces: Vec<&str> = histories.iter().map(|h| h.space.as_str()).collect();
+    let (held_bodies, _) = held(&design.scope.bodies, &spaces);
+    let mut consumed_list: Vec<Consumed> = (0..count).map(|_| Consumed::default()).collect();
+    for c in &mut consumed_list {
+        c.unlisted_scope = true;
+    }
+
+    let make_timelines = || -> Vec<super::super::consumed::ConsumedTimeline> {
+        (0..count)
+            .map(|i| {
+                super::super::consumed::ConsumedTimeline::try_new(
+                    u32::try_from(i).expect("u32"),
+                    &BTreeMap::new(),
+                )
+                .expect("timeline")
+            })
+            .collect()
+    };
+    let pass1_wants = PlannedWants {
+        timelines: make_timelines(),
+        rows: vec![vec![Some(RankedWant::empty(first_state)); count]],
+    };
+    // Pass 2 inserts an extra row at planned[0] where history 0 changes to
+    // `second_state` while histories 1..count stay at their head state (shifting
+    // unchanged histories' items `[0] -> [1]` with identical `HistoryWalkKey`).
+    let mut pass2_row0: Vec<Option<RankedWant>> =
+        heads.iter().map(|h| h.map(RankedWant::empty)).collect();
+    pass2_row0[0] = Some(RankedWant::empty(second_state));
+    let pass2_wants = PlannedWants {
+        timelines: make_timelines(),
+        rows: vec![
+            pass2_row0,
+            vec![Some(RankedWant::empty(first_state)); count],
+        ],
+    };
+
+    let current_index =
+        super::super::ScopeCurrentIndex::build(&design.ir, &design.scope).expect("scope index");
+    let current_view = current_index.view(&design.ir);
+    let empty_records = Records::default();
+    let owned_items = super::super::owned::Items::stateless(&empty_records);
+    let tails = Tails::new();
+    let pairs = HashMap::new();
+    let fidelity = no_fidelity();
+    let shared_ids =
+        SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+    let body_states = BTreeSet::new();
+
+    let run_two_passes = |workers: usize| {
+        let ledger = MemoryLedger::with_budget(crate::archive_pool::DEFAULT_POOL_BUDGET_BYTES);
+        let mut walk_arena = WalkArena::new();
+        let mut memo = HistoryWalkMemo::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&zip, &arena_dec, &policy).expect("ctx");
+        let mut unread = BTreeMap::new();
+        let mut losses = Vec::new();
+        let mut head_consumed = BTreeMap::new();
+        let reader = Reader {
+            workers,
+            projected_ends: 0,
+            ctx: &ctx,
+            ir: &design.ir,
+            fidelity: &fidelity,
+            scope: &design.scope,
+            tails: &tails,
+            owned: &owned_items,
+            unread: &mut unread,
+            pairs: &pairs,
+            bindings: &[],
+            body_states: &body_states,
+            shared_ids: &shared_ids,
+            digests: DigestCache::default(),
+            losses: &mut losses,
+            head_consumed: &mut head_consumed,
+        };
+        let empty_protected = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+        let mut spilled = false;
+        let mut on_pressure = |_: &mut WalkArena,
+                               _: &mut HistoryWalkMemo,
+                               _: &cadmpeg_f3d_native::history_records::fast_map::FastSet<
+            super::super::memo::WalkId,
+        >| {
+            spilled = true;
+            false
+        };
+        let mut cfg1 = super::super::ReadsConfig {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            ledger: &ledger,
+            memo_enabled: true,
+            protected_roots: &empty_protected,
+            protected_max_changes: None,
+            pass1_spilled: false,
+            on_pressure: &mut on_pressure,
+        };
+        let p1_ids = reader
+            .reads_into_arena(
+                super::super::HistoryInputs {
+                    histories: &histories,
+                    held: &held_bodies,
+                    heads: &heads,
+                    consumed: &consumed_list,
+                },
+                &pass1_wants,
+                &current_view,
+                (&mut walk_arena, &mut memo),
+                &mut cfg1,
+            )
+            .ok()
+            .expect("pass 1 succeeds");
+        assert_eq!(p1_ids.len(), count);
+        for (i, &id) in p1_ids.iter().enumerate() {
+            let outcome = &walk_arena.get(id).expect("walk exists").outcome;
+            assert!(
+                outcome.is_ok(),
+                "Pass 1 heavy history {i} must decode cleanly: {:?}",
+                outcome.as_ref().err()
+            );
+        }
+        let p1_protected: cadmpeg_f3d_native::history_records::fast_map::FastSet<_> =
+            p1_ids.iter().copied().collect();
+        let mut cfg2 = super::super::ReadsConfig {
+            authority: ExecutionAuthority::GlobalCoordinator,
+            ledger: &ledger,
+            memo_enabled: true,
+            protected_roots: &p1_protected,
+            protected_max_changes: None,
+            pass1_spilled: false,
+            on_pressure: &mut on_pressure,
+        };
+        let p2_ids = reader
+            .reads_into_arena(
+                super::super::HistoryInputs {
+                    histories: &histories,
+                    held: &held_bodies,
+                    heads: &heads,
+                    consumed: &consumed_list,
+                },
+                &pass2_wants,
+                &current_view,
+                (&mut walk_arena, &mut memo),
+                &mut cfg2,
+            )
+            .ok()
+            .expect("pass 2 succeeds");
+        assert_eq!(p2_ids.len(), count);
+        let steps: Vec<Result<WalkSummary, String>> = p2_ids
+            .iter()
+            .map(|&id| {
+                walk_arena
+                    .get(id)
+                    .expect("walk exists")
+                    .outcome
+                    .as_ref()
+                    .map(|w| {
+                        let ch = w
+                            .changes
+                            .iter()
+                            .map(|c| match c {
+                                StoredChange::Stepped { target, .. } => Ok(target.clone()),
+                                StoredChange::Failed(reason) => Err(reason.clone()),
+                            })
+                            .collect();
+                        (w.first.clone(), w.unnamed, w.stops_at, ch)
+                    })
+                    .map_err(Clone::clone)
+            })
+            .collect();
+        (memo.hits(), spilled, steps)
+    };
+
+    reset_wave_counters();
+    let (hits_16t, spilled_16t, steps_16t) = run_two_passes(16);
+    assert!(
+        max_heavy_concurrent_seen() >= 2,
+        "17 heavy histories (> 64 MiB total) must run with heavy_concurrent >= 2 (got {})",
+        max_heavy_concurrent_seen()
+    );
+    assert!(
+        wave_launches() >= 2,
+        "17 heavy histories must launch bounded waves rather than one unbounded batch (got {})",
+        wave_launches()
+    );
+    assert!(
+        !spilled_16t,
+        "17 heavy histories must not trigger unnecessary Pass-1 spill"
+    );
+    assert!(
+        hits_16t >= count - 1,
+        "Pass 2 must hit HistoryWalkMemo for all unchanged heavy histories (got {hits_16t})"
+    );
+
+    let (hits_1t, spilled_1t, steps_1t) = run_two_passes(1);
+    assert!(!spilled_1t);
+    assert_eq!(hits_16t, hits_1t);
+    assert_eq!(steps_16t, steps_1t);
 }

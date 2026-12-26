@@ -35,10 +35,12 @@ pub(super) const NX_PROFILES: XtProfiles<'static> = XtProfiles::new(
     &ParasolidAnnotationProfile,
 );
 
+use super::current_bodies::RecordSelection;
 use super::selection::{
-    apply_preselected_active_body_selection, body_preselection, has_plain_beside_partition_streams,
-    rmfastload_allows_terminal_lineage, rmfastload_selected_bodies, rmfastload_stream_indices,
-    select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
+    apply_preselected_active_body_selection, bodies_of_streams, body_preselection,
+    has_plain_beside_partition_streams, model_record_streams, rmfastload_allows_terminal_lineage,
+    rmfastload_selected_bodies, rmfastload_stream_indices, select_active_body,
+    select_terminal_feature_bodies, withhold_plain_history_images, MODEL_BODY_RECORD_SELECTOR,
     RMFASTLOAD_MEMBERSHIP_SELECTOR,
 };
 use crate::decode::Scan;
@@ -66,6 +68,7 @@ pub(super) struct NxXtHost<'a, 'scan> {
     body_node_ids: BTreeMap<BodyId, BTreeSet<u32>>,
     rmfastload_ids: Vec<u32>,
     preselection: Option<Preselection>,
+    record_selection: Option<RecordSelection>,
     selection_applied: bool,
     carriers_unpruned: bool,
     attributes: Vec<StreamAttributes>,
@@ -93,6 +96,7 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             body_node_ids: BTreeMap::new(),
             rmfastload_ids: Vec::new(),
             preselection: None,
+            record_selection: None,
             selection_applied: false,
             carriers_unpruned: false,
             attributes: Vec::new(),
@@ -193,6 +197,12 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             .rmfastload_object_id_table()
             .map(|(_, table)| table.object_ids.as_slice().to_vec())
             .unwrap_or_default();
+        self.record_selection = model_record_streams(&self.scan.container, &self.scan.streams);
+        if let Some(selection) = &self.record_selection {
+            return Ok(Some(XtSelection {
+                streams: selection.streams.clone(),
+            }));
+        }
         let rmfastload_selected = rmfastload_selected_bodies(body_node_ids, &self.rmfastload_ids);
         let allow_terminal_lineage =
             rmfastload_allows_terminal_lineage(body_node_ids.len(), &rmfastload_selected);
@@ -278,7 +288,23 @@ impl XtHostHooks for NxXtHost<'_, '_> {
     }
 
     fn apply_body_selection(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
-        let (mut applied, membership_selection) = if let Some(preselection) = &self.preselection {
+        let (mut applied, membership_selection) = if let Some(selection) = &self.record_selection {
+            let selected = bodies_of_streams(ir, &selection.streams);
+            let applied = apply_preselected_active_body_selection(
+                ir,
+                &selected,
+                MODEL_BODY_RECORD_SELECTOR,
+                None,
+            );
+            let (records, images) = (selection.assumed_records, selection.unnamed_images);
+            if records != 0 || images != 0 {
+                self.selection_losses
+                    .push(NxLossCode::BodyRecordStateAssumed.note(format!(
+                        "The body records select the current bodies on assumed readings: {records} record(s) have a blank, disposition or body_kind value with an assumed meaning, and {images} body image(s) without a record are taken as historical or tool bodies. The streams remain retained source records."
+                    )));
+            }
+            (applied, applied)
+        } else if let Some(preselection) = &self.preselection {
             let selected_hits = preselection
                 .selected
                 .iter()
