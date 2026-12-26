@@ -383,6 +383,7 @@ fn an_edit_of_a_start_offset_reaches_the_scalar_that_holds_it() {
     let mut ir = source.ir().clone();
     let offset = owned_parameter(&ir, "Boss-Extrude1", "D19").clone();
     let stored_mm = |ir: &CadIr| {
+        let offset = owned_parameter(ir, "Boss-Extrude1", "D19");
         let scalar = offset.native_ref.as_ref().unwrap().to_string();
         let lanes = lanes_of(ir);
         let mut scalars = lanes.iter().flat_map(|lane| &lane.scalars);
