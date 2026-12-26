@@ -510,7 +510,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 104 B
 
-Equal radial indices use the explicit center index in the complete coordinate-bearing geometry roster.
+The equal radial indices and the center index are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -544,7 +544,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 104 B
 
-The repeated radial index uses the unique direct-object or one-based point-roster resolution rule.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -563,7 +563,7 @@ Parsed by:
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | u32 `1` at marker +60 · value `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | f64 `-1` at marker +64 · value `-1.0` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | signed selector `1` or `-1` |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | four `fe ff ff ff` sentinels |
+| 76 | 2 | `center_index` | `u16` | little | spec | Marker +76 stores the index of the center |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | four `fe ff ff ff` sentinels · value `[254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255]` |
 | 94 | 2 | `terminator` | `u16` | little | spec | zero u16 at marker +94 · value `0` |
 | 96 | 8 | `trailer_identities` | `u32[2]` | little | spec | trailer identities |
@@ -578,7 +578,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 145 B
 
-The repeated one-based point-roster index selects the radial point; the first point is the center.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -597,7 +597,7 @@ Parsed by:
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | u32 `1` at marker +60 · value `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | f64 `-1` at marker +64 · value `-1.0` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | signed selector `1` or `-1` at marker +72 |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | marker +78 through marker +93 store four `fe ff ff ff` sentinels |
+| 76 | 2 | `center_index` | `u16` | little | spec | the center index at marker +76 |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | four `fe ff ff ff` sentinels · value `[254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255]` |
 | 94 | 32 | `zero_trailer` | `bytes[32]` | little | spec | Marker +94 through marker +125 are zero · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 126 | 2 | `dimension_kind` | `u16` | little | spec | Marker +126 stores u16 `2` or `4` |
@@ -816,7 +816,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 160 B
 
-The equal-index circle uses the preceding entry in the complete coordinate-bearing geometry roster as its center.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -827,12 +827,12 @@ The equal-index circle uses the preceding entry in the complete coordinate-beari
 | 29 | 2 | `state` | `u16` | little | spec | role and state u16 values are `1` |
 | 31 | 8 | `selector` | `bytes[8]` | little | spec | selector bytes at marker +31 are `00 00 80 bf 00 00 04 00` |
 | 48 | 8 | `state_value` | `f64` | little | spec | f64 `1` at marker +48 |
-| 56 | 2 | `endpoint_first` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster |
-| 58 | 2 | `endpoint_second` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster |
+| 56 | 2 | `endpoint_first` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero index of the radial point |
+| 58 | 2 | `endpoint_second` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero index of the radial point |
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | marker +60 stores u32 `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | marker +64 stores f64 `-1` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | marker +72 stores signed selector `1` or `-1` |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | Marker +76 stores u16 auxiliary index |
+| 76 | 2 | `center_index` | `u16` | little | spec | Marker +76 stores the u16 index of the center |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | marker +78 contains four i32 `-2` cells |
 | 94 | 34 | `terminal_padding` | `bytes[34]` | little | spec | marker +94 through +127 are zero |
 | 128 | 2 | `dimension_kind` | `u16` | little | spec | marker +128 stores u16 `4` |
