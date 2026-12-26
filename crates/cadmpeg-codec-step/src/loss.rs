@@ -1031,6 +1031,7 @@ mod tests {
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
                 "topology.face-normal-not-written",
+                "geometry.revolved-sphere-unresolved",
                 "topology.face-incomplete-bounds",
                 "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",
