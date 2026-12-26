@@ -64,7 +64,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::unknown::UnknownRecord;
 
-const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
+pub(crate) const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
     cadmpeg_ir::identity_component!("saved-edge-body");
 
 /// Return whether a body ID has the saved free-edge emitter origin.
@@ -206,13 +206,13 @@ fn retained_attribute_name_dense(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SurfaceEmission {
+pub(crate) enum SurfaceEmission {
     Carrier,
     Construction,
     Undecoded,
 }
 
-fn emit_carrier_surface_dense(
+pub(super) fn emit_carrier_surface_dense(
     out: &mut AsmBrep,
     r: &Record,
     i: i64,
@@ -3179,7 +3179,7 @@ fn emit_carrier_curve(
     Ok(())
 }
 
-fn emit_carrier_curve_dense(
+pub(super) fn emit_carrier_curve_dense(
     out: &mut AsmBrep,
     i: i64,
     curve_id: CurveId,
@@ -4220,7 +4220,7 @@ pub(super) fn evaluated_vertex_tolerance(record: &Record) -> Option<f64> {
     double_at(record, slot)
 }
 
-fn invalid_vertex_tolerance(record: &Record) -> bool {
+pub(crate) fn invalid_vertex_tolerance(record: &Record) -> bool {
     evaluated_vertex_tolerance(record).is_some_and(|value| {
         value != -1.0 && cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
     })

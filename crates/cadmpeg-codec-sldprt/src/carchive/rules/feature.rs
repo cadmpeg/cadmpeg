@@ -7,6 +7,7 @@ pub(crate) mod axis;
 pub(crate) mod base_body;
 pub(crate) mod bend_data;
 mod blend;
+mod body_move;
 mod bounding_box;
 pub(crate) mod dome;
 pub(crate) mod loft;
@@ -1196,7 +1197,7 @@ mod tests;
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
-    WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -7456,7 +7457,12 @@ const MOVE_COPY_TAIL_REACH: usize = 512;
 /// 3x3 rotation of nine f64 and the transform block up to the
 /// `moMatrixIndexHelper_c` object.
 pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
+    let data = r.p;
     let point = r.ptr(None)?;
+    let reference = (!point.is_null()).then(|| TurnReference {
+        line: point.obj_class() == Some("moLineRef_w"),
+        entity: r.entity_in(data..r.p),
+    });
     let mut axis = V::None;
     if point.obj_class() == Some("moLineRef_w") {
         // A line reference: zero bytes and the line's axis tail.
@@ -7490,6 +7496,7 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
+    body_move::note(r, data, r.p, reference);
     let rotation = f64s(r, 9)?;
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))
