@@ -668,45 +668,6 @@ fn assembly_lists_each_cycle_of_definitions_that_no_root_reaches() {
 }
 
 #[test]
-fn assembly_refuses_the_level_below_its_deepest() {
-    let dir = tempfile::tempdir().unwrap();
-    let chain = |levels: usize| {
-        let mut document = CadIr::empty();
-        for level in 0..=levels {
-            let key = level.to_string();
-            let mut definition = embedded(&key, &key);
-            if level < levels {
-                definition.occurrences = vec![id("occurrence", &key)];
-                document.model.occurrences.push(occurrence(
-                    &key,
-                    id("product-definition", &(level + 1).to_string()),
-                    Transform::identity(),
-                ));
-            }
-            document.model.product_definitions.push(definition);
-        }
-        save(dir.path(), &format!("{levels}.cadir.json"), document)
-    };
-    let deepest = chain(1024);
-    let (_, rows) = table(&query_ok(&[
-        "query",
-        "assembly",
-        deepest.to_str().unwrap(),
-        "--bom",
-    ]));
-    assert_eq!(rows.len(), 1024);
-    let deeper = chain(1025);
-    let output = cadmpeg()
-        .args(["query", "assembly", deeper.to_str().unwrap(), "--bom"])
-        .assert()
-        .code(2)
-        .get_output()
-        .clone();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("1024 levels"), "{stderr}");
-}
-
-#[test]
 fn dependents_lists_downstream_and_upstream_reads() {
     let dir = tempfile::tempdir().unwrap();
     let path = save(dir.path(), "dependents.cadir.json", dependents_document());

@@ -94,29 +94,7 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
         .map(|request| select_configuration(ir, "--config", request, scope.as_ref()))
         .transpose()
         .map_err(anyhow::Error::msg)?;
-    let mut definitions = BTreeMap::new();
-    let mut owners = BTreeMap::new();
-    for definition in &ir.model.product_definitions {
-        definitions.entry(&definition.id).or_insert(definition);
-        for id in &definition.occurrences {
-            owners.entry(id).or_insert(&definition.id);
-        }
-    }
-    let mut walk = Walk {
-        definitions,
-        owners,
-        names: ir
-            .model
-            .occurrences
-            .iter()
-            .rev()
-            .map(|o| (&o.id, o.name.as_deref()))
-            .collect(),
-        ir,
-        requested: requested.map(|record| &record.id),
-        rolled_back: ir.rolled_back_occurrences(),
-        rows: Vec::new(),
-    };
+    let mut walk = Walk::of(ir, requested.map(|record| &record.id));
     match &scope {
         Some(scope) => walk.definition(scope)?,
         None => {
@@ -179,6 +157,27 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    fn of(ir: &'a CadIr, requested: Option<&'a ConfigurationId>) -> Self {
+        let mut definitions = BTreeMap::new();
+        let mut owners = BTreeMap::new();
+        for definition in &ir.model.product_definitions {
+            definitions.entry(&definition.id).or_insert(definition);
+            for id in &definition.occurrences {
+                owners.entry(id).or_insert(&definition.id);
+            }
+        }
+        let occurrences = ir.model.occurrences.iter().rev();
+        Self {
+            ir,
+            definitions,
+            owners,
+            names: occurrences.map(|o| (&o.id, o.name.as_deref())).collect(),
+            requested,
+            rolled_back: ir.rolled_back_occurrences(),
+            rows: Vec::new(),
+        }
+    }
+
     /// The definitions that no other places, and one of each cycle that
     /// none of them reaches.
     fn roots(&self) -> Vec<&'a ProductDefinitionId> {
@@ -452,6 +451,20 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(depth.contains("1024 levels"), "{depth}");
+    }
+
+    #[test]
+    fn a_visit_refuses_a_path_below_the_deepest_level() {
+        let ir = CadIr::empty();
+        let id = OccurrenceId::new("synthetic:test:occurrence#o").unwrap();
+        let visit = |levels| {
+            let path = vec![id.clone(); levels];
+            Walk::of(&ir, None).visit(&path).unwrap_err().to_string()
+        };
+        let deepest = visit(MAX_ASSEMBLY_DEPTH);
+        assert!(deepest.contains("not in the document"), "{deepest}");
+        let deeper = visit(MAX_ASSEMBLY_DEPTH + 1);
+        assert!(deeper.contains("1024 levels"), "{deeper}");
     }
 
     #[test]
