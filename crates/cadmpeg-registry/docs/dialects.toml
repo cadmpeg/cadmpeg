@@ -2067,3 +2067,37 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the PRC stream and 3D PDF PRC identities"
 discriminants = { container = "any other input, including 2D PDFs and non-PRC 3D PDFs" }
 witness = "code:crates/cadmpeg-codec-prc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk Revit (.rvt, .rfa)
+# --------------------------------------------------------------------------
+# An Autodesk Revit file is a Microsoft Compound File Binary (CFB) container
+# holding `BasicFileInfo` alongside Revit storages (`Global`, `Formats`,
+# `Partitions`) and streams (`Contents`, `RevitPreview4.0`,
+# `TransmissionData`), with `ProjectInformation` for projects (`.rvt`) and
+# `PartAtom` for families (`.rfa`).
+[format.rvt]
+complete = false
+aliases = ["revit", "rfa"]
+
+[[dialect]]
+id = "rvt:project"
+title = "Autodesk Revit project compound file (.rvt)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with ProjectInformation or without PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+id = "rvt:family"
+title = "Autodesk Revit family compound file (.rfa)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `rvt:project` and `rvt:family`.
+id = "rvt:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Autodesk Revit compound file identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-rvt/src/container.rs"

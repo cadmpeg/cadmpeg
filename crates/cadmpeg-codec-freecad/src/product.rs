@@ -4,7 +4,7 @@
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
-use crate::placement::{placement_components, placement_matrix};
+use crate::placement::{own_placement_matrix, placement_components};
 use crate::real_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
@@ -629,9 +629,7 @@ fn object_placement<'a>(
     deferred: &mut Vec<Deferred>,
 ) -> Result<Placed<'a>, CodecError> {
     let frame = |property: &'a PropertyRecord| {
-        placement_matrix(property)?
-            .map(|frame| (property, frame))
-            .ok_or_else(|| malformed(format!("{} stores no placement", property.id)))
+        own_placement_matrix(property).map(|frame| frame.map(|frame| (property, frame)))
     };
     stored(owned, "LinkTransform", |property| {
         bool_value(property, "LinkTransform")
@@ -641,7 +639,7 @@ fn object_placement<'a>(
     let mut read = |name: &str| {
         let value = stored(owned, name, frame);
         unknown |= matches!(value, Stored::Unreadable(..));
-        value.deferred(deferred)
+        value.deferred(deferred).map(Option::flatten)
     };
     let link_placement = read("LinkPlacement")?;
     let placement = read("Placement")?;
@@ -663,7 +661,17 @@ fn object_placement<'a>(
         }
         (None, Some((property, placement))) => Placed::At(property, placement),
         (None, None) if unknown => Placed::Unknown,
-        (None, None) => Placed::Unstated,
+        (None, None) => owned
+            .iter()
+            .copied()
+            .find(|property| {
+                matches!(property.name.as_str(), "Placement" | "LinkPlacement")
+                    && matches!(own_placement_matrix(property), Ok(None))
+            })
+            .filter(|_| !owned.iter().any(|property| property.name == "Shape"))
+            .map_or(Placed::Unstated, |property| {
+                Placed::At(property, FiniteFrame::default())
+            }),
     })
 }
 
@@ -1012,6 +1020,35 @@ fn project(
             }
         }
     }
+    for shape in properties
+        .iter()
+        .filter(|property| property.name == "Shape")
+    {
+        let owner = shape.owner.as_str();
+        if placements_by_object.contains_key(owner) || dropped_link(owner) {
+            continue;
+        }
+        let owned = properties_by_owner
+            .get(owner)
+            .map_or(&[][..], Vec::as_slice);
+        let transient_placement = owned.iter().any(|property| {
+            matches!(property.name.as_str(), "Placement" | "LinkPlacement")
+                && matches!(own_placement_matrix(property), Ok(None))
+        });
+        if transient_placement {
+            unplaced.insert(owner);
+            deferred.push(Deferred {
+                object: owner.to_owned(),
+                record: given_up(
+                    shape,
+                    malformed(
+                        "cannot restore transient placement: Shape has no readable rigid root location",
+                    ),
+                    None,
+                )?,
+            });
+        }
+    }
     let copy_on_change_groups = records
         .iter()
         .filter_map(ProductNodeRecord::copy_on_change_group)
@@ -1110,8 +1147,9 @@ fn project(
         let is_product = matches!(record.node, ProductNode::Array(_));
         let own_placement = record
             .local_transform()
-            .filter(|_| !is_product)
             .map(FiniteFrame::transform)
+            .or_else(|| placements_by_object.get(record.object.as_str()).copied())
+            .filter(|_| !is_product)
             .unwrap_or_default();
         let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
         let resolved = linked_prototype(
