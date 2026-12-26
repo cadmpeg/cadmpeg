@@ -42,7 +42,7 @@ use super::direct_face::exact_scale_operation;
 use super::direct_face::marked_move_transform_loss;
 use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
-use super::draft::exact_draft_operation_with_owners;
+use super::draft::{earlier_draft_control_loss, exact_draft_operation_with_owners};
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
@@ -1297,11 +1297,20 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction =
-                exact_draft_operation_with_owners(bytes, records, &scope, parameter_owners);
+            let type_version = class_types
+                .get(&scope.class_tag.code())
+                .map(|row| row.version);
+            let construction = exact_draft_operation_with_owners(
+                bytes,
+                records,
+                &scope,
+                type_version,
+                parameter_owners,
+            );
             if let scope::DesignScopePayloadMut::Draft(slot) = scope.payload_mut() {
                 *slot = construction;
             }
+            losses.extend(earlier_draft_control_loss(&scope, type_version));
         }
         {
             let construction = exact_circular_pattern_construction_with_owners(

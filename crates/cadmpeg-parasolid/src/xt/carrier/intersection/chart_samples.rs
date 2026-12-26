@@ -97,6 +97,9 @@ impl ChartSamples {
     pub(super) fn iter_points(&self) -> impl DoubleEndedIterator<Item = Point3> + '_ {
         self.samples.iter().map(|sample| sample.0.get())
     }
+    pub(super) fn iter_finite_points(&self) -> impl Iterator<Item = FinitePoint3> + '_ {
+        self.samples.iter().map(|sample| sample.0)
+    }
     pub(crate) fn len(&self) -> usize {
         self.samples.len()
     }
@@ -133,15 +136,44 @@ impl ChartSamples {
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
 
-    pub(super) fn with_endpoint(&self, end: usize, point: Point3) -> Option<Self> {
+    /// On a chart whose parameter runs along its chords at `chord_scale`, the
+    /// parameter moves with a point past the end.
+    pub(super) fn with_endpoint(
+        &self,
+        end: usize,
+        point: Point3,
+        chord_scale: Option<f64>,
+    ) -> Option<Self> {
         let point = FinitePoint3::new(point)?;
         let mut samples: Vec<_> = self.samples.iter().copied().collect();
-        let terminal = if end == 0 {
-            samples.first_mut()?
+        let beside = if end == 0 {
+            samples.get(1).copied()
         } else {
-            samples.last_mut()?
+            samples.iter().rev().nth(1).copied()
         };
+        let (terminal, direction) = if end == 0 {
+            (samples.first_mut()?, -1.0)
+        } else {
+            (samples.last_mut()?, 1.0)
+        };
+        if let (Some(scale), Some((beside, _))) = (chord_scale, beside) {
+            let past = distance_past(beside.get(), terminal.0.get(), point.get());
+            terminal.1 = FiniteReal::new(terminal.1.get() + direction * past * scale)?;
+        }
         terminal.0 = point;
+        cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
+    }
+
+    pub(crate) fn with_parameters(&self, parameters: &[f64]) -> Option<Self> {
+        if self.samples.len() != parameters.len() {
+            return None;
+        }
+        let samples = self
+            .samples
+            .iter()
+            .zip(parameters)
+            .map(|(sample, parameter)| Some((sample.0, FiniteReal::new(*parameter)?)))
+            .collect::<Option<Vec<_>>>()?;
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
 
@@ -159,6 +191,17 @@ impl ChartSamples {
         };
         self.samples = samples;
         true
+    }
+}
+
+/// How far, in metres, `limit` lies past the chart end `end`, whose chord comes
+/// from `beside`. Zero for a limit that does not lie past the end.
+pub(super) fn distance_past(beside: Point3, end: Point3, limit: Point3) -> f64 {
+    let step = limit.vector_from(end);
+    if step.dot(end.vector_from(beside)) > 0.0 {
+        step.norm() / 1000.0
+    } else {
+        0.0
     }
 }
 

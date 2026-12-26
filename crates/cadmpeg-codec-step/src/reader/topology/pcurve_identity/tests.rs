@@ -130,3 +130,164 @@ fn a_plane_carries_lines_and_circles_to_its_own_frame() {
     ));
     assert!(!is_curve(&plane(), &turning(2.0), &counterclockwise, BOUND));
 }
+
+#[test]
+fn planar_nurbs_pcurves_prove_lines_circles_and_lifted_splines() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let knots = || vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+
+    // Planar NURBS line: proved forward, refused reversed, refused bent.
+    let line_nurbs = PcurveNurbs::from_lanes(
+        2,
+        knots(),
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 1.0),
+            Point2::new(2.0, 2.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let diag = line(at(0.0, 0.0, 2.0), Vector3::new(1.0, 1.0, 0.0));
+    let rev = line(at(0.0, 0.0, 2.0), Vector3::new(-1.0, -1.0, 0.0));
+    assert!(is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs {
+            nurbs: line_nurbs.clone()
+        },
+        &diag,
+        BOUND
+    ));
+    assert!(!is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs { nurbs: line_nurbs },
+        &rev,
+        BOUND
+    ));
+    let bent_nurbs = PcurveNurbs::from_lanes(
+        2,
+        knots(),
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 1.1),
+            Point2::new(2.0, 2.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(!is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs {
+            nurbs: bent_nurbs.clone()
+        },
+        &diag,
+        BOUND
+    ));
+
+    // Planar rational quadratic quarter-circle on plane z=2, radius 3.
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let ccw_arc = PcurveNurbs::from_lanes(
+        2,
+        knots(),
+        vec![
+            Point2::new(3.0, 0.0),
+            Point2::new(3.0, 3.0),
+            Point2::new(0.0, 3.0),
+        ],
+        Some(vec![1.0, w, 1.0]),
+        false,
+    )
+    .unwrap();
+    let cw_arc = PcurveNurbs::from_lanes(
+        2,
+        knots(),
+        vec![
+            Point2::new(0.0, 3.0),
+            Point2::new(3.0, 3.0),
+            Point2::new(3.0, 0.0),
+        ],
+        Some(vec![1.0, w, 1.0]),
+        false,
+    )
+    .unwrap();
+    let ccw_circle = circle(at(0.0, 0.0, 2.0), z(), 3.0);
+    let wrong_radius = circle(at(0.0, 0.0, 2.0), z(), 3.01);
+    assert!(is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs {
+            nurbs: ccw_arc.clone()
+        },
+        &ccw_circle,
+        BOUND
+    ));
+    assert!(!is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs { nurbs: cw_arc },
+        &ccw_circle,
+        BOUND
+    ));
+    assert!(!is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs { nurbs: ccw_arc },
+        &wrong_radius,
+        BOUND
+    ));
+
+    // Planar NURBS lifted to identical 3D NURBS.
+    let lifted: NurbsCurve = bent_nurbs.lift(|p| Point3::new(p.u, p.v, 2.0)).unwrap();
+    let shifted: NurbsCurve = bent_nurbs.lift(|p| Point3::new(p.u, p.v, 2.5)).unwrap();
+    assert!(is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs {
+            nurbs: bent_nurbs.clone()
+        },
+        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
+        BOUND
+    ));
+    assert!(!is_curve(
+        &plane(),
+        &PcurveGeometry::Nurbs { nurbs: bent_nurbs },
+        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(shifted)),
+        BOUND
+    ));
+}
+
+#[test]
+fn constant_parameter_nurbs_pcurve_proves_analytic_isoline() {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let ruling_nurbs = PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(0.0, 1.0),
+            Point2::new(0.0, 2.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let ruling = line(at(5.0, 0.0, 0.0), z());
+    let reversed = line(at(5.0, 0.0, 0.0), z().scale(-1.0));
+    assert!(is_curve(
+        &cylinder(),
+        &PcurveGeometry::Nurbs {
+            nurbs: ruling_nurbs.clone()
+        },
+        &ruling,
+        BOUND
+    ));
+    assert!(!is_curve(
+        &cylinder(),
+        &PcurveGeometry::Nurbs {
+            nurbs: ruling_nurbs
+        },
+        &reversed,
+        BOUND
+    ));
+}
