@@ -12,7 +12,7 @@ use super::{
     EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
@@ -20,7 +20,8 @@ use cadmpeg_f3d_native::history_records::{
         effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
         scope_state_pair,
     },
-    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
+    AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
+    AsmTopologyScope, FamilySlots,
 };
 use cadmpeg_f3d_native::records::{
     bodies::DesignBodyBinding,
@@ -34,6 +35,7 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 pub(super) fn boundary_edges_in_changes(boundary_edges: &[i64], changes: &[i64]) -> Vec<i64> {
     boundary_edges
@@ -145,33 +147,36 @@ pub(super) fn recipe_selector_candidates(
 }
 
 pub(super) struct EdgeContextIndex<'a> {
-    incident: FastMap<i64, Vec<&'a AsmHistoricalCoedge>>,
-    loops: FastMap<i64, Option<&'a [i64]>>,
-    edges: FastMap<i64, Option<i64>>,
-    faces: FastMap<i64, Option<i64>>,
+    topology: &'a AsmHistoricalTopology,
+    incident_head: FastMap<i64, usize>,
+    incident_next: Vec<Option<usize>>,
+    incident_coedges: Vec<&'a AsmHistoricalCoedge>,
+    loops: KeyedRows<'a, AsmHistoricalRelation>,
+    edges: KeyedRows<'a, AsmHistoricalCoedge>,
+    faces: OnceLock<FastMap<i64, Option<i64>>>,
 }
 
 impl<'a> EdgeContextIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let mut incident = FastMap::<_, Vec<_>>::default();
+        let count = topology.coedge_topology.len();
+        let mut incident_head =
+            FastMap::with_capacity_and_hasher(count / 2, std::hash::BuildHasherDefault::default());
+        let mut incident_next = Vec::with_capacity(count);
+        let mut incident_coedges = Vec::with_capacity(count);
         for coedge in &topology.coedge_topology {
-            incident.entry(coedge.edge).or_default().push(coedge);
+            let slot = incident_coedges.len();
+            let prev = incident_head.insert(coedge.edge, slot);
+            incident_next.push(prev);
+            incident_coedges.push(coedge);
         }
         Self {
-            incident,
-            loops: unique_rows(
-                topology
-                    .loop_coedges
-                    .iter()
-                    .map(|relation| (relation.owner_ref, relation.member_refs.as_slice())),
-            ),
-            edges: unique_rows(
-                topology
-                    .coedge_topology
-                    .iter()
-                    .map(|coedge| (coedge.coedge, coedge.edge)),
-            ),
-            faces: sole_owners(&topology.face_loops),
+            topology,
+            incident_head,
+            incident_next,
+            incident_coedges,
+            loops: KeyedRows::new(&topology.loop_coedges),
+            edges: KeyedRows::new(&topology.coedge_topology),
+            faces: OnceLock::new(),
         }
     }
 
@@ -180,35 +185,69 @@ impl<'a> EdgeContextIndex<'a> {
         edge: i64,
     ) -> cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext
     {
-        let coedge_edge = |coedge| self.edges.get(coedge).copied().flatten();
-        let mut incident_loops = self
-            .incident
-            .get(&edge)
-            .into_iter()
-            .flatten()
-            .filter_map(|coedge| {
-                let members = self.loops.get(&coedge.owner_loop).copied().flatten()?;
-                let ordinal = members
-                    .iter()
-                    .position(|candidate| *candidate == coedge.coedge)?;
-                let boundary_edge_count = u32::try_from(members.len()).ok()?;
-                let coedge_ordinal = u32::try_from(ordinal).ok()?;
-                let previous_coedge = members.get((ordinal + members.len() - 1) % members.len())?;
-                let next_coedge = members.get((ordinal + 1) % members.len())?;
-                let face_slot = self.faces.get(&coedge.owner_loop).copied().flatten()?;
-                Some(
-                    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
-                        coedge_slot: coedge.coedge,
-                        loop_slot: coedge.owner_loop,
-                        face_slot,
-                        boundary_edge_count,
-                        coedge_ordinal,
-                        previous_edge_slot: coedge_edge(previous_coedge)?,
-                        next_edge_slot: coedge_edge(next_coedge)?,
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
+        let Some(&head) = self.incident_head.get(&edge) else {
+            return cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext {
+                edge_slot: edge,
+                incident_loops: Vec::new(),
+            };
+        };
+        let faces = self
+            .faces
+            .get_or_init(|| sole_owners(&self.topology.face_loops));
+        let coedge_edge = |coedge| self.edges.sole(coedge).map(|row| row.edge);
+        let mut incident_loops = Vec::new();
+        let mut cursor = Some(head);
+        while let Some(slot) = cursor {
+            let coedge = self.incident_coedges[slot];
+            cursor = self.incident_next[slot];
+            let Some(members) = self
+                .loops
+                .sole(coedge.owner_loop)
+                .map(|relation| relation.member_refs.as_slice())
+            else {
+                continue;
+            };
+            let Some(ordinal) = members
+                .iter()
+                .position(|candidate| *candidate == coedge.coedge)
+            else {
+                continue;
+            };
+            let Ok(boundary_edge_count) = u32::try_from(members.len()) else {
+                continue;
+            };
+            let Ok(coedge_ordinal) = u32::try_from(ordinal) else {
+                continue;
+            };
+            let Some(&previous_coedge) = members.get((ordinal + members.len() - 1) % members.len())
+            else {
+                continue;
+            };
+            let Some(&next_coedge) = members.get((ordinal + 1) % members.len()) else {
+                continue;
+            };
+            let Some(face_slot) = faces.get(&coedge.owner_loop).copied().flatten() else {
+                continue;
+            };
+            let (Some(previous_edge_slot), Some(next_edge_slot)) =
+                (coedge_edge(previous_coedge), coedge_edge(next_coedge))
+            else {
+                continue;
+            };
+            incident_loops.push(
+                cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
+                    coedge_slot: coedge.coedge,
+                    loop_slot: coedge.owner_loop,
+                    face_slot,
+                    boundary_edge_count,
+                    coedge_ordinal,
+                    previous_edge_slot,
+                    next_edge_slot,
+                },
+            );
+        }
+        // Restore forward (FIFO) input order before stable sorting by coedge_slot.
+        incident_loops.reverse();
         incident_loops.sort_by_key(|left| left.coedge_slot);
         cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: edge,
