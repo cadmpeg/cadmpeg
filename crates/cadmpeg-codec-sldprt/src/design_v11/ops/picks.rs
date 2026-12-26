@@ -107,6 +107,17 @@ impl<'a> Reader<'a> {
                     })
                 });
             }
+            WalkedEntity::Axis(source) => {
+                let (_, feature) = self.preceding(*source)?;
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), TEMPORARY_AXIS_CLASS);
+                return Some(Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Curve,
+                    feature: feature.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: None,
+                    index: None,
+                })));
+            }
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Sketch(source) => {
@@ -590,6 +601,9 @@ fn through<K: ConstructionKind>(
     };
     Construction::new(vec![input], None)
 }
+
+/// The class of a reference to the axis that a feature turns about.
+const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
 
 const NATIVE_TO_IR: f64 = 1000.0;
 const EPS_SKETCH_POINT: f64 = 1.0e-5;

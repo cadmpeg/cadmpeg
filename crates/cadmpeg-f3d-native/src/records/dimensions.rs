@@ -855,6 +855,7 @@ impl DesignDimensionAnnotationFrame {
         self.annotation_bytes.as_ref()
     }
 
+    /// The measured geometry records in semantic order.
     pub fn return_members(&self) -> &[NonZeroU32] {
         &self.return_members
     }

@@ -8,7 +8,7 @@ use crate::design::curve_offset::{
 use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
-    NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry,
+    AngleSweep, NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry,
     SketchNativeOperand, SketchOffsetPair, SpatialSketchConstraint,
     SpatialSketchConstraintDefinition, SpatialSketchEntityPair, SpatialSketchGeometry,
 };
@@ -38,9 +38,11 @@ use cadmpeg_f3d_native::records::{
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation, SketchRelationOperand},
 };
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
+use cadmpeg_ir::design::ids::{
+    ParameterId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
-use cadmpeg_ir::design::sketch_measure::Shape;
+use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -51,7 +53,9 @@ use std::rc::Rc;
 
 pub(super) mod measure;
 
-use measure::{angle_matches, linear_measurement_matches, separated_by, separation};
+use measure::{
+    angle_matches, angle_tolerance, linear_measurement_matches, separated_by, separation,
+};
 
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
 
@@ -349,6 +353,191 @@ fn project_read_dimension_constraints(
     )
 }
 
+/// The parameter of an angle, its two lines ordered by identity, and its sweep
+/// from the first of these lines to the second. `None` for another definition.
+fn angle_statement(
+    definition: &SketchConstraintDefinition,
+) -> Option<(&ParameterId, [&SketchEntityId; 2], Option<AngleSweep>)> {
+    let SketchConstraintDefinition::Angle {
+        first,
+        second,
+        sweep,
+        parameter,
+    } = definition
+    else {
+        return None;
+    };
+    if first.as_str() <= second.as_str() {
+        return Some((parameter, [first, second], *sweep));
+    }
+    let exchanged = sweep.map(|sweep| AngleSweep {
+        clockwise: !sweep.clockwise,
+        ..sweep
+    });
+    Some((parameter, [second, first], exchanged))
+}
+
+/// Whether two definitions are equal, or are one angle with its lines in either
+/// order.
+fn same_statement(a: &SketchConstraintDefinition, b: &SketchConstraintDefinition) -> bool {
+    a == b || angle_statement(a).is_some_and(|angle| angle_statement(b) == Some(angle))
+}
+
+/// The definitions of the angles of `constraints`.
+fn angle_definitions<'a>(
+    constraints: impl IntoIterator<Item = &'a crate::design::sketches::SketchConstraint>,
+) -> Vec<SketchConstraintDefinition> {
+    constraints
+        .into_iter()
+        .map(|constraint| &constraint.definition)
+        .filter(|definition| angle_statement(definition).is_some())
+        .cloned()
+        .collect()
+}
+
+/// Give each angle of `constraints` that has no sector the definition of the
+/// angle in `stated` that has one, of the same parameter and the same lines.
+/// Angles in `stated` that name different sectors give none.
+fn settle_angle_sectors(
+    constraints: &mut [crate::design::sketches::SketchConstraint],
+    stated: &[SketchConstraintDefinition],
+) {
+    for constraint in constraints {
+        let Some((parameter, lines, None)) = angle_statement(&constraint.definition) else {
+            continue;
+        };
+        let mut sectors = stated.iter().filter(|definition| {
+            angle_statement(definition).is_some_and(|(of, between, sweep)| {
+                of == parameter && between == lines && sweep.is_some()
+            })
+        });
+        let Some(sector) = sectors.next() else {
+            continue;
+        };
+        if sectors.all(|other| same_statement(other, sector)) {
+            constraint.definition = sector.clone();
+        }
+    }
+}
+
+/// Remove the sector of each angle of `constraints` for which another angle of
+/// the same parameter and the same lines names a different sector.
+fn withhold_opposed_sectors(constraints: &mut [crate::design::sketches::SketchConstraint]) {
+    let mut sectors = HashMap::<_, Vec<AngleSweep>>::new();
+    for constraint in constraints.iter() {
+        if let Some((parameter, lines, Some(sweep))) = angle_statement(&constraint.definition) {
+            sectors
+                .entry((parameter.clone(), lines.map(Clone::clone)))
+                .or_default()
+                .push(sweep);
+        }
+    }
+    sectors.retain(|_, sweeps| sweeps.iter().any(|sweep| Some(sweep) != sweeps.first()));
+    for constraint in constraints {
+        let opposed =
+            angle_statement(&constraint.definition).is_some_and(|(parameter, lines, _)| {
+                sectors.contains_key(&(parameter.clone(), lines.map(Clone::clone)))
+            });
+        if let (true, SketchConstraintDefinition::Angle { sweep, .. }) =
+            (opposed, &mut constraint.definition)
+        {
+            *sweep = None;
+        }
+    }
+}
+
+/// The parameters whose value an angular frame of `inputs` that `selects`
+/// accepts measures.
+fn angle_frame_parameters(
+    inputs: &DimensionConstraintInputs<'_>,
+    selects: impl Fn(&DesignDimensionAnnotationFrame) -> bool,
+) -> HashSet<ParameterId> {
+    let framed = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| frame.kind_mask() == Some(ANGLE_KIND) && selects(frame))
+        .filter_map(|frame| {
+            Some((
+                native_stream(&frame.id)?,
+                frame.governing_companion_record_index,
+            ))
+        })
+        .collect::<HashSet<_>>();
+    if framed.is_empty() {
+        return HashSet::new();
+    }
+    let owned = inputs
+        .owners
+        .iter()
+        .filter_map(|owner| {
+            let scope = native_stream(owner.id())?;
+            framed
+                .contains(&(scope, owner.companion_record_index()))
+                .then(|| (scope, owner.parameter_record_index()))
+        })
+        .collect::<HashSet<_>>();
+    inputs
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            native_stream(&parameter.id)
+                .is_some_and(|scope| owned.contains(&(scope, parameter.record_index)))
+        })
+        .map(crate::record_ids::neutral_parameter_id)
+        .collect()
+}
+
+/// The parameters whose angle in `constraints` has a sector and is measured by
+/// a frame of `inputs` that stores the quadrant `3`, whose meaning is assumed.
+pub(crate) fn angles_of_assumed_quadrant(
+    inputs: &DimensionConstraintInputs<'_>,
+    constraints: &[crate::design::sketches::SketchConstraint],
+) -> BTreeSet<ParameterId> {
+    let measured = angle_frame_parameters(inputs, |frame| {
+        View::u32_le_at(frame.annotation_bytes(), angular_measurement::QUADRANT)
+            == Some(ASSUMED_QUADRANT)
+    });
+    constraints
+        .iter()
+        .filter_map(|constraint| angle_statement(&constraint.definition))
+        .filter(|(parameter, _, sweep)| sweep.is_some() && measured.contains(*parameter))
+        .map(|(parameter, ..)| parameter.clone())
+        .collect()
+}
+
+/// The parameters that a frame of `inputs` measures as the angle of two lines
+/// and whose angle in `constraints` has no sector. Two parallel lines have no
+/// sector.
+pub(crate) fn angles_without_sector(
+    inputs: &DimensionConstraintInputs<'_>,
+    constraints: &[crate::design::sketches::SketchConstraint],
+) -> BTreeSet<ParameterId> {
+    let measured = angle_frame_parameters(inputs, |_| true);
+    if measured.is_empty() {
+        return BTreeSet::new();
+    }
+    let geometry = inputs
+        .entities
+        .iter()
+        .map(|entity| (entity.id(), &entity.geometry))
+        .collect::<HashMap<_, _>>();
+    let parallel = |lines: [&SketchEntityId; 2]| {
+        let [first, second] = lines.map(|line| geometry.get(line)?.straight());
+        first
+            .zip(second)
+            .is_some_and(|(first, second)| first.sine(second) <= EPS_ANGULAR_FRAME_DIRECTION)
+    };
+    constraints
+        .iter()
+        .filter_map(|constraint| match angle_statement(&constraint.definition) {
+            Some((parameter, lines, None)) if measured.contains(parameter) && !parallel(lines) => {
+                Some(parameter.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct TypedFrames<'a> {
     ids: HashSet<&'a str>,
@@ -408,6 +597,13 @@ fn merge_typed_frame_constraints(
                 });
         }
     }
+    let stated = angle_definitions(read.iter().filter(|constraint| {
+        constraint
+            .native_ref
+            .as_deref()
+            .is_some_and(|native_ref| typed.ids.contains(native_ref))
+    }));
+    settle_angle_sectors(&mut constraints, &stated);
     let repeated = repeated
         .into_iter()
         .map(|(parameter, measures)| (parameter, Rc::<[RepeatedMeasure]>::from(measures)))
@@ -449,12 +645,16 @@ fn merge_typed_frame_constraints(
         if kept_definitions.is_empty() {
             added.push(constraint);
         } else if !kept_definitions
-            .iter()
-            .any(|definitions| definitions.contains(&constraint.definition))
+            .into_iter()
+            .flatten()
+            .any(|definition| same_statement(definition, &constraint.definition))
         {
             kept.insert(frame.to_owned());
         }
     }
+    withhold_opposed_sectors(&mut added);
+    let stated = angle_definitions(&added);
+    settle_angle_sectors(&mut added, &stated);
     let measures = |constraint: &SketchConstraint| {
         constraint_parameters(&constraint.definition)
             .find_map(|parameter| repeated.get(parameter))
@@ -498,7 +698,7 @@ fn merge_typed_frame_constraints(
     added.retain(|constraint| {
         let agrees = definitions.get(&constraint.id).is_some_and(|all| {
             all.iter()
-                .all(|definition| *definition == constraint.definition)
+                .all(|definition| same_statement(definition, &constraint.definition))
         });
         let holds = agrees && replacing.contains(&constraint.id);
         if let (Some(measures), Some(frame)) = (measures(constraint), constraint.native_ref.clone())
@@ -876,6 +1076,7 @@ fn project_all_dimension_constraints(
             return Some(Definition::Angle {
                 first: entities[0].id().clone(),
                 second: entities[1].id().clone(),
+                sweep: None,
                 parameter,
             });
         }
@@ -885,6 +1086,7 @@ fn project_all_dimension_constraints(
             return Some(Definition::Angle {
                 first,
                 second,
+                sweep: None,
                 parameter,
             });
         }
@@ -1294,6 +1496,15 @@ fn project_all_dimension_constraints(
             let exact = tangent
                 .filter(|_| side == Some(TangentSide::Near))
                 .and_then(|members| near_tangent_definition(members, &parameter_id))
+                .or_else(|| {
+                    annotation_angle_definition(
+                        frame,
+                        scope,
+                        &projected,
+                        measured,
+                        linear_tolerance,
+                    )
+                })
                 .or_else(|| exact_definition(scope, parameter, &indices, frame.kind_mask(), copied))
                 .or_else(|| {
                     annotation_offset_dimension_definition(
@@ -1494,6 +1705,8 @@ fn project_all_dimension_constraints(
     for projected in combined {
         constraints.push(projected);
     }
+    let stated = angle_definitions(&constraints);
+    settle_angle_sectors(&mut constraints, &stated);
     let mut companions_by_key = HashMap::new();
     for companion in companions {
         if let Some(scope) = native_stream(companion.id()) {
@@ -2041,6 +2254,7 @@ fn presentation_dimension_definition(
                 Definition::Angle {
                     first: first.id().clone(),
                     second: second.id().clone(),
+                    sweep: None,
                     parameter: parameter_id.clone(),
                 }
             })
@@ -2321,6 +2535,7 @@ fn preceding_incident_angular_dimension_definition(
     Some(Definition::Angle {
         first: first.id().clone(),
         second: second.id().clone(),
+        sweep: None,
         parameter: parameter_id.clone(),
     })
 }
@@ -2347,6 +2562,7 @@ fn owner_scoped_angular_dimension_definition(
     Some(Definition::Angle {
         first,
         second,
+        sweep: None,
         parameter: parameter_id.clone(),
     })
 }
@@ -4861,6 +5077,113 @@ fn indirect_angular_lines(
     Some((first.clone(), second.clone()))
 }
 
+/// The angle an angular annotation frame measures between its two lines, in
+/// the semantic order of its members, with the sector its quadrant names.
+fn annotation_angle_definition(
+    frame: &DesignDimensionAnnotationFrame,
+    scope: &str,
+    projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
+    MeasuredParameter {
+        parameter,
+        id: parameter_id,
+        value,
+    }: MeasuredParameter<'_>,
+    linear_tolerance: f64,
+) -> Option<crate::design::sketches::SketchConstraintDefinition> {
+    if frame.kind_mask() != Some(ANGLE_KIND)
+        || parameter.dimension_kind().as_str() != ANGULAR_DIMENSION_KIND
+        || !design_dimension_unit(parameter)
+    {
+        return None;
+    }
+    let [first, second] = frame.return_members() else {
+        return None;
+    };
+    let first = projected.get(&(scope, first.get())).copied()?;
+    let second = projected.get(&(scope, second.get())).copied()?;
+    if first.id() == second.id() || first.sketch != second.sketch {
+        return None;
+    }
+    let sweep = angular_frame_sweep(
+        frame.annotation_bytes(),
+        [&first.geometry, &second.geometry],
+        value,
+        linear_tolerance,
+    )?;
+    Some(crate::design::sketches::SketchConstraintDefinition::Angle {
+        first: first.id().clone(),
+        second: second.id().clone(),
+        sweep: Some(sweep),
+        parameter: parameter_id.clone(),
+    })
+}
+
+/// Largest sine of the angle between a line and the line its two positions in
+/// an angular frame give, and smallest sine of an angle that has a sense.
+const EPS_ANGULAR_FRAME_DIRECTION: f64 = 1.0e-3;
+
+/// The quadrant of an angular frame whose rays follow from the order of the
+/// other three (DR-917).
+const ASSUMED_QUADRANT: u32 = 3;
+
+/// The sweep of the angle that the measurement `bytes` of an angular frame
+/// names between `lines`. The quadrant gives the ray of each line relative to
+/// the direction from its second stored position to its first. The sweep has
+/// a value only when the angle between the two rays is `value`.
+fn angular_frame_sweep(
+    bytes: &[u8],
+    lines: [&SketchGeometry; 2],
+    value: f64,
+    linear_tolerance: f64,
+) -> Option<crate::design::sketches::AngleSweep> {
+    let [first, second] = [lines[0].straight()?, lines[1].straight()?];
+    let position = |at: usize| {
+        let position = Point2::new(View::f64_le_at(bytes, at)?, View::f64_le_at(bytes, at + 8)?);
+        position
+            .is_finite()
+            .then(|| Vector3::new(position.u, position.v, 0.0))
+    };
+    let runs_along = |line: Straight, end: usize, start: usize| {
+        let stored = Straight::segment(position(start)?, position(end)?)?;
+        (stored.sine(line) <= EPS_ANGULAR_FRAME_DIRECTION)
+            .then(|| stored.direction.dot(line.direction) > 0.0)
+    };
+    let first_along = runs_along(
+        first,
+        angular_measurement::FIRST_LINE_END,
+        angular_measurement::FIRST_LINE_START,
+    )?;
+    let second_along = runs_along(
+        second,
+        angular_measurement::SECOND_LINE_END,
+        angular_measurement::SECOND_LINE_START,
+    )?;
+    let (first_ray, second_ray) = match View::u32_le_at(bytes, angular_measurement::QUADRANT)? {
+        0 => (true, true),
+        1 => (false, true),
+        2 => (false, false),
+        ASSUMED_QUADRANT => (true, false),
+        _ => return None,
+    };
+    let second_reversed = (first_along == first_ray) != (second_along == second_ray);
+    let swept = Straight {
+        direction: second
+            .direction
+            .scale(if second_reversed { -1.0 } else { 1.0 }),
+        ..second
+    };
+    if first.sine(swept) <= EPS_ANGULAR_FRAME_DIRECTION
+        || (first.angle(swept) - value).abs()
+            > angle_tolerance(first, second, value, linear_tolerance)
+    {
+        return None;
+    }
+    Some(crate::design::sketches::AngleSweep {
+        second_reversed,
+        clockwise: first.direction.cross(swept.direction).z < 0.0,
+    })
+}
+
 fn oriented_annotation_point_dimension(
     frame: &DesignDimensionAnnotationFrame,
     [first, second]: [&crate::design::sketches::SketchEntity; 2],
@@ -5431,6 +5754,9 @@ const VERTICAL_KIND: u64 = 0x80_0000;
 /// The kind mask of a distance to the boundary of a circular curve (f3d.md
 /// §3.1, Sketch dimensions).
 const TANGENT_KIND: u64 = 0x40_0000_0000;
+/// The kind mask of an angle between two lines (f3d.md §3.1, Sketch
+/// dimensions).
+const ANGLE_KIND: u64 = 0x8000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;
