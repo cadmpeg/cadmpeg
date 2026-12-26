@@ -2,7 +2,7 @@
 
 # Industry Foundation Classes open items
 
-### IF-0001. Spatial hierarchy and product tree projection into CADIR
+### IF-5399. Spatial hierarchy and product tree projection into CADIR
 
 **Question.** How should `IFCRELAGGREGATES` and
 `IFCRELCONTAINEDINSPATIALSTRUCTURE` graphs across `IFCPROJECT`, `IFCSITE`,
@@ -18,7 +18,7 @@ project into neutral CADIR product definitions and assembly occurrences?
 relative `IFCLOCALPLACEMENT` chains, and `GlobalId` preservation across `IFC2X3`,
 `IFC4`, and `IFC4X3`.
 
-### IF-0001A. Solid, swept, boolean, and tessellated geometry decoding
+### IF-5399A. Solid, swept, boolean, and tessellated geometry decoding
 
 **Question.** Which geometry representation items (`IFCEXTRUDEDAREASOLID`,
 `IFCREVOLVEDAREASOLID`, `IFCSWEPTDISKSOLID`, `IFCADVANCEDBREP`,
@@ -34,7 +34,7 @@ products, sharing `IFCAXIS2PLACEMENT3D` frames and length/angle units from
 boolean clipping boundaries, and indexed face-set triangulation order with
 synthetic regression fixtures covering `IFC2X3`, `IFC4`, and `IFC4X3`.
 
-### IF-0001B. Property sets, quantities, materials, and surface styles
+### IF-5399B. Property sets, quantities, materials, and surface styles
 
 **Question.** How should `IFCPROPERTYSET`, `IFCELEMENTQUANTITY`,
 `IFCRELDEFINESBYPROPERTIES`, `IFCRELDEFINESBYTYPE`,
@@ -50,7 +50,7 @@ constituent sets.
 property measures, and appearance precedence between type-level and
 instance-level material styles.
 
-### IF-0001C. `ifcXML` alternate encoding grammar
+### IF-5399C. `ifcXML` alternate encoding grammar
 
 **Question.** Should `cadmpeg-codec-ifc` add an XML reader for standalone
 `.ifcxml` files and `.ifcxml` members inside `.ifczip` packages?
