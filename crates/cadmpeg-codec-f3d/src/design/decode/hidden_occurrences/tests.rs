@@ -332,5 +332,8 @@ fn a_hidden_record_without_an_occurrence_reports_its_id() {
         super::native_visibility_loss(&native).unwrap().code,
         crate::loss::F3dLossCode::OccurrenceVisibilityNative.kind()
     );
-    assert!(super::native_visibility_loss(&Default::default()).is_none());
+    assert!(
+        super::native_visibility_loss(&crate::loss::named_records::NamedRecords::default())
+            .is_none()
+    );
 }
