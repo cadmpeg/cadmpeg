@@ -11,7 +11,9 @@ use cadmpeg_ir::units::Tolerances;
 
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
-use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
+use super::{
+    engine, Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK,
+};
 
 mod null_keys;
 mod serial_parity;
@@ -556,7 +558,8 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
         })
         .collect::<Result<BTreeSet<_>, _>>()
         .expect("qualified body ids");
-    let states = crate::test_support::with_decode_context(|ctx| {
+    let (states, transfers) = crate::test_support::with_decode_context(|ctx| {
+        let _ = engine::take_observed();
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let mut states = Collected::default();
         let read = reader
@@ -580,7 +583,7 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
             )
             .expect("no ceiling");
         assert!(read.is_ok(), "{:?}", read.err());
-        states.0
+        (states.0, engine::take_observed().transfers)
     });
     assert_eq!(states.len(), CHANGES.states);
     for (want, records) in &states {
@@ -594,8 +597,14 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
             "state {} holds an unqualified face",
             want.state
         );
-        assert!(records.dirty.is_some() || records.sequence == 1);
     }
+    assert!(
+        transfers.len() >= CHANGES.states
+            && transfers
+                .iter()
+                .all(|t| *t != engine::TransferEligibility::Fresh),
+        "namespaced blob must stay on the incremental hot path without Fresh fallback: {transfers:?}"
+    );
 }
 
 #[test]
@@ -784,11 +793,22 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
                     .map(drop)
             })
         };
+        let _ = engine::take_observed();
         let mut built = Releasing::default();
         assert_eq!(read(&mut built), Ok(()));
+        let built_transfers = engine::take_observed().transfers;
         let mut decoded = Collected::default();
         assert_eq!(read(&mut decoded), Ok(()));
-        assert!(built.built > 0);
+        assert!(
+            built_transfers.contains(&engine::TransferEligibility::LivePatch),
+            "releasing sink must exercise LivePatch on the incremental hot path: {built_transfers:?}"
+        );
+        assert!(
+            built_transfers
+                .iter()
+                .all(|t| *t != engine::TransferEligibility::Fresh),
+            "releasing sink must not fall back to Fresh: {built_transfers:?}"
+        );
         let stated = |states: Vec<(Want, Result<StateRecords, String>)>| {
             states
                 .into_iter()
@@ -846,11 +866,13 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
 
 #[test]
 fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
-    use crate::design_v11::states::steps::{Current, Source, StepStop, Stepper, Steps};
+    use crate::design_v11::states::steps::{
+        CompactChangeDelta, Current, Source, StepStop, Stepper, Steps,
+    };
 
     struct StopAt(usize);
     impl StepStop for StopAt {
-        fn stops(&mut self, _: &cadmpeg_ir::design::evaluation::StateDelta, _: &Source) -> bool {
+        fn stops(&mut self, _: &CompactChangeDelta, _: &Source) -> bool {
             if self.0 == 0 {
                 return true;
             }
@@ -1437,6 +1459,11 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             archive: super::table::StateArchive::Legacy(&archive),
             tolerances: &tolerances,
             budget: &budget,
+            engine: std::cell::RefCell::new(super::engine::F3dIncrementalDecoder::new(
+                b.namespace,
+                tolerances,
+            )),
+            pending_delta_slots: std::cell::RefCell::new(None),
             table: std::cell::RefCell::default(),
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),

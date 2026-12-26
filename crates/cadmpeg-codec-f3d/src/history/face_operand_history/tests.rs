@@ -17,8 +17,10 @@ fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
     .unwrap()
 }
 mod deleted_group;
+mod every_name;
 mod own_name;
 mod prior_feature;
+mod profile_copy;
 mod simple_recipe;
 
 #[test]
