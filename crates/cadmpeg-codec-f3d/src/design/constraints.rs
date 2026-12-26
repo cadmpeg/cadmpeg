@@ -11,7 +11,8 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::dimensions::{
-    exact_atomic_constraint, exact_coincident_loci, exact_offset_constraint, relation_kind_name,
+    exact_atomic_constraint, exact_carrier_symmetry, exact_coincident_loci,
+    exact_offset_constraint, relation_kind_name,
 };
 use crate::design::face_resolve::design_angle;
 use crate::design::parameters::design_length;
@@ -161,7 +162,14 @@ pub(crate) fn project_sketch_constraints(
                 };
                 match loci {
                     Some(loci) => Some(loci),
-                    None => exact_atomic_constraint(kind, &semantic_entities),
+                    None => {
+                        exact_atomic_constraint(kind, &semantic_entities).or_else(|| match kind {
+                            SketchConstraintKind::Symmetry => {
+                                exact_carrier_symmetry(&semantic_entities)
+                            }
+                            _ => None,
+                        })
+                    }
                 }
             } else {
                 None
