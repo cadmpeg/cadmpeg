@@ -56,6 +56,8 @@ use crate::sketches::{
 use crate::slots::{is, DOUBLE_CLASS, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH};
 use crate::units::MM_PER_M;
 
+mod edge_run;
+
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).
 const HOLE_SIDE_KEY: &str = "solidedge:hole-side";
@@ -131,6 +133,8 @@ struct Read {
     selection_unread: bool,
     thread: ThreadNotes,
     radii_assumed: usize,
+    /// The features that are assumed to stop at a straight stored edge.
+    edge_stops_assumed: usize,
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
@@ -621,6 +625,7 @@ fn hole(
         selection_unread: false,
         thread: thread_notes,
         radii_assumed: 0,
+        edge_stops_assumed: 0,
     })
 }
 
@@ -775,6 +780,14 @@ fn round(
             hold: [None, None],
         });
     }
+    let mut selections: Vec<_> = sets
+        .iter_mut()
+        .filter_map(|set| match set {
+            FilletSet::Edges { edges, .. } => Some(edges),
+            FilletSet::Faces { .. } | FilletSet::FullRound { .. } => None,
+        })
+        .collect();
+    let stop_assumed = !selection_unread && edge_run::state_round_stop(&mut selections);
     Ok(Read {
         operation: FeatureOperation::Fillet(Box::new(Fillet {
             sets,
@@ -785,6 +798,7 @@ fn round(
         selection_unread,
         thread: ThreadNotes::default(),
         radii_assumed,
+        edge_stops_assumed: usize::from(stop_assumed),
     })
 }
 
@@ -813,6 +827,9 @@ fn chamfer(
         return Err(format!(
             "the slots of a chamfer of type {kind} with several edge sets are not known"
         ));
+    }
+    if stated {
+        edge_run::stop_at_edges(&mut selections.iter_mut().collect::<Vec<_>>());
     }
     let first = slots.scalar(first_at, "first setback", Measure)?;
     let second = |what: &str| slots.scalar(CHAMFER_SECOND_AFTER_NAME, what, Measure);
@@ -860,6 +877,7 @@ fn chamfer(
         selection_unread: !stated || has_reference,
         thread: ThreadNotes::default(),
         radii_assumed: 0,
+        edge_stops_assumed: 0,
     })
 }
 
@@ -904,6 +922,7 @@ fn thinwall(
         selection_unread: !stated,
         thread: ThreadNotes::default(),
         radii_assumed: 0,
+        edge_stops_assumed: 0,
     })
 }
 
@@ -927,6 +946,7 @@ pub(crate) fn project(
     let mut threads = 0_usize;
     let mut depths = 0_usize;
     let mut radii = 0_usize;
+    let mut edge_stops = 0_usize;
     project_part_functions(
         cluster,
         types,
@@ -988,6 +1008,7 @@ pub(crate) fn project(
             threads += usize::from(read.thread.unread);
             depths += usize::from(read.thread.depth_assumed);
             radii += read.radii_assumed;
+            edge_stops += read.edge_stops_assumed;
             Ok((
                 read.operation,
                 read.thread.unread || second_side_unstated || selection_unstated,
@@ -1017,6 +1038,12 @@ pub(crate) fn project(
         losses.push(SolidEdgeLossCode::FeatureRoundRadiusAssumed.note(format!(
             "{radii} round set(s) name a double object in place of a dimension in the radius slot; \
              its value is read as the constant radius of the set"
+        )));
+    }
+    if edge_stops > 0 {
+        losses.push(SolidEdgeLossCode::FeatureEdgeStopAssumed.note(format!(
+            "{edge_stops} round feature(s) store a straight edge with an end that meets no other \
+             stored edge; each is assumed to stop at its stored edges"
         )));
     }
 }
