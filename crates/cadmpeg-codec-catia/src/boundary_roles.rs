@@ -563,6 +563,7 @@ mod tests {
                 true,
             ),
             (vec![outer, [4.0, 1.0, 5.0, 2.0]], false),
+            (vec![outer, [1.0, 0.0, 2.0, 1.0]], false),
             (vec![outer, [2.0, 1.0, 4.0, 2.0]], false),
         ] {
             let polygons = rings.iter().copied().map(ring).collect();
