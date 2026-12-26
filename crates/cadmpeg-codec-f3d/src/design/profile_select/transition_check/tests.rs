@@ -67,6 +67,8 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         assumed: Vec::new(),
         complete,
         absent: false,
+        coincident: Vec::new(),
+        open: false,
     }
 }
 
