@@ -11,6 +11,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
+use crate::test_support::assembly_fixture::f3z_archive;
 use crate::test_support::design_facts::{operation, picks, rows, scalar, wire};
 use crate::F3dCodec;
 
@@ -140,6 +141,43 @@ fn a_thin_extrude_states_the_wall_of_each_side() {
         assert!(extrude["native_options"]
             .as_object()
             .is_none_or(|options| !options.keys().any(|key| key.contains("Wall"))));
+        assert!(feature["unstated"].is_null(), "{feature}");
+    }
+}
+
+#[test]
+fn a_thin_extrude_in_an_archive_states_its_wall() {
+    for (document, side, start) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_center.f3d")[..],
+            None,
+            None,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_side2.f3d")[..],
+            Some("right"),
+            None,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_two_sided.f3d")[..],
+            Some("inside"),
+            Some("outside"),
+        ),
+    ] {
+        let ir = decoded(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        let (feature, extrude) = thin_extrude(&ir);
+        let body = &extrude["output"]["body"];
+        let stated = wall(&ir, &body["thickness"]);
+        assert!(
+            stated.1.as_deref() == side && (stated.2 - 1.0).abs() < 1e-9,
+            "{stated:?}, expected {side:?}: {extrude}"
+        );
+        let second = body.get("start").map(|start| wall(&ir, start));
+        assert!(
+            second.as_ref().and_then(|second| second.1.as_deref()) == start
+                && second.is_none_or(|second| (second.2 - 2.0).abs() < 1e-9),
+            "{extrude}"
+        );
         assert!(feature["unstated"].is_null(), "{feature}");
     }
 }
