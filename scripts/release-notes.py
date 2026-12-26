@@ -101,6 +101,8 @@ AREAS = {
     "3dxml": "3DXML",
     "skp": "SketchUp",
     "sketchup": "SketchUp",
+    "prc": "PRC",
+    "3dpdf": "PRC",
     "nx": "NX",
     "rhino": "Rhino",
     "catia": "CATIA",

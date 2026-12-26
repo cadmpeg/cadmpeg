@@ -453,6 +453,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-prc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
 name = "cadmpeg-codec-pvz"
 version = "0.7.17"
 dependencies = [
@@ -792,6 +805,7 @@ dependencies = [
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sat",
