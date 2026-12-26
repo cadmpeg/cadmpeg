@@ -1054,6 +1054,8 @@ fn a_header_tolerance_that_is_not_positive_is_charged_and_left_at_its_default() 
 
 #[test]
 fn unreadable_sab_header_product_fields_charge_metadata_loss() {
+    let unresolved = AlibreLossCode::HeaderMetadataUnresolved.kind();
+    assert!(!loss_kinds(&decode(BOX)).contains(&unresolved));
     let mut cursor = 31; // ACIS BinaryFile fixed words; docs/layouts/asm.toml.
     for field in 0..3 {
         let mut field_len = 0usize;
@@ -1065,20 +1067,7 @@ fn unreadable_sab_header_product_fields_charge_metadata_loss() {
         });
         let result = decode(&patched);
         assert!(result.report().geometry_transferred());
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code.to_string() == "alibre/header.metadata-unresolved"),
-            "field {field} missing metadata loss: {:?}",
-            result
-                .report()
-                .losses
-                .iter()
-                .map(|loss| loss.code.to_string())
-                .collect::<Vec<_>>()
-        );
+        assert!(loss_kinds(&result).contains(&unresolved), "field {field}");
         cursor += 2 + field_len;
     }
 }
