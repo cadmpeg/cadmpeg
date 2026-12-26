@@ -3032,9 +3032,9 @@ impl<'ir> Writer<'ir, '_> {
         let without_prims: BTreeSet<_> = bodies
             .iter()
             .map(|body| &body.id)
-            .filter(|body| !self.written_bodies.contains(body))
+            .filter(|body| !self.written_bodies.contains(*body))
             .collect();
-        let has_no_prim = |body: &&BodyId| without_prims.contains(body);
+        let has_no_prim = |body: &&BodyId| without_prims.contains(*body);
         let of_bodies = self.physics.body_targets().filter(has_no_prim);
         let of_colliders = self.physics.collider_targets().filter(has_no_prim);
         let named = [
