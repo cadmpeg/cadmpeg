@@ -6480,10 +6480,16 @@ Named `srf_array` plane rows store `envlp\0 f9 02 02`, four parameter
 limits, `outline\0 f9 02 03`, and two model-space corner triples. Their
 `srf_prim_ptr(plane)` record stores `local_sys\0 f9 04 03` and twelve scalars.
 Positional plane bodies store the four parameter limits and six outline
-coordinates, an optional class reference, `e3`, twelve frame scalars, `e1`, an
-optional class reference and `e3`.
+coordinates, an optional class reference, `e3`, twelve frame scalars, an optional
+`e1` null contour pointer, an optional class reference, and `e3`. A non-null
+contour record follows the frame close. The contour record does not change the
+frame's twelve slots.
 
 Construction-plane envelopes and frames use the `fillet_srf` scalar stream.
+The constant selectors `0b` and `0c` supply 0.06 and 0.1. Selectors `11..17`
+supply pi, pi/2, 2*pi, 3*pi/2, -pi, -pi/2, and -2*pi. Prefixes `00`, `01`, and
+`02` replace the low one, two, or three IEEE bytes of their selected constant.
+`eb <bytes4>` stores the first four IEEE bytes and four zero low bytes.
 `18` is zero, `0f` is +1, `10` is -1, `2d <tail7>` reconstructs
 `[40 <tail7>]`, and `46 <tail7>` reconstructs `[c0 <tail7>]`. The grouped
 `41 <tail7>` form reconstructs `[bf <tail7>]`; `45 <tail6>` reconstructs
@@ -6512,14 +6518,24 @@ parallel to a model coordinate plane. A one-point outline supplies no extent;
 its point lies in the stored frame plane. The complete frame supplies the
 plane equation and parameter axes.
 
-A construction plane requires its complete counted row and its stored frame.
-An incomplete frame, an invalid matrix, or disagreement between the frame and
-outline leaves the plane unread and reports
-`geometry.construction-plane-unread`. Every decoded complete `local_sys` of
+A stored construction frame requires a complete counted row.
+Each materialized plane row in an incomplete counted array reports
+`geometry.construction-plane-unread`. An incomplete frame, an invalid matrix,
+or disagreement between the frame and outline also reports this code and
+leaves the stored frame unread. Every decoded complete `local_sys` of
 an owned datum-plane feature definition must state the same plane; disagreement leaves the
 construction carrier unread with the same code. The disagreement note names the stored
 local frame and stored outline. Hidden and active-datum planes supply reference
 carriers. Their section namespace does not grant them solid-face ownership.
+
+CADIR assumption: when a hidden plane has no admitted complete stored row,
+two complete outline corners with exactly one held coordinate define an
+axis-aligned reference plane at that coordinate. The other two coordinates
+must differ. The carrier retains the first outline corner as its origin and
+uses a neutral parameter reference direction. Each transferred carrier on this
+path reports `geometry.construction-plane-envelope-assumed`. A complete stored
+row takes precedence over this assumption. A one-point outline cannot supply
+the assumed plane.
 
 A `gsec3d_ptr.ref_planes` row stores a typed model reference. Its first four
 fields are `plane_id`, `ref_type`, `ext_ref_id`, and `known_ext_id`; the last

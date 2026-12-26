@@ -58,6 +58,7 @@ fn transfer_surface_planes(
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             source_carriers,
         )
+        .map(|_| ())
     })
 }
 

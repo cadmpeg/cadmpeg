@@ -95,10 +95,19 @@ fn constant_bits(selector: u8) -> Option<u64> {
     match selector {
         0x04 => Some(0x3fef_ffff_ffff_ffff),
         0x05 => Some(0xbfef_ffff_ffff_ffff),
+        0x0b => Some(0.06_f64.to_bits()),
+        0x0c => Some(0.1_f64.to_bits()),
         0x0d => Some(0x3fd0_0000_0000_0000),
         0x0e => Some(0x3fe0_0000_0000_0000),
         0x0f => Some(0x3ff0_0000_0000_0000),
         0x10 => Some(0xbff0_0000_0000_0000),
+        0x11 => Some(std::f64::consts::PI.to_bits()),
+        0x12 => Some(std::f64::consts::FRAC_PI_2.to_bits()),
+        0x13 => Some(std::f64::consts::TAU.to_bits()),
+        0x14 => Some((3.0 * std::f64::consts::FRAC_PI_2).to_bits()),
+        0x15 => Some((-std::f64::consts::PI).to_bits()),
+        0x16 => Some((-std::f64::consts::FRAC_PI_2).to_bits()),
+        0x17 => Some((-std::f64::consts::TAU).to_bits()),
         0x18 => Some(0),
         _ => None,
     }
@@ -155,7 +164,7 @@ fn decode_scalar_run(
             let tail = view.take(tail_len)?;
             raw.get_mut(8 - tail_len..)?.copy_from_slice(tail);
         }
-        0x04 | 0x05 | 0x0d | 0x0e | 0x0f | 0x10 | 0x18 => {
+        0x04 | 0x05 | 0x0b..=0x18 => {
             raw = constant_bits(head)?.to_be_bytes();
         }
         0x19..=0x4a => decode_grouped_ieee(head, &mut view, &mut raw)?,
@@ -164,6 +173,7 @@ fn decode_scalar_run(
             raw[2..].copy_from_slice(view.take(6)?);
         }
         0xea => raw[..3].copy_from_slice(view.take(3)?),
+        0xeb => raw[..4].copy_from_slice(view.take(4)?),
         0xec => raw[..7].copy_from_slice(view.take(7)?),
         0xed => raw.copy_from_slice(view.take(8)?),
         0xee => {

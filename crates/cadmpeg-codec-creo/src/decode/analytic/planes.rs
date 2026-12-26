@@ -1617,6 +1617,7 @@ fn plane_candidates(
         };
         options.push(candidate);
     }
+    let mut complete_hidden_planes = BTreeSet::new();
     for stored in &scan.planes.nonvisible_frames {
         let row = &stored.row;
         if scan
@@ -1636,6 +1637,7 @@ fn plane_candidates(
         {
             continue;
         }
+        complete_hidden_planes.insert(row.id);
         let frame = stored.frame;
         candidates.entry(row.id).or_default().push(PlaneCandidate {
             equation: PlaneEquation {
@@ -1649,6 +1651,35 @@ fn plane_candidates(
             }),
             offset: row.offset,
         });
+    }
+    for envelope in &scan.planes.nonvisible_envelopes {
+        if complete_hidden_planes.contains(&envelope.surface_id)
+            || scan
+                .surfaces
+                .rows
+                .iter()
+                .any(|row| row.id == envelope.surface_id)
+        {
+            continue;
+        }
+        let Some(equation) = held_coordinate_plane(envelope) else {
+            continue;
+        };
+        let reference = cadmpeg_ir::geometry::derive_reference_direction(
+            cadmpeg_ir::math::Vector3::from(equation.normal),
+        );
+        candidates
+            .entry(envelope.surface_id)
+            .or_default()
+            .push(PlaneCandidate {
+                equation,
+                chart: Some(PlaneChart {
+                    origin: equation.origin,
+                    normal: equation.normal,
+                    u_axis: reference.into(),
+                }),
+                offset: envelope.offset,
+            });
     }
     for envelope in &scan.planes.envelopes {
         if matrix_frame_ids.contains(&envelope.surface_id) {

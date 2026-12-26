@@ -576,8 +576,15 @@ that gate.
   must define the same plane. The carrier retains the stored parameter frame.
 - `NovisGeom` planes with complete counted rows retain their stored frame when
   its parameter rectangle reproduces the outline box, including tilted planes.
-  A one-point outline must lie in the frame plane. Missing frames and conflicting
-  outlines remain unread with `geometry.construction-plane-unread`. Construction
+  A one-point outline must lie in the frame plane. Both the null-contour suffix
+  and the compound frame close are read. The shared surface scalar reader reads
+  constant selectors, low-byte replacements, and the four-byte `eb` image.
+  Each materialized plane row in an incomplete counted array reports
+  `geometry.construction-plane-unread`; incomplete frames and conflicting
+  outlines also report this code. When a complete stored row is not admitted,
+  the existing held-coordinate outline reading is retained as an assumption
+  with `geometry.construction-plane-envelope-assumed`. A complete stored row
+  takes precedence. A point outline supplies no assumed plane. Construction
   planes do not supply solid faces. Datum placement instructions, axes, points,
   and curves are outside this extension.
 - Unique feature-owned materialized table surfaces emit feature-result topology

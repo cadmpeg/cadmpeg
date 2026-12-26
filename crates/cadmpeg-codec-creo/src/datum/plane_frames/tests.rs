@@ -196,3 +196,50 @@ fn complete_definition_frames_must_state_the_same_plane() {
     definition = [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 5.0];
     assert!(!super::definition_agrees(stored, definition));
 }
+
+#[test]
+fn compound_frame_close_is_bounded_and_cannot_complete_a_short_matrix() {
+    let mut bytes = scalars(&envelope());
+    bytes.extend([0xf7, 0x0c, 0xe3]);
+    bytes.extend(scalars(&frame(5.0)));
+    assert_eq!(positional(&bytes), Err(Refusal::Frame));
+    bytes.push(0xe3);
+    let (_, stored) = positional(&bytes).expect("complete frame with a compound close");
+    assert_eq!(stored.origin(), [0.0, 0.0, 5.0]);
+    let mut incomplete = scalars(&envelope());
+    incomplete.extend([0xf7, 0x0c, 0xe3]);
+    incomplete.extend(scalars(&frame(5.0)[..11]));
+    incomplete.push(0xe3);
+    assert_eq!(positional(&incomplete), Err(Refusal::Frame));
+}
+
+#[test]
+fn surface_constant_replacements_and_four_byte_images_keep_all_stored_bits() {
+    let (values, end) = crate::surface::fillet::read_scalars(
+        &[
+            0x00, 0x0c, 0xf0, 0x01, 0x0c, 0x95, 0xf0, 0xeb, 0x40, 0x59, 0, 0,
+        ],
+        0,
+        3,
+    )
+    .expect("complete scalar tokens");
+    assert_eq!(end, 12);
+    assert_eq!(
+        values
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>(),
+        [
+            0x3fb9_9999_9999_99f0,
+            0x3fb9_9999_9999_95f0,
+            100.0_f64.to_bits(),
+        ]
+    );
+    for short in [
+        &[0x00, 0x0c][..],
+        &[0x01, 0x0c, 0x95][..],
+        &[0xeb, 0x40, 0x59, 0][..],
+    ] {
+        assert_eq!(positional(short), Err(Refusal::Envelope));
+    }
+}

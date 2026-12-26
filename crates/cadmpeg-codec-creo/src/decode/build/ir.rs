@@ -502,7 +502,7 @@ fn transfer_placed_plane_surfaces_into_ir(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
-) -> Result<(), CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let prototype_frames =
         super::super::surfaces::prototypes::first_instance_plane_frames(ctx, scan)?;
     transfer_placed_planes(
@@ -522,7 +522,8 @@ fn transfer_placed_planes(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
-) -> Result<(), CodecError> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let mut losses = Vec::new();
     let namespaces = super::super::surfaces::NativeSurfaceNamespaces::new(scan);
     for frame in &scan.planes.local_systems {
         if frame.frame().cross_overflow {
@@ -580,6 +581,17 @@ fn transfer_placed_planes(
         } else {
             "plane_local_system"
         };
+        let envelope_assumed = section_name == "NovisGeom"
+            && scan
+                .planes
+                .nonvisible_envelopes
+                .iter()
+                .any(|envelope| envelope.surface_id == surface_id && envelope.offset == offset)
+            && !scan
+                .planes
+                .nonvisible_frames
+                .iter()
+                .any(|stored| stored.row.id == surface_id && stored.row.offset == offset);
         source_carriers.admit_row_surface(
             ctx,
             ir,
@@ -600,8 +612,13 @@ fn transfer_placed_planes(
                 object: format_args!("{section_name}:{surface_id}"),
             },
         )?;
+        if envelope_assumed {
+            losses.push(crate::loss::CreoLossCode::ConstructionPlaneEnvelopeAssumed.note(format!(
+                "NovisGeom plane {surface_id} at byte {offset} assumes the held outline coordinate defines its plane; the stored frame was not admitted"
+            )));
+        }
     }
-    Ok(())
+    Ok(losses)
 }
 
 pub(in super::super) fn build_ir(
@@ -632,13 +649,13 @@ pub(in super::super) fn build_ir(
     transfer_reference_ellipses(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_display_tessellations(ctx, scan, &mut ir, &mut annotations)?;
     transfer_datum_plane_surfaces(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
-    transfer_placed_plane_surfaces_into_ir(
+    transfer_losses.extend(transfer_placed_plane_surfaces_into_ir(
         ctx,
         scan,
         &mut ir,
         &mut annotations,
         &mut source_carriers,
-    )?;
+    )?);
     let brep_diagnostics = transfer_and_record_scanned_geometry(
         ctx,
         scan,

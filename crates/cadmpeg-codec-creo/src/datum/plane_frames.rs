@@ -16,6 +16,7 @@ pub(crate) struct StoredPlane {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
+    Array,
     Envelope,
     Frame,
     FrameOutline,
@@ -107,13 +108,12 @@ pub(crate) fn positional(body: &[u8]) -> Result<([f64; 10], PositionalFrame), Re
     let start = end.checked_add(1).ok_or(Refusal::Frame)?;
     let (values, end) = read_scalars(body, start, 12).ok_or(Refusal::Frame)?;
     let frame = matrix(values.try_into().map_err(|_| Refusal::Frame)?).ok_or(Refusal::Frame)?;
-    if body.get(end) != Some(&0xe1) {
-        return Err(Refusal::Frame);
-    }
-    let end = end
-        .checked_add(1)
-        .and_then(|end| skip_ref(body, end))
-        .ok_or(Refusal::Frame)?;
+    let end = if body.get(end) == Some(&0xe1) {
+        end.checked_add(1).ok_or(Refusal::Frame)?
+    } else {
+        end
+    };
+    let end = skip_ref(body, end).ok_or(Refusal::Frame)?;
     if body.get(end) != Some(&psb::token::COMPOUND_CLOSE) {
         return Err(Refusal::Frame);
     }
@@ -163,15 +163,20 @@ pub(crate) fn scan(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<StoredPlane> {
-    let rows = crate::surface::counted_row_bounds(payload);
+    let rows = crate::surface::rows(payload);
+    let counted = crate::surface::counted_row_bounds(payload);
     let mut result = Vec::new();
-    for (index, (row, end)) in rows.iter().enumerate() {
+    for (index, row) in rows.iter().enumerate() {
         if row.kind != SurfaceKind::Plane || row.id == 0 {
             continue;
         }
+        let Some((_, end)) = counted.iter().find(|(counted, _)| counted == row) else {
+            note(losses, row.id, row.offset, Refusal::Array);
+            continue;
+        };
         let end = rows
             .get(index.checked_add(1).unwrap_or(rows.len()))
-            .map_or(*end, |(next, _)| (*end).min(next.offset));
+            .map_or(*end, |next| (*end).min(next.offset));
         let reading =
             if let Some(start) = crate::surface::row_prefix::positional_body_start(payload, row) {
                 payload
@@ -180,6 +185,7 @@ pub(crate) fn scan(
                     .and_then(positional)
             } else {
                 let Some(body) = payload.get(row.offset..end) else {
+                    note(losses, row.id, row.offset, Refusal::Envelope);
                     continue;
                 };
                 let label = b"\xe0\x02envlp\0\xf9\x02\x02";
@@ -209,6 +215,7 @@ pub(crate) fn note(
         crate::loss::CreoLossCode::ConstructionPlaneUnread.note(format!(
             "plane {id} at byte {offset}: {}",
             match reason {
+                Refusal::Array => "stored surface array is incomplete",
                 Refusal::Envelope => "stored envelope is incomplete or has invalid bounds",
                 Refusal::Frame => "stored local frame is incomplete or invalid",
                 Refusal::FrameOutline => "stored local frame and stored outline disagree",
