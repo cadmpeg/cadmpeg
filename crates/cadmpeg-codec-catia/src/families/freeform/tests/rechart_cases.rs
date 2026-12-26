@@ -210,6 +210,33 @@ fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_ax
 }
 
 #[test]
+fn a_revolved_circle_centered_on_the_axis_is_a_sphere() {
+    let mut bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
+    bytes[32..40].copy_from_slice(&0.0_f64.to_le_bytes());
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let resolved =
+        crate::families::b2::records::b2_resolved_revolutions_from_records(&bytes, &records);
+    assert_eq!(resolved.len(), 1);
+    let mut ir = CadIr::empty();
+    let bindings = with_admission(|admission| {
+        super::super::append_consolidated_revolutions(
+            &mut ir,
+            &mut AnnotationBuilder::<()>::default(),
+            &resolved,
+            admission,
+        )
+    })
+    .expect("append consolidated revolutions");
+    assert_eq!(bindings.len(), 1);
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) =
+        &ir.geometry.surfaces[0].geometry
+    else {
+        panic!("the revolution is a sphere");
+    };
+    assert_eq!(sphere.radius().get(), 3.0);
+}
+
+#[test]
 fn a_torus_reference_tilted_off_the_axis_by_rounding_keeps_the_perpendicularity_refusal() {
     let deviation = 4.9e-13;
     let convert = |axis_z: f64| {

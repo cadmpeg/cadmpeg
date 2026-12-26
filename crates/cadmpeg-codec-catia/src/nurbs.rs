@@ -5,9 +5,11 @@
 //! B-spline conversion, and circular interval canonicalization.
 
 use cadmpeg_core::text::NamedCount;
+use cadmpeg_ir::eval;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{self, within_domain};
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -20,6 +22,17 @@ use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
 
 const EPS_PERIODIC_SWEEP: f64 = EPS_NURBS_GEOMETRY;
+
+/// Whether a stored active range is increasing and inside the knots of its curve.
+pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
+    const ENDPOINT_RELATIVE: f64 = 1.0e-9;
+    let tolerance = ENDPOINT_RELATIVE * (1.0 + knots[0].abs().max(knots[1].abs()));
+    tolerance.is_finite()
+        && knots[0] < knots[1]
+        && range[0] < range[1]
+        && range[0] >= knots[0] - tolerance
+        && range[1] <= knots[1] + tolerance
+}
 
 pub(crate) fn bounded_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<RationalArc> {
     RationalArc::circular(angles, domain)
@@ -474,6 +487,22 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometrySurfaceCopyAssumed.note(format!(
                 "Applied an affine class-3d copy transform to the base surface at offset {source}."
+            )),
+        );
+    }
+
+    pub(crate) fn push_surface_copy_unresolved(&mut self, source: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometrySurfaceCopyUnresolved.note(format!(
+                "The class-3d surface copy at offset {source} is not transferred: its base is not a spline surface."
+            )),
+        );
+    }
+
+    pub(crate) fn push_face_roster_unresolved(&mut self, source: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyFaceRosterUnresolved.note(format!(
+                "The face roster of the body record at offset {source} does not resolve. Its face senses and body membership are not transferred."
             )),
         );
     }
@@ -945,6 +974,15 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
                 "A CATIA carrier record states lanes the reader cannot lower: {record} {detail}"
+            )),
+        );
+    }
+
+    pub(crate) fn push_offset_support_unbound(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.note(format!(
+                "The offset surface record at byte {source_offset} is not transferred: its \
+                 support is not a carrier that the offset applies to."
             )),
         );
     }
@@ -1449,6 +1487,78 @@ pub(crate) fn pole_count(multiplicities: &[u32], degree: u32) -> Option<u32> {
         .iter()
         .try_fold(0u32, |sum, value| sum.checked_add(*value))?
         .checked_sub(degree.checked_add(1)?)
+}
+
+/// The part of the largest knot by which a range may leave a knot domain.
+pub(crate) const DOMAIN_TOLERANCE: f64 = 1.0e-9;
+
+/// The chart points at the ends of `range` on a pcurve that is one straight
+/// segment with a constant speed.
+pub(crate) fn straight_pcurve_ends(
+    pcurve: &PcurveGeometry,
+    range: [f64; 2],
+) -> Option<[[f64; 2]; 2]> {
+    let straight = match pcurve {
+        PcurveGeometry::Line(_) => true,
+        PcurveGeometry::Nurbs { nurbs } => {
+            nurbs.degree() == 1 && nurbs.knots().len() == 4 && nurbs.weights().is_none()
+        }
+        _ => false,
+    };
+    let at = |t| {
+        let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, pcurve, t);
+        uv.ok().map(|uv| uv.get().into())
+    };
+    straight.then(|| Some([at(range[0])?, at(range[1])?]))?
+}
+
+/// The curve on `surface` over the straight chart segment `ends`, which runs
+/// along one surface parameter, with that segment spread evenly over `range`.
+pub(crate) fn exact_isocurve(
+    surface: &NurbsSurface,
+    [uv0, uv1]: [[f64; 2]; 2],
+    range: [f64; 2],
+) -> Option<NurbsCurve> {
+    let constant = |axis: usize| uv0[axis] == uv1[axis] && uv0[1 - axis] != uv1[1 - axis];
+    let (axis, fixed) = match (constant(0), constant(1)) {
+        (true, _) => (SurfaceParameterAxis::U, 0),
+        (_, true) => (SurfaceParameterAxis::V, 1),
+        _ => return None,
+    };
+    let (at, start, end) = (uv0[fixed], uv0[1 - fixed], uv1[1 - fixed]);
+    let (degree, knots, count) = match axis {
+        SurfaceParameterAxis::U => (surface.u_degree(), surface.u_knots(), surface.u_count()),
+        SurfaceParameterAxis::V => (surface.v_degree(), surface.v_knots(), surface.v_count()),
+    };
+    let [lower, upper] = [knots[usize::try_from(degree).ok()?], knots[count]];
+    let inside = at.max(lower).min(upper);
+    if (at - inside).abs() > DOMAIN_TOLERANCE * lower.abs().max(upper.abs()).max(1.0) {
+        return None;
+    }
+    let mut curve =
+        eval::nurbs_surface_isocurve(EvaluationAdmission::Standard, surface, axis, inside)
+            .ok()??
+            .restricted([start.min(end), start.max(end)], DOMAIN_TOLERANCE)
+            .ok()?;
+    if start > end {
+        curve.reverse_parameterization();
+    }
+    if [start, end] != range {
+        let speed = (range[1] - range[0]) / (end - start).abs();
+        let [first, last] = curve.full_knot_endpoints().endpoints();
+        curve
+            .edit_knots(|knots| {
+                for knot in knots {
+                    *knot = if *knot == last {
+                        range[1]
+                    } else {
+                        (*knot - first).mul_add(speed, range[0])
+                    };
+                }
+            })
+            .ok()?;
+    }
+    Some(curve)
 }
 
 #[cfg(test)]

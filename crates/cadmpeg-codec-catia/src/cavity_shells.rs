@@ -123,7 +123,7 @@ fn closed_shell(shell: usize, region: usize, groups: Vec<&[Triangle]>) -> Option
             }
         }
     }
-    (!volume.is_flat()).then_some(ClosedShell {
+    Some(ClosedShell {
         shell,
         region,
         groups,

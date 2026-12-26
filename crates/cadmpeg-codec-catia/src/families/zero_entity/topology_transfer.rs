@@ -1514,13 +1514,13 @@ mod tests {
             .collect();
         crate::test_support::with_service_context(|ctx| {
             crate::assemble::try_topology(
-                ctx,
+                &mut crate::families::FamilyEntityAdmission::new(ctx),
                 ir,
                 &mut AnnotationBuilder::new(),
                 &[],
-                |trial, annotations| {
+                |admission, trial, annotations| {
                     transfer_closed_face_topology(
-                        &mut crate::families::FamilyEntityAdmission::new(ctx),
+                        admission,
                         trial,
                         annotations,
                         ZeroEntityClosedTopology {

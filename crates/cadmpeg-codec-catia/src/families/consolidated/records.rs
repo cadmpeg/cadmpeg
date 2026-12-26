@@ -1802,7 +1802,7 @@ fn resolve_side_support(
     }
     for (sphere, geometry) in carriers.spheres.iter().zip(&carriers.sphere_geometries) {
         if pcurve_endpoints_match(pcurve, point_grid, |uv| {
-            chart_point(ctx, geometry, sphere.angles(uv))
+            chart_point(ctx, geometry, sphere.chart().point(uv))
         })? {
             winners.push(ConsolidatedSupportBinding::Sphere { pos: sphere.pos });
             if winners.len() > 1 {
@@ -1812,7 +1812,7 @@ fn resolve_side_support(
     }
     for (torus, geometry) in carriers.tori.iter().zip(&carriers.torus_geometries) {
         if pcurve_endpoints_match(pcurve, point_grid, |uv| {
-            chart_point(ctx, geometry, torus.angles(uv))
+            chart_point(ctx, geometry, torus.chart().point(uv))
         })? {
             winners.push(ConsolidatedSupportBinding::Torus { pos: torus.pos });
             if winners.len() > 1 {
@@ -1987,7 +1987,7 @@ fn support_points_at(
             let geometry = &carriers.sphere_geometries[idx];
             sites
                 .iter()
-                .map(|site| chart_point(ctx, geometry, carrier.angles(site.point.get())))
+                .map(|site| chart_point(ctx, geometry, carrier.chart().point(site.point.get())))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::Torus { pos } => {
@@ -1998,7 +1998,7 @@ fn support_points_at(
             let geometry = &carriers.torus_geometries[idx];
             sites
                 .iter()
-                .map(|site| chart_point(ctx, geometry, carrier.angles(site.point.get())))
+                .map(|site| chart_point(ctx, geometry, carrier.chart().point(site.point.get())))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::Plane { pos } => {

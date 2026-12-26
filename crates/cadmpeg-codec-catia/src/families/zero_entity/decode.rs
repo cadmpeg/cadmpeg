@@ -960,13 +960,13 @@ pub(in crate::families) fn try_decode_zero_entity(
 
     let topology_counts = match &allocation_topology {
         Some(allocation_topology) => admitted!(try_topology(
-            ctx,
+            &mut admission,
             &mut ir,
             &mut annotations,
             &unknowns,
-            |trial, trial_annotations| {
+            |admission, trial, trial_annotations| {
                 crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
-                    &mut admission,
+                    admission,
                     trial,
                     trial_annotations,
                     crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {

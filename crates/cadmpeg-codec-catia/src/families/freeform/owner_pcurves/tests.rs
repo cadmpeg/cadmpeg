@@ -467,7 +467,7 @@ fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gaug
     };
     let geometry = super::super::consolidated_jet_pcurve(
         &jet,
-        &super::super::ConsolidatedCarrierChart::Sphere { sphere: &sphere },
+        &super::super::ConsolidatedCarrierChart::Scaled(sphere.chart()),
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("scaled jet");

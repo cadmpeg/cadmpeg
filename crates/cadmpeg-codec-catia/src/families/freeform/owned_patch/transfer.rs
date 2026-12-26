@@ -43,8 +43,11 @@ const EDGE_SAMPLES: u32 = 40;
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
 pub(super) const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
-const MIN_CLOSED_SOLID_VOLUME_MM3: f64 = 1.0e-3;
 const VOLUME_EDGE_STEPS: u32 = 4;
+type ModelBox = [[f64; 3]; 2];
+/// The regions with a closed exterior shell that the lumps of one container
+/// have, each with the box of that shell.
+type Exteriors = BTreeMap<(usize, usize, usize), Vec<(RegionId, ModelBox)>>;
 type AdmittedEdges = BTreeMap<usize, (usize, usize, usize)>;
 
 #[derive(Clone, Copy)]
@@ -53,8 +56,10 @@ struct ComponentOutcome {
     closed_solid: bool,
 }
 
-fn closed_shell_signed_volume(patches: &[&Patch]) -> Result<Option<f64>, CodecError> {
+/// The signed volume and the box of a closed shell that encloses space.
+fn closed_shell_volume(patches: &[&Patch]) -> Result<Option<(f64, ModelBox)>, CodecError> {
     let mut volume = ShellVolume::default();
+    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     for patch in patches {
         let mut rings = Vec::new();
         let mut start = 0;
@@ -80,11 +85,18 @@ fn closed_shell_signed_volume(patches: &[&Patch]) -> Result<Option<f64>, CodecEr
             start = end;
             rings.push(ring);
         }
-        if volume.add_face(&rings, inside_point(patch)?).is_none() {
+        let inside = inside_point(patch)?;
+        for point in rings.iter().flatten().chain(&inside) {
+            for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
+                bounds[0][axis] = bounds[0][axis].min(value);
+                bounds[1][axis] = bounds[1][axis].max(value);
+            }
+        }
+        if volume.add_face(&rings, inside).is_none() {
             return Ok(None);
         }
     }
-    Ok(volume.signed())
+    Ok(volume.signed().map(|volume| (volume, bounds)))
 }
 
 fn inside_point(patch: &Patch) -> Result<Option<Point3>, CodecError> {
@@ -232,6 +244,7 @@ pub(super) fn append_with_wires(
                 (*source, container, order, *body)
             })
     });
+    let mut exteriors = Exteriors::new();
     let mut count = 0;
     let mut closed_solids = 0;
     let mut inferred_senses = 0;
@@ -306,6 +319,7 @@ pub(super) fn append_with_wires(
                     },
                     &patches,
                     tags,
+                    &mut exteriors,
                     admission,
                 )?;
                 if outcome.appended {
@@ -723,16 +737,7 @@ fn common_vertex_center(points: &[Point3]) -> Option<Point3> {
     if points.iter().all(|point| point.distance(anchor) <= GAP_MM) {
         return None;
     }
-    let (a, b) = points
-        .iter()
-        .enumerate()
-        .flat_map(|(i, a)| points[i + 1..].iter().map(move |b| (a, b)))
-        .max_by(|(a, b), (c, d)| a.distance(**b).total_cmp(&c.distance(**d)))?;
-    let center = Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z));
-    points
-        .iter()
-        .all(|point| point.distance(center) <= GAP_MM)
-        .then_some(center)
+    midpoint_of_ends(points)
 }
 
 fn centered_candidate(
@@ -896,7 +901,7 @@ fn retry_shared_boundary(
         return None;
     }
     record.retry = Some(max_gap_mm);
-    trimmed_face::holes_are_contained(&retry)?.then_some((retry, record))
+    trimmed_face::holes_are_contained(&retry).then_some((retry, record))
 }
 
 #[derive(Clone, Copy)]
@@ -914,6 +919,7 @@ fn append_component(
     placement: ComponentPlacement,
     patches: &[&Patch],
     tags: &BTreeMap<(usize, usize), u32>,
+    exteriors: &mut Exteriors,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<ComponentOutcome, CodecError> {
     let ComponentPlacement {
@@ -972,13 +978,12 @@ fn append_component(
                 false
             }
         });
-    let signed_volume = if manifold_closed {
-        closed_shell_signed_volume(patches)?
+    let volume = if manifold_closed {
+        closed_shell_volume(patches)?
     } else {
         None
     };
-    let closed_solid =
-        signed_volume.is_some_and(|volume| volume.abs() > MIN_CLOSED_SOLID_VOLUME_MM3);
+    let closed_solid = volume.is_some();
     let affine_vertices = patches
         .iter()
         .filter(|patch| patch.recovery.affine_vertex_shift_mm > 0.0)
@@ -1015,27 +1020,48 @@ fn append_component(
         .bodies
         .iter()
         .any(|candidate| candidate.id == body_id);
-    let region = if let Some(container_pos) = container {
-        RegionId::mint(format!(
-            "catia:owned-patch:region#{source}:{root}:{container_pos}"
-        ))
-        .map_err(CodecError::malformed)?
-    } else if closed_solid && !new_body {
-        id!(RegionId, "region", body)
+    let kind = if closed_solid {
+        BodyKind::Solid
     } else {
-        RegionId::mint(format!("catia:owned-patch:region#{source}:{root}"))
-            .map_err(CodecError::malformed)?
+        BodyKind::Sheet
     };
-    let new_region = !ir
-        .geometry
-        .regions
-        .iter()
-        .any(|candidate| candidate.id == region);
-    let flip_shell = match signed_volume {
-        Some(volume) if volume > MIN_CLOSED_SOLID_VOLUME_MM3 => !new_region,
-        Some(volume) if volume < -MIN_CLOSED_SOLID_VOLUME_MM3 => new_region,
-        _ => false,
+    let region_exists = |region: &RegionId| {
+        let regions = &ir.geometry.regions;
+        regions.iter().any(|candidate| candidate.id == *region)
     };
+    let mut region = RegionId::mint(match container {
+        Some(container) => format!("catia:owned-patch:region#{source}:{root}:{container}"),
+        None => format!("catia:owned-patch:region#{source}:{root}"),
+    })
+    .map_err(CodecError::malformed)?;
+    let mut cavity = false;
+    if let Some((_, bounds)) = volume {
+        let solids = container.map(|container| {
+            let solids = exteriors.entry((source, root, container));
+            solids.or_default()
+        });
+        let around = solids.as_ref().and_then(|solids| {
+            let meets = |other: &ModelBox| {
+                (0..3).all(|axis| {
+                    bounds[0][axis] <= other[1][axis] && other[0][axis] <= bounds[1][axis]
+                })
+            };
+            solids.iter().find(|(_, other)| meets(other))
+        });
+        if let Some((around, _)) = around {
+            region = around.clone();
+            cavity = true;
+        } else {
+            if region_exists(&region) {
+                region = id!(RegionId, "region", body);
+            }
+            if let Some(solids) = solids {
+                solids.push((region.clone(), bounds));
+            }
+        }
+    }
+    let new_region = !region_exists(&region);
+    let flip_shell = volume.is_some_and(|(volume, _)| (volume > 0.0) == cavity);
     if new_body {
         admit(
             cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
@@ -1295,26 +1321,20 @@ fn append_component(
         }
         ir.geometry.bodies.push(Body {
             id: body_id,
-            kind: if closed_solid {
-                BodyKind::Solid
-            } else {
-                BodyKind::Sheet
-            },
+            kind,
             transform: None,
             name: None,
             color: None,
             visible: hidden.then_some(false),
             unstated: None,
         });
-    } else if !closed_solid {
-        if let Some(existing) = ir
-            .geometry
-            .bodies
-            .iter_mut()
-            .find(|existing| existing.id == body_id)
-        {
-            existing.kind = BodyKind::Sheet;
-        }
+    } else if let Some(existing) = ir
+        .geometry
+        .bodies
+        .iter_mut()
+        .find(|existing| existing.id == body_id && existing.kind != kind)
+    {
+        existing.kind = BodyKind::General;
     }
     Ok(ComponentOutcome {
         appended: true,
@@ -1355,7 +1375,7 @@ fn append_wire_body(
             "owned_wire",
             u64_from_index(pos),
             tag,
-            Exactness::ByteExact,
+            Exactness::Derived,
         )
     };
     admit(

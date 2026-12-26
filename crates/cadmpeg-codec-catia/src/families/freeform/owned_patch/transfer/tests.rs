@@ -483,27 +483,103 @@ fn closed_manifold_shell_promotes_to_solid_with_exact_orientation() {
     assert_valid_with_root(&mut ir);
 }
 
+fn cube(lo: f64, hi: f64, base: usize, body_slot: usize) -> Vec<Patch> {
+    box_patches(
+        Point3::new(lo, lo, lo),
+        Point3::new(hi, hi, hi),
+        base,
+        body_slot,
+    )
+}
+
+fn inward(mut patches: Vec<Patch>) -> Vec<Patch> {
+    for patch in &mut patches {
+        patch.forward = false;
+        patch.sides.reverse();
+        for side in &mut patch.sides {
+            side.forward = !side.forward;
+        }
+    }
+    patches
+}
+
+#[test]
+fn a_body_with_a_closed_and_an_open_shell_is_a_general_body() {
+    let solid = cube(0.0, 1.0, 100, 10);
+    let mut open = cube(5.0, 6.0, 200, 20);
+    open.pop();
+    let roots = BodyRoots::from([((0, 10), [1].into()), ((0, 20), [1].into())]);
+    let [mut late, mut early] = [solid.clone(), open.clone()];
+    for patch in &mut late {
+        patch.body = (0, 20);
+    }
+    for patch in &mut early {
+        patch.body = (0, 10);
+    }
+    for (solid, open) in [(solid, open), (late, early)] {
+        let (mut ir, _) = appended([solid, open].concat(), &roots);
+        assert_eq!(ir.geometry.shells.len(), 2);
+        assert_eq!(ir.geometry.bodies.len(), 1);
+        assert_eq!(ir.geometry.bodies[0].kind, BodyKind::General);
+        ir.finalize();
+        assert_valid_with_root(&mut ir);
+    }
+}
+
+#[test]
+fn a_tiny_closed_shell_is_a_solid_that_runs_outward() {
+    let (solid, _) = appended(cube(0.0, 0.05, 100, 10), &BodyRoots::new());
+    let (turned, _) = appended(inward(cube(0.0, 0.05, 100, 10)), &BodyRoots::new());
+    assert_eq!(solid.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(turned.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(turned.geometry.faces, solid.geometry.faces);
+}
+
+fn contained(
+    patches: Vec<Patch>,
+    roots: &BodyRoots,
+    containers: &BTreeMap<(usize, usize), (usize, usize)>,
+) -> CadIr {
+    let mut ir = CadIr::empty();
+    crate::test_support::with_service_context(|ctx| {
+        append_with_wires(
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            TransferInput {
+                selected_face_count: patches.len(),
+                patches,
+                wires: Vec::new(),
+                body_roots: roots,
+                containers,
+                tags: &BTreeMap::new(),
+                selected_wire_count: 0,
+                unresolved_selected_groups: 0,
+                hidden_source: None,
+            },
+            &mut LaneRefusals::new(),
+            &mut FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("transfer the lumps");
+    ir
+}
+
+#[test]
+fn a_second_closed_shell_outside_the_first_of_its_container_is_a_solid_of_its_own() {
+    let patches = [cube(0.0, 4.0, 100, 20), cube(10.0, 12.0, 200, 10)].concat();
+    let roots = BodyRoots::from([((0, 10), [1].into()), ((0, 20), [1].into())]);
+    let containers = BTreeMap::from([((0, 20), (100, 0)), ((0, 10), (100, 1))]);
+    let mut ir = contained(patches, &roots, &containers);
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(ir.geometry.regions.len(), 2);
+    assert!(ir.geometry.faces.iter().all(|f| f.sense == Sense::Forward));
+    ir.finalize();
+    assert_valid_with_root(&mut ir);
+}
+
 #[test]
 fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_new_region() {
-    let cube = |lo: f64, hi: f64, base: usize, body_slot: usize| {
-        box_patches(
-            Point3::new(lo, lo, lo),
-            Point3::new(hi, hi, hi),
-            base,
-            body_slot,
-        )
-    };
-    let inward = |mut patches: Vec<Patch>| {
-        for patch in &mut patches {
-            patch.forward = false;
-            patch.sides.reverse();
-            for side in &mut patch.sides {
-                side.forward = !side.forward;
-            }
-        }
-        patches
-    };
-
     let mut patches = cube(0.0, 4.0, 100, 20);
     patches.extend(inward(cube(1.0, 3.0, 200, 10)));
     patches.extend(inward(cube(10.0, 12.0, 300, 30)));
@@ -518,29 +594,7 @@ fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_n
     containers.insert((0, 10), (100, 1));
     containers.insert((0, 30), (200, 0));
 
-    let mut ir = CadIr::empty();
-    let mut annotations = AnnotationBuilder::new();
-    let mut refusal = LaneRefusals::new();
-    crate::test_support::with_service_context(|ctx| {
-        append_with_wires(
-            &mut ir,
-            &mut annotations,
-            TransferInput {
-                patches,
-                wires: Vec::new(),
-                body_roots: &roots,
-                containers: &containers,
-                tags: &BTreeMap::new(),
-                selected_face_count: 18,
-                selected_wire_count: 0,
-                unresolved_selected_groups: 0,
-                hidden_source: None,
-            },
-            &mut refusal,
-            &mut FamilyEntityAdmission::new(ctx),
-        )
-    })
-    .expect("cavity and second lump transfer");
+    let mut ir = contained(patches, &roots, &containers);
 
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);

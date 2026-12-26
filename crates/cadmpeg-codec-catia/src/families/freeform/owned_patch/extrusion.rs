@@ -17,6 +17,7 @@ use super::near;
 
 const DIRECTRIX_FIT_MM: f64 = 0.00015;
 const TANGENT_STEP: f64 = 0.001;
+const TANGENT_DOMAIN_PART: f64 = 0.001;
 const BOUND_AGREEMENT: f64 = 1.0e-9;
 
 pub(super) struct Extrusion {
@@ -126,12 +127,13 @@ impl Extrusion {
             return None;
         }
         let axis = *self.direction.as_raw();
+        let step = TANGENT_STEP.min((domain[1] - domain[0]) * TANGENT_DOMAIN_PART);
         let curve = fit_edge_with_error(
             self.bounds[0],
             |t| {
                 let t = offset.source_parameter(t).clamp(domain[0], domain[1]);
-                let a = point((t - TANGENT_STEP).max(domain[0]))?;
-                let b = point((t + TANGENT_STEP).min(domain[1]))?;
+                let a = point((t - step).max(domain[0]))?;
+                let b = point((t + step).min(domain[1]))?;
                 let unit =
                     UnitVector3::normalized_by_largest_component(b.vector_from(a).cross(axis))?;
                 let p = point(t)?.translated(*unit.as_raw(), offset.distance);
@@ -418,3 +420,47 @@ pub(super) fn uncompressed_3d_jet(bytes: &[u8]) -> Option<NurbsCurve> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_directrix_is_offset_along_its_own_normal() {
+        use crate::wire::bytes::AllocationReferenceEncoding;
+        let end = 0.001;
+        let radius = 0.001;
+        let extrusion = Extrusion {
+            directrix: AllocationReference {
+                value: 0,
+                encoding: AllocationReferenceEncoding::OwnedChild,
+            },
+            direction: UnitVector3::Z_AXIS,
+            bounds: [[0.0, end], [0.0, 1.0]],
+        };
+        let offset = DirectrixOffset {
+            from: [0.0, end],
+            result: [0.0, end],
+            distance: 0.1,
+            identity_continuation: false,
+        };
+        let arc = |t: f64| {
+            Some(Point3::new(
+                radius * (t / radius).cos(),
+                radius * (t / radius).sin(),
+                0.0,
+            ))
+        };
+        let surface = extrusion
+            .surface(&offset, [0.0, end], arc)
+            .expect("offset arc");
+        for row in [0, surface.u_count() - 1] {
+            let point = surface.pole(row, 0).expect("pole").get();
+            let distance = point.x.hypot(point.y);
+            assert!((distance - (radius + 0.1)).abs() < 1.0e-6, "{distance}");
+        }
+        let angle = end / radius;
+        let last = surface.pole(surface.u_count() - 1, 0).expect("pole").get();
+        assert!((last.y.atan2(last.x) - angle).abs() < 1.0e-3, "{last:?}");
+    }
+}
