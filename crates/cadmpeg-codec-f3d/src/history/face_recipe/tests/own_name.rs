@@ -52,6 +52,7 @@ fn two_named_faces_that_bind_the_same_nodes_need_a_complete_name() {
         let admitted = index.resolve_admitted_own_name(&operand, &topology, admits, &work);
         let deleted = faces.iter().copied().collect();
         let of_deleted = index.resolve_deleted_own_name(&operand, &topology, &deleted, &work);
+        let of_deleted = of_deleted.map(|read| read.map(|(face, _)| face));
         assert_eq!(admitted, of_deleted, "{faces:?}");
         admitted.unwrap()
     };
