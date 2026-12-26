@@ -1630,7 +1630,7 @@ fn edge_recipe_scope_binding_with_peer(
     } else {
         vec![scope]
     };
-    let bindings = bind_scope_histories(
+    let read = crate::history::scope_histories::read_scope_histories(
         &scopes,
         &[],
         &[],
@@ -1643,7 +1643,8 @@ fn edge_recipe_scope_binding_with_peer(
         &[],
         &mut notes,
     );
-    (bindings, notes)
+    assert_eq!(read.inferred, read.bound.keys().cloned().collect());
+    (read.bound, notes)
 }
 
 #[test]

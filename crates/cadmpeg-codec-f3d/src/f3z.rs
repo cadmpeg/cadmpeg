@@ -66,7 +66,7 @@ pub(crate) fn decode_input_with<'a>(
     drop(design);
     let mut decoded =
         crate::decode::finish_standalone(ctx, token, root.window(), prepared, full_native)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     drop(scan_arena);
     Ok(decoded)
 }
@@ -84,8 +84,35 @@ pub(crate) fn decode_scanned(
     }
     let followed = derives::single::resolve(ctx, scan)?;
     let mut decoded = crate::decode::decode_scanned_single(ctx, token, scan)?;
-    derives::single::apply(ctx, token, &followed, &mut decoded)?;
+    link_derives(ctx, token, &followed, &mut decoded)?;
     Ok(decoded)
+}
+
+/// Links the derives of the single document `decoded` to the definitions of
+/// their source documents. The two forms of a derive record give one document
+/// at one version one definition.
+fn link_derives(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    followed: &derives::Followed,
+    decoded: &mut Decoded,
+) -> Result<(), CodecError> {
+    derives::single::apply(ctx, token, followed, decoded)?;
+    let removed = crate::design_v11::derived_context::unite(
+        &mut decoded.ir,
+        false,
+        &mut decoded.body.losses,
+    )?;
+    if !removed.is_empty() {
+        let removed = removed
+            .iter()
+            .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        let annotations = &mut decoded.source_fidelity.annotations;
+        annotations.retain_entities(|id| !removed.contains(id));
+        decoded.ir.finalize();
+    }
+    Ok(())
 }
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {
@@ -782,6 +809,7 @@ fn finalize_result(
                     )?;
                     projected.carried.extend(projection.carried);
                     projected.line_endpoints += projection.projected_ends;
+                    projected.stated_outputs.extend(projection.stated_outputs);
                     pending_picks.push(CommittedMember {
                         job_index,
                         ok: true,
@@ -1127,6 +1155,7 @@ fn finalize_result(
             &mut body.losses,
         );
     }
+    projected.stated_outputs.note(&mut body.losses);
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);
     }
@@ -1139,7 +1168,6 @@ fn finalize_result(
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
-    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(
         ctx,
         token,
@@ -1147,6 +1175,13 @@ fn finalize_result(
         followed,
         &mut body.losses,
         &mut body.notes,
+    )?;
+    crate::design_v11::derived_context::unite(&mut ir, true, &mut body.losses)?;
+    crate::design_v11::exactness::annotate(
+        &ir,
+        &mut source_fidelity.annotations,
+        projected.marks,
+        &projected.chosen_names,
     )?;
     crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {

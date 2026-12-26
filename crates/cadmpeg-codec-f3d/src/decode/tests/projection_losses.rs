@@ -213,17 +213,23 @@ fn a_curve_without_an_entity_is_charged_by_name() {
 }
 
 #[test]
-fn an_owned_surface_without_an_entity_is_charged_by_name() {
-    let mut native = F3dNative::default();
-    native.sketch_surfaces = vec![surface(50, None), surface(51, Some(1))];
-    let losses = projection_losses(&native, &Sketches::default());
-    assert_names_one(
-        &losses,
-        F3dLossCode::SketchSurfaceUnprojected,
-        &native.sketch_surfaces[1].id,
-    );
-    assert!(!losses[0].message.contains(&native.sketch_surfaces[0].id));
-    assert_eq!(losses.len(), 1, "{losses:?}");
+fn a_surface_without_an_entity_is_charged_by_name_with_or_without_an_owner() {
+    for owner in [None, Some(1)] {
+        let mut native = F3dNative::default();
+        native.sketch_surfaces = vec![surface(50, owner), surface(51, owner)];
+        let sketches = Sketches {
+            entities: vec![entity_of(&native.sketch_surfaces[0].id)],
+            ..Sketches::default()
+        };
+        let losses = projection_losses(&native, &sketches);
+        assert_names_one(
+            &losses,
+            F3dLossCode::SketchSurfaceUnprojected,
+            &native.sketch_surfaces[1].id,
+        );
+        assert!(!losses[0].message.contains(&native.sketch_surfaces[0].id));
+        assert_eq!(losses.len(), 1, "{losses:?}");
+    }
 }
 
 #[test]

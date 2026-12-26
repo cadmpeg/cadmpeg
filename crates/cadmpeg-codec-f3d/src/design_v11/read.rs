@@ -58,7 +58,10 @@ use cadmpeg_f3d_native::records::decal::DesignDecalImage;
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, derived_base_owner, partly_captured_owners,
+    derived_base_groups, derived_base_owner, named_owner, partly_captured_owners,
+};
+use cadmpeg_f3d_native::records::feature::derived_context::{
+    DesignDerivedContext, DesignDerivedContextScope,
 };
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -139,6 +142,7 @@ pub(super) struct Index<'a> {
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    derived_contexts: super::derived_context::Contexts<'a>,
     partly_captured: HashSet<(&'a str, u32)>,
     work_points: HashMap<FeatureId, FinitePoint3>,
     history: &'a [Feature],
@@ -682,6 +686,7 @@ impl<'a> Index<'a> {
                 ))
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
+            derived_contexts: super::derived_context::index(&records.design_derived_contexts),
             partly_captured: partly_captured_owners(&records.design_parameter_scopes),
             work_points: records
                 .design_parameter_scopes
@@ -874,6 +879,23 @@ impl<'a> Read<'a> {
                     .contains(&crate::record_ids::neutral_feature_id(other))
             }))
         .then_some(group)
+    }
+
+    /// The derive record that owns the derived base scopes of the feature of
+    /// `scope`, and these scopes. `None` where the record leaves out one of them.
+    pub(super) fn derived_context(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<(&'a DesignDerivedContext, Vec<&'a DesignDerivedContextScope>)> {
+        let key = (native_stream(&scope.id)?, named_owner(scope)?);
+        let context = self.index.derived_contexts.get(&key)?;
+        let led = context.scopes(
+            self.derived_bases(scope)
+                .unwrap_or(&[scope])
+                .iter()
+                .map(|scope| scope.record_index),
+        )?;
+        Some((context.record, led))
     }
 
     pub(super) fn partly_captured(&self, scope: &'a DesignParameterScope) -> bool {
