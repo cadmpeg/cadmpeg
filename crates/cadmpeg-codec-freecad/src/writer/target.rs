@@ -111,6 +111,19 @@ const PATCH_DECLINED: &str =
     "the document changed after its decode in records that a patch of the retained Document.xml \
      does not write";
 
+/// Whether a `SolidWorks` design history takes the synthesis design writer.
+///
+/// The parametric plan admits a narrow resolved history. A `SolidWorks` part
+/// reads patterns, holes, and dress-ups that the design writer lowers, so its
+/// history is written by synthesis instead.
+pub(super) fn solidworks_design(ir: &CadIr) -> bool {
+    super::design::applies(ir)
+        && ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() == "sldprt")
+}
+
 /// Choose the retained graph, the design history, or neutral topology once.
 ///
 /// An input without a retained document is constructed. A retained document
@@ -184,7 +197,7 @@ fn states_model(ir: &CadIr) -> bool {
 /// and the product structure of a document whose history has no `FreeCAD` form.
 fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
-    if !super::parametric::has_history(ir) {
+    if !super::parametric::has_history(ir) || solidworks_design(ir) {
         return super::synthesis::plan(ctx, input);
     }
     match super::parametric::plan(ir) {
