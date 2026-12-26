@@ -2404,9 +2404,12 @@ mod tests {
             &bulk,
             &readable,
             &[
-                ("FusionAssetName[Active]/Design2/BulkStream.dat", &[0; 32]),
                 (
-                    "FusionAssetName[Active]/Design2/MetaStream.dat",
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
+                    &[0; 32],
+                ),
+                (
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/MetaStream.dat",
                     &past_the_end,
                 ),
             ],
