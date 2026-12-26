@@ -1245,16 +1245,12 @@ pub(in super::super) fn transfer_positional_cylinders(
         summary.round_edge_transferred_carriers +=
             usize::from(mechanism == CylinderFrameMechanism::RoundEdgeEndpoint);
     }
-    let visible = scan
-        .surfaces
-        .parameters
-        .iter()
-        .filter(|record| {
-            !scan
-                .surfaces
-                .withheld_cap_surface_ids
-                .contains(&record.surface_id)
-        });
+    let visible = scan.surfaces.parameters.iter().filter(|record| {
+        !scan
+            .surfaces
+            .withheld_cap_surface_ids
+            .contains(&record.surface_id)
+    });
     transfer_losses.extend(
         visible
             .chain(&scan.surfaces.nonvisible_parameters)
