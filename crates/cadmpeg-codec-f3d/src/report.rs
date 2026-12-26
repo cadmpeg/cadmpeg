@@ -205,14 +205,21 @@ pub(crate) fn header_losses(
         else {
             continue;
         };
-        kernel_header_losses(&brep.name, header, true, losses)?;
+        kernel_tolerance_losses(&brep.name, header, losses)?;
+        for field in header.unreadable_product_fields() {
+            let message = format!(
+                "BREP {} header {field} is unreadable; independent records retained",
+                brep.name
+            );
+            losses.push(crate::loss::F3dLossCode::KernelHeaderMetadataUnresolved.note(message));
+        }
     }
     for name in crate::container::text_brep_names(scan) {
         let Some(crate::container::TextBrepFraming::Parsed(stream)) = scan.text_breps.get(name)
         else {
             continue;
         };
-        kernel_header_losses(name, &stream.header.as_kernel_header(), false, losses)?;
+        kernel_tolerance_losses(name, &stream.header.as_kernel_header(), losses)?;
         for diagnostic in stream.header.diagnostics.iter().chain(&stream.framing) {
             let message = format!(
                 "text BREP {name} byte {}: {}; independent records retained",
@@ -234,22 +241,14 @@ pub(crate) fn header_losses(
     Ok(())
 }
 
-fn kernel_header_losses(
+fn kernel_tolerance_losses(
     name: &str,
     header: &cadmpeg_asm::kernel_header::KernelHeader,
-    report_metadata: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut tolerances = cadmpeg_ir::units::Tolerances::default();
-    let diagnostics = header.apply_to(&mut tolerances);
-    for (field, _) in &diagnostics.invalid_tolerances {
-        let wire_field = if *field == "linear" {
-            "resabs"
-        } else {
-            "resnor"
-        };
+    for (field, _) in header.refused_tolerances() {
         let message = format!(
-            "BREP {name} header {wire_field} cannot supply a positive finite document tolerance; value left uninterpreted"
+            "BREP {name} header {field} tolerance cannot supply a positive finite document tolerance; value left uninterpreted"
         );
         let stream = cadmpeg_ir::StreamName::try_from(name.to_owned())
             .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -258,32 +257,6 @@ fn kernel_header_losses(
                 .note(message)
                 .with_provenance(cadmpeg_ir::SourceProvenance::in_stream("f3d", stream, 0)),
         );
-    }
-    if !diagnostics
-        .invalid_tolerances
-        .iter()
-        .any(|(field, _)| *field == "linear")
-        && tolerances.linear.get() < crate::decode::MIN_ANALYTIC_LINEAR_TOLERANCE_MM
-    {
-        let message = format!(
-            "BREP {name} header resabs {} mm is below the analytic linear tolerance floor {} mm",
-            tolerances.linear.get(),
-            crate::decode::MIN_ANALYTIC_LINEAR_TOLERANCE_MM
-        );
-        let stream = cadmpeg_ir::StreamName::try_from(name.to_owned())
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        losses.push(
-            crate::loss::F3dLossCode::KernelHeaderToleranceUnresolved
-                .note(message)
-                .with_provenance(cadmpeg_ir::SourceProvenance::in_stream("f3d", stream, 0)),
-        );
-    }
-    if report_metadata {
-        for field in diagnostics.unreadable_fields {
-            let message =
-                format!("BREP {name} header {field} is unreadable; independent records retained");
-            losses.push(crate::loss::F3dLossCode::KernelHeaderMetadataUnresolved.note(message));
-        }
     }
     Ok(())
 }

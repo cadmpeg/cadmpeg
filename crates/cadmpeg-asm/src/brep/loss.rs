@@ -28,16 +28,6 @@ pub fn unmapped_support_chart_message(curve_id: &str, side: usize) -> String {
     )
 }
 
-/// The message of each support side of `curves` that keeps a native parameter
-/// curve without a neutral surface.
-pub fn unmapped_support_charts(curves: &[ProceduralCurve]) -> impl Iterator<Item = String> + '_ {
-    curves.iter().flat_map(|curve| {
-        curve
-            .unmapped_support_sides()
-            .map(|side| unmapped_support_chart_message(curve.id.as_str(), side))
-    })
-}
-
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
@@ -51,46 +41,32 @@ pub enum RetainedKind {
     Shell,
     /// A record whose name has no leading component.
     Unnamed,
-    /// A carrier record that the decode did not type.
-    Carrier,
 }
 
 impl RetainedKind {
     /// Reads the kind from the identity that the decode gives a retained
-    /// record.
+    /// record. `None` for a carrier record that the decode did not type; the
+    /// losses of the untyped surfaces and curves cover it.
     #[must_use]
-    pub fn of(record: &UnknownRecord) -> Self {
+    pub fn of(record: &UnknownRecord) -> Option<Self> {
         let id = record.id().as_str();
         let scope = id.split_once('#').map_or(id, |(scope, _)| scope);
-        match scope.rsplit(':').next() {
-            Some("tvertex") => Self::Vertex,
-            Some("tedge") => Self::Edge,
-            Some("shell") => Self::Shell,
-            Some(UNNAMED_RECORD) => Self::Unnamed,
-            _ => Self::Carrier,
+        match scope.rsplit(':').next()? {
+            "tvertex" => Some(Self::Vertex),
+            "tedge" => Some(Self::Edge),
+            "shell" => Some(Self::Shell),
+            UNNAMED_RECORD => Some(Self::Unnamed),
+            _ => None,
         }
-    }
-
-    /// Whether the record holds content that no typed arena states. A
-    /// tolerant vertex or edge is in the topology without its tolerance.
-    #[must_use]
-    pub fn is_untyped(self) -> bool {
-        !matches!(self, Self::Vertex | Self::Edge)
     }
 }
 
 /// One thing that a kernel decode left out or assumed. The text names what is
 /// lost and what remains; each format gives the loss its own code.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum AsmLoss<'a> {
-    /// A tolerant vertex whose tolerance is not positive and finite.
-    VertexToleranceUnresolved,
-    /// A tolerant edge whose tolerance is not positive and finite.
-    EdgeToleranceUnresolved,
-    /// A shell without admissible members or owner.
-    ShellUnprojected,
-    /// A record whose name has no leading component.
-    RecordNameUnresolved,
+    /// The document keeps a source record beside the typed model.
+    RecordRetained(RetainedKind),
     /// A face record states no loop on a surface that no face covers whole.
     FaceBoundaryUnstated(&'a UnboundedFace),
     /// Face records state no surface record, so the document holds no face for
@@ -159,10 +135,7 @@ pub enum AsmLoss<'a> {
         coedges: usize,
     },
     /// Records of kinds that the decode does not read are not in the document.
-    RecordsUnread {
-        /// The number of records.
-        records: usize,
-    },
+    RecordsUnread(BTreeMap<&'a str, usize>),
     /// A procedural curve support side retaining its native pcurve without a
     /// neutral surface chart.
     UnmappedSupportChart {
@@ -178,7 +151,7 @@ pub enum AsmLoss<'a> {
 pub fn settle_losses<'a>(
     asm_losses: impl IntoIterator<Item = AsmLoss<'a>>,
     procedural_curves: &'a [ProceduralCurve],
-    mut map: impl FnMut(AsmLoss<'a>) -> LossNote,
+    mut note: impl FnMut(&AsmLoss<'a>) -> LossNote,
 ) -> Vec<LossNote> {
     asm_losses
         .into_iter()
@@ -190,7 +163,7 @@ pub fn settle_losses<'a>(
                     side,
                 })
         }))
-        .map(&mut map)
+        .map(|loss| note(&loss))
         .collect()
 }
 
@@ -199,10 +172,17 @@ pub struct KindCounts<'a>(pub &'a Kinds);
 
 impl fmt::Display for KindCounts<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_separated(formatter, self.0, ", ", |formatter, (name, count)| {
-            write!(formatter, "{name}={count}")
-        })
+        write_kinds(formatter, self.0)
     }
+}
+
+fn write_kinds<K: fmt::Display>(
+    formatter: &mut fmt::Formatter<'_>,
+    kinds: &BTreeMap<K, usize>,
+) -> fmt::Result {
+    write_separated(formatter, kinds, ", ", |formatter, (name, count)| {
+        write!(formatter, "{name}={count}")
+    })
 }
 
 fn edge_ids<'a>(edges: impl Iterator<Item = &'a cadmpeg_ir::ids::EdgeId>) -> Vec<&'a str> {
@@ -217,10 +197,12 @@ fn edge_ids<'a>(edges: impl Iterator<Item = &'a cadmpeg_ir::ids::EdgeId>) -> Vec
 impl fmt::Display for AsmLoss<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::VertexToleranceUnresolved => formatter.write_str("evaluated vertex tolerance is not positive and finite; tolerance left unset; source record retained"),
-            Self::EdgeToleranceUnresolved => formatter.write_str("edge tolerance is not positive and finite; tolerance left unset; source record retained"),
-            Self::ShellUnprojected => formatter.write_str("shell has no admissible members or owner; shell omitted from region references; source record retained"),
-            Self::RecordNameUnresolved => formatter.write_str("record name has no leading component; identity uses its record-table index; source record retained"),
+            Self::RecordRetained(kind) => formatter.write_str(match kind {
+                RetainedKind::Vertex => "evaluated vertex tolerance is not positive and finite; tolerance left unset; source record retained",
+                RetainedKind::Edge => "edge tolerance is not positive and finite; tolerance left unset; source record retained",
+                RetainedKind::Shell => "shell has no admissible members or owner; shell omitted from region references; source record retained",
+                RetainedKind::Unnamed => "record name has no leading component; identity uses its record-table index; source record retained",
+            }),
             Self::FaceBoundaryUnstated(face) => write!(
                 formatter,
                 "face record {} states no loop on a {}, which no face covers whole: face {} is stated partial",
@@ -309,10 +291,11 @@ impl fmt::Display for AsmLoss<'_> {
                 formatter,
                 "{coedges} tolerant coedge record(s) keep their parameter interval; their extension fields are not read because the save format states no settled layout or the stored fields do not match it"
             ),
-            Self::RecordsUnread { records } => write!(
-                formatter,
-                "{records} record(s) of kinds that the decoder does not read are not in the document"
-            ),
+            Self::RecordsUnread(ref kinds) => {
+                let records = kinds.values().sum::<usize>();
+                write!(formatter, "{records} record(s) of kinds that the decoder does not read are not in the document: ")?;
+                write_kinds(formatter, kinds)
+            }
             Self::UnmappedSupportChart { curve, side } => {
                 formatter.write_str(&unmapped_support_chart_message(curve, side))
             }
@@ -373,7 +356,7 @@ fn losses<'a>(
     let mut invalid_use_curves = 0;
     let mut unsettled_extensions = 0;
     let mut unread_extension_tails = 0;
-    let mut unread_records = 0;
+    let mut unread_records = BTreeMap::new();
     for (kind, &count) in other_record_kinds {
         match kind.as_str() {
             stats::CACHED_SURFACE_UNTYPED => cached_surfaces = count,
@@ -382,20 +365,19 @@ fn losses<'a>(
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
             stats::TEDGE_TOLERANCE_UNRESOLVED => {}
-            _ => unread_records += count,
+            kind => {
+                unread_records.insert(kind, count);
+            }
         }
     }
 
     let mut losses = Vec::with_capacity(unknowns.len() + unbounded_faces.len());
-    losses.extend(unknowns.iter().filter_map(|record| {
-        Some(match RetainedKind::of(record) {
-            RetainedKind::Vertex => AsmLoss::VertexToleranceUnresolved,
-            RetainedKind::Edge => AsmLoss::EdgeToleranceUnresolved,
-            RetainedKind::Shell => AsmLoss::ShellUnprojected,
-            RetainedKind::Unnamed => AsmLoss::RecordNameUnresolved,
-            RetainedKind::Carrier => return None,
-        })
-    }));
+    losses.extend(
+        unknowns
+            .iter()
+            .filter_map(RetainedKind::of)
+            .map(AsmLoss::RecordRetained),
+    );
     losses.extend(unbounded_faces.iter().map(AsmLoss::FaceBoundaryUnstated));
     if !missing_face_surface_kinds.is_empty() {
         losses.push(AsmLoss::FacesWithoutSurface {
@@ -461,10 +443,8 @@ fn losses<'a>(
             coedges: unread_extension_tails,
         });
     }
-    if unread_records > 0 {
-        losses.push(AsmLoss::RecordsUnread {
-            records: unread_records,
-        });
+    if !unread_records.is_empty() {
+        losses.push(AsmLoss::RecordsUnread(unread_records));
     }
     losses
 }
@@ -487,7 +467,12 @@ pub fn retain_records(
     let records = records
         .into_iter()
         .map(|record| {
-            if record.untyped().is_empty() && RetainedKind::of(&record).is_untyped() {
+            // A tolerant vertex or edge is in the topology without its tolerance.
+            let typed = matches!(
+                RetainedKind::of(&record),
+                Some(RetainedKind::Vertex | RetainedKind::Edge)
+            );
+            if record.untyped().is_empty() && !typed {
                 record.with_untyped([ArenaClass::Model])
             } else {
                 record

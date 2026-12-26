@@ -1048,7 +1048,7 @@ impl AsmIncrementalEngine {
             .and_then(|h| h.entity_count)
             .and_then(|c| i64::try_from(c).ok());
         let save_format_major = input.header.and_then(KernelHeader::save_format_major);
-        let resabs = input.header.and_then(|h| h.linear);
+        let resabs = input.header.and_then(KernelHeader::linear_tolerance);
 
         // Subphase 0 (Sequential O(Δ)): Update LiveSlotGraph & reachability!
         let mut delta = self

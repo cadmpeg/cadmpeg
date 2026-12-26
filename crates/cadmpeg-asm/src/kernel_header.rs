@@ -156,17 +156,6 @@ pub struct KernelHeader {
     pub angular: Option<f64>,
 }
 
-/// Diagnostics produced by validating a [`KernelHeader`]'s product metadata
-/// and tolerance fields.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HeaderDiagnostics {
-    /// Product metadata fields whose framed bytes could not be decoded as UTF-8.
-    pub unreadable_fields: Vec<&'static str>,
-    /// Tolerance fields (`"linear"` or `"angular"`) whose raw values do not
-    /// yield a positive finite IR tolerance.
-    pub invalid_tolerances: Vec<(&'static str, f64)>,
-}
-
 /// Flag bit selecting the optional construction-history partition.
 pub const HISTORY_PARTITION_FLAG: u64 = 1;
 
@@ -189,39 +178,34 @@ impl KernelHeader {
         .filter_map(|(name, value)| value.is_none().then_some(name))
     }
 
-    /// States the two tolerances of the header in `tolerances`, the linear one
-    /// in millimetres. Returns the name and the stored value of each tolerance
-    /// that is not positive and finite; it leaves its default in place.
-    pub fn state_tolerances(&self, tolerances: &mut Tolerances) -> Vec<(&'static str, f64)> {
-        let mut refused = Vec::new();
-        if let Some(value) = self.linear {
-            match PositiveLength::new(value * LEN_TO_MM) {
-                Some(linear) => tolerances.linear = linear,
-                None => refused.push(("linear", value)),
-            }
-        }
-        if let Some(value) = self.angular {
-            match PositiveAngle::new(value) {
-                Some(angular) => tolerances.angular = angular,
-                None => refused.push(("angular", value)),
-            }
-        }
-        refused
-    }
-
-    /// Applies the header tolerances to `tolerances` and returns all unreadable
-    /// product metadata fields and invalid tolerance values.
-    pub fn apply_to(&self, tolerances: &mut Tolerances) -> HeaderDiagnostics {
-        HeaderDiagnostics {
-            unreadable_fields: self.unreadable_product_fields().collect(),
-            invalid_tolerances: self.state_tolerances(tolerances),
-        }
-    }
-
-    /// Read-only metadata and tolerance diagnostics for inspection passes.
+    /// The absolute distance tolerance in millimetres, where the stored value
+    /// is positive and finite.
     #[must_use]
-    pub fn diagnostics(&self) -> HeaderDiagnostics {
-        self.apply_to(&mut Tolerances::default())
+    pub fn linear_tolerance(&self) -> Option<PositiveLength> {
+        PositiveLength::new(self.linear? * LEN_TO_MM)
+    }
+
+    /// The normal tolerance, where the stored value is positive and finite.
+    #[must_use]
+    pub fn angular_tolerance(&self) -> Option<PositiveAngle> {
+        PositiveAngle::new(self.angular?)
+    }
+
+    /// The name and the stored value of each stated tolerance that is not
+    /// positive and finite.
+    pub fn refused_tolerances(&self) -> impl Iterator<Item = (&'static str, f64)> {
+        let linear = self.linear.filter(|_| self.linear_tolerance().is_none());
+        let angular = self.angular.filter(|_| self.angular_tolerance().is_none());
+        [("linear", linear), ("angular", angular)]
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+    }
+
+    /// States the two tolerances of the header in `tolerances`. One that the
+    /// header does not state, or that is refused, keeps its default.
+    pub fn state_tolerances(&self, tolerances: &mut Tolerances) {
+        tolerances.linear = self.linear_tolerance().unwrap_or(tolerances.linear);
+        tolerances.angular = self.angular_tolerance().unwrap_or(tolerances.angular);
     }
 
     /// Major component of the encoded ACIS save-format version.
@@ -442,30 +426,39 @@ mod tests {
     }
 
     #[test]
-    fn apply_to_and_diagnostics_report_unreadable_fields_and_invalid_tolerances() {
-        let header = super::KernelHeader {
-            save_format_version: Some(3200),
-            entity_count: Some(1),
-            flags: Some(0),
-            product_family: None,
-            product_version: Some("v1".to_owned()),
-            save_date: None,
-            scale: Some(10.0),
-            linear: Some(2.0e-5),
-            angular: Some(-1.0),
-        };
-        let mut tolerances = cadmpeg_ir::units::Tolerances::default();
-        let applied = header.apply_to(&mut tolerances);
-        assert_eq!(tolerances.linear.get(), 2.0e-4);
-        assert_eq!(
-            tolerances.angular,
-            cadmpeg_ir::units::Tolerances::default().angular
-        );
-        assert_eq!(
-            applied.unreadable_fields,
-            vec!["product family", "save date"]
-        );
-        assert_eq!(applied.invalid_tolerances, vec![("angular", -1.0)]);
-        assert_eq!(header.diagnostics(), applied);
+    fn a_refused_tolerance_keeps_its_default_beside_a_stated_one() {
+        let default = cadmpeg_ir::units::Tolerances::default();
+        for (linear, angular, refused) in [
+            (Some(2.0e-5), Some(-1.0), vec![("angular", -1.0)]),
+            (Some(0.0), Some(1.0e-3), vec![("linear", 0.0)]),
+            (Some(f64::MAX), None, vec![("linear", f64::MAX)]),
+            (None, None, vec![]),
+        ] {
+            let header = super::KernelHeader {
+                save_format_version: None,
+                entity_count: None,
+                flags: None,
+                product_family: None,
+                product_version: None,
+                save_date: None,
+                scale: None,
+                linear,
+                angular,
+            };
+            let mut tolerances = default;
+            header.state_tolerances(&mut tolerances);
+            let stated = |name| refused.iter().all(|(held, _)| *held != name);
+            let expected_linear = linear.filter(|_| stated("linear"));
+            let expected_angular = angular.filter(|_| stated("angular"));
+            assert_eq!(
+                tolerances.linear.get(),
+                expected_linear.map_or(default.linear.get(), |value| value * 10.0)
+            );
+            assert_eq!(
+                tolerances.angular.get(),
+                expected_angular.unwrap_or(default.angular.get())
+            );
+            assert_eq!(header.refused_tolerances().collect::<Vec<_>>(), refused);
+        }
     }
 }

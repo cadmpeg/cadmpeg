@@ -1175,7 +1175,7 @@ fn decode_graph_with_workers(
                 tolerant_intervals.push((id, interval));
             }
         }
-        let resabs = header.and_then(|header| header.linear);
+        let resabs = header.and_then(crate::kernel_header::KernelHeader::linear_tolerance);
         line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?;
     }
     emit_attributes_dense(

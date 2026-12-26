@@ -12,10 +12,6 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 const EXPECTED_HEADER_LINEAR_TOLERANCE: f64 = 1.0e-5;
-const HEADER_NORMAL_TOLERANCE_RADIANS: f64 = 1.0e-10;
-const ABOVE_FLOOR_RESABS_CM: f64 = 2.0e-8;
-const BELOW_FLOOR_RESABS_CM: f64 = 5.0e-9;
-const ABOVE_FLOOR_RESABS_MM: f64 = 2.0e-7;
 
 use cadmpeg_core::container::ContainerRole;
 
@@ -584,62 +580,6 @@ fn smbh_header_string_region_starts_at_byte_47() {
         asm_header::record_stream_start(&prefix),
         Some(prefix.len()),
         "record stream starts right after the header"
-    );
-}
-
-fn header_with_tolerances(
-    linear: Option<f64>,
-    angular: Option<f64>,
-) -> cadmpeg_asm::kernel_header::KernelHeader {
-    cadmpeg_asm::kernel_header::KernelHeader {
-        save_format_version: None,
-        entity_count: None,
-        flags: None,
-        product_family: None,
-        product_version: None,
-        save_date: None,
-        scale: None,
-        linear,
-        angular,
-    }
-}
-
-#[test]
-fn kernel_tolerance_below_precision_floor_is_unsupported() {
-    let error = super::super::admit_kernel_tolerances(&header_with_tolerances(
-        Some(BELOW_FLOOR_RESABS_CM),
-        Some(HEADER_NORMAL_TOLERANCE_RADIANS),
-    ))
-    .unwrap_err();
-    assert!(
-        matches!(error, cadmpeg_core::CodecError::NotImplemented(message) if message.contains("tolerance floor"))
-    );
-}
-
-#[test]
-fn kernel_tolerance_invalid_values_keep_defaults_and_the_other_field() {
-    let default = cadmpeg_ir::units::Tolerances::default();
-    for value in [f64::NAN, f64::INFINITY, -1.0, 0.0, f64::MAX] {
-        let recovered = super::super::admit_kernel_tolerances(&header_with_tolerances(
-            Some(value),
-            Some(0.001),
-        ))
-        .unwrap();
-        assert_eq!(recovered.linear, default.linear);
-        assert_eq!(recovered.angular.get(), 0.001);
-    }
-    for value in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
-        let recovered = super::super::admit_kernel_tolerances(&header_with_tolerances(
-            Some(ABOVE_FLOOR_RESABS_CM),
-            Some(value),
-        ))
-        .unwrap();
-        assert_eq!(recovered.linear.get(), ABOVE_FLOOR_RESABS_MM);
-        assert_eq!(recovered.angular, default.angular);
-    }
-    assert_eq!(
-        super::super::admit_kernel_tolerances(&header_with_tolerances(None, None)).unwrap(),
-        default
     );
 }
 

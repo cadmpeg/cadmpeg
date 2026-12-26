@@ -203,11 +203,7 @@ pub(crate) fn binary_header_losses(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<LossNote>,
 ) {
-    binary_header_field_losses(&header.diagnostics().unreadable_fields, losses);
-}
-
-pub(crate) fn binary_header_field_losses(fields: &[&'static str], losses: &mut Vec<LossNote>) {
-    for &field in fields {
+    for field in header.unreadable_product_fields() {
         losses.push(SatLossCode::HeaderMetadataNoncanonical.note(format!(
             "binary header {field} is unreadable; independent records retained"
         )));

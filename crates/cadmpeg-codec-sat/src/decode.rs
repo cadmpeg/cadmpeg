@@ -383,11 +383,11 @@ fn build_result(
         cadmpeg_core::text::named_entries("the acis header", attributes)?,
     ));
     let mut losses = Vec::new();
-    let diagnostics = header.apply_to(&mut ir.tolerances);
     if text_dialect.is_none() {
-        crate::loss::binary_header_field_losses(&diagnostics.unreadable_fields, &mut losses);
+        crate::loss::binary_header_losses(header, &mut losses);
     }
-    for (name, value) in diagnostics.invalid_tolerances {
+    header.state_tolerances(&mut ir.tolerances);
+    for (name, value) in header.refused_tolerances() {
         losses.push(SatLossCode::HeaderToleranceUnresolved.note(format!(
             "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
         )));
@@ -415,7 +415,7 @@ fn build_result(
     let mut given_up = Vec::new();
     let mut kept = Vec::with_capacity(remainder.unknowns.len());
     for record in std::mem::take(&mut remainder.unknowns) {
-        if RetainedKind::of(&record) != RetainedKind::Shell {
+        if RetainedKind::of(&record) != Some(RetainedKind::Shell) {
             kept.push(record);
             continue;
         }
@@ -514,13 +514,13 @@ fn build_result(
     })
 }
 
-fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
-        AsmLoss::VertexToleranceUnresolved => SatLossCode::VertexToleranceUnresolved,
-        AsmLoss::EdgeToleranceUnresolved => SatLossCode::EdgeToleranceUnresolved,
-        AsmLoss::RecordNameUnresolved => SatLossCode::SourceRecordNameUnresolved,
+        AsmLoss::RecordRetained(RetainedKind::Vertex) => SatLossCode::VertexToleranceUnresolved,
+        AsmLoss::RecordRetained(RetainedKind::Edge) => SatLossCode::EdgeToleranceUnresolved,
+        AsmLoss::RecordRetained(RetainedKind::Unnamed) => SatLossCode::SourceRecordNameUnresolved,
         AsmLoss::FaceBoundaryUnstated(_) => SatLossCode::TopologyFaceBoundaryUnstated,
-        AsmLoss::ShellUnprojected | AsmLoss::FacesWithoutSurface { .. } => {
+        AsmLoss::RecordRetained(RetainedKind::Shell) | AsmLoss::FacesWithoutSurface { .. } => {
             SatLossCode::TopologyFacesNotEmitted
         }
         AsmLoss::SurfaceUndecoded { .. }
@@ -538,7 +538,7 @@ fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             SatLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread { .. } => SatLossCode::FramingRecordsUnread,
+        AsmLoss::RecordsUnread(_) => SatLossCode::FramingRecordsUnread,
         AsmLoss::UnmappedSupportChart { .. } => SatLossCode::GeometrySupportChartUnresolved,
     };
     code.note(loss.to_string())

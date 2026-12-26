@@ -5888,31 +5888,17 @@ impl SelectedBreps {
             self.solved.remove(&breps[0].name);
             return Ok(pending);
         }
-        let mut wave_ranges = Vec::new();
-        let mut pos = 0;
-        while pos < breps.len() {
-            let mut end = pos + 1;
-            let mut weight = breps[pos].uncompressed_len;
-            while end < breps.len() {
-                let next_w = breps[end].uncompressed_len;
-                let Some(sum) = weight.checked_add(next_w) else {
-                    break;
-                };
-                if sum > wave_bytes {
-                    break;
-                }
-                weight = sum;
-                end += 1;
-            }
-            wave_ranges.push(pos..end);
-            pos = end;
-        }
+        let waves: Vec<_> =
+            cadmpeg_core::decode::wave_ranges(breps, usize::MAX, wave_bytes, |brep| {
+                brep.uncompressed_len
+            })
+            .collect();
         let schedule = cadmpeg_core::decode::ForkOptions {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
-        if wave_ranges.len() == 1 {
-            let wave = &breps[wave_ranges[0].clone()];
+        if let [range] = waves.as_slice() {
+            let wave = &breps[range.clone()];
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
@@ -5954,7 +5940,7 @@ impl SelectedBreps {
             });
             let mut all_committed = true;
             let mut wave_err = None;
-            for range in wave_ranges {
+            for range in waves {
                 let wave = &breps[range];
                 let forks = ctx.fork_each_with(
                     schedule,
@@ -6416,7 +6402,7 @@ fn build_geometry_ir(
     }
     let mut ir = CadIr::empty();
     let (source_attributes, tolerances) =
-        source_attributes_and_tolerances(scan, Some(primary_model_brep))?;
+        source_attributes_and_tolerances(scan, Some(primary_model_brep));
     ir.tolerances = tolerances;
     let Brep {
         asm,
@@ -6463,32 +6449,10 @@ fn build_geometry_ir(
     Ok((ir, source_attributes, native, remainder))
 }
 
-pub(crate) const MIN_ANALYTIC_LINEAR_TOLERANCE_MM: f64 = 1.0e-7;
-
-fn admit_kernel_tolerances(
-    header: &cadmpeg_asm::kernel_header::KernelHeader,
-) -> Result<Tolerances, CodecError> {
-    let mut tolerances = Tolerances::default();
-    let diagnostics = header.apply_to(&mut tolerances);
-    if !diagnostics
-        .invalid_tolerances
-        .iter()
-        .any(|(name, _)| *name == "linear")
-        && tolerances.linear.get() < MIN_ANALYTIC_LINEAR_TOLERANCE_MM
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "kernel header resabs {} mm is below the analytic linear \
-             tolerance floor {MIN_ANALYTIC_LINEAR_TOLERANCE_MM} mm",
-            tolerances.linear.get()
-        )));
-    }
-    Ok(tolerances)
-}
-
 fn source_attributes_and_tolerances(
     scan: &ContainerScan,
     brep: Option<&BrepFacts>,
-) -> Result<(std::collections::BTreeMap<String, String>, Tolerances), CodecError> {
+) -> (std::collections::BTreeMap<String, String>, Tolerances) {
     let mut attributes = std::collections::BTreeMap::new();
     if let Some(folder) = scan.design_asset_folder() {
         {
@@ -6525,25 +6489,22 @@ fn source_attributes_and_tolerances(
                     attributes.insert("save_date".to_owned(), copy);
                 }
             }
-            tolerances = admit_kernel_tolerances(h)?;
+            h.state_tolerances(&mut tolerances);
         }
     }
 
-    Ok((attributes, tolerances))
+    (attributes, tolerances)
 }
 
-fn kernel_loss(loss: AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
+fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
     let (code, message) = match loss {
-        AsmLoss::VertexToleranceUnresolved
-        | AsmLoss::EdgeToleranceUnresolved
-        | AsmLoss::ShellUnprojected
-        | AsmLoss::RecordNameUnresolved
+        AsmLoss::RecordRetained(_)
         | AsmLoss::SurfaceCacheUntyped { .. }
         | AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::UseCurveIntervalInvalid { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        | AsmLoss::RecordsUnread(_) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
         AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
@@ -6714,7 +6675,7 @@ fn build_metadata_ir(scan: &ContainerScan) -> Result<MetadataIr, CodecError> {
     let mut unknowns = Vec::new();
 
     let brep = container::select_fallback_brep(scan);
-    let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep)?;
+    let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep);
     ir.tolerances = tolerances;
     if let Some(brep) = brep {
         append_metadata_unknown(&mut unknowns, brep)?;

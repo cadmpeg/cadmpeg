@@ -3492,15 +3492,15 @@ fn apply_kernel_header(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let diagnostics = header.apply_to(&mut ir.tolerances);
-    for field in diagnostics.unreadable_fields {
+    header.state_tolerances(&mut ir.tolerances);
+    for field in header.unreadable_product_fields() {
         losses.push(
             InventorLossCode::KernelHeaderMetadataUnresolved.note(format!(
                 "kernel header {field} is unreadable; independent geometry retained"
             )),
         );
     }
-    for (name, value) in diagnostics.invalid_tolerances {
+    for (name, value) in header.refused_tolerances() {
         losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
             "kernel {name} tolerance {value} cannot supply a positive finite tolerance; keeping the default"
         )));
@@ -4011,7 +4011,7 @@ fn state_helix_losses(
         })
 }
 
-fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
         AsmLoss::FaceBoundaryUnstated(_) => {
             return InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}."))
@@ -4048,11 +4048,9 @@ fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
         AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
-        AsmLoss::VertexToleranceUnresolved
-        | AsmLoss::EdgeToleranceUnresolved
-        | AsmLoss::ShellUnprojected
-        | AsmLoss::RecordNameUnresolved
-        | AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
+            InventorLossCode::KernelRecordsUnread
+        }
         AsmLoss::UnmappedSupportChart { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }

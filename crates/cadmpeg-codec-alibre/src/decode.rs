@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
@@ -375,13 +375,13 @@ fn from_kernel(
             )));
         }
     }
-    let diagnostics = header.apply_to(&mut ir.tolerances);
-    for field in diagnostics.unreadable_fields {
+    header.state_tolerances(&mut ir.tolerances);
+    for field in header.unreadable_product_fields() {
         losses.push(AlibreLossCode::HeaderMetadataUnresolved.note(format!(
             "SAB_DATA binary header {field} is unreadable; independent records retained"
         )));
     }
-    for (name, value) in diagnostics.invalid_tolerances {
+    for (name, value) in header.refused_tolerances() {
         losses.push(AlibreLossCode::HeaderToleranceUnresolved.note(format!(
             "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
         )));
@@ -462,12 +462,14 @@ fn from_kernel(
     })
 }
 
-fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
-        AsmLoss::VertexToleranceUnresolved => AlibreLossCode::VertexToleranceUnresolved,
-        AsmLoss::EdgeToleranceUnresolved => AlibreLossCode::EdgeToleranceUnresolved,
-        AsmLoss::ShellUnprojected => AlibreLossCode::TopologyShellUnprojected,
-        AsmLoss::RecordNameUnresolved => AlibreLossCode::SourceRecordNameUnresolved,
+        AsmLoss::RecordRetained(kind) => match kind {
+            RetainedKind::Vertex => AlibreLossCode::VertexToleranceUnresolved,
+            RetainedKind::Edge => AlibreLossCode::EdgeToleranceUnresolved,
+            RetainedKind::Shell => AlibreLossCode::TopologyShellUnprojected,
+            RetainedKind::Unnamed => AlibreLossCode::SourceRecordNameUnresolved,
+        },
         AsmLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
         AsmLoss::FacesWithoutSurface { .. } => AlibreLossCode::TopologyFacesNotEmitted,
         AsmLoss::SurfaceUndecoded { .. }
@@ -485,7 +487,7 @@ fn kernel_loss(loss: AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread { .. } => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
         AsmLoss::UnmappedSupportChart { .. } => AlibreLossCode::GeometrySupportChartUnresolved,
     };
     code.note(loss.to_string())
