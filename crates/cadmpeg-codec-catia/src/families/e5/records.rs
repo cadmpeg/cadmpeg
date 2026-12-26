@@ -117,9 +117,10 @@ impl E5Plane {
 
 #[derive(Debug, Clone)]
 pub(in crate::families) struct E5Procedure {
-    pub(super) definition: ProceduralSurfaceDefinition,
-    pub(super) directrix: Option<(CurveId, CurveGeometry)>,
-    pub(super) offset_base: Option<(Option<cadmpeg_ir::ids::SurfaceId>, Box<E5Surface>)>,
+    pub(in crate::families) definition: ProceduralSurfaceDefinition,
+    pub(in crate::families) directrix: Option<(CurveId, CurveGeometry)>,
+    pub(in crate::families) offset_base:
+        Option<(Option<cadmpeg_ir::ids::SurfaceId>, Box<E5Surface>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -129,7 +130,7 @@ pub(in crate::families) struct E5Surface {
     pub(in crate::families) record_id: u32,
     pub(in crate::families) geometry: SurfaceGeometry,
     pub(super) uv_scale: [FiniteReal; 2],
-    pub(super) procedure: Option<E5Procedure>,
+    pub(in crate::families) procedure: Option<E5Procedure>,
     /// A class-`0xe7` record in a stored form with an unsettled reading. The
     /// settled form has zero axis words, the identity parameterization, and
     /// two zero extrapolation descriptors.

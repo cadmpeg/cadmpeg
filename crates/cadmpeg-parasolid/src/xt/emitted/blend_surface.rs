@@ -9,8 +9,8 @@
 //! along the spine. Its oriented normal points away from the ball centre.
 
 use cadmpeg_ir::math::array::cross;
-use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -20,11 +20,13 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
 use super::spine_samples::{closed_form_parameter, SpineSamples};
 use crate::xt::emitted::evaluate;
+use crate::xt::emitted::replay_solves::SurfaceDigestScope;
 
 // resource-cap: MAX_PATCHES = 4
 const MAX_PATCHES: usize = 512;
@@ -45,8 +47,25 @@ const VERTEX_SEEDS_V: [f64; 3] = [0.0, 0.5, 1.0];
 type Vec3 = [f64; 3];
 type Homogeneous = [f64; 4];
 
+pub(crate) struct ProjectedSpine<'a> {
+    pub(crate) curve: &'a CurveGeometry,
+    /// The samples of a spine without a closed form, once a point is projected.
+    samples: OnceCell<Option<SpineSamples>>,
+    parameters: RefCell<HashMap<[u64; 3], Option<f64>, FastBuildHasher>>,
+}
+
+impl<'a> ProjectedSpine<'a> {
+    pub(crate) fn new(curve: &'a CurveGeometry) -> Self {
+        Self {
+            curve,
+            samples: OnceCell::new(),
+            parameters: RefCell::default(),
+        }
+    }
+}
+
 pub(crate) struct BlendInputs<'a> {
-    pub(crate) spine: &'a CurveGeometry,
+    pub(crate) spine: &'a ProjectedSpine<'a>,
     pub(crate) supports: [&'a SolvedSurfaceGeometry; 2],
     pub(crate) radius: f64,
     pub(crate) boundary: &'a [Point3],
@@ -147,9 +166,10 @@ pub(crate) fn solve(
 pub(crate) fn vertex_miss(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
-    spine: &CurveGeometry,
+    spine: &ProjectedSpine<'_>,
     vertices: &[Point3],
 ) -> Result<Option<f64>, CodecError> {
+    let _digest_scope = SurfaceDigestScope::for_surface(&cache.surface);
     let Some(spine) = Spine::new(ctx, spine)? else {
         return Ok(None);
     };
@@ -162,7 +182,7 @@ pub(crate) fn vertex_miss(
 pub(crate) fn covers(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
-    spine: &CurveGeometry,
+    spine: &ProjectedSpine<'_>,
     points: &[Point3],
     allowed: f64,
 ) -> Result<Option<bool>, CodecError> {
@@ -376,19 +396,20 @@ enum SpineDomain {
 }
 
 struct Spine<'a> {
-    curve: &'a CurveGeometry,
+    projected: &'a ProjectedSpine<'a>,
     domain: SpineDomain,
     /// Interior knots of a NURBS spine, where its derivatives can jump.
     knots: Vec<f64>,
     /// The degree of a NURBS spine, and one for another.
     degree: u32,
-    /// The samples of a spine without a closed form, once a point is projected.
-    samples: OnceCell<Option<SpineSamples>>,
 }
 
 impl<'a> Spine<'a> {
-    fn new(ctx: &DecodeContext<'_>, curve: &'a CurveGeometry) -> Result<Option<Self>, CodecError> {
-        let CurveGeometry::Solved(solved) = curve else {
+    fn new(
+        ctx: &DecodeContext<'_>,
+        projected: &'a ProjectedSpine<'a>,
+    ) -> Result<Option<Self>, CodecError> {
+        let CurveGeometry::Solved(solved) = projected.curve else {
             return Ok(None);
         };
         let (domain, knots, degree) = match solved {
@@ -424,11 +445,10 @@ impl<'a> Spine<'a> {
             _ => return Ok(None),
         };
         Ok(Some(Self {
-            curve,
+            projected,
             domain,
             knots,
             degree,
-            samples: OnceCell::new(),
         }))
     }
 
@@ -441,7 +461,7 @@ impl<'a> Spine<'a> {
         ctx: &DecodeContext<'_>,
         parameter: f64,
     ) -> Result<Option<Point3>, CodecError> {
-        let point = evaluate::curve_point(ctx, self.curve, self.in_period(parameter))?;
+        let point = evaluate::curve_point(ctx, self.projected.curve, self.in_period(parameter))?;
         Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
     }
 
@@ -456,14 +476,28 @@ impl<'a> Spine<'a> {
     }
 
     fn project(&self, ctx: &DecodeContext<'_>, point: Point3) -> Result<Option<f64>, CodecError> {
-        if let Some(parameter) = closed_form_parameter(self.curve, point) {
+        if let Some(parameter) = closed_form_parameter(self.projected.curve, point) {
             return Ok(Some(self.in_period(parameter)));
         }
-        let samples = match self.samples.get() {
+        let key = to3(point).map(f64::to_bits);
+        if let Some(known) = self.projected.parameters.borrow().get(&key) {
+            return Ok(*known);
+        }
+        let parameter = self.search(ctx, point)?;
+        self.projected
+            .parameters
+            .borrow_mut()
+            .insert(key, parameter);
+        Ok(parameter)
+    }
+
+    /// [`Self::project`] for a point not projected before.
+    fn search(&self, ctx: &DecodeContext<'_>, point: Point3) -> Result<Option<f64>, CodecError> {
+        let samples = match self.projected.samples.get() {
             Some(samples) => samples,
             None => {
                 let samples = self.sampled(ctx)?;
-                self.samples.get_or_init(|| samples)
+                self.projected.samples.get_or_init(|| samples)
             }
         };
         let Some(samples) = samples else {
