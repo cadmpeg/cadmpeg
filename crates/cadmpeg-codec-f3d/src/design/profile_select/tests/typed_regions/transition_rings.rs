@@ -884,19 +884,20 @@ fn a_ring_that_names_a_curve_off_the_removed_material_keeps_its_native_pick() {
 fn a_profile_carries_the_assumptions_of_its_own_reading() {
     let members = [
         (BOTTOM, [2, 2]),
-        (RIGHT, [1, 1]),
-        (TOP, [1, 2]),
         (LOST, [1, 1]),
+        (TOP, [1, 2]),
+        (DIVIDER, [1, 1]),
     ];
     let mut segments = RECTANGLE.to_vec();
     segments.push(DIVIDED);
-    // The cap that the Cut leaves is the part from x 0 to 8. The ellipse meets
-    // the outline of this part, then the one of the part that the Cut removes.
+    // The cap that the Cut leaves is the part from x 0 to 8, which has each
+    // stored curve. The ellipse meets the outline of this part, then the one of
+    // the part that the Cut removes.
     for (x, assumptions) in [(0.0, 0), (20.0, 1)] {
         let work = ProfileGeometryWork::new();
         let bound = bind_with_work(
             &work,
-            Form::Group,
+            Form::Counted,
             &segments,
             &[&RECTANGLE],
             &[(0, false, &members)],
