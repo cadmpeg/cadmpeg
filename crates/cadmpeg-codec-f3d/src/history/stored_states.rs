@@ -169,16 +169,110 @@ fn wants_at(wanted: &BTreeSet<Want>, state: i64) -> impl Iterator<Item = &Want> 
         .take_while(move |want| want.state == state)
 }
 
+enum UnboundHistory<'b> {
+    Pooled(super::archive_pool::PooledArchiveLease<'b>),
+    Fallback(
+        Vec<DeltaStateView<'static>>,
+        cadmpeg_f3d_native::history_records::CachedRecordArchive,
+    ),
+}
+
+fn state_views_from_raw(
+    archive: &cadmpeg_asm::history::RawSabArchive,
+) -> Vec<DeltaStateView<'static>> {
+    (0..archive.state_count())
+        .filter_map(|ordinal| {
+            let header = archive.state_header(ordinal)?;
+            Some(DeltaStateView {
+                state_id: header.state_id,
+                node_index: header.node_index,
+                previous_ref: header.previous_ref(),
+                next_ref: header.next_ref(),
+                changes: archive.state_changes(ordinal).to_vec(),
+                records: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// Acquire a pooled [`cadmpeg_asm::history::RawSabArchive`] and replay its
+/// [`cadmpeg_core::decode::DecodeTrace`] in `O(1)` inside `task(...)` when
+/// `!unbound_parse_trace.is_refused()`; on trace rejection or failed build,
+/// re-execute the original bounded framing admission inside the real `task(...)`
+/// transaction so resource limits and refusal messages remain exact.
+fn acquire_unbound_history<'b>(
+    ctx: &DecodeContext<'_>,
+    blob: &Blob<'b>,
+    max_workers: usize,
+) -> Result<Result<UnboundHistory<'b>, String>, CodecError> {
+    let (pool, scope) = match super::archive_pool::active_pool() {
+        Some((pool, scope)) => (pool, scope),
+        None => (
+            std::sync::Arc::new(super::archive_pool::HistoryArchivePool::new()),
+            String::new(),
+        ),
+    };
+    let identity = super::archive_pool::ArchiveIdentity {
+        raw: super::archive_pool::RawBufferKey::new(scope, blob.stream),
+        width: blob.width,
+        history_boundary: blob.history_boundary,
+    };
+    let pooled = match pool.get_or_build(
+        ctx,
+        &identity,
+        blob.bytes,
+        cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
+    )? {
+        super::archive_pool::PooledArchiveOutcome::Built(lease)
+            if !lease.archive().unbound_parse_trace().is_refused() =>
+        {
+            Some(lease)
+        }
+        _ => None,
+    };
+    let mut pooled = pooled;
+    task(ctx, "the history and its record archive", |tx| {
+        if let Some(lease) = pooled.take() {
+            if tx.accept_trace(lease.archive().unbound_parse_trace()) {
+                return Ok(Ok(UnboundHistory::Pooled(lease)));
+            }
+        }
+        Ok(super::decode_unbound(
+            tx,
+            blob.bytes,
+            blob.stream,
+            blob.width,
+            blob.history_boundary,
+            max_workers,
+        )?
+        .map(|(states, cached)| UnboundHistory::Fallback(states, cached))
+        .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
+    })
+}
+
 pub(crate) fn same_geometry_since(
     ctx: &DecodeContext<'_>,
     blob: &Blob<'_>,
     state: i64,
 ) -> Result<bool, CodecError> {
-    compared_since(ctx, blob, state, false, |before, after| {
-        before.1.is_some() == before.0.is_some()
-            && after.1.is_some() == after.0.is_some()
-            && changes_attributes_only(before.1, after.1)
-    })
+    compared_since(
+        ctx,
+        blob,
+        state,
+        false,
+        |lease, before, after| {
+            let key_of = |rev: Option<i64>| rev.and_then(|r| lease.archive().record_key(r));
+            let (bk, ak) = (key_of(before), key_of(after));
+            bk.is_some() == before.is_some()
+                && ak.is_some() == after.is_some()
+                && super::binding::transition_geometry::changes_attributes_only_lease(lease, bk, ak)
+        },
+        |before, after| {
+            before.1.is_some() == before.0.is_some()
+                && after.1.is_some() == after.0.is_some()
+                && changes_attributes_only(before.1, after.1)
+        },
+    )
 }
 
 pub(crate) fn same_records_since(
@@ -186,13 +280,27 @@ pub(crate) fn same_records_since(
     blob: &Blob<'_>,
     state: i64,
 ) -> Result<bool, CodecError> {
-    compared_since(ctx, blob, state, true, |before, after| {
-        matches!(
-            (before.1, after.1),
-            (Some(before), Some(after))
-                if before.name == after.name && payload(before) == payload(after)
-        )
-    })
+    compared_since(
+        ctx,
+        blob,
+        state,
+        true,
+        |lease, before, after| {
+            let key_of = |rev: Option<i64>| rev.and_then(|r| lease.archive().record_key(r));
+            matches!(
+                (key_of(before), key_of(after)),
+                (Some(before), Some(after))
+                    if super::binding::transition_geometry::same_payload_lease(lease, before, after)
+            )
+        },
+        |before, after| {
+            matches!(
+                (before.1, after.1),
+                (Some(before), Some(after))
+                    if before.name == after.name && payload(before) == payload(after)
+            )
+        },
+    )
 }
 
 type Held<'r> = (Option<i64>, Option<&'r Record>);
@@ -202,56 +310,93 @@ fn compared_since(
     blob: &Blob<'_>,
     state: i64,
     each: bool,
-    same: impl Fn(Held<'_>, Held<'_>) -> bool,
+    same_lease: impl Fn(&cadmpeg_asm::history::ArchiveLease<'_>, Option<i64>, Option<i64>) -> bool,
+    same_legacy: impl Fn(Held<'_>, Held<'_>) -> bool,
 ) -> Result<bool, CodecError> {
-    let unbound = task(ctx, "the history and its record archive", |ctx| {
-        Ok(super::decode_unbound(
-            ctx,
-            blob.bytes,
-            blob.stream,
-            blob.width,
-            blob.history_boundary,
-            cadmpeg_core::parallelism(),
-        )?
-        .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
-    })?;
-    let Ok((states, cached)) = unbound else {
+    let unbound = acquire_unbound_history(ctx, blob, cadmpeg_core::parallelism())?;
+    let Ok(unbound) = unbound else {
         return Ok(false);
     };
-    let archive = &cached.archive;
-    let mut walker = EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
-    let mut head = FastMap::<i64, Option<i64>>::default();
-    let mut changed = FastSet::default();
-    while let Some(index) = walker.next_step() {
-        let versions = walker.versions();
-        let reached = states[index].state_id == state;
-        if reached || each {
-            let held =
-                |revision: Option<i64>| (revision, revision.and_then(|found| archive.get(found)));
-            let kept = |slot: &i64| {
-                let head = head.get(slot).copied().flatten();
-                same(held(versions.get(*slot)), held(head))
+    match unbound {
+        UnboundHistory::Pooled(pooled) => {
+            let archive = pooled.archive();
+            let Ok(active_count) = i64::try_from(archive.active_count()) else {
+                return Ok(false);
             };
-            let equal = if each {
-                changed.iter().all(kept)
-            } else {
-                head.keys().all(kept)
-            };
-            if reached || !equal {
-                return Ok(equal);
-            }
-        }
-        changed.clear();
-        for change in &states[index].changes {
-            if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                if !changed.insert(slot) {
-                    return Ok(false);
+            let archived_ids: Vec<i64> = archive.archived_ids().collect();
+            let states = state_views_from_raw(archive);
+            let lease = pooled.lease()?;
+            let mut walker = EntityVersionWalker::new(&states, active_count, &archived_ids);
+            let mut head = FastMap::<i64, Option<i64>>::default();
+            let mut changed = FastSet::default();
+            while let Some(index) = walker.next_step() {
+                let versions = walker.versions();
+                let reached = states[index].state_id == state;
+                if reached || each {
+                    let kept = |slot: &i64| {
+                        let head = head.get(slot).copied().flatten();
+                        same_lease(&lease, versions.get(*slot), head)
+                    };
+                    let equal = if each {
+                        changed.iter().all(kept)
+                    } else {
+                        head.keys().all(kept)
+                    };
+                    if reached || !equal {
+                        return Ok(equal);
+                    }
                 }
-                head.entry(slot).or_insert_with(|| versions.get(slot));
+                changed.clear();
+                for change in &states[index].changes {
+                    if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
+                        if !changed.insert(slot) {
+                            return Ok(false);
+                        }
+                        head.entry(slot).or_insert_with(|| versions.get(slot));
+                    }
+                }
             }
+            Ok(false)
+        }
+        UnboundHistory::Fallback(states, cached) => {
+            let archive = &cached.archive;
+            let mut walker =
+                EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
+            let mut head = FastMap::<i64, Option<i64>>::default();
+            let mut changed = FastSet::default();
+            while let Some(index) = walker.next_step() {
+                let versions = walker.versions();
+                let reached = states[index].state_id == state;
+                if reached || each {
+                    let held = |revision: Option<i64>| {
+                        (revision, revision.and_then(|found| archive.get(found)))
+                    };
+                    let kept = |slot: &i64| {
+                        let head = head.get(slot).copied().flatten();
+                        same_legacy(held(versions.get(*slot)), held(head))
+                    };
+                    let equal = if each {
+                        changed.iter().all(kept)
+                    } else {
+                        head.keys().all(kept)
+                    };
+                    if reached || !equal {
+                        return Ok(equal);
+                    }
+                }
+                changed.clear();
+                for change in &states[index].changes {
+                    if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
+                        if !changed.insert(slot) {
+                            return Ok(false);
+                        }
+                        head.entry(slot).or_insert_with(|| versions.get(slot));
+                    }
+                }
+            }
+            Ok(false)
         }
     }
-    Ok(false)
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -601,30 +746,60 @@ impl StateReader {
         let Some(header) = cadmpeg_asm::asm_header::parse(blob.bytes) else {
             return Ok(Err("the blob has no ASM header".to_owned()));
         };
-        let unbound = task(ctx, "the history and its record archive", |ctx| {
-            Ok(super::decode_unbound(
-                ctx,
-                blob.bytes,
-                blob.stream,
-                blob.width,
-                blob.history_boundary,
-                max_workers,
-            )?
-            .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
-        })?;
-        let (mut states, cached) = match unbound {
+        let unbound = acquire_unbound_history(ctx, blob, max_workers)?;
+        let unbound = match unbound {
             Ok(unbound) => unbound,
             Err(reason) => return Ok(Err(reason)),
+        };
+        let pooled_guard;
+        let fallback_guard;
+        let subtypes_owned;
+        let archived_ids_owned;
+        let (mut states, active_count, archived_ids, subtypes, archive) = match unbound {
+            UnboundHistory::Pooled(pooled) => {
+                pooled_guard = pooled;
+                let raw = pooled_guard.archive();
+                let Ok(active_count) = i64::try_from(raw.active_count()) else {
+                    return Ok(Err("active revision count exceeds i64".to_owned()));
+                };
+                archived_ids_owned = raw.archived_ids().collect::<Vec<i64>>();
+                let lease = pooled_guard.lease()?;
+                let Ok(subtypes) = super::archive_pool::subtype_table_from_lease(
+                    &lease,
+                    pooled_guard.ledger(),
+                    cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
+                ) else {
+                    return Ok(Err(
+                        "the history or its record archive does not decode".to_owned()
+                    ));
+                };
+                subtypes_owned = subtypes;
+                (
+                    state_views_from_raw(raw),
+                    active_count,
+                    archived_ids_owned.as_slice(),
+                    &subtypes_owned,
+                    table::StateArchive::Lease {
+                        lease,
+                        ledger: pooled_guard.ledger(),
+                        authority: cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
+                    },
+                )
+            }
+            UnboundHistory::Fallback(states, cached) => {
+                fallback_guard = cached;
+                (
+                    states,
+                    fallback_guard.active_count,
+                    fallback_guard.archived_ids.as_slice(),
+                    &fallback_guard.subtypes,
+                    table::StateArchive::Legacy(&fallback_guard.archive),
+                )
+            }
         };
         for state in &mut states {
             state.state_id = ordered_id(state.state_id, state.previous_ref, state.next_ref);
         }
-        let cadmpeg_f3d_native::history_records::CachedRecordArchive {
-            archive,
-            active_count,
-            archived_ids,
-            subtypes,
-        } = cached;
         let (wave_width, min_parallel_wants) =
             parallel_wave_plan(active_count, max_workers, sink.supports_compaction());
         let run_parallel =
@@ -633,8 +808,8 @@ impl StateReader {
             blob,
             prefix,
             header: &header.metadata,
-            subtypes: &subtypes,
-            archive: &archive,
+            subtypes,
+            archive,
             tolerances: &self.tolerances,
             frozen_carriers: None,
         };
@@ -644,7 +819,7 @@ impl StateReader {
                 ParallelInput {
                     states: &states,
                     active_count,
-                    archived_ids: &archived_ids,
+                    archived_ids,
                     factory,
                 },
                 (held, wanted),
@@ -666,7 +841,7 @@ impl StateReader {
         let mut refusals = Refusals::default();
         let mut undone = None::<usize>;
         let mut ambiguous = Ambiguous::default();
-        let mut walker = EntityVersionWalker::new(&states, active_count, &archived_ids);
+        let mut walker = EntityVersionWalker::new(&states, active_count, archived_ids);
         loop {
             if anchor.is_some() {
                 if let Some(later) = undone {
@@ -1872,7 +2047,7 @@ struct DecoderFactory<'a> {
     prefix: &'a str,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
-    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
+    archive: table::StateArchive<'a>,
     tolerances: &'a Tolerances,
     frozen_carriers: Option<std::sync::Arc<cadmpeg_asm::brep::carriers::FrozenCarriers>>,
 }
@@ -2280,7 +2455,7 @@ struct StateDecoder<'a> {
     blob: &'a Blob<'a>,
     header: &'a cadmpeg_asm::kernel_header::KernelHeader,
     carriers: cadmpeg_asm::brep::carriers::StreamCarriers<'a>,
-    archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
+    archive: table::StateArchive<'a>,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
     table: std::cell::RefCell<table::RecordTable<'a>>,
@@ -2439,39 +2614,27 @@ impl StateDecoder<'_> {
             return Ok(Err(WORK_BOUND.to_owned()));
         }
         let mut patched = self.table.borrow_mut();
-        let table_delta = patched.records_and_changes(versions, self.archive);
+        let table_delta = patched.records_and_changes_from(versions, self.archive);
         #[cfg(test)]
-        let hashed = versions
-            .iter()
-            .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64>>();
-        #[cfg(test)]
-        let fresh = super::history_bodies::materialize_hashed_table(&hashed, self.archive);
-        #[cfg(test)]
-        assert_eq!(
-            table_delta.as_ref().map(|(table, _)| table
+        if let table::StateArchive::Legacy(legacy) = self.archive {
+            let hashed = versions
                 .iter()
-                .copied()
-                .map(table::Identity::of)
-                .collect::<Vec<_>>()),
-            fresh
-                .as_ref()
-                .map(|fresh| fresh.iter().copied().map(table::Identity::of).collect()),
-            "a patched record table differs from the table of its revisions"
-        );
-        #[cfg(test)]
-        let (table, delta) = match self.shadow.get() {
-            Some(Decode::Model) => match fresh.as_deref() {
-                Some(t) => (t, TableDelta::Full),
-                None => return Ok(Err("its record table is incomplete".to_owned())),
-            },
-            _ => match table_delta {
-                Some(td) => td,
-                None => return Ok(Err("its record table is incomplete".to_owned())),
-            },
-        };
-        #[cfg(not(test))]
-        let Some((table, delta)) = table_delta
-        else {
+                .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64>>();
+            let fresh = super::history_bodies::materialize_hashed_table(&hashed, legacy);
+            assert_eq!(
+                table_delta.as_ref().map(|(table, _)| table
+                    .iter()
+                    .map(|r| table::Identity::of(r.as_ref()))
+                    .collect::<Vec<_>>()),
+                fresh.as_ref().map(|fresh| fresh
+                    .iter()
+                    .copied()
+                    .map(table::Identity::of)
+                    .collect()),
+                "a patched record table differs from the table of its revisions"
+            );
+        }
+        let Some((table, delta)) = table_delta else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
         let decoded = self.by_unit(ctx, table, delta);
@@ -2486,7 +2649,7 @@ impl StateDecoder<'_> {
     fn by_unit(
         &self,
         ctx: &DecodeContext<'_>,
-        table: &[&cadmpeg_asm::sab::Record],
+        table: &[table::TableRecord<'_>],
         delta: TableDelta<'_>,
     ) -> Result<(AsmBrep, Option<Origins>), CodecError> {
         #[cfg(test)]
@@ -2782,9 +2945,12 @@ impl StateDecoder<'_> {
 }
 
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let index = cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
-        blob.bytes, blob.width, 0,
-    )?;
+    let index = match super::archive_pool::active_pool() {
+        Some((pool, scope)) => pool.header_index(&scope, blob.stream, blob.width, 0, blob.bytes)?,
+        None => cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
+            blob.bytes, blob.width, 0,
+        )?,
+    };
     Some(ordered_states(&index.history(blob.stream)))
 }
 

@@ -137,6 +137,21 @@ pub fn deflate_stored_block(plain: &[u8]) -> Vec<u8> {
     block
 }
 
+/// `plain` as one GZIP member (RFC 1952) of one stored DEFLATE block.
+///
+/// # Panics
+///
+/// Panics if `plain` is longer than 65535 bytes.
+#[must_use]
+pub fn gzip_member(plain: &[u8]) -> Vec<u8> {
+    let mut member = vec![0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0xff];
+    member.extend_from_slice(&deflate_stored_block(plain));
+    member.extend_from_slice(&crc32(plain).to_le_bytes());
+    let len = u32::try_from(plain.len()).expect("a stored block fits u32");
+    member.extend_from_slice(&len.to_le_bytes());
+    member
+}
+
 /// Lays the entries out as one ZIP archive: local headers, then the central directory, then EOCD.
 #[must_use]
 pub fn archive(entries: &[RawEntry]) -> Vec<u8> {
