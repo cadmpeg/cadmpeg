@@ -2,7 +2,7 @@
 
 # Autodesk Alias `.wire` open items
 
-### WI-01. Leading 12-byte header prefix (`0x00..0x0C`) and byte-order signaling
+### WI-5364. Leading 12-byte header prefix (`0x00..0x0C`) and byte-order signaling
 
 **Question.** What fields occupy bytes `0x00..0x0C` before the offset-`0x0C` product banner, and how do legacy big-endian and little-endian `.wire` files signal byte order?
 
@@ -10,7 +10,7 @@
 
 **Need.** Save minimal empty `.wire` files from at least two Alias versions (including legacy and modern releases) and compare bytes `0x00..0x0C` for magic tags, checksums, timestamps, length fields, and endianness indicators.
 
-### WI-02. Post-v9.0 header signatures and product banners
+### WI-5364A. Post-v9.0 header signatures and product banners
 
 **Question.** Which exact product banner strings and version offsets identify Alias StudioTools 10 through 13 and Autodesk Alias 2010 through current releases?
 
@@ -18,7 +18,7 @@
 
 **Need.** Save minimal `.wire` files from StudioTools 10+ and current Autodesk Alias releases and compare offsets `0x0C..0x40` to settle exact product strings, padding bytes, and version token boundaries.
 
-### WI-03. Body chunk framing, compression, and checksums
+### WI-5364B. Body chunk framing, compression, and checksums
 
 **Question.** How are body sections framed, aligned, compressed, and integrity-checked after the header?
 
@@ -26,7 +26,7 @@
 
 **Need.** Save paired `.wire` files differing by one simple curve or layer name, then diff the trailing body bytes to establish chunk tags, length widths, compression flags, and checksum scope.
 
-### WI-04. Metadata, preview thumbnails, DAG hierarchy, and NURBS geometry records
+### WI-5364C. Metadata, preview thumbnails, DAG hierarchy, and NURBS geometry records
 
 **Question.** Where are document units, creation metadata, embedded preview thumbnails, layers, shaders, DAG transforms, and NURBS curve/surface records stored?
 
