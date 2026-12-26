@@ -313,3 +313,56 @@ fn a_curve_foot_settles_when_target_offset_dominates_distance_rounding() {
     assert!(foot.settled);
     assert!((foot.parameters[0].get() / domain - 0.5).abs() < 16.0 * f64::EPSILON);
 }
+
+#[test]
+fn definitely_farther_never_false_positives() {
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let scales = [
+        0.0,
+        f64::MIN_POSITIVE * 0.25,
+        1.0e-120,
+        1.0e-10,
+        1.0,
+        1.0e120,
+        1.0e200,
+    ];
+    for scale in scales {
+        for (dx, dy, dz) in [
+            (scale, 0.0, 0.0),
+            (scale, scale, 0.0),
+            (scale, scale, scale),
+            (0.5 * scale, 0.8 * scale, 0.9 * scale),
+            (
+                scale * 0.577_350_269_189_625_8,
+                scale * 0.577_350_269_189_625_8,
+                scale * 0.577_350_269_189_625_8,
+            ),
+        ] {
+            let candidate = Point3::new(dx, dy, dz);
+            let dist = candidate.distance(origin);
+            if dist.is_finite() {
+                for threshold in [
+                    dist.next_down().next_down(),
+                    dist.next_down(),
+                    dist,
+                    dist.next_up(),
+                    dist.next_up().next_up(),
+                ] {
+                    if threshold >= 0.0 && definitely_farther(candidate, origin, threshold) {
+                        assert!(
+                            dist > threshold,
+                            "false positive at scale={scale} dist={dist:e} threshold={threshold:e}"
+                        );
+                    }
+                }
+            }
+            for special in [f64::INFINITY, f64::NAN] {
+                assert!(!definitely_farther(candidate, origin, special));
+            }
+        }
+    }
+    let overflow = Point3::new(1.0e308, 1.0e308, 1.0e308);
+    assert!(definitely_farther(overflow, origin, 1.0e300));
+    assert!(!definitely_farther(overflow, origin, f64::INFINITY));
+    assert!(!definitely_farther(overflow, origin, f64::NAN));
+}

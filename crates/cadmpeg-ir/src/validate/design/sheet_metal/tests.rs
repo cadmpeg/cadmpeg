@@ -38,6 +38,20 @@ fn unchanged_corner_requires_an_attached_bend() {
     assert_finding(&ir, "design.attached-sheet-metal-reference-preceding");
 }
 
+#[test]
+fn unchanged_bend_requires_a_preceding_wall() {
+    use crate::validate::design::fixture::assert_no_design_finding;
+    let mut ir = document();
+    let first = ir.design.features[0].id.clone();
+    ir.design.features[1].definition.operation =
+        operation(&json!({"kind":"unchanged_bend","value":{"plate":first}}));
+    ir.design.features[0].definition.operation =
+        operation(&json!({"kind":"wall","value":{"profile":named()}}));
+    assert_no_design_finding(&ir);
+    ir.design.features[0].definition.operation = operation(&plate());
+    assert_finding(&ir, "design.attached-sheet-metal-reference-preceding");
+}
+
 fn named() -> serde_json::Value {
     json!({"at":{"kind":"input"},"picks":{"kind":"named","value":[{
         "target":{"kind":"native","value":{}},

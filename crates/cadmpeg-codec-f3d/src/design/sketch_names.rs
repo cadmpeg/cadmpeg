@@ -50,10 +50,11 @@ pub(crate) fn bind_sketch_names(
                     .as_ref()
                     .is_none_or(|label| label.value != *name)
         });
-        owners
-            .entry(neutral_sketch_id(placement))
-            .and_modify(|owner| *owner = None)
-            .or_insert(Some((placement, name)));
+        cadmpeg_core::decode::insert_unique(
+            &mut owners,
+            neutral_sketch_id(placement),
+            (placement, name),
+        );
     }
     for (placement, name) in owners.into_values().flatten() {
         let Some(name) = name else { continue };

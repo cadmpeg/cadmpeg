@@ -8,6 +8,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet};
+use cadmpeg_ir::eval::NurbsSurfaceSpanPatch;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::units::FinitePoint3;
@@ -323,17 +324,18 @@ pub(super) fn local_nurbs_surface_foot(
         trials: LOCAL_FOOT_TRIALS,
         reach: 0.0,
     };
+    let mut patch = NurbsSurfaceSpanPatch::new(nurbs);
     let mut second_order = start_with_hessian;
     let mut settling = false;
     let mut last: Option<(cadmpeg_ir::math::Point3, f64)> = None;
     let foot = surface_foot(&search, point, seed.coordinates(), |[u, v], _| {
         let mut jet = if second_order && !settling {
-            local_foot_jet(ctx, nurbs, [u, v], span_hint)?
+            local_foot_jet(ctx, nurbs, [u, v], span_hint, &mut patch)?
         } else {
             cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::nurbs_surface_partials_with_hint(
+                cadmpeg_ir::eval::nurbs_surface_partials_with_patch(
                     ctx,
-                    nurbs,
+                    &mut patch,
                     u.get(),
                     v.get(),
                     span_hint,
@@ -360,7 +362,7 @@ pub(super) fn local_nurbs_surface_foot(
             let stalled = last.is_some_and(|(_, known)| slope > 0.25 * known);
             second_order |= off_surface || stalled;
             if stalled || (off_surface && last.is_none()) {
-                jet = local_foot_jet(ctx, nurbs, [u, v], span_hint)?;
+                jet = local_foot_jet(ctx, nurbs, [u, v], span_hint, &mut patch)?;
             }
         }
         settling = last.is_some_and(|(known, _)| at.distance(known) < LOCAL_FOOT_SETTLED_MOVE_MM);
@@ -391,10 +393,11 @@ fn local_foot_jet(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     [u, v]: [cadmpeg_ir::scalar::FiniteReal; 2],
     span_hint: &mut Option<[usize; 2]>,
+    patch: &mut NurbsSurfaceSpanPatch<'_>,
 ) -> Result<Option<SecondOrderJet>, CodecError> {
     let (u, v) = (u.get(), v.get());
     let Some(fast) = cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(ctx, nurbs, u, v, span_hint),
+        cadmpeg_ir::eval::nurbs_surface_foot_jet_with_patch(ctx, patch, u, v, span_hint),
     )?
     else {
         return Ok(None);

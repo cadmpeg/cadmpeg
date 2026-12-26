@@ -733,11 +733,11 @@ pub(crate) fn parse_chamfer_construction(
         };
     }
 
-    // Legacy chamfer layout: `<cls> 00 00 01 00 <tol:8> 00*15 <d1> <d2> <angle> ff`.
-    if payload.get(13..28) != Some(&[0x00; 15]) {
-        return None;
+    // Legacy chamfer layout: `<cls> 00 00 01 00 <tol:8> <15 om_scalars> <d1> <d2> <angle> ff`.
+    let mut at = 13;
+    for _ in 0..15 {
+        read_om_scalar(payload, &mut at)?;
     }
-    let mut at = 28;
     let t0 = PayloadIndexToken::read(payload.get(at..)?)?;
     at += t0.raw().len();
     let t1 = PayloadIndexToken::read(payload.get(at..)?)?;

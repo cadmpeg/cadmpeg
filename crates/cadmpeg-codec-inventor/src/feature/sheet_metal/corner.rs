@@ -153,11 +153,7 @@ fn unchanged(
         && values.option
         && values.raw_value == 0
         && matches!(values.corner_form, (8, 3 | 5))
-        && inventory.generated_sources_complete
-        && inventory
-            .generated_sources
-            .as_ref()
-            .is_some_and(|names| !names.contains_key(&source))
+        && super::joint::generated_nothing(source, inventory)
 }
 
 fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
@@ -569,7 +565,7 @@ fn option(
     Ok(())
 }
 
-fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
+pub(super) fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
     match attachment {
         EdgeRead::Generated { edges, .. } => Some(edges.len()),
         EdgeRead::Historical { edges, .. } => Some(edges.len()),

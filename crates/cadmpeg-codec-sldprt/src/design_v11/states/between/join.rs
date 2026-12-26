@@ -56,12 +56,11 @@ fn set_rank(rank: &mut Rank, other: Rank) {
 enum Object {
     Feature(usize),
     Other,
-    Ambiguous,
 }
 
 pub(super) struct FeatureIndex<'a> {
     features: &'a [Feature],
-    by_object: HashMap<u32, Object>,
+    by_object: HashMap<u32, Option<Object>>,
     imported: Vec<bool>,
     stateless: Vec<bool>,
 }
@@ -82,10 +81,11 @@ impl<'a> FeatureIndex<'a> {
                     == Some(crate::design_v11::operation::BASE_BODY_CLASS);
             }
             if let Some(object) = record.source_value() {
-                by_object
-                    .entry(object)
-                    .and_modify(|named| *named = Object::Ambiguous)
-                    .or_insert(index.map_or(Object::Other, Object::Feature));
+                cadmpeg_core::decode::insert_unique(
+                    &mut by_object,
+                    object,
+                    index.map_or(Object::Other, Object::Feature),
+                );
             }
         }
         Self {
@@ -145,14 +145,14 @@ impl<'a> FeatureIndex<'a> {
                 let Some((_, object)) = objects.next() else {
                     break;
                 };
-                match self.by_object.get(&object) {
-                    Some(Object::Feature(index)) if self.holds_state(*index) => {
-                        holder = Some(*index);
+                match self.by_object.get(&object).copied().flatten() {
+                    Some(Object::Feature(index)) if self.holds_state(index) => {
+                        holder = Some(index);
                         nested.clear();
                     }
-                    Some(Object::Feature(index)) => nested.push(*index),
+                    Some(Object::Feature(index)) => nested.push(index),
                     Some(Object::Other) => {}
-                    Some(Object::Ambiguous) | None => {
+                    None => {
                         holder = None;
                         nested.clear();
                     }

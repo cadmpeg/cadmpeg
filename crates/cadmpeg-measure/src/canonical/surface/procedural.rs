@@ -3,7 +3,9 @@
 //! first partials at `(u, v)` in the construction's own coordinates, mapped
 //! by the body placement.
 
-use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootSearch, SecondOrderJet};
+use cadmpeg_ir::eval::foot::{
+    definitely_farther, nearest_starts, surface_foot, FootAxis, FootSearch, SecondOrderJet,
+};
 use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
@@ -173,7 +175,7 @@ pub(super) fn refine(
                 .partials_with_patch(eval, u, v, span_hint, patch)
                 .map(Some),
             _ => chart.partials_unless_with_hint(eval, u, v, span_hint, |reached| {
-                reached.distance(point) > limit
+                definitely_farther(reached, point, limit)
             }),
         };
         let partials = match found {

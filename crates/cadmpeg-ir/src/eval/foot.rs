@@ -208,12 +208,19 @@ pub fn curve_foot<E>(
     seed: FiniteReal,
     mut jet: impl FnMut(FiniteReal) -> Result<Option<FootJet<1>>, E>,
 ) -> Result<Option<Foot<1>>, E> {
-    foot(search, target, [seed], |[parameter], _| {
-        Ok(jet(parameter)?.map(|jet| {
-            Place::new(target, [parameter], jet, 0.0, |[tangent], residual| {
-                let step = projection_step(tangent.get(), residual)?;
-                Some([search.axes[0].cut(parameter, step).unwrap_or(step)])
-            })
+    foot(search, target, [seed], |[parameter], limit| {
+        Ok(jet(parameter)?.and_then(|jet| {
+            Place::within(
+                limit,
+                target,
+                [parameter],
+                jet,
+                0.0,
+                |[tangent], residual| {
+                    let step = projection_step(tangent.get(), residual)?;
+                    Some([search.axes[0].cut(parameter, step).unwrap_or(step)])
+                },
+            )
         }))
     })
 }
@@ -260,7 +267,7 @@ pub fn surface_foot<J: Into<SecondOrderJet>, E>(
     mut jet: impl FnMut([FiniteReal; 2], f64) -> Result<Option<J>, E>,
 ) -> Result<Option<Foot<2>>, E> {
     foot(search, target, seed, |parameters, limit| {
-        Ok(jet(parameters, limit)?.map(|jet| {
+        Ok(jet(parameters, limit)?.and_then(|jet| {
             let SecondOrderJet {
                 point,
                 partials,
@@ -268,11 +275,18 @@ pub fn surface_foot<J: Into<SecondOrderJet>, E>(
                 noise,
             } = jet.into();
             let first = FootJet { point, partials };
-            Place::new(target, parameters, first, noise, |partials, residual| {
-                surface_step(search.axes, parameters, partials, second, residual).or_else(|| {
-                    longer_partial_step(search.axes, parameters, partials, residual, point)
-                })
-            })
+            Place::within(
+                limit,
+                target,
+                parameters,
+                first,
+                noise,
+                |partials, residual| {
+                    surface_step(search.axes, parameters, partials, second, residual).or_else(
+                        || longer_partial_step(search.axes, parameters, partials, residual, point),
+                    )
+                },
+            )
         }))
     })
 }
@@ -492,20 +506,25 @@ struct Place<const N: usize> {
 }
 
 impl<const N: usize> Place<N> {
+    /// `None` for a point farther from the target than `limit`.
     #[inline]
-    fn new(
+    fn within(
+        limit: f64,
         target: Point3,
         parameters: [FiniteReal; N],
         jet: FootJet<N>,
         noise: f64,
         step_of: impl FnOnce([FiniteVector3; N], Vector3) -> Option<[FiniteReal; N]>,
-    ) -> Self {
+    ) -> Option<Self> {
+        if definitely_farther(jet.point.get(), target, limit) {
+            return None;
+        }
         let residual = jet.point.get().vector_from(target);
         let step = jet
             .partials
             .and_then(|partials| Some((partials, step_of(partials, residual)?)));
         let way = step.map(|(partials, step)| moved(&partials, &step));
-        Self {
+        Some(Self {
             foot: Foot {
                 parameters,
                 point: jet.point,
@@ -517,7 +536,7 @@ impl<const N: usize> Place<N> {
             way: way.map_or(f64::INFINITY, |way| way.norm()),
             slope: way.map_or(0.0, |way| way.dot(residual)),
             noise,
-        }
+        })
     }
 
     /// The rounding of the point, and that of its distance from the target.
@@ -612,6 +631,28 @@ fn foot<const N: usize, E>(
     }
     here.foot.settled = here.foot.distance <= search.reach;
     Ok(Some(here.foot))
+}
+
+/// Returns `true` only when `a.distance(b) > threshold` strictly in IEEE-754
+/// arithmetic, avoiding `portable_hypot` on clearly rejected candidates.
+#[inline]
+#[must_use]
+pub fn definitely_farther(a: Point3, b: Point3, threshold: f64) -> bool {
+    let dx = (a.x - b.x).abs();
+    let dy = (a.y - b.y).abs();
+    let dz = (a.z - b.z).abs();
+    let max_d = dx.max(dy).max(dz);
+    if max_d > threshold {
+        return true;
+    }
+    if (1.0e-120..=1.0e120).contains(&threshold) {
+        let sq = dx * dx + dy * dy + dz * dz;
+        let bound = threshold * threshold * (1.0 + 32.0 * f64::EPSILON);
+        if sq > bound {
+            return true;
+        }
+    }
+    false
 }
 
 #[inline]

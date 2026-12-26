@@ -311,7 +311,7 @@ pub(crate) fn timeline_item_ordinals(
     items: &[u64],
 ) -> Result<TimelineRun, CodecError> {
     let mut linked_scopes = reverse_normal::linked_scopes_outside(scopes, items);
-    let shared_links = reverse_normal::shared_timeline_links(scopes_by_record, items);
+    let unique_links = reverse_normal::unique_timeline_links(scopes_by_record, items);
     let listed = items.iter().copied().collect::<HashSet<_>>();
     let mut leaders = HashMap::<u32, u32>::new();
     let mut item_ordinals = HashMap::<u64, u64>::new();
@@ -323,7 +323,7 @@ pub(crate) fn timeline_item_ordinals(
             .and_then(|record| scopes_by_record.get(&record));
         let mut followers = scope
             .and_then(|scope| reverse_normal::timeline_link(scope))
-            .filter(|link| !shared_links.contains(link))
+            .filter(|link| unique_links.contains(link))
             .and_then(|link| linked_scopes.remove(link))
             .unwrap_or_default();
         if let Some(scope) = scope {
