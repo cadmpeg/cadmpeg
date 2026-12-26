@@ -473,7 +473,7 @@ fn drawn_circle(
     (rim, center): (u16, u16),
     points: &[[f64; 2]],
 ) -> Option<([f64; 2], f64)> {
-    let mut payload = marker_payload(prefix, 104 + 17);
+    let mut payload = marker_payload(prefix, 256);
     payload[17..21].copy_from_slice(&code.to_le_bytes());
     payload[23..27].copy_from_slice(&locus);
     set_fields(
