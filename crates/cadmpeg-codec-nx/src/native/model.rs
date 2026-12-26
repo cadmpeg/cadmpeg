@@ -80,7 +80,7 @@ use super::features::construction_records::{
     feature_block_construction_references, feature_block_constructions, feature_block_dimensions,
     feature_block_payload_named_records, feature_block_payload_names,
     feature_block_payload_point_groups, feature_block_payload_points,
-    feature_block_payload_scalars, feature_extrude_32_constructions,
+    feature_block_payload_scalars, feature_empty_delete_stubs, feature_extrude_32_constructions,
     feature_extrude_construction_profiles, feature_extrude_payload_32_branches,
     feature_extrude_payload_headers, feature_extrude_profile_references,
     feature_operation_body_11_continuations, feature_operation_body_members,
@@ -455,6 +455,7 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_scalar_pairs: Vec<FeaturePayloadScalarPair>,
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
+    pub(super) feature_empty_delete_stubs: BTreeSet<String>,
     pub(super) feature_skin_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_swp104_leading_branches: Vec<FeatureSwp104LeadingBranch>,
     pub(super) feature_swp104_parameter_classes: BTreeMap<String, String>,
@@ -1269,6 +1270,7 @@ impl NativeModel {
             container,
             &feature_surface_construction_payloads,
         )?;
+        let feature_empty_delete_stubs = feature_empty_delete_stubs(container)?;
         let feature_skin_parameter_classes = feature_skin_parameter_classes(container)?;
         let feature_swp104_leading_branches = feature_swp104_leading_branches(container)?;
         let feature_swp104_parameter_classes = feature_swp104_parameter_classes(container)?;
@@ -1688,6 +1690,7 @@ impl NativeModel {
                 feature_surface_construction_scalar_pairs,
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
+                feature_empty_delete_stubs,
                 feature_skin_parameter_classes,
                 feature_swp104_leading_branches,
                 feature_swp104_parameter_classes,
