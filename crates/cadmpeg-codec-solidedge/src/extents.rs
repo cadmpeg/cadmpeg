@@ -355,16 +355,6 @@ impl<'a, 'b> FeatureSlots<'a, 'b> {
         };
         self.read_scalar(id, what, kind).map(Some)
     }
-
-    pub(crate) fn typed_object(
-        &self,
-        after: usize,
-        what: &str,
-        class: &str,
-    ) -> Result<Object<'b>, String> {
-        let id = slot(self.object, self.end, after)?;
-        named_of_class(self.cluster, self.types, id, what, class)
-    }
 }
 
 pub(crate) fn output(cut: bool) -> SolidOutput {

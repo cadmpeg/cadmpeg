@@ -29,14 +29,6 @@ struct Walk {
     assumed: &'static str,
 }
 
-fn anchor_note(anchor: ChainAnchor) -> &'static str {
-    match anchor {
-        ChainAnchor::SingleCurve => STORED_DIRECTION,
-        ChainAnchor::FreeEnd => FIRST_FREE_END,
-        ChainAnchor::Interior => INTERIOR_START,
-    }
-}
-
 fn walk_chain(
     curves: &[[Point; 2]],
     member_keys: &[u32],
@@ -54,9 +46,14 @@ fn walk_chain(
     let unstated = "the first curve of the sketch is not in the profile";
     let orientation = orient_open_chain(links, member_keys, written, clockwise)
         .map_err(|_| unstated.to_owned())?;
+    let assumed = match orientation.anchor {
+        ChainAnchor::SingleCurve => STORED_DIRECTION,
+        ChainAnchor::FreeEnd => FIRST_FREE_END,
+        ChainAnchor::Interior => INTERIOR_START,
+    };
     Ok(Walk {
         against: orientation.reverse,
-        assumed: anchor_note(orientation.anchor),
+        assumed,
     })
 }
 

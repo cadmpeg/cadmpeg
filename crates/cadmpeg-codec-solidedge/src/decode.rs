@@ -233,14 +233,8 @@ pub(crate) fn decode(
         for embedded in embedded::documents(ctx, &member, root_psm, &mut body.losses)? {
             let mut keys = std::collections::BTreeMap::new();
             let mut bodies = Vec::new();
-            let (embedded_streams, embedded_superseded, embedded_other) =
+            let (embedded_streams, embedded_superseded, _) =
                 scan_streams(&snapshot, &embedded.streams);
-            for pair in &embedded_superseded {
-                member.record_opened(pair.transmit_entry.id());
-            }
-            for (_, _, entry) in &embedded_other {
-                member.record_opened(entry.id());
-            }
             if !embedded_superseded.is_empty() {
                 body.losses
                     .extend(superseded_transmit_losses(true, &embedded_superseded));
@@ -280,13 +274,7 @@ pub(crate) fn decode(
             embedded.state(ctx, &keys, &bodies, &mut ir, &mut body.losses)?;
         }
         let Partitions { kernels, given_up } = partitions;
-        for pair in &superseded_streams {
-            member.record_opened(pair.transmit_entry.id());
-        }
-        for (_, _, entry) in &other_partitions {
-            member.record_opened(entry.id());
-        }
-        let other_paths: Vec<&str> = other_partitions.iter().map(|(path, _, _)| *path).collect();
+        let other_paths: Vec<&str> = other_partitions.iter().map(|(path, _)| *path).collect();
         if !superseded_streams.is_empty() {
             body.losses
                 .extend(superseded_transmit_losses(false, &superseded_streams));
@@ -340,11 +328,7 @@ pub(crate) fn decode(
             }
         }
         complete_scopes(&mut ir);
-        let other_partition_kinds: Vec<_> = other_partitions
-            .iter()
-            .map(|(path, kind, _)| (*path, *kind))
-            .collect();
-        let unread_partitions = unread_other_partitions(&other_partition_kinds, &ir, &body.losses);
+        let unread_partitions = unread_other_partitions(&other_partitions, &ir, &body.losses);
         if !unread_partitions.is_empty() {
             body.losses
                 .push(SolidEdgeLossCode::PartitionOtherUnread.note(format!(
@@ -534,7 +518,6 @@ struct SelectedStream<'s> {
 struct SupersededTransmit<'s> {
     partition_path: &'s str,
     transmit_path: &'s str,
-    transmit_entry: &'s CompoundStreamEntry,
 }
 
 #[derive(Default)]
@@ -543,15 +526,13 @@ struct IndexStreams<'s> {
     transmit: Option<(SelectedStream<'s>, &'s str)>,
 }
 
-type OtherPartitionEntry<'s> = (&'s str, partition::OtherKind, &'s CompoundStreamEntry);
-
 fn scan_streams<'s, 'a>(
     snapshot: &'s CompoundSnapshot<'a>,
     member: &container::DocStreams<'s, 'a>,
 ) -> (
     Vec<SelectedStream<'s>>,
     Vec<SupersededTransmit<'s>>,
-    Vec<OtherPartitionEntry<'s>>,
+    Vec<(&'s str, partition::OtherKind)>,
 ) {
     let mut chosen: std::collections::BTreeMap<(partition::Content, &'s str), IndexStreams<'s>> =
         std::collections::BTreeMap::new();
@@ -577,7 +558,8 @@ fn scan_streams<'s, 'a>(
                 partition::Kind::Transmit => slot.transmit = Some((candidate, path)),
             }
         } else if let Some(kind) = partition::classify_other(path) {
-            other_partitions.push((path, kind, entry));
+            member.record_opened(entry.id());
+            other_partitions.push((path, kind));
         }
     }
     let mut selected = Vec::new();
@@ -585,11 +567,11 @@ fn scan_streams<'s, 'a>(
     for slot in chosen.into_values() {
         match (slot.partition, slot.transmit) {
             (Some((partition, partition_path)), Some((transmit, transmit_path))) => {
+                member.record_opened(transmit.entry.id());
                 selected.push(partition);
                 superseded.push(SupersededTransmit {
                     partition_path,
                     transmit_path,
-                    transmit_entry: transmit.entry,
                 });
             }
             (Some((stream, _)), None) | (None, Some((stream, _))) => {

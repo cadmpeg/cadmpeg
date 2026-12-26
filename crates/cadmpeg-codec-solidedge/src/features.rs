@@ -983,12 +983,13 @@ pub(crate) fn project_part_functions(
     let feature_indices = feature_indices(&ir.design.features);
     for (object_id, function, object, end) in part_functions(cluster, types, listed, wanted) {
         let id = feature_id(object_id);
-        match build(object_id, function, &object, end, ir) {
+        let result = build(object_id, function, &object, end, ir);
+        let feature = feature_indices
+            .get(&id)
+            .and_then(|&index| ir.design.features.get_mut(index));
+        match result {
             Ok(projected) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
+                if let Some(feature) = feature {
                     feature.definition.operation = projected.operation;
                     if projected.incomplete {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -997,10 +998,7 @@ pub(crate) fn project_part_functions(
                 losses.extend(projected.losses);
             }
             Err((code, message)) => {
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
+                if let Some(feature) = feature {
                     feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 }
                 losses.push(code.note(message));

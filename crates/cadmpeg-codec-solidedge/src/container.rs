@@ -108,14 +108,6 @@ fn readable<'a>(
     }
 }
 
-fn is_signature_marker(path: &str) -> bool {
-    matches!(
-        path,
-        SITES_LIST | PSM_ROOTS | FAMILY_PUBLISH | "JDraftViewerInfo/JDraftDocumentInfo"
-    ) || path.ends_with("/PSMroots")
-        || path.ends_with("/JSitesList")
-}
-
 impl<'s, 'a> DocStreams<'s, 'a> {
     pub(crate) fn root(snapshot: &'s CompoundSnapshot<'a>) -> Self {
         Self {
@@ -312,7 +304,16 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             .iter()
             .filter_map(|entry| match entry {
                 CompoundEntry::Stream(stream)
-                    if !opened.contains(&stream.id()) && !is_signature_marker(stream.path()) =>
+                    if !opened.contains(&stream.id())
+                        && !matches!(
+                            stream.path(),
+                            SITES_LIST
+                                | PSM_ROOTS
+                                | FAMILY_PUBLISH
+                                | "JDraftViewerInfo/JDraftDocumentInfo"
+                        )
+                        && !stream.path().ends_with("/PSMroots")
+                        && !stream.path().ends_with("/JSitesList") =>
                 {
                     Some(stream.path())
                 }

@@ -1328,66 +1328,35 @@ pub(crate) fn project(
                     }
                 }
                 if projected.is_none() && construction.kind() == kind::INTERSECTION {
-                    match crate::chart::project(ctx, nodes, construction) {
-                        Ok(mut chart)
-                            if chart.supports.iter().all(|index| nodes.contains_key(index)) =>
-                        {
-                            let owner = curve_id(stream, curve_index);
-                            if let Some(fit) = &chart.fit {
-                                fit_tolerances.insert(owner.clone(), fit.fit_tolerance().get());
+                    let owner = curve_id(stream, curve_index);
+                    let ends = endpoints.and_then(|[start, end]| {
+                        Some([vertex_position(nodes, start)?, vertex_position(nodes, end)?])
+                    });
+                    match project_chart_intersection(
+                        ctx,
+                        CarrierSource { nodes, stream },
+                        &mut ir,
+                        &mut emitted,
+                        curve_index,
+                        (ends, None),
+                        losses,
+                    )? {
+                        Ok(ChartCurve {
+                            geometry,
+                            definition: def,
+                            fit,
+                            departure,
+                        }) => {
+                            if let Some(fit) = fit {
+                                fit_tolerances.insert(owner.clone(), fit);
                             }
-                            if let Some((departure, moved)) = crate::trace::conform(
-                                ctx,
-                                nodes,
-                                &mut chart,
-                                endpoints.and_then(|[start, end]| {
-                                    Some([
-                                        vertex_position(nodes, start)?,
-                                        vertex_position(nodes, end)?,
-                                    ])
-                                }),
-                                document_linear,
-                            )? {
-                                if moved {
-                                    fit_tolerances.insert(owner.clone(), departure);
-                                }
-                                if departure > document_linear {
-                                    departures.insert(owner, departure);
-                                    losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
-                                        "an intersection carrier departs from its support surfaces by more than the document tolerance; the edge states that departure as its tolerance",
-                                    ));
-                                }
+                            if let Some(departure) = departure {
+                                departures.insert(owner, departure);
                             }
-                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(chart.supports.map(|support| {
-                                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                        surface: Some(resolved_surface(nodes, stream, support)),
-                                        pcurve: None,
-                                    }
-                                }), chart.range) {
-                                Ok(context) => {
-                                    definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
-                                        construction_id(stream, curve_index),
-                                        ProceduralCurveDefinition::Intersection {
-                                            context,
-                                            asm: None,
-                                            cache: chart.fit,
-                                        },
-                                    ));
-                                    projected = Some(CurveGeometry::Solved(
-                                        SolvedCurveGeometry::Nurbs(chart.curve),
-                                    ));
-                                    losses.push(SolidEdgeLossCode::IntersectionChartReduced.note(
-                                        "surface-intersection construction and chart cache are retained, the chart cache moved onto its support surfaces; angular and parameter error fields remain unmapped",
-                                    ));
-                                }
-                                Err(_) => {
-                                    reason = "intersection support context is invalid";
-                                }
-                            }
+                            projected = Some(geometry);
+                            definition = Some(def);
                         }
-                        Ok(_) => reason = "intersection support references do not resolve",
-                        Err(crate::chart::ChartError::Data(message)) => reason = message,
-                        Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
+                        Err(message) => reason = message,
                     }
                 } else if source.kind() == kind::INTERSECTION {
                     charge_intersection_assumptions(nodes, source, interior_isoline, losses);
@@ -1778,6 +1747,102 @@ pub(crate) fn project(
     })
 }
 
+struct ChartCurve {
+    geometry: CurveGeometry,
+    definition: cadmpeg_ir::geometry::ProceduralCurve,
+    fit: Option<f64>,
+    departure: Option<f64>,
+}
+
+fn project_chart_intersection(
+    ctx: &DecodeContext<'_>,
+    source: CarrierSource<'_, '_>,
+    ir: &mut CadIr,
+    emitted: &mut Emitted,
+    curve_index: u32,
+    (ends, emit_depth): (Option<[Point3; 2]>, Option<usize>),
+    losses: &mut Vec<LossNote>,
+) -> Result<Result<ChartCurve, &'static str>, CodecError> {
+    let CarrierSource { nodes, stream } = source;
+    let Some(node) = nodes.get(&curve_index).copied() else {
+        return Ok(Err("intersection curve node is absent"));
+    };
+    let construction = geometry::trim_basis(nodes, node);
+    let mut chart = match crate::chart::project(ctx, nodes, construction) {
+        Ok(chart) if chart.supports.iter().all(|index| nodes.contains_key(index)) => chart,
+        Ok(_) => return Ok(Err("intersection support references do not resolve")),
+        Err(crate::chart::ChartError::Data(message)) => return Ok(Err(message)),
+        Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
+    };
+    let document_linear = ir.tolerances.linear.get();
+    let mut fit = chart.fit.as_ref().map(|fit| fit.fit_tolerance().get());
+    let mut widened = None;
+    if let Some((departure, moved)) =
+        crate::trace::conform(ctx, nodes, &mut chart, ends, document_linear)?
+    {
+        if moved {
+            fit = Some(departure);
+        }
+        if departure > document_linear {
+            widened = Some(departure);
+            losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
+                "an intersection carrier departs from its support surfaces by more than the document tolerance; the edge states that departure as its tolerance",
+            ));
+        }
+    }
+    let mut sides = [None, None];
+    for (slot, support) in sides.iter_mut().zip(chart.supports) {
+        let sid = resolved_surface(nodes, stream, support);
+        let present = match emit_depth {
+            Some(depth) => {
+                emitted.surface(ir, &sid).is_some()
+                    || surface_carriers::construction_surface(
+                        ctx,
+                        source,
+                        ir,
+                        emitted,
+                        support,
+                        depth + 1,
+                        losses,
+                    )?
+            }
+            None => true,
+        };
+        if present {
+            *slot = Some(sid);
+        }
+    }
+    let Ok(context) =
+        cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+            sides.map(
+                |surface| cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
+                    surface,
+                    pcurve: None,
+                },
+            ),
+            chart.range,
+        )
+    else {
+        return Ok(Err("intersection support context is invalid"));
+    };
+    losses.push(SolidEdgeLossCode::IntersectionChartReduced.note(
+        "surface-intersection construction and chart cache are retained, the chart cache moved onto its support surfaces; angular and parameter error fields remain unmapped",
+    ));
+    Ok(Ok(ChartCurve {
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.curve)),
+        definition: cadmpeg_ir::geometry::ProceduralCurve::new(
+            construction_id(stream, curve_index),
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: chart.fit,
+            },
+        ),
+        fit,
+        departure: widened,
+    }))
+}
+
 fn emit_surface_curve(
     ctx: &DecodeContext<'_>,
     source: CarrierSource<'_, '_>,
@@ -1800,79 +1865,31 @@ fn emit_surface_curve(
     };
     let construction = geometry::trim_basis(nodes, node);
     let mut projected = geometry::curve(nodes, node);
-    let mut interior_isoline = false;
     let mut definition = None;
-    let document_linear = ir.tolerances.linear.get();
     if projected.is_none() && construction.kind() == kind::INTERSECTION {
         projected = crate::intersection::nurbs_isoline(ctx, nodes, construction)?;
-        interior_isoline = projected.is_some();
-        if interior_isoline {
+        if projected.is_some() {
             losses.push(SolidEdgeLossCode::IntersectionNurbsIsolineAssumed.note(
                 "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch",
             ));
-        }
-        if projected.is_none() {
-            match crate::chart::project(ctx, nodes, construction) {
-                Ok(mut chart) if chart.supports.iter().all(|index| nodes.contains_key(index)) => {
-                    if let Some((departure, _)) =
-                        crate::trace::conform(ctx, nodes, &mut chart, None, document_linear)?
-                    {
-                        if departure > document_linear {
-                            losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
-                                "an intersection carrier departs from its support surfaces by more than the document tolerance; the edge states that departure as its tolerance",
-                            ));
-                        }
-                    }
-                    let mut support_sides = [None, None];
-                    for (slot, support) in support_sides.iter_mut().zip(chart.supports) {
-                        let sid = resolved_surface(nodes, stream, support);
-                        let present = emitted.surface(ir, &sid).is_some()
-                            || surface_carriers::construction_surface(
-                                ctx,
-                                source,
-                                ir,
-                                emitted,
-                                support,
-                                depth + 1,
-                                losses,
-                            )?;
-                        if present {
-                            *slot = Some(sid);
-                        }
-                    }
-                    if let Ok(context) =
-                        cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
-                            support_sides.map(|surface| {
-                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                    surface,
-                                    pcurve: None,
-                                }
-                            }),
-                            chart.range,
-                        )
-                    {
-                        definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
-                            construction_id(stream, curve_index),
-                            ProceduralCurveDefinition::Intersection {
-                                context,
-                                asm: None,
-                                cache: chart.fit,
-                            },
-                        ));
-                        projected = Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                            chart.curve,
-                        )));
-                        losses.push(SolidEdgeLossCode::IntersectionChartReduced.note(
-                            "surface-intersection construction and chart cache are retained, the chart cache moved onto its support surfaces; angular and parameter error fields remain unmapped",
-                        ));
-                    }
-                }
-                Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
-                _ => {}
-            }
+        } else if let Ok(ChartCurve {
+            geometry,
+            definition: def,
+            ..
+        }) = project_chart_intersection(
+            ctx,
+            source,
+            ir,
+            emitted,
+            curve_index,
+            (None, Some(depth)),
+            losses,
+        )? {
+            projected = Some(geometry);
+            definition = Some(def);
         }
     } else if projected.is_some() && construction.kind() == kind::INTERSECTION {
-        charge_intersection_assumptions(nodes, construction, interior_isoline, losses);
+        charge_intersection_assumptions(nodes, construction, false, losses);
     }
     let Some(geometry) = projected else {
         return Ok(false);

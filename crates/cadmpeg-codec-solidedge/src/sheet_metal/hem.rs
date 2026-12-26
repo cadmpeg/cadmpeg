@@ -22,7 +22,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 use super::{code_of, millimetres, option_key};
-use crate::extents::{is, FeatureSlots, ScalarSlot};
+use crate::extents::{is, named_of_class, slot, FeatureSlots, ScalarSlot};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -71,8 +71,8 @@ pub(crate) fn project(
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let slots = FeatureSlots::new(cluster, types, &object, end);
         let loss_start = losses.len();
-        let edges = match slots
-            .typed_object(hem_slots::EDGE, "edge", PROXY_CLASS)
+        let edges = match slot(&object, end, hem_slots::EDGE)
+            .and_then(|id| named_of_class(cluster, types, id, "edge", PROXY_CLASS))
             .and_then(|proxy| sheet_edges(&proxy))
         {
             Ok((edges, stated)) => {
