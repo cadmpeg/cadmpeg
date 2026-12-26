@@ -2,6 +2,7 @@
 //! Circular edges of a start section and the Sketch curves along them.
 
 use super::{uses_along, Curve};
+use crate::design::geometry::ProfileGeometryWork;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
@@ -33,7 +34,8 @@ fn along(edge: &PlanarSegment, curves: &[PlanarSegment]) -> Option<Vec<(usize, [
             segment: *segment,
         })
         .collect::<Vec<_>>();
-    let uses = uses_along(edge, &curves, &HashSet::new(), TOLERANCE)?;
+    let work = ProfileGeometryWork::new();
+    let uses = uses_along(edge, &curves, &HashSet::new(), TOLERANCE, &work)?;
     let read = uses.iter().map(|use_| {
         let index = ids.iter().position(|id| *id == use_.entity).unwrap();
         (index, use_.parameter_range.endpoints(), use_.reversed)
@@ -87,6 +89,16 @@ fn several_arcs_cover_an_edge_together() {
     );
     assert!(along(&arc(0.5, 2.0), &curves[..1]).is_none());
     assert!(along(&arc(0.5, 2.0), &curves[1..]).is_none());
+}
+
+#[test]
+fn the_curve_that_runs_farthest_comes_first_and_then_the_first_identifier() {
+    let edge = arc(0.5, 2.0);
+    let range = [0.5, 2.0];
+    let curves = [arc(0.0, 1.0), arc(0.0, 3.0)];
+    assert_uses(along(&edge, &curves), &[(1, range, false)]);
+    let curves = [arc(0.0, 3.0), arc(0.2, 2.5)];
+    assert_uses(along(&edge, &curves), &[(0, range, false)]);
 }
 
 #[test]

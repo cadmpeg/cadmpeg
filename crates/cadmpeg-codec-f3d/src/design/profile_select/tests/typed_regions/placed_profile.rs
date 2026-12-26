@@ -50,7 +50,7 @@ fn places(own: DesignOccurrencePlace, source: DesignOccurrencePlace) -> DesignPr
 }
 
 /// The relative placement moves the Sketch by 3 and 2 millimetres.
-fn moved() -> DesignProfilePlaces {
+pub(super) fn moved() -> DesignProfilePlaces {
     places(place(1.0, 0.0), place(1.3, 0.2))
 }
 
@@ -110,6 +110,10 @@ impl Bound {
 }
 
 fn bind(case: Case) -> Bound {
+    bind_with(&ProfileGeometryWork::new(), case)
+}
+
+fn bind_with(work: &ProfileGeometryWork, case: Case) -> Bound {
     let shapes = case
         .segments
         .iter()
@@ -134,6 +138,7 @@ fn bind(case: Case) -> Bound {
     let mut previous = linked_state(1, None);
     previous.1 = Some(plane_faces(&case.before));
     let (profile, inferred, losses) = bind_changed_region(
+        work,
         &shapes,
         &HELD,
         vec![state, previous],
@@ -283,6 +288,24 @@ fn every_named_curve_that_the_sketch_holds_meets_the_outline() {
     };
     assert!(with((221, (-1.0, 0.0), (0.0, 0.0))).is_native());
     assert_eq!(with((221, (1.0, 1.0), (5.0, 5.0))).regions().len(), 1);
+}
+
+#[test]
+fn a_reading_past_the_work_cap_keeps_the_pick_with_the_loss_of_the_cap() {
+    let run = |limit: Option<usize>| {
+        let mut work = ProfileGeometryWork::new();
+        work.isolated_limit = limit.unwrap_or(work.isolated_limit);
+        let bound = bind_with(&work, Case::default());
+        let capped = F3dLossCode::FeatureProfileArrangementCapped.kind();
+        (
+            bound.is_native(),
+            work.losses().iter().any(|loss| loss.code == capped),
+        )
+    };
+    assert_eq!(run(None), (false, false));
+    assert_eq!(run(Some(0)), (true, true));
+    let named = HELD.len() * (OUTLINE.len() + SECTION.len());
+    assert_eq!(run(Some(named)), (true, true));
 }
 
 #[test]

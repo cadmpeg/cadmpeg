@@ -830,6 +830,9 @@ fn placed_profile(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
 ) -> Option<crate::design::profiles::PlanarProfileRef> {
+    if travel.operation != DesignExtrudeOperation::NewBody {
+        return None;
+    }
     let (places, sketch) = places.zip(sketch)?;
     let operand = scope
         .extrude_profile()
@@ -846,14 +849,17 @@ fn placed_profile(
         cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
             scope, histories,
         )?;
-    cap_regions::placed::new_body_regions(
-        sketch,
-        places,
-        resolution.scoped(histories),
-        (scope.history_state_id()?, previous),
-        travel,
-        &named,
-    )
+    let states = (scope.history_state_id()?, previous);
+    let work = resolution.profile_work.with_isolated_flags();
+    let scoped = ExtrudeProfileResolution {
+        profile_work: &work,
+        ..*resolution
+    }
+    .scoped(histories);
+    let selected =
+        cap_regions::placed::new_body_regions(sketch, places, scoped, states, travel, &named);
+    resolution.profile_work.note_skips_of(&work);
+    selected
 }
 
 fn parallel_to_sketch_plane(

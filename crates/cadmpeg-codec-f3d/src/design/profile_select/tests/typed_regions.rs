@@ -458,7 +458,9 @@ fn bind_typed_region(
     bool,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let work = ProfileGeometryWork::new();
     bind_changed_region(
+        &work,
         shapes,
         profile,
         states,
@@ -473,6 +475,7 @@ fn bind_typed_region(
 }
 
 fn bind_changed_region(
+    work: &ProfileGeometryWork,
     shapes: &[(u64, SketchGeometry)],
     profile: &[u64],
     states: Vec<crate::test_support::history::State>,
@@ -532,7 +535,6 @@ fn bind_changed_region(
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
     );
     change(&mut extrusion);
-    let work = ProfileGeometryWork::new();
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
@@ -559,7 +561,7 @@ fn bind_changed_region(
                     scope_histories: &HashMap::new(),
                     linear_tolerance,
                     angular_tolerance: 1.0e-9,
-                    profile_work: &work,
+                    profile_work: work,
                     ctx,
                 },
             },
