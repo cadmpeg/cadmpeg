@@ -30,14 +30,16 @@ use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    axis_at, axis_length_at, is, named, output, profile_of_selection, real_at, slot, FeatureSlots,
-    Profile, KIND_FINITE, MM_PER_M,
+    axis_at, axis_length_at, named, output, profile_of_selection, real_at, slot, FeatureSlots,
+    Profile, KIND_FINITE,
 };
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION};
+use crate::slots::is;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 
 fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {

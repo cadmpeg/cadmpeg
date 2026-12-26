@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common `PmDc` scalar, reference, content-header, and typed-list grammar.
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
-use crate::reader::Cursor;
+use crate::reader::{Cursor, ListWords};
 
 pub(crate) mod class_offsets;
 
@@ -589,6 +589,55 @@ impl<V> TryFrom<PmDcPairedMapWire<V>> for PmDcPairedMap<V> {
     fn try_from(wire: PmDcPairedMapWire<V>) -> Result<Self, Self::Error> {
         Self::new(wire.metadata, wire.entries)
             .ok_or_else(|| "PmDc map metadata disagrees with length".to_owned())
+    }
+}
+
+const WORK_PLANE_FRAME_MARKER: u32 = 0x203;
+
+pub(crate) fn frame_marker(
+    cursor: &mut Cursor<'_>,
+    field: &'static str,
+) -> Result<bool, CodecError> {
+    let marker = cursor.peek_u32(field)? == WORK_PLANE_FRAME_MARKER;
+    if marker {
+        cursor.u32(field)?;
+    }
+    Ok(marker)
+}
+
+pub(crate) fn state_source_index(payload: View<'_>, version: u8) -> Result<u32, CodecError> {
+    Ok(state_content_header(&mut Cursor::new(payload), version)?.source_index)
+}
+
+pub(crate) fn pmdc_reference(
+    view: &mut View<'_>,
+    field: &'static str,
+) -> Result<PmDcReference, CodecError> {
+    let value = crate::reader::u32(view, field)?;
+    Ok(PmDcReference::from_packed(value))
+}
+
+impl<'a> Cursor<'a> {
+    pub(crate) fn reference(&mut self, field: &'static str) -> Result<PmDcReference, CodecError> {
+        pmdc_reference(&mut self.view, field)
+    }
+
+    pub(crate) fn paired_reference_list<M>(
+        &mut self,
+        kind: u16,
+        field: &'static str,
+        words: ListWords<'a, M>,
+    ) -> Result<PmDcPairedReferenceList<M>, CodecError> {
+        let (count, metadata) = self.list_head(kind, 4, field, words)?;
+        let references = (0..count)
+            .map(|_| self.reference(field))
+            .collect::<Result<_, _>>()?;
+        PmDcPairedReferenceList::new(metadata, references).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{} {field} metadata disagrees with length",
+                self.scope
+            ))
+        })
     }
 }
 

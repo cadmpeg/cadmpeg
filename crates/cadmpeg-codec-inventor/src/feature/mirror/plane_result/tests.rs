@@ -3,11 +3,11 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::math::Point3;
 
 use crate::feature::history::{History, HistoryNodeKind, HistoryPlacement, WorkGeometryHolder};
-use crate::feature::history_feature_id;
 use crate::feature::mirror::{instance_map, native_losses, seed_feature_id};
 use crate::feature::node::Nodes;
 use crate::feature::operation::{Operation, PatternLaw, Seed};
 use crate::feature::tests::segment;
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::mirror::{plane_map_form, PlaneMapForm, PLANE_SOURCE_INDEX};
 use crate::test_support::test_fixtures::{content_at, parse};
