@@ -86,6 +86,16 @@ pub(crate) enum Supports<'s, 'ctx, 'arena> {
     Model(Box<SurfaceIntersection<'s, 'ctx, 'arena>>, f64),
 }
 
+impl Supports<'_, '_, '_> {
+    /// The stated fit bound of a `Model` pair.
+    fn stated(&self) -> Option<f64> {
+        match *self {
+            Self::Solved(..) => None,
+            Self::Model(_, stated) => Some(stated),
+        }
+    }
+}
+
 impl<'s> From<[&'s SolvedSurfaceGeometry; 2]> for Supports<'s, '_, '_> {
     fn from(surfaces: [&'s SolvedSurfaceGeometry; 2]) -> Self {
         Self::Solved(surfaces, [None, None])
@@ -175,9 +185,9 @@ fn midpoint(from: Point3, to: Point3) -> Point3 {
 /// `Model` pair keeps the stored end points, and with a rolling ball all stored
 /// points; a chord that ends on a point off the supports is as close to them as
 /// that point.
-pub(crate) fn refine(
+pub(crate) fn refine<'s, 'ctx, 'arena>(
     ctx: &DecodeContext<'_>,
-    supports: impl Into<Supports<'_, '_, '_>>,
+    supports: impl Into<Supports<'s, 'ctx, 'arena>>,
     chart: &NurbsCurve,
     ends: Option<[Point3; 2]>,
     target: f64,
@@ -188,11 +198,8 @@ pub(crate) fn refine(
     };
     let last_index = points.len() - 1;
     let ring = points.first() == points.last();
-    let mut supports: Supports<'_, '_, '_> = supports.into();
-    let stated = match &supports {
-        Supports::Solved(..) => None,
-        Supports::Model(_, stated) => Some(*stated),
-    };
+    let mut supports: Supports<'s, 'ctx, 'arena> = supports.into();
+    let stated = supports.stated();
     let keeps_stored = matches!(&supports, Supports::Model(pair, _) if pair.has_rolling_ball());
     let mut snapped = Vec::with_capacity(points.len() + 2);
     for (index, point) in points.iter().enumerate() {
