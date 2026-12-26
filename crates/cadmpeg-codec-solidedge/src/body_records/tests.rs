@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use super::{design_bodies, DesignBody, Record};
+use super::{design_bodies, DesignBody, OwnedBody, Record};
 use crate::test_support::{body_record, part_owner_bodies};
 
 fn design(creator: u32, features: &[u32]) -> DesignBody {
@@ -50,6 +50,8 @@ fn a_synchronous_owner_states_its_design_body_beside_a_live_section() {
                 style: 0,
                 creator: Some(10),
                 features: [10, 12].into(),
+                name: None,
+                ordinal: 1,
             },
             Record {
                 kind: 2,
@@ -57,6 +59,8 @@ fn a_synchronous_owner_states_its_design_body_beside_a_live_section() {
                 style: 0x8000_0003,
                 creator: None,
                 features: [10].into(),
+                name: None,
+                ordinal: 1,
             },
         ])
     );
@@ -71,4 +75,138 @@ fn a_record_with_an_unknown_header_does_not_read() {
     let count_at = 59 + 1 + 16 + 399;
     bytes[count_at..count_at + 4].copy_from_slice(&2_u32.to_le_bytes());
     assert_eq!(super::records(&bytes), None);
+}
+
+fn words(bytes: &mut Vec<u8>, values: &[u32]) {
+    for value in values {
+        bytes.extend(value.to_le_bytes());
+    }
+}
+
+/// A record of design body 1 with ordinal 4 whose features 20 and 21 absorbed
+/// the bodies `listed`, in the groups `groups`. `origin` is the tail byte and
+/// the identifier after it.
+fn absorbing_record(
+    marker: u8,
+    origin: (u8, u32),
+    listed: &[u32],
+    groups: &[(u32, &[u32])],
+) -> Vec<u8> {
+    let mut bytes = vec![1, 0, 1, marker];
+    words(&mut bytes, &[0x40c, 1, 0]);
+    bytes.push(origin.0);
+    words(&mut bytes, &[origin.1]);
+    words(&mut bytes, &[u32::try_from(listed.len()).unwrap()]);
+    words(&mut bytes, listed);
+    words(&mut bytes, &[3, 10, 20, 21, 4]);
+    words(&mut bytes, &[u32::try_from(groups.len()).unwrap()]);
+    for (feature, bodies) in groups {
+        words(
+            &mut bytes,
+            &[*feature, u32::try_from(bodies.len()).unwrap()],
+        );
+        words(&mut bytes, bodies);
+    }
+    bytes
+}
+
+const GROUPS: [(u32, &[u32]); 2] = [(20, &[5]), (21, &[7, 6])];
+
+#[test]
+fn a_record_that_lists_absorbed_bodies_reads_with_the_record_after_it() {
+    for (marker, origin, creator) in [(0x86, (1, 10), Some(10)), (0x96, (7, 9), None)] {
+        let bytes = part_owner_bodies(
+            1,
+            &[
+                absorbing_record(marker, origin, &[5, 6, 7], &GROUPS),
+                body_record(1, 0x0c, 11, &[11], ""),
+            ],
+        );
+        let read = super::records(&bytes).unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!(read[0].creator, creator);
+        assert_eq!(read[0].features, [10, 20, 21].into());
+        assert_eq!(read[0].ordinal, 4);
+        assert_eq!(read[1].creator, Some(11));
+    }
+}
+
+#[test]
+fn absorbed_bodies_that_the_groups_do_not_repeat_leave_the_owner_unread() {
+    for (listed, groups) in [
+        (&[5, 6][..], &GROUPS[..]),
+        (&[5, 6, 7, 8], &GROUPS),
+        (&[5, 6, 7], &GROUPS[..1]),
+    ] {
+        let bytes = part_owner_bodies(1, &[absorbing_record(0x86, (1, 10), listed, groups)]);
+        assert_eq!(super::records(&bytes), None);
+    }
+}
+
+#[test]
+fn a_record_with_an_unknown_marker_bit_or_origin_does_not_read() {
+    for (marker, origin) in [(0xa6, 1), (0x82, 1), (0x86, 3)] {
+        let bytes = part_owner_bodies(
+            1,
+            &[absorbing_record(marker, (origin, 10), &[5, 6, 7], &GROUPS)],
+        );
+        assert_eq!(super::records(&bytes), None);
+    }
+}
+
+#[test]
+fn a_record_with_an_identifier_function_reads_its_ordinal_after_the_function() {
+    let mut record = vec![0, 0, 2, 0x9c];
+    words(&mut record, &[0x0c, 30, 0]);
+    record.push(2);
+    words(&mut record, &[4]);
+    record.extend(b"12+1");
+    words(&mut record, &[1, 10, 11]);
+    record.extend(b"BodyIdFixup");
+    words(&mut record, &[6]);
+    let read = super::records(&part_owner_bodies(1, &[record])).unwrap();
+    assert_eq!(read[0].body_id, 30);
+    assert_eq!(read[0].features, [10].into());
+    assert_eq!(read[0].ordinal, 6);
+}
+
+#[test]
+fn a_named_record_keeps_its_name_and_ordinal() {
+    let mut record = body_record(1, 0x0d, 10, &[10], "Bracket");
+    let at = record.len() - 4;
+    record[at..].copy_from_slice(&3_u32.to_le_bytes());
+    let read = super::records(&part_owner_bodies(1, &[record])).unwrap();
+    assert_eq!(read[0].name.as_deref(), Some("Bracket"));
+    assert_eq!(read[0].ordinal, 3);
+}
+
+#[test]
+fn an_owner_whose_bodies_state_no_creator_is_no_second_design_owner() {
+    let absorbing = absorbing_record(0x96, (7, 9), &[5, 6, 7], &GROUPS);
+    assert_eq!(
+        records(&part_owner_bodies(1, &[absorbing])),
+        Some(Vec::new())
+    );
+}
+
+#[test]
+fn a_record_states_its_own_name_or_the_default_name_with_its_ordinal() {
+    let owned = |kind, name: Option<&str>| OwnedBody {
+        kind,
+        style: 0,
+        name: name.map(str::to_owned),
+        ordinal: 12,
+    };
+    assert!(owned(1, None).states_name("Design Body_12"));
+    assert!(owned(2, None).states_name("Curve Body_12"));
+    assert!(owned(1, Some("Bracket")).states_name("Bracket"));
+    for name in [
+        "Design Body_1",
+        "Design Body_+12",
+        "Curve Body_12",
+        "Bracket",
+    ] {
+        assert!(!owned(1, None).states_name(name));
+    }
+    assert!(!owned(1, Some("Bracket")).states_name("Design Body_12"));
 }

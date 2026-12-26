@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 const TEST_ONLY_TOP_LEVEL: &[&str] = &["golden_tests", "integration_tests", "test_support"];
 
 const BOTTOM_DATA_MODULES: &[&str] = &[
+    "archive_pool",
     "clock",
     "dialect",
     "layout",
