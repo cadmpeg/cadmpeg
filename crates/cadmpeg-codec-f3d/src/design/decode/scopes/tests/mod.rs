@@ -16,6 +16,7 @@ mod labeled_tail;
 mod marked_symmetric_revolve;
 mod move_scope_matrix;
 mod surfaces;
+mod typed_boolean_revolve;
 
 fn parse_revolve_scope(
     bytes: &[u8],
