@@ -1443,6 +1443,8 @@ The decoder gives up a record (CADIR §3.3) in these cases. Each give-up is one 
 | The bodies of a `BrepArray` prim | A type token names a geometry API other than those of §17, a face bounds two solid regions, or a surface vertex count passes the platform bound. | `record.undecoded` |
 | The body of one B-rep of a `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry breaks §17.3: a weight that is not positive, or a knot vector that decreases. | `record.unreadable` |
 | The body of one B-rep of a `BrepArray` prim | The IR refuses the B-rep, and its NURBS geometry keeps §17.3. | `record.undecoded` |
+| The rest of a text layer | The text breaks the grammar of §2 to §7 after the end of a prim. The decoder keeps every prim that ends before the error and the prims that hold them. The rest starts after the last prim that it keeps. An error before the end of the first prim refuses the layer. | `record.unreadable` |
+| A joint | A body relationship has more than one target, or a target that does not map to the stage. | `record.unreadable` |
 | A joint | A body relationship names a path that is no prim of the stage, and the composition opened every layer and resolved every arc and variant, and left out no ancestor of the path. | `record.unreadable` |
 | A joint | A joint frame is not a finite rigid transform, a body relationship names a prim that is not a transferred occurrence, or both body relationships are empty. | `record.undecoded` |
 

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::write;
-use crate::test_support::{decode, decode_bytes, with_context};
-use crate::text::grammar::parse_layer;
+use crate::test_support::{decode, decode_bytes, parse_layer, with_context};
 
 #[test]
 fn every_text_fixture_reads_the_same_as_its_crate_form() {
