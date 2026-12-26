@@ -483,6 +483,7 @@ fn a_terminal_member_past_a_position_without_references_reports_the_assumption()
 fn edge_members(kind: DesignFeatureKind, step: u32, prefix: &[u8]) -> Vec<(u32, u32, Vec<i32>)> {
     use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
     use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
     let members = [100, 100 + step, 100 + 2 * step];
     let mut bytes = Vec::new();
@@ -519,6 +520,8 @@ fn edge_members(kind: DesignFeatureKind, step: u32, prefix: &[u8]) -> Vec<(u32, 
             .unwrap();
     scope
         .try_edit(|draft| {
+            draft.frame_length = 256;
+            draft.paired_byte_offset = 256;
             draft.reference_members =
                 ReferenceRun::unlocated([&[70, 90][..], &members[..]].concat());
             draft.layout_fixture_references();
@@ -553,7 +556,7 @@ fn edge_members(kind: DesignFeatureKind, step: u32, prefix: &[u8]) -> Vec<(u32, 
                 )
                 .unwrap();
             assert!(losses.is_empty(), "{losses:?}");
-            operands.sort_by_key(|operand| operand.record_index());
+            operands.sort_by_key(DesignEdgeOperand::record_index);
             operands
                 .into_iter()
                 .map(|operand| {
