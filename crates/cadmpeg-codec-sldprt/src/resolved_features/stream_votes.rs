@@ -1,11 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One value from the feature-input streams of the configurations.
 
-use crate::records::FeatureInputLane;
-use crate::sole::unanimous;
+use crate::container;
+use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::sole::{sole, unanimous};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeSet;
+
+/// The slot of the active configuration. A part without a manifest whose
+/// history holds one configuration has that one active.
+pub(crate) fn active_slot(
+    scan: &container::ContainerScan<'_>,
+    histories: &[FeatureHistory],
+) -> Option<usize> {
+    container::active_configuration_index(scan).or_else(|| {
+        if container::has_manifest_configuration_rows(scan) {
+            return None;
+        }
+        let configurations = histories.iter().flat_map(|history| &history.configurations);
+        let index = sole(configurations)?.partition_index()?;
+        usize::try_from(index).ok()
+    })
+}
 
 /// What one stream gives for a value: none where it holds the record and the
 /// record does not read.

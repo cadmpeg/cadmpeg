@@ -284,7 +284,7 @@ pub(crate) fn lanes(
     }
     super::scale_tail::store_scales(
         result.iter().zip(scales_by_lane),
-        crate::decode::active_slot(scan, histories),
+        super::stream_votes::active_slot(scan, histories),
         histories,
         losses,
     );

@@ -57,6 +57,7 @@ use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
 use crate::records::ObjectId;
 use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::stream_votes;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
@@ -3023,7 +3024,7 @@ fn build_ir(
             crate::resolved_features::assembly::configuration_object_classes(ctx, scan)?;
     }
     if modeling || ctx.wants_native("sldprt") {
-        let active = active_slot(scan, &histories);
+        let active = stream_votes::active_slot(scan, &histories);
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
@@ -4820,7 +4821,7 @@ fn project_design_history(
     let part = crate::history::configuration::PartStatement {
         length_unit: crate::design_v11::length_unit(scan),
         version: crate::container::part_version(scan),
-        active: active_slot(scan, histories),
+        active: stream_votes::active_slot(scan, histories),
     };
     let mut semantic_projection = histories.to_vec();
     crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
@@ -4848,7 +4849,7 @@ fn project_design_history(
         &mut parameter_projection,
         lanes,
         false,
-        &mut crate::resolved_features::stream_votes::StreamVotes::new(part.active),
+        &mut stream_votes::StreamVotes::new(part.active),
     );
     crate::resolved_features::holes::
         enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
@@ -4955,22 +4956,6 @@ fn mark_active_configuration(
     for (position, configuration) in configurations.iter_mut().enumerate() {
         configuration.active = selected == Some(position);
     }
-}
-
-/// The slot of the active configuration. A part without a manifest whose
-/// history holds one configuration has that one active.
-pub(crate) fn active_slot(
-    scan: &ContainerScan<'_>,
-    histories: &[crate::records::FeatureHistory],
-) -> Option<usize> {
-    container::active_configuration_index(scan).or_else(|| {
-        if container::has_manifest_configuration_rows(scan) {
-            return None;
-        }
-        let configurations = histories.iter().flat_map(|history| &history.configurations);
-        let index = crate::sole::sole(configurations)?.partition_index()?;
-        usize::try_from(index).ok()
-    })
 }
 
 pub(crate) fn active_configuration_position(
