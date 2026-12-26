@@ -15,7 +15,9 @@
 
 use super::lane_cache::LaneScanCache;
 use super::SKETCH_ANGLE_TOLERANCE;
-use crate::design_read::sketches::{Helper, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::sketches::{
+    EllipseRadii, Helper, SketchGeometry, SketchGeometryDefinition,
+};
 use crate::layout::{
     profile_line_side_words as side_words, sketch_arc_record as arc,
     sketch_arc_record_legacy as legacy_arc, sketch_line_record as line,
@@ -31,7 +33,7 @@ use cadmpeg_ir::math::minimum;
 use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1720,6 +1722,9 @@ fn read_listed_entity(
             if let Some([start, end]) = helper_line_ends(payload, sketch, offset) {
                 return line(start, end);
             }
+            if let Some(ellipse) = ellipse_record(payload, sketch, offset, owns, project) {
+                return entity(ellipse.geometry, Some(ellipse.ends), Some(ellipse.center));
+            }
             return unread_form_conflict(payload, lists, offset, classes).map(Err);
         }
         Some(CurveForm::Line { start, end }) => {
@@ -2005,6 +2010,113 @@ enum ArcSweep {
     Full,
     Counterclockwise,
     Clockwise,
+}
+
+struct EllipseEntity {
+    geometry: SketchGeometry,
+    /// The point records of the ends, in the counterclockwise order of the arc.
+    ends: [usize; 2],
+    center: usize,
+}
+
+/// The ellipse of the curve record at `offset` with curve type `1` or `-1`:
+/// after the type, the point records of its center and of the four ends of its
+/// two axes. The type is the sweep sense from the start to the end; one point
+/// for both is the whole ellipse. `None` where the points give no ellipse with
+/// the start and the end on it.
+fn ellipse_record(
+    payload: &[u8],
+    sketch: &SketchRecordList,
+    offset: usize,
+    owns: &impl Fn(usize) -> bool,
+    project: &impl Fn([f64; 2]) -> Option<Point2>,
+) -> Option<EllipseEntity> {
+    let fields = curve_fields(payload, offset)?;
+    let sense = sense_word(payload, offset, fields)?;
+    if !matches!(sense, COUNTERCLOCKWISE | CLOCKWISE)
+        || arc_tail(payload, fields)
+        || record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0
+    {
+        return None;
+    }
+    let at = |field: usize| {
+        let index = View::u16_le_at(payload, fields.checked_add(field)?)?;
+        sketch.point(usize::from(index)).filter(|&at| owns(at))
+    };
+    let (start_at, end_at, center_at) = (at(0)?, at(2)?, at(CENTER)?);
+    let stored = |at: usize| point_coordinates(payload, at);
+    let center_m = stored(center_at)?;
+    let mut axes_m = [[0.0; 2]; 4];
+    for (index, axis) in axes_m.iter_mut().enumerate() {
+        let end = stored(at(CENTER + 2 * (index + 1))?)?;
+        *axis = [end[0] - center_m[0], end[1] - center_m[1]];
+    }
+    let [first, second, third, fourth] = axes_m;
+    let turned = |[u, v]: [f64; 2]| [-u, -v];
+    let square = (first[0] * second[0] + first[1] * second[1]).abs();
+    let lengths = [first, second].map(|axis| axis[0].hypot(axis[1]));
+    if apart(turned(first), third) > EPS_SPLINE_END_M
+        || apart(turned(second), fourth) > EPS_SPLINE_END_M
+        || lengths.iter().any(|length| *length <= EPS_ARC_RADIUS_M)
+        || square > EPS_SPLINE_END_M * lengths[0].max(lengths[1])
+    {
+        return None;
+    }
+    let (major, minor) = if lengths[0] >= lengths[1] {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let center = project(center_m)?;
+    let arm = |axis: [f64; 2]| {
+        let end = project([center_m[0] + axis[0], center_m[1] + axis[1]])?;
+        Some([end.u - center.u, end.v - center.v])
+    };
+    let (major_arm, minor_arm) = (arm(major)?, arm(minor)?);
+    let cross = |one: [f64; 2], other: [f64; 2]| one[0] * other[1] - one[1] * other[0];
+    // The mapping into the sketch can mirror.
+    let mirrored = (cross(major, minor) < 0.0) != (cross(major_arm, minor_arm) < 0.0);
+    let radii = [major_arm, minor_arm].map(|arm| arm[0].hypot(arm[1]));
+    let axis = major_arm.map(|part| part / radii[0]);
+    let parameter = |at: usize| {
+        let point = project(stored(at)?)?;
+        let from = [point.u - center.u, point.v - center.v];
+        let along = (from[0] * axis[0] + from[1] * axis[1]) / radii[0];
+        let across = cross(axis, from) / radii[1];
+        let off = (along.hypot(across) - 1.0).abs() * radii[1];
+        (off <= LINEAR_RESOLUTION_MM).then(|| across.atan2(along))
+    };
+    let forward = (sense == COUNTERCLOCKWISE) != mirrored;
+    let ends = if forward {
+        [start_at, end_at]
+    } else {
+        [end_at, start_at]
+    };
+    let bounds = if start_at == end_at {
+        parameter(start_at)?;
+        None
+    } else {
+        let [from, to] = [parameter(ends[0])?, parameter(ends[1])?];
+        let sweep = (to - from).rem_euclid(TAU);
+        if sweep <= SKETCH_ANGLE_TOLERANCE {
+            return None;
+        }
+        Some([Angle::new(from)?, Angle::new(from + sweep)?])
+    };
+    let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
+        center,
+        major_angle: Angle::new(axis[1].atan2(axis[0]))?,
+        radii: EllipseRadii {
+            major_radius: Length::new(radii[0])?,
+            minor_radius: Length::new(radii[1])?,
+        },
+        bounds,
+    });
+    Some(EllipseEntity {
+        geometry: geometry.ok()?,
+        ends,
+        center: center_at,
+    })
 }
 
 /// A circle about `center` through `start`, or the arc about `center` from
