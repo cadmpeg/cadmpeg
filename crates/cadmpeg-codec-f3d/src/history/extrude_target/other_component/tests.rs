@@ -16,7 +16,9 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
 use cadmpeg_f3d_native::records::recipes::{
     DesignComponentBodyContext, DesignComponentNamingSpace,
 };
@@ -120,6 +122,7 @@ pub(super) fn naming_space(record: u64, context: &str, source: &str) -> DesignCo
         name: None,
         name_offset: None,
         body_context: Some(DesignComponentBodyContext {
+            definition_record_index: record + 1,
             uuid: context.to_owned().try_into().unwrap(),
             uuid_offset: 0,
             blob_names: vec![format!("BREP.{source}.smbh")],
@@ -197,6 +200,17 @@ pub(super) fn source_scope(record: u32, state: i64) -> DesignParameterScope {
     let id = format!("{STREAM}:scope#{record}");
     let kind = DesignFeatureKind::Extrude;
     history_scope(&id, kind, record, Some(state), Some(state - 1))
+}
+
+fn run_after(
+    sources: &[(DesignParameterScope, Option<&str>)],
+    histories: &[AsmHistory],
+    operand: &mut DesignFaceOperand,
+    offset: f64,
+    order: [u32; 2],
+) -> LimitFaces {
+    let limit = (offset, order);
+    run_scopes(OWN, sources, histories, operand, limit, &Withdrawn::new())
 }
 
 fn run_scopes(
@@ -306,13 +320,98 @@ fn a_cap_in_the_plane_of_the_named_face_at_its_stored_placement_confirms_it() {
         [EXTRUDE_RECORD, SOURCE_RECORD]
     )
     .is_empty());
-    assert!(no_prior_state.resolved_active_face.is_some());
+    assert_eq!(no_prior_state.resolved_active_face, None);
 
     let mut own_history = operand();
     own_history.recipe_references[0].candidate_faces =
         vec![cadmpeg_f3d_native::ids::brep_face_id(500)];
     assert!(run(&mut own_history, (7.0, 0.0), AUTHORED).is_empty());
     assert!(own_history.resolved_active_face.is_some());
+}
+
+/// No feature commits to the history of the other component. Its one state with
+/// faces is then the state before the Extrude; of two, neither is.
+#[test]
+fn a_component_that_no_feature_edits_has_its_one_state() {
+    let unedited = other_component();
+    let topology = unedited.topology(&unedited.states()[0]).unwrap();
+    let two_states = history(
+        "a",
+        vec![state(4, (*topology).clone()), state(3, (*topology).clone())],
+    );
+    for (component, count) in [(other_component(), 1), (two_states, 0)] {
+        let mut operand = operand();
+        operand.resolved_active_face = None;
+        operand.resolved_face_slots = vec![500];
+        let histories = [component, own_component(7.0)];
+        let faces = run_after(&[], &histories, &mut operand, 0.0, AUTHORED);
+        assert_eq!(faces.len(), count);
+        for (_, face) in &faces {
+            assert_eq!((face.brep_source.as_str(), face.state_id), ("a.smbh", 3));
+            assert_eq!((face.face.slot, face.by_own_name), (100, false));
+        }
+        assert!(operand.resolved_face_slots.is_empty());
+    }
+}
+
+/// The scope that makes the body of the other component is no timeline item, and
+/// no item is known to own it. The recipe can only name a face of the one state
+/// with faces, which the scope stores.
+#[test]
+fn a_scope_without_a_position_makes_the_one_state_of_its_component() {
+    let read = |scope: DesignParameterScope| {
+        run_created(&[(scope, Some("a"))], [CREATING_ITEM, EXTRUDE_RECORD])
+    };
+    let faces = read(source_scope(10, 3));
+    let [(_, face)] = faces.as_slice() else {
+        panic!("one limit face: {faces:?}");
+    };
+    assert_eq!((face.brep_source.as_str(), face.state_id), ("a.smbh", 3));
+    assert_eq!((face.face.slot, face.by_own_name), (100, false));
+    // The scope stores a state without faces.
+    assert!(read(source_scope(10, 2)).is_empty());
+    for (no_result, rolled_back) in [(true, false), (false, true)] {
+        let mut scope = source_scope(10, 3);
+        scope.tail_flags = Some(tail_flags(no_result, rolled_back));
+        assert!(read(scope).is_empty());
+    }
+}
+
+/// The references of the recipe name no face of the history of the Extrude, so
+/// a face of that history has its tokens by chance. A start keeps the face.
+#[test]
+fn a_face_of_the_own_history_that_no_reference_names_is_withdrawn() {
+    let termination = DesignExtrudeFaceRole::Termination;
+    for (named, usage, slots) in [
+        (false, termination, &[][..]),
+        (true, termination, &[500]),
+        (false, DesignExtrudeFaceRole::Start, &[500]),
+    ] {
+        let mut operand = operand();
+        operand.resolved_active_face = None;
+        operand.resolved_face_slots = vec![500];
+        if named {
+            operand.recipe_references[0].candidate_faces =
+                vec![cadmpeg_f3d_native::ids::brep_face_id(500)];
+        }
+        let mut group: DesignConstructionOperandGroup =
+            json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &[110])).unwrap();
+        group.record_index = 100;
+        group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage,
+        };
+        let places = HashMap::from([(
+            GROUP.to_owned(),
+            LimitPlaces {
+                own: place(OWN, 1.0),
+                target: place(TARGET, 1.7),
+            },
+        )]);
+        let withdrawn = withdraw(std::slice::from_mut(&mut operand), &[group], &places);
+        assert!(withdrawn.is_empty());
+        assert_eq!(operand.resolved_face_slots, slots, "{named}");
+    }
 }
 
 #[test]
@@ -346,6 +445,26 @@ fn only_an_end_cap_tells_two_faces_of_one_name_apart() {
         "{faces:?}"
     );
     assert!(faces.iter().all(|(_, face)| face.by_own_name));
+}
+
+const CREATING_ITEM: u32 = 77;
+
+fn run_created(sources: &[(DesignParameterScope, Option<&str>)], order: [u32; 2]) -> LimitFaces {
+    let histories = [other_component(), own_component(7.0)];
+    run_after(sources, &histories, &mut operand(), 0.0, order)
+}
+
+fn tail_flags(no_result: bool, rolled_back: bool) -> DesignScopeTailFlags {
+    DesignScopeTailFlags {
+        suppression: [false; 2],
+        unevaluated: false,
+        wide_state: None,
+        state_offset: 0,
+        no_result,
+        rolled_back,
+        no_result_offset: 0,
+        envelope_offset: None,
+    }
 }
 
 #[test]

@@ -303,6 +303,27 @@ fn project_default_bindings(
     Ok(projection)
 }
 
+/// The graphics face that displays the face of one key: the only record, or
+/// the only one with a surface when every other is its unstyled outline.
+fn displayed_face<'r>(
+    records: &[&'r Located<PmGraphicsFace>],
+) -> Option<&'r Located<PmGraphicsFace>> {
+    if let [only] = records {
+        return Some(only);
+    }
+    let (surfaced, outlines): (Vec<_>, Vec<_>) = records
+        .iter()
+        .copied()
+        .partition(|face| face.surface.index() != 0);
+    let [displayed] = surfaced[..] else {
+        return None;
+    };
+    outlines
+        .iter()
+        .all(|outline| outline.styles.index() == 0 && outline.bounds == displayed.bounds)
+        .then_some(displayed)
+}
+
 fn project_face_bindings(
     ctx: &DecodeContext<'_>,
     inventory: &PresentationInventory<'_>,
@@ -319,17 +340,12 @@ fn project_face_bindings(
     let mut appearance_ids = std::collections::HashMap::<(&str, u32), AppearanceId>::new();
     let mut ordered_face_keys = face_keys.iter().collect::<Vec<_>>();
     ordered_face_keys.sort_unstable_by_key(|(left, _)| *left);
-    let mut graphics_faces =
-        std::collections::HashMap::<u64, (Option<&Located<PmGraphicsFace>>, bool)>::new();
+    let mut graphics_faces = std::collections::HashMap::<u64, Vec<&Located<PmGraphicsFace>>>::new();
     for face in &inventory.graphics_faces {
-        let has_style = face.styles.index() != 0;
         graphics_faces
             .entry(u64::from(face.key))
-            .and_modify(|(unique, any_style)| {
-                *unique = None;
-                *any_style |= has_style;
-            })
-            .or_insert((Some(face), has_style));
+            .or_default()
+            .push(face);
     }
     let mut collections = std::collections::HashMap::new();
     for collection in &inventory.graphics_style_collections {
@@ -352,11 +368,11 @@ fn project_face_bindings(
             .push(style);
     }
     for (face_id, key) in ordered_face_keys {
-        let Some((graphics_face, any_style)) = graphics_faces.get(key) else {
+        let Some(records) = graphics_faces.get(key) else {
             continue;
         };
-        let Some(graphics_face) = graphics_face else {
-            if *any_style {
+        let Some(graphics_face) = displayed_face(records) else {
+            if records.iter().any(|face| face.styles.index() != 0) {
                 count_unresolved(
                     &mut projection.unresolved_face_overrides,
                     UnresolvedCause::GraphicsFace,
@@ -1659,6 +1675,48 @@ mod tests {
                 } else {
                     BTreeMap::new()
                 }
+            );
+        }
+    }
+
+    fn repeated_key_projection(
+        edit_outline: impl FnOnce(&mut PmGraphicsFace),
+    ) -> super::PresentationProjection {
+        let mut inventory = face_override_inventory(42, true);
+        inventory
+            .graphics_faces
+            .extend(face_override_inventory(42, false).graphics_faces);
+        inventory.graphics_faces[0].edit(|face| {
+            face.surface = PmDcReference::new(9, true).expect("reference fits 31 bits");
+        });
+        inventory.graphics_faces[1].edit(edit_outline);
+        project_face(&inventory)
+    }
+
+    #[test]
+    fn a_face_key_shared_with_an_unstyled_outline_binds_the_surfaced_face() {
+        let projection = repeated_key_projection(|_| {});
+        assert_eq!(projection.bindings.len(), 1);
+        assert_eq!(projection.face_color_appearances, 1);
+        assert!(projection.unresolved_face_overrides.is_empty());
+    }
+
+    #[test]
+    fn a_face_key_shared_with_another_display_of_the_face_stays_ambiguous() {
+        let reference = |index| PmDcReference::new(index, true).expect("reference fits 31 bits");
+        let second_surface = repeated_key_projection(|outline| outline.surface = reference(10));
+        let styled_outline = repeated_key_projection(|outline| outline.styles = reference(5));
+        let other_bounds = repeated_key_projection(|outline| {
+            outline.bounds[3] = FiniteReal::new(1.0).expect("finite bound");
+        });
+        for projection in [second_surface, styled_outline, other_bounds] {
+            assert!(projection.bindings.is_empty());
+            assert_eq!(
+                projection.unresolved_face_overrides,
+                BTreeMap::from([(
+                    UnresolvedCause::GraphicsFace,
+                    NonZeroUsize::new(1).expect("one is nonzero"),
+                )])
             );
         }
     }
