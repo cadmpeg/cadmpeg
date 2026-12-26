@@ -333,6 +333,9 @@ pub(crate) enum F3dLossCode {
     /// The plane selection of a Mirror binds no plane that is read, so the plane
     /// is the frame that the selection stores.
     FeatureMirrorPlaneStoredFrameAssumed,
+    /// The plane faces that a Mirror adds select its plane among the planes of the
+    /// faces that its selection names.
+    FeatureMirrorPlaneResultAssumed,
     /// The plane of a Mirror is not resolved.
     FeatureMirrorPlaneUnresolved,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
@@ -1322,6 +1325,7 @@ impl F3dLossCode {
             Self::FeatureMirrorPlaneStoredFrameAssumed => {
                 "feature.mirror-plane-stored-frame-assumed"
             }
+            Self::FeatureMirrorPlaneResultAssumed => "feature.mirror-plane-result-assumed",
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
@@ -2485,6 +2489,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
@@ -3242,6 +3247,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
@@ -4220,6 +4226,7 @@ mod tests {
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",
                 "feature.mirror-plane-stored-frame-assumed",
+                "feature.mirror-plane-result-assumed",
                 "feature.mirror-plane-unresolved",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",

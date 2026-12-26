@@ -249,6 +249,8 @@ fn valid_input_selections(
         })
 }
 
+/// Whether the plane entity of the frame of `scope` is absent, or a constructed
+/// plane entity.
 fn valid_plane_entity(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -256,7 +258,7 @@ fn valid_plane_entity(
 ) -> bool {
     use crate::design::decode::{
         operands::work_constructions::stream_registrations,
-        placement_construction::work_planes::is_entity_before_scope,
+        placement_construction::work_planes::is_plane_entity,
     };
     let Some(entity) = scope
         .work_plane_frame()
@@ -268,10 +270,9 @@ fn valid_plane_entity(
         .strip_prefix("f3d:")
         .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .is_some_and(|entry| {
-            is_entity_before_scope(
+            is_plane_entity(
                 &stream_registrations(&ctx.native.design_types, &entry),
                 entity,
-                scope.record_index,
             )
         })
 }
