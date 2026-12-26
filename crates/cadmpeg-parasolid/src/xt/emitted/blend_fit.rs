@@ -1240,7 +1240,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         match (hoisted, candidate) {
             (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, point),
             (Some(hoisted), Side::Offset { base, distance }) => {
-                offset_foot(hoisted.foot(base, point), *distance)
+                offset_foot(base, hoisted.foot(base, point), *distance)
             }
             _ => self.side_normal(candidate, point),
         }
@@ -1257,7 +1257,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             Side::Offset { base, distance } => {
                 let foot = super::evaluate::analytic_surface_foot(base, point)
                     .or_else(|| self.nurbs_foot(base, point));
-                offset_foot(foot, *distance)
+                offset_foot(base, foot, *distance)
             }
             Side::Blend(blend) => {
                 let foot = blend.pipe_foot(point);
@@ -1860,7 +1860,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     let (foot, _) = match (hoisted, member) {
                         (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, center),
                         (Some(hoisted), Side::Offset { base, distance }) => {
-                            offset_foot(hoisted.foot(base, center), *distance)
+                            offset_foot(base, hoisted.foot(base, center), *distance)
                         }
                         _ => self.side_normal(member, center),
                     }?;
@@ -2010,7 +2010,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 let foot_res = match (hoisted_feet[slot], members[slot]) {
                     (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, current),
                     (Some(hoisted), Side::Offset { base, distance }) => {
-                        offset_foot(hoisted.foot(base, current), *distance)
+                        offset_foot(base, hoisted.foot(base, current), *distance)
                     }
                     _ => self.side_normal(members[slot], current),
                 };
@@ -2198,13 +2198,107 @@ fn arc_point(section: &SectionPoles, t: f64) -> Point3 {
 }
 
 fn offset_foot(
+    base: &SurfaceGeometry,
     foot: Option<(Point3, cadmpeg_ir::math::Vector3)>,
     distance: f64,
 ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
     let (point, normal) = foot?;
+    if !distance.is_finite() {
+        return None;
+    }
     let shifted = point.translated(normal, distance);
     let shifted = cadmpeg_ir::units::FinitePoint3::new(shifted)?.get();
-    Some((shifted, normal))
+    offset_stays_on_sheet(base, point, shifted, normal).then_some((shifted, normal))
+}
+
+fn same_nonzero_sign(before: f64, after: f64) -> bool {
+    before.is_finite()
+        && after.is_finite()
+        && before != 0.0
+        && after != 0.0
+        && before.is_sign_positive() == after.is_sign_positive()
+}
+
+fn same_side_of_axis(
+    origin: Point3,
+    axis: cadmpeg_ir::math::Vector3,
+    point: Point3,
+    shifted: Point3,
+    normal: cadmpeg_ir::math::Vector3,
+) -> bool {
+    let radial = |p: Point3| {
+        let rel = p.vector_from(origin);
+        let axial = rel.dot(axis);
+        cadmpeg_ir::math::Vector3::new(
+            rel.x - axial * axis.x,
+            rel.y - axial * axis.y,
+            rel.z - axial * axis.z,
+        )
+    };
+    same_nonzero_sign(radial(point).dot(normal), radial(shifted).dot(normal))
+}
+
+fn same_side_of_center(
+    center: Point3,
+    point: Point3,
+    shifted: Point3,
+    normal: cadmpeg_ir::math::Vector3,
+) -> bool {
+    same_nonzero_sign(
+        point.vector_from(center).dot(normal),
+        shifted.vector_from(center).dot(normal),
+    )
+}
+
+fn offset_stays_on_sheet(
+    base: &SurfaceGeometry,
+    point: Point3,
+    shifted: Point3,
+    normal: cadmpeg_ir::math::Vector3,
+) -> bool {
+    match base {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => same_side_of_axis(
+            cylinder.origin().get(),
+            *cylinder.frame().axis().as_raw(),
+            point,
+            shifted,
+            normal,
+        ),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => same_side_of_axis(
+            cone.origin().get(),
+            *cone.frame().axis().as_raw(),
+            point,
+            shifted,
+            normal,
+        ),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
+            same_side_of_center(sphere.center().get(), point, shifted, normal)
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+            let center = torus.center().get();
+            let axis = *torus.frame().axis().as_raw();
+            let rel = point.vector_from(center);
+            let axial = rel.dot(axis);
+            let radial = cadmpeg_ir::math::Vector3::new(
+                rel.x - axial * axis.x,
+                rel.y - axial * axis.y,
+                rel.z - axial * axis.z,
+            );
+            let radial_len = radial.norm();
+            if !(radial_len > 0.0 && radial_len.is_finite()) {
+                return false;
+            }
+            let e_r = cadmpeg_ir::math::Vector3::new(
+                radial.x / radial_len,
+                radial.y / radial_len,
+                radial.z / radial_len,
+            );
+            let tube_center = center.translated(e_r, torus.major_radius().get());
+            same_side_of_center(tube_center, point, shifted, normal)
+                && same_nonzero_sign(radial_len, shifted.vector_from(center).dot(e_r))
+        }
+        _ => true,
+    }
 }
 
 const fn analytic(surface: &SurfaceGeometry) -> bool {
@@ -3172,6 +3266,95 @@ mod tests {
                 assert!(point.distance(expected) <= super::BLEND_FIT_TOLERANCE_MM);
             }
         }
+    }
+
+    #[test]
+    fn offset_foot_rejects_offsets_crossing_the_axis_or_center() {
+        use cadmpeg_ir::geometry::analytic::{
+            ConeSurface, CylinderSurface, SphereSurface, TorusSurface,
+        };
+        use cadmpeg_ir::scalar::{Angle, PositiveLength};
+
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        ));
+        let cyl_foot = Some((Point3::new(5.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&cylinder, cyl_foot, -3.0).is_some());
+        assert!(super::offset_foot(&cylinder, cyl_foot, 2.0).is_some());
+        assert!(super::offset_foot(&cylinder, cyl_foot, -5.0).is_none());
+        assert!(super::offset_foot(&cylinder, cyl_foot, -6.0).is_none());
+        assert!(super::offset_foot(&cylinder, cyl_foot, f64::NAN).is_none());
+        let cyl_inward = Some((Point3::new(5.0, 0.0, 1.0), Vector3::new(-1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&cylinder, cyl_inward, 3.0).is_some());
+        assert!(super::offset_foot(&cylinder, cyl_inward, 5.0).is_none());
+
+        let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        ));
+        let sph_foot = Some((Point3::new(5.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&sphere, sph_foot, -4.0).is_some());
+        assert!(super::offset_foot(&sphere, sph_foot, 2.0).is_some());
+        assert!(super::offset_foot(&sphere, sph_foot, -5.0).is_none());
+        assert!(super::offset_foot(&sphere, sph_foot, -6.0).is_none());
+
+        let half_angle = Angle::new(std::f64::consts::FRAC_PI_4).unwrap();
+        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                PositiveLength::new(5.0).unwrap().get(),
+                1.0,
+                half_angle.get(),
+            )
+            .unwrap(),
+        ));
+        let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+        let cone_foot = Some((
+            Point3::new(5.0, 0.0, 0.0),
+            Vector3::new(inv_s2, 0.0, -inv_s2),
+        ));
+        assert!(super::offset_foot(&cone, cone_foot, 2.0).is_some());
+        assert!(super::offset_foot(&cone, cone_foot, -3.0).is_some());
+        assert!(super::offset_foot(&cone, cone_foot, -5.0 / inv_s2 - 1.0e-6).is_none());
+        assert!(super::offset_foot(&cone, cone_foot, -10.0).is_none());
+
+        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+                2.0,
+            )
+            .unwrap(),
+        ));
+        let outer = Some((Point3::new(12.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&torus, outer, -1.0).is_some());
+        assert!(super::offset_foot(&torus, outer, -2.0).is_none());
+        assert!(super::offset_foot(&torus, outer, -3.0).is_none());
+        let inner = Some((Point3::new(8.0, 0.0, 0.0), Vector3::new(-1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&torus, inner, 5.0).is_some());
+        assert!(super::offset_foot(&torus, inner, 8.0).is_none());
+        assert!(super::offset_foot(&torus, inner, 9.0).is_none());
+
+        let floor = floor_plane();
+        let plane_foot = Some((Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)));
+        assert!(super::offset_foot(&floor, plane_foot, -1000.0).is_some());
+        assert!(super::offset_foot(&floor, plane_foot, 1000.0).is_some());
+        assert!(super::offset_foot(&floor, plane_foot, f64::INFINITY).is_none());
     }
 
     #[test]

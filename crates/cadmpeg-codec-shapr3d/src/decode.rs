@@ -264,7 +264,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             holds_design = true;
                         }
                     }
-                    if scan_capped {
+                    if scan_capped || db.scan_capped() {
                         losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
                             "SQLite catalog or table scan reached its work bound; output may be incomplete",
                         ));

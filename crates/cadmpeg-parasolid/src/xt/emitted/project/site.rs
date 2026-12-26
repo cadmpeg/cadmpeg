@@ -3252,29 +3252,26 @@ impl<'a> RollingIndex<'a> {
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
     ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
+        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
         use cadmpeg_ir::geometry::SurfaceGeometry;
-        let mut current = surface;
-        let mut distance = 0.0_f64;
-        for _ in 0..=MAX_BLEND_NESTING {
-            match self.surfaces.get(current)? {
-                geometry @ SurfaceGeometry::Solved(_) => {
-                    return distance.is_finite().then_some((*geometry, distance));
-                }
-                SurfaceGeometry::Procedural {
-                    construction,
-                    cache: None,
-                } => {
-                    let &(support, step) = self.offsets.get(construction)?;
-                    distance += step;
-                    if !distance.is_finite() {
-                        return None;
-                    }
-                    current = support;
-                }
-                SurfaceGeometry::Procedural { cache: Some(_), .. } => return None,
-            }
-        }
-        None
+        let Ok(result) = walk_offset_lineage(
+            surface,
+            MAX_BLEND_NESTING + 1,
+            |current| -> Result<_, std::convert::Infallible> {
+                Ok(match self.surfaces.get(current) {
+                    Some(geometry @ SurfaceGeometry::Solved(_)) => OffsetStep::Base(*geometry),
+                    Some(SurfaceGeometry::Procedural {
+                        construction,
+                        cache: None,
+                    }) => match self.offsets.get(construction) {
+                        Some(&(support, distance)) => OffsetStep::Offset { support, distance },
+                        None => OffsetStep::Stop,
+                    },
+                    _ => OffsetStep::Stop,
+                })
+            },
+        );
+        result
     }
 
     fn solved_support_pair(

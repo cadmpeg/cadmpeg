@@ -118,11 +118,38 @@ fn standalone_wire_ring_edge_with_two_null_loop_partner_fins_is_recognized() {
     let graph = Graph::parse(&same_sense, &ParasolidFixedLayout);
     assert!(!graph.closed_wire_ring_edge(19));
 
-    let mut looped = stream;
+    let mut looped = stream.clone();
     let mut fin = make_fin(19, 24, b'+');
     put_ref(&mut fin, 6, 9);
     looped.extend(fin);
     looped.extend(make_fin(24, 19, b'-'));
     let graph = Graph::parse(&looped, &ParasolidFixedLayout);
     assert!(!graph.closed_wire_ring_edge(19));
+
+    let mut null_edges = stream.clone();
+    let mut f1 = make_fin(19, 24, b'+');
+    let mut f2 = make_fin(24, 19, b'-');
+    put_ref(&mut f1, 16, 1);
+    put_ref(&mut f2, 16, 1);
+    null_edges.extend(f1);
+    null_edges.extend(f2);
+    let graph = Graph::parse(&null_edges, &ParasolidFixedLayout);
+    assert!(!graph.closed_wire_ring_edge(19));
+
+    let mut mismatched_edge = stream.clone();
+    let f1 = make_fin(19, 24, b'+');
+    let mut f2 = make_fin(24, 19, b'-');
+    put_ref(&mut f2, 16, 99);
+    mismatched_edge.extend(f1);
+    mismatched_edge.extend(f2);
+    let graph = Graph::parse(&mismatched_edge, &ParasolidFixedLayout);
+    assert!(!graph.closed_wire_ring_edge(19));
+
+    for bad_sense in *b"?!" {
+        let mut invalid = stream.clone();
+        invalid.extend(make_fin(19, 24, b'+'));
+        invalid.extend(make_fin(24, 19, bad_sense));
+        let graph = Graph::parse(&invalid, &ParasolidFixedLayout);
+        assert!(!graph.closed_wire_ring_edge(19), "{bad_sense}");
+    }
 }
