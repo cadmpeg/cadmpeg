@@ -2473,6 +2473,7 @@ mod tests {
             space.id = format!("{stream}:component-naming-space#6");
             space.body_context = Some(
                 cadmpeg_f3d_native::records::recipes::DesignComponentBodyContext {
+                    definition_record_index: 5,
                     uuid: uuid.to_owned().try_into().unwrap(),
                     uuid_offset: 0,
                     blob_names: Vec::new(),
