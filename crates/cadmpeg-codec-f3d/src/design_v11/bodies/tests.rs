@@ -9,6 +9,7 @@ use cadmpeg_ir::design::selection::{
     Continuity, MemberOrder, Picks, Propagation, Selection, SelectionRule,
 };
 use cadmpeg_ir::scalar::NonZeroReal;
+use cadmpeg_ir::Exactness;
 
 use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
 use crate::loss::F3dLossCode;
@@ -270,18 +271,28 @@ fn a_matrix_in_a_scope_of_another_component_than_the_root_is_read_in_its_frame()
 }
 
 fn scale_document(factors: DesignScaleFactors) -> Document {
+    scale_document_with(factors, &[110], Some([1.0, 2.0, 3.0]), false)
+}
+
+fn scale_document_with(
+    factors: DesignScaleFactors,
+    further: &[u32],
+    center: Option<[f64; 3]>,
+    assumed_layout: bool,
+) -> Document {
     let scope = holding(DesignFeatureKind::Scale, |payload| {
         if let DesignScopePayloadMut::Scale(stored) = payload {
             *stored = Some(DesignScaleOperation {
                 body_group_record_index: 100,
-                further_body_group_record_indices: vec![110],
+                further_body_group_record_indices: further.to_vec(),
                 center_record_index: 120,
-                center_position: Some(Located {
-                    value: [1.0, 2.0, 3.0].map(crate::test_support::real),
+                center_position: center.map(|center| Located {
+                    value: center.map(crate::test_support::real),
                     offset: 0,
                 }),
                 factors,
                 matrix_offset: None,
+                assumed_layout,
             });
         }
     });
@@ -322,6 +333,42 @@ fn a_scale_per_axis_takes_the_parameter_of_each_axis() {
             Some(Dimension::Parameter(z)),
         ]
     );
+}
+
+#[test]
+fn a_scale_reports_an_unlisted_body_group_and_a_center_without_a_position() {
+    let factors = DesignScaleFactors::Uniform {
+        factor: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
+        offset: 0,
+    };
+    let unlisted = scale_document_with(factors, &[], Some([1.0, 2.0, 3.0]), false).stated();
+    assert!(unlisted.noted(F3dLossCode::FeatureScaleUnlistedGroupsAssumed));
+    let [(bodies, Exactness::Inferred)] = &unlisted.inexact()[..] else {
+        panic!("one inferred field")
+    };
+    assert!(bodies.get("steps").is_none());
+    let unplaced = scale_document_with(factors, &[110], None, false).stated();
+    assert!(unplaced.lost("the position of the center"));
+    assert_eq!(names(&transformed(&unplaced).bodies), [101, 111]);
+}
+
+#[test]
+fn a_scale_in_an_assumed_layout_marks_its_bodies_and_its_motion_inferred() {
+    let factors = DesignScaleFactors::Uniform {
+        factor: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
+        offset: 0,
+    };
+    let marks = |assumed_layout| {
+        scale_document_with(factors, &[110], Some([1.0, 2.0, 3.0]), assumed_layout)
+            .stated()
+            .inexact()
+    };
+    assert!(marks(false).is_empty());
+    let [(bodies, Exactness::Inferred), (motion, Exactness::Inferred)] = &marks(true)[..] else {
+        panic!("two inferred fields")
+    };
+    assert!(bodies.is_array() || bodies.is_object());
+    assert!(motion["steps"].is_array());
 }
 
 fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {

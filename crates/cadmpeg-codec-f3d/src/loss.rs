@@ -697,7 +697,9 @@ pub(crate) enum F3dLossCode {
     FeatureFormTrackingFixedSlotsAssumed,
     FeatureFormSerializerReferenceUnresolved,
     FeatureFormMembershipConflict,
-    FeatureScaleFrameLengthFormAssumed,
+    /// A Scale scope stores what the specification states for no uniform or
+    /// per-axis record; its members are read in the order of the stated records.
+    FeatureScaleLayoutAssumed,
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,
     FeatureWorkAxisInputRolesUnchecked,
@@ -1799,7 +1801,7 @@ impl F3dLossCode {
                 "feature.form-serializer-reference-unresolved"
             }
             Self::FeatureFormMembershipConflict => "feature.form-membership-conflict",
-            Self::FeatureScaleFrameLengthFormAssumed => "feature.scale-frame-length-form-assumed",
+            Self::FeatureScaleLayoutAssumed => "feature.scale-layout-assumed",
             Self::FeatureScaleMatrixWordAssumed => "feature.scale-matrix-word-assumed",
             Self::FeatureScaleUnlistedGroupsAssumed => "feature.scale-unlisted-groups-assumed",
             Self::FeatureWorkAxisInputRolesUnchecked => "feature.work-axis-input-roles-unchecked",
@@ -2803,7 +2805,7 @@ impl F3dLossCode {
             | Self::FeatureFormTrackingFixedSlotsAssumed
             | Self::FeatureFormSerializerReferenceUnresolved
             | Self::FeatureFormMembershipConflict
-            | Self::FeatureScaleFrameLengthFormAssumed
+            | Self::FeatureScaleLayoutAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisInputRolesUnchecked
@@ -3565,7 +3567,7 @@ impl F3dLossCode {
             | Self::FeatureFormTrackingFixedSlotsAssumed
             | Self::FeatureFormSerializerReferenceUnresolved
             | Self::FeatureFormMembershipConflict
-            | Self::FeatureScaleFrameLengthFormAssumed
+            | Self::FeatureScaleLayoutAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisInputRolesUnchecked
@@ -4554,7 +4556,7 @@ mod tests {
                 "feature.form-tracking-fixed-slots-assumed",
                 "feature.form-serializer-reference-unresolved",
                 "feature.form-membership-conflict",
-                "feature.scale-frame-length-form-assumed",
+                "feature.scale-layout-assumed",
                 "feature.scale-matrix-word-assumed",
                 "feature.scale-unlisted-groups-assumed",
                 "feature.work-axis-input-roles-unchecked",

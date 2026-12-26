@@ -47,6 +47,9 @@ pub struct DesignScaleOperation {
     pub center_position: Option<Located<[FiniteReal; 3]>>,
     pub factors: DesignScaleFactors,
     pub matrix_offset: Option<u64>,
+    /// Whether the members are read in an order that the specification does not
+    /// state for this record.
+    pub assumed_layout: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,6 +119,10 @@ struct DesignScaleOperationWire {
         deserialize_with = "deserialize_matrix_offset"
     )]
     matrix_offset: Option<u64>,
+    /// Whether the members are read in an order that the specification does not
+    /// state for this record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    assumed_layout: bool,
 }
 
 impl From<DesignScaleOperation> for DesignScaleOperationWire {
@@ -143,6 +150,7 @@ impl From<DesignScaleOperation> for DesignScaleOperationWire {
             axis_factors,
             axis_factor_offsets,
             matrix_offset: value.matrix_offset,
+            assumed_layout: value.assumed_layout,
         }
     }
 }
@@ -188,6 +196,7 @@ impl TryFrom<DesignScaleOperationWire> for DesignScaleOperation {
             )?,
             factors,
             matrix_offset: value.matrix_offset,
+            assumed_layout: value.assumed_layout,
         })
     }
 }

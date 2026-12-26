@@ -197,7 +197,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::Scale,
     ),
     (
-        "D45FD6C4-161B-4240-BFAC-83A7C2C97A0C",
+        super::super::direct_face::OWNER_SCALE_TYPE_GUID,
         DesignFeatureKind::Scale,
     ),
     (
