@@ -519,26 +519,54 @@ fn is_mirror_plane(
 }
 
 /// Keep the selected faces of a simple recipe that repeat every stored name of
-/// it in full, where one of them does.
+/// it in full, where one of them does. Returns the faces that it drops.
 fn keep_repeated_names(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
     withdrawals: &mut super::fallback_face::Withdrawals,
-) {
+) -> Vec<i64> {
     let work =
         cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
     match super::face_recipe::own_name::repeated_names(operand, topology, &work) {
-        Ok(faces) if faces.is_empty() => {}
-        Ok(faces) => operand
-            .resolved_face_slots
-            .retain(|slot| faces.contains(slot)),
-        Err(cadmpeg_core::decode::BudgetExhausted) => withdrawals.losses.push(
-            crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that it selects; it keeps every face.",
-                operand.id
-            )),
-        ),
+        Ok(faces) if faces.is_empty() => Vec::new(),
+        Ok(faces) => {
+            let (kept, dropped) = operand
+                .resolved_face_slots
+                .iter()
+                .copied()
+                .partition(|slot| faces.contains(slot));
+            operand.resolved_face_slots = kept;
+            dropped
+        }
+        Err(cadmpeg_core::decode::BudgetExhausted) => {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that it selects; it keeps every face.",
+                    operand.id
+                )),
+            );
+            Vec::new()
+        }
     }
+}
+
+fn split_tool_names_note(
+    operand: &str,
+    kept: &[i64],
+    dropped: &[i64],
+) -> cadmpeg_ir::report::loss::LossNote {
+    let named = |faces: &[i64]| {
+        let slots = faces.iter().map(i64::to_string).collect::<Vec<_>>();
+        slots
+            .iter()
+            .map(String::as_str)
+            .collect::<crate::loss::named_records::NamedRecords>()
+    };
+    crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+        "Face operand {operand} selects as the tool of its Split the preceding faces that repeat every name of the first prefix operand of its recipe: {}. It drops the other faces with the own Design reference of the recipe: {}.",
+        named(kept),
+        named(dropped)
+    ))
 }
 
 fn own_name_face(
@@ -1824,6 +1852,15 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             );
         } else if is_mirror_plane(operand, scope) {
             keep_repeated_names(operand, topology, withdrawals);
+        } else if feature_family == Some(crate::design::DesignFeatureFamily::Split) {
+            let dropped = keep_repeated_names(operand, topology, withdrawals);
+            if !dropped.is_empty() {
+                withdrawals.losses.push(split_tool_names_note(
+                    &operand.id,
+                    &operand.resolved_face_slots,
+                    &dropped,
+                ));
+            }
         }
         return Ok(());
     }
