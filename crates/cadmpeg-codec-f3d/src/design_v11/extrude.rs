@@ -796,11 +796,7 @@ fn extent(
                         .note(unstated_measure_message(source.feature)),
                 );
             }
-            let span = Span::Symmetric {
-                amount,
-                measure,
-                limit: None,
-            };
+            let span = Span::symmetric_partial(amount, measure);
             (Some(span), Sides::Symmetric)
         }
         StoredExtent::Between { start, end, sides } => {

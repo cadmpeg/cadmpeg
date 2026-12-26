@@ -768,23 +768,21 @@ fn extrude(
     } else if is(kind, KIND_KEY_POINT) {
         let limit = key_point_limit(cluster, types, object, end)?;
         if both {
-            Span::Symmetric {
-                amount: None,
-                measure: None,
-                limit: Some(Box::new(limit)),
-            }
+            Span::symmetric_limit(limit)
         } else {
             Span::one_side(limit)
         }
     } else if through {
-        let limit = || {
-            if is(kind, KIND_THROUGH_ALL) {
-                Limit::ThroughAll
-            } else {
-                Limit::Next
-            }
+        let limit = if is(kind, KIND_THROUGH_ALL) {
+            Limit::ThroughAll
+        } else {
+            Limit::Next
         };
-        Span::between(if both { limit() } else { Limit::AtOrigin }, limit())
+        if both {
+            Span::each_side(limit)
+        } else {
+            Span::one_side(limit)
+        }
     } else {
         return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };

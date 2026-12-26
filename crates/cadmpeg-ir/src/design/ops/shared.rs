@@ -116,10 +116,28 @@ impl<Q> Span<Q> {
 
     /// The `amount` that the source stores for both sides equally.
     pub fn symmetric(amount: Dimension<Q>, measure: SymmetricMeasure) -> Self {
+        Self::symmetric_partial(Some(amount), Some(measure))
+    }
+
+    /// Both sides of the origin equally where the amount or its measure is
+    /// not stated.
+    pub fn symmetric_partial(
+        amount: Option<Dimension<Q>>,
+        measure: Option<SymmetricMeasure>,
+    ) -> Self {
         Self::Symmetric {
-            amount: Some(amount),
-            measure: Some(measure),
+            amount,
+            measure,
             limit: None,
+        }
+    }
+
+    /// Both sides of the origin equally to a mirrored `limit`.
+    pub fn symmetric_limit(limit: Limit<Q>) -> Self {
+        Self::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(Box::new(limit)),
         }
     }
 

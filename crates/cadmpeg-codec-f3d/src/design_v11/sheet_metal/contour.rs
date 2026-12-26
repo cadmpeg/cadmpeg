@@ -119,18 +119,11 @@ fn extent(
         } else {
             (along, against)
         };
-        Span::Between {
-            start: Box::new(start),
-            end: Box::new(end),
-        }
+        Span::between(start, end)
     };
     Some(match current.extent {
         DesignContourExtent::OneSide => ends(sense * sign, Limit::Amount(along), Limit::AtOrigin),
-        DesignContourExtent::Symmetric => Span::Symmetric {
-            amount: Some(along),
-            measure: Some(SymmetricMeasure::PerSide),
-            limit: None,
-        },
+        DesignContourExtent::Symmetric => Span::symmetric(along, SymmetricMeasure::PerSide),
         DesignContourExtent::TwoSides => {
             let owner = current.against_owner.as_ref()?.value;
             let (against, against_sign) = magnitude(owner, source)?;

@@ -599,7 +599,7 @@ impl<'a> Reader<'_, 'a> {
                 profile: unread(),
                 edges: None,
                 width: None,
-                extent: Some(Span::between(Limit::Unread, Limit::Unread)),
+                extent: Some(Span::each_side(Limit::Unread)),
                 thickness: thickness.map(|thickness| Thickness::OneSide {
                     value: Some(Dimension::Parameter(thickness)),
                     side: None,

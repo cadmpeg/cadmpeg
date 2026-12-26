@@ -615,7 +615,7 @@ fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
         ),
         Extent::Symmetric(side) => match termination(&side.termination)? {
             Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
-            Limit::ThroughAll => Span::between(Limit::ThroughAll, Limit::ThroughAll),
+            Limit::ThroughAll => Span::each_side(Limit::ThroughAll),
             _ => return Err("the symmetric termination has no symmetric v11 limit"),
         },
     })

@@ -1067,15 +1067,9 @@ impl Reader<'_> {
                 if amount.is_none() {
                     self.unread("the depth of an extrude");
                 }
-                return Span::Symmetric {
-                    amount,
-                    measure: Some(SymmetricMeasure::Total),
-                    limit: None,
-                };
+                return Span::symmetric_partial(amount, Some(SymmetricMeasure::Total));
             }
-            Some(Termination::ThroughAllBoth) => {
-                return Span::between(Limit::ThroughAll, Limit::ThroughAll)
-            }
+            Some(Termination::ThroughAllBoth) => return Span::each_side(Limit::ThroughAll),
             Some(Termination::BlindTwoDirections { depth_m, second }) => {
                 let parameters = &self.record.parameters;
                 let second_only = DEPTHS[1].iter().any(|name| parameters.contains_key(*name));

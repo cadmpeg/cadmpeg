@@ -427,3 +427,45 @@ fn internal_unit_variants_are_their_kind_alone() {
         refuses::<PathRollControl>(&format!(r#"{{"kind": "free", {extra}}}"#));
     }
 }
+
+#[test]
+fn span_constructors_build_symmetric_partial_and_mirrored_limit_variants() {
+    let amount = lit(length(10.0));
+    assert_eq!(
+        Span::symmetric_partial(Some(amount.clone()), None),
+        Span::Symmetric {
+            amount: Some(amount.clone()),
+            measure: None,
+            limit: None,
+        }
+    );
+    assert_eq!(
+        Span::<Length>::symmetric_partial(None, Some(SymmetricMeasure::Total)),
+        Span::Symmetric {
+            amount: None,
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
+        }
+    );
+    assert_eq!(
+        Span::symmetric(amount.clone(), SymmetricMeasure::PerSide),
+        Span::Symmetric {
+            amount: Some(amount),
+            measure: Some(SymmetricMeasure::PerSide),
+            limit: None,
+        }
+    );
+    let point: Limit<Length> = Limit::ToPoint(point_construction());
+    assert_eq!(
+        Span::symmetric_limit(point.clone()),
+        Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(Box::new(point)),
+        }
+    );
+    assert_eq!(
+        Span::<Length>::each_side(Limit::ThroughAll),
+        Span::between(Limit::ThroughAll, Limit::ThroughAll)
+    );
+}

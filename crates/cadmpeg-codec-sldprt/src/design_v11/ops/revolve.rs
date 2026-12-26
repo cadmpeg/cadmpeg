@@ -260,10 +260,10 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
             reader.unread("the second direction of a revolve");
         }
         let end = reader.first_side(sensed);
-        Some(Span::Between {
-            start: Box::new(second.map_or(Limit::Unread, Limit::Amount)),
+        Some(Span::between(
+            second.map_or(Limit::Unread, Limit::Amount),
             end,
-        })
+        ))
     } else if two_sided || has_second {
         reader.unread("the second direction of a revolve");
         None
@@ -312,28 +312,24 @@ impl<'a> Reader<'a> {
         if amount.is_none() {
             self.unread("the angle of a revolve");
         }
-        Span::Symmetric {
-            amount,
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        }
+        Span::symmetric_partial(amount, Some(SymmetricMeasure::Total))
     }
 
-    fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
+    fn first_side(&mut self, sensed: bool) -> Limit<Angle> {
         let turns = |name| self.value(name, &ANGLE, PositiveAngle::new).is_some();
         if ["Angle", "D1"].into_iter().any(turns) {
             if let Some(Span::Between { end, .. }) = self.turn(sensed) {
-                return end;
+                return *end;
             }
         } else if let Some(zero) = self.zero_angle() {
             let revolve = (self.feature.id.clone(), self.feature.name.clone());
             self.out.revolves.sense.push(revolve);
             self.inferred("definition.operation.value.span");
-            return Box::new(Limit::Amount(zero));
+            return Limit::Amount(zero);
         } else {
             self.unread("the angle of a revolve");
         }
-        Box::new(Limit::Unread)
+        Limit::Unread
     }
 
     fn turn(&mut self, sensed: bool) -> Option<Span<Angle>> {
