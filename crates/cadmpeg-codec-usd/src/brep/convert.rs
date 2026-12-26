@@ -16,9 +16,12 @@ use super::{
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
-use cadmpeg_ir::geometry::nurbs::sides::{NaturalBoundary, SIDE_CORNERS};
+use cadmpeg_ir::geometry::nurbs::sides::{side_gap, NaturalBoundary, SIDE_CORNERS};
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
@@ -1801,49 +1804,19 @@ fn grid_nearest(surface: &NurbsSurfaceRecord, point: V3) -> Option<[f64; 2]> {
     best.map(|(_, uv)| uv)
 }
 
-/// The curve of `surface` along `axis` at the parameter `at` of the other
-/// axis.
-fn isocurve(surface: &NurbsSurfaceRecord, axis: usize, at: f64) -> Option<NurbsCurveRecord<3>> {
-    let mut directions = [
-        (surface.u_order, surface.u_count, &surface.u_knots),
-        (surface.v_order, surface.v_count, &surface.v_knots),
-    ];
-    directions.rotate_left(axis);
-    let [(order, count, knots), across] = directions;
-    let degree = across.0.checked_sub(1)?;
-    let mut buffer = BasisBuffer::new();
-    let (span, blend, _) = basis::<false>(across.2, degree, across.1, at, &mut buffer)?;
-    let first = span.checked_sub(degree)?;
-    let poles = (0..count).map(|along| {
-        let mut sum = [0.0; 4];
-        for (row, share) in (first..).zip(blend) {
-            let index = if axis == 0 {
-                along * surface.v_count + row
-            } else {
-                row * surface.v_count + along
-            };
-            let weight = share * surface.weights.get(index)?;
-            for (sum, value) in sum.iter_mut().zip(surface.points.get(index)?) {
-                *sum += value * weight;
-            }
-            sum[3] += weight;
-        }
-        let [x, y, z, weight] = sum;
-        (weight != 0.0).then(|| ([x, y, z].map(|value| value / weight), weight))
-    });
-    let (points, weights) = poles.collect::<Option<Vec<_>>>()?.into_iter().unzip();
-    Some(NurbsCurveRecord {
-        order,
-        points,
-        weights,
-        knots: knots.clone(),
-        form: Form::Open,
-    })
-}
-
 fn closes(surface: &NurbsSurfaceRecord, axis: usize, tolerance: f64) -> bool {
-    let side = |end: usize| isocurve(surface, 1 - axis, surface_domain(surface)?[axis][end]);
-    matches!((side(0), side(1)), (Some(low), Some(high)) if low.same_side(&high, tolerance))
+    let gap = || {
+        let ends = surface_domain(surface)?[axis];
+        let fixed = [SurfaceParameterAxis::U, SurfaceParameterAxis::V][axis];
+        let surface = surface.surface(1.0, [false; 2]).ok()?;
+        let [low, high] = ends.map(|at| {
+            nurbs_surface_isocurve(EvaluationAdmission::Standard, &surface, fixed, at)
+                .ok()
+                .flatten()
+        });
+        side_gap(low?.weighted_poles(), high?.weighted_poles())
+    };
+    gap().is_some_and(|gap| gap <= tolerance)
 }
 
 fn derived_guide(

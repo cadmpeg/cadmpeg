@@ -37,7 +37,6 @@ pub(super) const PHYSICS: &str = "Physics";
 const MESH_COLLISION: &str = "PhysicsMeshCollisionAPI";
 /// The rounding of a frame that a source states with six digits.
 const ROTATION_TOLERANCE: f64 = 1e-5;
-const APPROXIMATION: &str = "uniform token physics:approximation = ";
 
 fn density_scale(length: f64) -> f64 {
     length.powi(3)
@@ -82,6 +81,8 @@ pub(super) struct Plan {
     occurrence_velocities: BTreeMap<OccurrenceId, Velocity>,
     body_velocities: BTreeMap<BodyId, Velocity>,
     colliders: BTreeMap<BodyId, PrimPhysics>,
+    /// What only the mesh prims of a body state of its collider.
+    approximations: BTreeMap<BodyId, PrimPhysics>,
     materials: BTreeMap<PhysicalMaterialId, String>,
     primitives: BTreeMap<ColliderId, Primitive>,
     occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>>,
@@ -214,12 +215,9 @@ impl Plan {
             .collect();
         let mut unplaced: BTreeMap<ProductDefinitionId, BTreeSet<String>> = BTreeMap::new();
         let mut add = |target: &PhysicsTarget, schema: &str, lines: Vec<String>| {
-            let collision = matches!(
-                schema,
-                "PhysicsCollisionAPI" | MESH_COLLISION | "MaterialBindingAPI"
-            ) || crate::schema::physx::holder(
-                crate::schema::physx::split(schema).0,
-            ) == Some(crate::schema::physx::Holder::Collision);
+            let collision = matches!(schema, "PhysicsCollisionAPI" | "MaterialBindingAPI")
+                || crate::schema::physx::holder(crate::schema::physx::split(schema).0)
+                    == Some(crate::schema::physx::Holder::Collision);
             let entry = match target {
                 PhysicsTarget::Occurrence { occurrence } => {
                     occurrences.entry(occurrence.clone()).or_default()
@@ -352,6 +350,7 @@ impl Plan {
         let mut definition_primitives: BTreeMap<ProductDefinitionId, Vec<ColliderId>> =
             BTreeMap::new();
         let mut unshaped_primitives = Vec::new();
+        let mut approximations: BTreeMap<BodyId, PrimPhysics> = BTreeMap::new();
         for collider in &model.colliders {
             let approximation = match &collider.shape {
                 ColliderShape::Exact => None,
@@ -404,11 +403,16 @@ impl Plan {
             }
             add(&collider.target.entity, "PhysicsCollisionAPI", lines);
             if let Some(approximation) = approximation {
-                add(
-                    &collider.target.entity,
-                    MESH_COLLISION,
-                    vec![format!("{APPROXIMATION}{}", quoted(approximation))],
-                );
+                let lines = vec![format!(
+                    "uniform token physics:approximation = {}",
+                    quoted(approximation)
+                )];
+                if let PhysicsTarget::Body { body } = &collider.target.entity {
+                    let stated = (vec![schemas(&[MESH_COLLISION])], lines);
+                    approximations.entry(body.clone()).or_insert(stated);
+                } else {
+                    add(&collider.target.entity, MESH_COLLISION, lines);
+                }
             }
             if let Some(material) = collider.material.as_ref().and_then(|id| materials.get(id)) {
                 add(
@@ -488,6 +492,7 @@ impl Plan {
             occurrence_velocities,
             body_velocities,
             colliders,
+            approximations,
             materials,
             primitives,
             occurrence_primitives,
@@ -602,23 +607,10 @@ impl Plan {
     pub(super) fn collider(&self, id: &BodyId) -> PrimPhysics {
         self.colliders.get(id).cloned().unwrap_or_default()
     }
-}
 
-/// Whether `collider` states an approximation, which only a mesh can have.
-pub(super) fn is_approximated(collider: &PrimPhysics) -> bool {
-    collider
-        .1
-        .iter()
-        .any(|line| line.starts_with(APPROXIMATION))
-}
-
-pub(super) fn without_approximation(collider: &PrimPhysics) -> PrimPhysics {
-    let mesh_schema = schemas(&[MESH_COLLISION]);
-    let kept = |lines: &[String]| -> Vec<String> {
-        let kept = |line: &&String| **line != mesh_schema && !line.starts_with(APPROXIMATION);
-        lines.iter().filter(kept).cloned().collect()
-    };
-    (kept(&collider.0), kept(&collider.1))
+    pub(super) fn approximation(&self, id: &BodyId) -> Option<&PrimPhysics> {
+        self.approximations.get(id)
+    }
 }
 
 fn joint_type(joint: &Joint) -> Option<&'static str> {

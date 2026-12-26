@@ -45,6 +45,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
+use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -175,14 +176,6 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
 }
 
 pub(crate) type Member = (String, Vec<u8>);
-
-pub(crate) fn replay(text: &str) -> usize {
-    let mut out = Emitter::holding();
-    for line in text.lines() {
-        out.line(&format!("{}", line.trim_start()));
-    }
-    out.finish().text.len()
-}
 
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
@@ -370,6 +363,13 @@ impl Default for Placement<'_> {
     }
 }
 
+struct Patch<'ir> {
+    face: &'ir cadmpeg_ir::topology::Face,
+    surface: &'ir NurbsSurface,
+    /// `None` where the face is the whole surface.
+    trims: Option<Vec<Vec<Nurbs<2>>>>,
+}
+
 enum Geometry<'ir> {
     Brep(Box<brep_array::BrepPrim>),
     Mesh(&'ir Tessellation),
@@ -379,13 +379,7 @@ enum Geometry<'ir> {
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
-    /// The face, its surface, and the loops that trim it. `None` where the
-    /// face is the whole surface.
-    Patch(
-        &'ir cadmpeg_ir::topology::Face,
-        &'ir NurbsSurface,
-        Option<Vec<Vec<Nurbs<2>>>>,
-    ),
+    Patch(Patch<'ir>),
     Wires(Vec<WireCurve>),
 }
 
@@ -1964,14 +1958,14 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             },
             str::to_owned,
         );
-        let collider = self.physics.collider(&body.id);
         let count =
             |shape: fn(&Geometry<'_>) -> bool| prims.iter().filter(|prim| shape(prim)).count();
         let meshes = count(|prim| matches!(prim, Geometry::Mesh(_) | Geometry::Meshed(..)));
-        let patches = count(|prim| matches!(prim, Geometry::Patch(..)));
-        if !collider.0.is_empty() && meshes + patches == 0 {
+        let patches = count(|prim| matches!(prim, Geometry::Patch(_)));
+        let has_collider = !self.physics.collider(&body.id).0.is_empty();
+        if has_collider && meshes + patches == 0 {
             self.unwritten.colliders.insert(body.id.clone());
-        } else if physics::is_approximated(&collider) && (patches > 0 || meshes > 1) {
+        } else if self.physics.approximation(&body.id).is_some() && (patches > 0 || meshes > 1) {
             self.unwritten.split_approximations.insert(body.id.clone());
         }
         if body.transform.is_none() && prims.len() == 1 {
@@ -1979,7 +1973,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             placement.metadata.extend(schemas);
             placement.properties.extend(properties);
             if let Some(prim) = prims.pop() {
-                self.geometry_prim(prim, &name, body, &placement, &collider);
+                self.geometry_prim(prim, &name, body, &placement);
             }
             return;
         }
@@ -2007,11 +2001,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             let base = match &prim {
                 Geometry::Brep(_) => {
                     let name = brep.clone().unwrap_or_default();
-                    self.geometry_prim(prim, &name, body, &inner, &collider);
+                    self.geometry_prim(prim, &name, body, &inner);
                     continue;
                 }
                 Geometry::Mesh(_) | Geometry::Meshed(..) => "Mesh",
-                Geometry::Patch(..) => "Patch",
+                Geometry::Patch(_) => "Patch",
                 Geometry::Wires(_) => "Curves",
             };
             let mut placement = inner.clone();
@@ -2024,7 +2018,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 ));
             }
             let child = children.unique(base);
-            self.geometry_prim(prim, &child, body, &placement, &collider);
+            self.geometry_prim(prim, &child, body, &placement);
         }
         self.out.close();
     }
@@ -2035,20 +2029,23 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         name: &str,
         body: &'ir Body,
         placement: &Placement<'_>,
-        collider: &physics::PrimPhysics,
     ) {
+        let mut placement = placement.clone();
+        let is_mesh = matches!(prim, Geometry::Mesh(_) | Geometry::Meshed(..));
+        if is_mesh || matches!(prim, Geometry::Patch(_)) {
+            let approximation = self.physics.approximation(&body.id).filter(|_| is_mesh);
+            let collider = self.physics.collider(&body.id);
+            for (schemas, properties) in [&collider].into_iter().chain(approximation) {
+                placement.metadata.extend(schemas.iter().cloned());
+                placement.properties.extend(properties.iter().cloned());
+            }
+        }
         match prim {
-            Geometry::Brep(brep) => self.brep_array_prim(*brep, name, body, placement),
+            Geometry::Brep(brep) => self.brep_array_prim(*brep, name, body, &placement),
             Geometry::Mesh(tessellation) => {
-                let mut placement = placement.clone();
-                placement.metadata.extend(collider.0.iter().cloned());
-                placement.properties.extend(collider.1.iter().cloned());
                 self.mesh(tessellation, name, Some(body), &placement, None, None);
             }
             Geometry::Meshed(tessellation, tessellation_id, faces, properties) => {
-                let mut placement = placement.clone();
-                placement.metadata.extend(collider.0.iter().cloned());
-                placement.properties.extend(collider.1.iter().cloned());
                 self.mesh_with(
                     match tessellation.as_deref() {
                         Some(t) => MeshTessellation::Loaded(t),
@@ -2061,14 +2058,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     None,
                 );
             }
-            Geometry::Patch(face, nurbs, trims) => {
-                let mut placement = placement.clone();
-                let (schemas, properties) = physics::without_approximation(collider);
-                placement.metadata.extend(schemas);
-                placement.properties.extend(properties);
-                self.patch((face, nurbs, trims.as_deref()), body, name, &placement);
-            }
-            Geometry::Wires(curves) => self.wire_prim(&curves, Some(body), name, placement),
+            Geometry::Patch(patch) => self.patch(&patch, body, name, &placement),
+            Geometry::Wires(curves) => self.wire_prim(&curves, Some(body), name, &placement),
         }
         self.drain_stream();
     }
@@ -2084,22 +2075,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
 
 /// The parameter range that the knots of `nurbs` give, in U and in V.
 fn knot_domain(nurbs: &NurbsSurface) -> Option<[[f64; 2]; 2]> {
-    let bounds = |knots: &[f64], degree: u32, count: usize| {
-        let degree = usize::try_from(degree).ok()?;
-        Some([*knots.get(degree)?, *knots.get(count)?])
-    };
-    Some([
-        bounds(
-            nurbs.u_knots().as_slice(),
-            nurbs.u_degree(),
-            nurbs.u_count(),
-        )?,
-        bounds(
-            nurbs.v_knots().as_slice(),
-            nurbs.v_degree(),
-            nurbs.v_count(),
-        )?,
-    ])
+    let u = nurbs_pcurve_parameter_domain(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count())?;
+    let v = nurbs_pcurve_parameter_domain(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count())?;
+    Some([u.endpoints(), v.endpoints()])
 }
 
 pub(super) fn whole_domain_of(
@@ -2583,11 +2561,11 @@ impl<'ir> Writer<'ir, '_> {
 
     fn patch(
         &mut self,
-        (face, nurbs, trims): (
-            &cadmpeg_ir::topology::Face,
-            &NurbsSurface,
-            Option<&[Vec<Nurbs<2>>]>,
-        ),
+        Patch {
+            face,
+            surface: nurbs,
+            trims,
+        }: &Patch<'_>,
         body: &Body,
         name: &str,
         placement: &Placement<'_>,

@@ -154,8 +154,8 @@ impl Texture {
             Some('g') => 1..2,
             Some('b') => 2..3,
             Some('a') => 3..4,
-            Some(_) => 0..1,
-            None => 0..3,
+            None if kind != SlotKind::Scalar => 0..3,
+            Some(_) | None => 0..1,
         };
         let (scale, bias) = (&self.scale[read.clone()], &self.bias[read]);
         let is = |values: &[f64], stated: f64| values.iter().all(|value| *value == stated);

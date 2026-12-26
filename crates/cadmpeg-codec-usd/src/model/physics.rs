@@ -310,14 +310,14 @@ impl super::Builder<'_, '_, '_, '_> {
         &mut self,
         prim: &Prim<'_>,
     ) -> Result<Option<cadmpeg_ir::ids::PhysicalMaterialId>, cadmpeg_core::CodecError> {
-        let mut targets = prim.relationship_targets("material:binding:physics");
-        if targets.is_empty() {
-            targets = prim.relationship_targets("material:binding");
-        }
-        let Some(material) = targets
-            .first()
-            .and_then(|path| physical_material(self.stage, path))
-        else {
+        let bound = if prim.relationship_targets(PHYSICS_BINDING).is_empty() {
+            let targets = prim.relationship_targets("material:binding");
+            let first = targets.first();
+            first.and_then(|path| physical_material(self.stage, path))
+        } else {
+            physics_binding(self.stage, prim)
+        };
+        let Some(material) = bound else {
             return Ok(None);
         };
         let id = crate::ids::physical_material(&material.path);
@@ -721,12 +721,22 @@ fn physical_material<'s, 'l>(stage: &'s Stage<'l>, path: &str) -> Option<&'s Pri
         .filter(|material| material.api_schemas().contains("PhysicsMaterialAPI"))
 }
 
+const PHYSICS_BINDING: &str = "material:binding:physics";
+
+/// The material that `material:binding:physics` of `prim` binds. A binding
+/// binds only where it has one target.
+fn physics_binding<'s, 'l>(stage: &'s Stage<'l>, prim: &Prim<'_>) -> Option<&'s Prim<'l>> {
+    match prim.relationship_targets(PHYSICS_BINDING).as_slice() {
+        [target] => physical_material(stage, target),
+        _ => None,
+    }
+}
+
 /// Whether the collider of `prim` takes its material from
 /// `material:binding:physics`.
 pub(super) fn reads_physics_binding(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
-    let targets = prim.relationship_targets("material:binding:physics");
     crate::schema::physx::applied(prim).contains("PhysicsCollisionAPI")
-        && matches!(targets.as_slice(), [target] if physical_material(stage, target).is_some())
+        && physics_binding(stage, prim).is_some()
 }
 
 type JointComponent = (ProductDefinitionId, [Option<OccurrencePath>; 2]);

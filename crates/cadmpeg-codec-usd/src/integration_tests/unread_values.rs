@@ -88,6 +88,16 @@ fn a_joint_limit_that_is_no_number_is_named_and_an_infinite_one_is_no_limit() {
 }
 
 #[test]
+fn only_limits_that_bound_can_be_reversed() {
+    for (lower, reversed) in [("10", true), ("inf", false), ("-10", false)] {
+        let limits =
+            format!("    float physics:lowerLimit = {lower}\n    float physics:upperLimit = 5");
+        let result = decode(&joint_of("PhysicsRevoluteJoint", "", &limits));
+        assert_named(&result, JOINT_PROPERTY, "(reversed)", reversed);
+    }
+}
+
+#[test]
 fn an_axis_token_that_is_not_read_is_named() {
     for (token, named) in [("z", true), ("-Z", true), ("Z", false)] {
         let result = decode(&joint_of(
@@ -133,11 +143,18 @@ fn a_physics_material_binding_that_does_not_resolve_is_named() {
         ("/Looks/Plain", "\"PhysicsCollisionAPI\"", true),
         ("/Looks/Rubber", "\"PhysicsCollisionAPI\"", false),
         ("/Looks/Rubber", "\"PhysicsRigidBodyAPI\"", true),
+        (
+            "/Looks/Rubber>, </Looks/Plain",
+            "\"PhysicsCollisionAPI\"",
+            true,
+        ),
     ] {
         let result = decode(&format!(
-            "#usda 1.0\ndef Scope \"Looks\"\n{{\n    def Material \"Plain\"\n    {{\n    }}\n    def Material \"Rubber\" (\n        prepend apiSchemas = [\"PhysicsMaterialAPI\"]\n    )\n    {{\n    }}\n}}\ndef Mesh \"M\" (\n    prepend apiSchemas = [{schemas}]\n)\n{{\n{PLATE}    rel material:binding:physics = <{target}>\n}}\n"
+            "#usda 1.0\ndef Scope \"Looks\"\n{{\n    def Material \"Plain\"\n    {{\n    }}\n    def Material \"Rubber\" (\n        prepend apiSchemas = [\"PhysicsMaterialAPI\"]\n    )\n    {{\n    }}\n}}\ndef Mesh \"M\" (\n    prepend apiSchemas = [{schemas}]\n)\n{{\n{PLATE}    rel material:binding:physics = [<{target}>]\n}}\n"
         ));
         assert_named(&result, MATERIAL, "material:binding:physics", named);
+        let bound = |collider: &cadmpeg_ir::physics::Collider| collider.material.is_some();
+        assert_eq!(result.ir().model.colliders.iter().any(bound), !named);
     }
 }
 
@@ -217,6 +234,7 @@ fn textured(image: &str, output: &str, input: &str) -> String {
 fn a_texture_value_that_the_model_does_not_state_is_named() {
     const COLOR: (&str, &str) = ("outputs:rgb", "color3f inputs:diffuseColor");
     const SCALAR: (&str, &str) = ("outputs:g", "float inputs:roughness");
+    const WHOLE: (&str, &str) = ("outputs:rgb", "float inputs:roughness");
     const NORMAL: (&str, &str) = ("outputs:rgb", "normal3f inputs:normal");
     for (image, (output, input), named) in [
         ("token inputs:wrapS = \"repeat\"", COLOR, None),
@@ -235,6 +253,12 @@ fn a_texture_value_that_the_model_does_not_state_is_named() {
         ),
         ("float4 inputs:bias = (0.25, 0, 0, 0)", SCALAR, None),
         ("float4 inputs:scale = (1, 1, 1, 0.5)", COLOR, None),
+        ("float4 inputs:scale = (1, 0.5, 1, 1)", WHOLE, None),
+        (
+            "float4 inputs:scale = (0.5, 1, 1, 1)",
+            WHOLE,
+            Some("inputs:scale"),
+        ),
         (
             "float4 inputs:scale = (2, 2, 2, 1)\n            float4 inputs:bias = (-1, -1, -1, 0)",
             NORMAL,

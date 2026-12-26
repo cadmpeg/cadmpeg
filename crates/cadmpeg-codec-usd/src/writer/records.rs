@@ -1240,9 +1240,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             positions.push(position);
             polygons.push(polygon);
         }
-        let nesting = nesting(&polygons, periods);
-        let mut free = (0..polygons.len()).filter(|at| nesting.around(*at).is_empty());
-        let outer = free.next().filter(|_| free.next().is_none())?;
+        let outer = nesting(&polygons, periods).outermost()?;
         positions.get(outer).copied()
     }
 

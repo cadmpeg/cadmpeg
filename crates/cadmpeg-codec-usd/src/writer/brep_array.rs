@@ -6,7 +6,7 @@ use cadmpeg_ir::topology::Body;
 
 use super::brep::FaceMeshes;
 use super::text::{quoted, Integers, Reals};
-use super::{records, Placement, Writer, AHEAD_FACES};
+use super::{records, Patch, Placement, Writer, AHEAD_FACES};
 use crate::brep::convert::{evaluate, nurbs_only, surface_domain};
 use crate::brep::solid::{
     Curves, Packed, EDGE_CURVE_API, SURFACE_API, TRIM_CURVE_API, VERTEX_POINT_API,
@@ -171,13 +171,17 @@ impl<'ir> Prepared<'ir> {
             let mut meshed = Vec::new();
             for &(face, nurbs, whole) in &job.faces {
                 let patch = match nurbs {
-                    Some(surface) if whole => Some(Geometry::Patch(face, surface, None)),
+                    Some(surface) if whole => Some((surface, None)),
                     Some(surface) if !exact => super::trims::trim_loops(index, face, surface)
-                        .map(|loops| Geometry::Patch(face, surface, Some(loops))),
+                        .map(|loops| (surface, Some(loops))),
                     _ => None,
                 };
                 match patch {
-                    Some(patch) => result.prims.push(patch),
+                    Some((surface, trims)) => result.prims.push(Geometry::Patch(Patch {
+                        face,
+                        surface,
+                        trims,
+                    })),
                     None => meshed.push(&face.id),
                 }
             }
