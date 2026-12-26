@@ -38,6 +38,7 @@ mod body_list;
 mod direction_reference;
 mod sketch;
 mod sketch_lines;
+mod table;
 
 #[derive(Clone, Copy, PartialEq)]
 enum SeedOperand {
@@ -139,6 +140,7 @@ fn pattern(
         directions: stored.directions.clone(),
         mirror_plane: None,
         reverse: stored.reverse,
+        table_pattern: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
@@ -703,6 +705,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         axis: None,
         mirror_plane: Some(8),
         reverse: None,
+        table_pattern: None,
         body_sources: None,
         axis_line: false,
         axis_reference: None,
@@ -919,6 +922,7 @@ fn copied_about(
         directions: [None, None],
         mirror_plane: None,
         reverse: None,
+        table_pattern: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
@@ -1400,6 +1404,7 @@ fn face_roster(
                 directions: [None, None],
                 mirror_plane: None,
                 reverse: None,
+                table_pattern: None,
                 other_sources: false,
             }],
         );

@@ -125,7 +125,15 @@ impl Out {
         self.extrudes.profiles.differs.clone()
     }
 
+    #[cfg(test)]
     pub(super) fn notes(&self) -> Vec<LossNote> {
+        self.notes_with_configured(&[])
+    }
+
+    pub(super) fn notes_with_configured(
+        &self,
+        configured_unread: &[(FeatureId, &'static str)],
+    ) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
         for (feature, points, instances) in &self.sketch_pattern_counts {
             let instances =
@@ -536,13 +544,26 @@ impl Out {
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
         }
-        notes.extend(operand_note(&self.unread));
+        notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }
 
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }
+}
+
+pub(super) fn merge_unread(
+    base: &[(FeatureId, &'static str)],
+    extra: &[(FeatureId, &'static str)],
+) -> Vec<(FeatureId, &'static str)> {
+    let mut merged = base.to_vec();
+    for item in extra {
+        if !merged.contains(item) {
+            merged.push(item.clone());
+        }
+    }
+    merged
 }
 
 pub(super) fn adds_material(record: &records::Feature) -> bool {

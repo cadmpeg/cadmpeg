@@ -1095,6 +1095,22 @@ pub(crate) struct PatternSeedList {
     pub(crate) directions: [Option<WalkedEntity>; 2],
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
     pub(crate) reverse: Option<[bool; 2]>,
+    pub(crate) table_pattern: Option<TablePatternData>,
+}
+
+/// The walked fields of a table-driven pattern (`moTablePattern_c`, sldprt.md §2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TablePatternData {
+    /// Ordered `(x, y)` copy coordinates in metres, in the referenced coordinate system's frame.
+    pub(crate) points: Vec<[f64; 2]>,
+    /// The feature source id of the referenced `moCoordSys_c`, if stated.
+    pub(crate) coordinate_system: Option<u32>,
+    /// The world-space reference point in metres from the trailing triple.
+    pub(crate) reference_point: [f64; 3],
+    /// Whether a non-null selected reference point object (`moPointRef_w`) was present.
+    pub(crate) has_selected_reference_point: bool,
+    /// Whether any skipped instance records (`moTablePatternItemId_c`) were present.
+    pub(crate) has_skipped_instances: bool,
 }
 
 /// The values of a circular body pattern that have no portable
@@ -1711,6 +1727,7 @@ impl<'b> Reader<'b> {
             other_sources: false,
             mirror_plane: None,
             reverse: None,
+            table_pattern: None,
         });
     }
 
@@ -1855,6 +1872,14 @@ impl<'b> Reader<'b> {
             .find(|list| list.at == at)
         {
             list.mirror_plane = plane;
+        }
+    }
+
+    /// Give the seed list of the table-driven pattern being read its walked
+    /// table fields (sldprt.md §2.3).
+    pub(crate) fn note_table_pattern(&mut self, data: TablePatternData) {
+        if let Some(list) = self.open_pattern_list() {
+            list.table_pattern = Some(data);
         }
     }
 
