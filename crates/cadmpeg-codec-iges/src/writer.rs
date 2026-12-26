@@ -176,6 +176,7 @@ mod source_global;
 mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
+mod uneven_pcurves;
 mod unjoined;
 mod unwritable_uses;
 mod wire_bodies;
@@ -736,7 +737,9 @@ fn synthesize(
         return Err(naming(subset.curve.as_str())(subset.error));
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
-    let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
+    let even = uneven_pcurves::without_uneven_pcurves(ctx, subset_bounded.as_ref())
+        .map_err(CodecError::from)?;
+    let resolved = placement::resolve_placed_surfaces(even.as_ref());
     let (poles, pole_losses) =
         pole_edges::pole_edges_as_vertex_uses(ctx, resolved.as_ref()).map_err(CodecError::from)?;
     let brep = has_brep_topology(poles.as_ref());
