@@ -50,8 +50,9 @@ pub(super) fn section(
         .iter()
         .filter_map(|support| support.solved())
         .collect::<Vec<_>>();
-    let candidates: [&dyn Fn() -> Option<Arc>; 4] = [
+    let candidates: [&dyn Fn() -> Option<Arc>; 5] = [
         &|| line(&points),
+        &|| one_sphere_circle(&solved, track, &points),
         &|| common_axis_circle(&solved, &points),
         &|| cylinder_ellipse(&solved, track, &points),
         &|| cone_conic(&solved, track, &points),
@@ -315,7 +316,10 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
     if radius <= PASSED_MM {
         return None;
     }
-    let center = origin.translated(axis, height);
+    circle(origin.translated(axis, height), axis, radius, points)
+}
+
+fn circle(center: Point3, axis: Vector3, radius: f64, points: &[Point3]) -> Option<Arc> {
     let arm = points.first()?.vector_from(center);
     let reference = (arm - axis.scale(arm.dot(axis))).unit()?;
     let across = axis.cross(reference);
@@ -326,6 +330,31 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
     let axis = if sweep < 0.0 { axis.scale(-1.0) } else { axis };
     let circle = CircleCurve::try_new(center, axis, reference, radius).ok()?;
     Some((SolvedCurveGeometry::Circle(circle), [0.0, sweep.abs()]))
+}
+
+/// The great circle between two sides of one sphere.
+///
+/// The common sphere does not fix the curve. A stored point between the ends
+/// does, when its plane with the ends holds the center.
+fn one_sphere_circle(
+    solved: &[&SolvedSurfaceGeometry],
+    track: &[SectionPoint],
+    points: &[Point3],
+) -> Option<Arc> {
+    let (SolvedSurfaceGeometry::Sphere(sphere), others) = solved.split_first()? else {
+        return None;
+    };
+    let (center, radius) = (sphere.center().get(), sphere.radius().abs().get());
+    let one_sphere = track.iter().all(|at| at.contact)
+        && others.iter().all(|other| {
+            matches!(other, SolvedSurfaceGeometry::Sphere(other)
+                if center.distance(other.center().get()) <= EXACT_MM
+                    && (radius - other.radius().abs().get()).abs() <= EXACT_MM)
+        });
+    let plane = PointPlane::through(points)?;
+    let height = center.vector_from(plane.origin).dot(plane.normal).abs();
+    (one_sphere && plane.gap.max(height) <= EXACT_MM).then_some(())?;
+    circle(center, plane.normal, radius, points)
 }
 
 fn sweep(points: &[Point3], angle: impl Fn(Point3) -> f64) -> Option<f64> {

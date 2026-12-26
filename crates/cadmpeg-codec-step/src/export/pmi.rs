@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
@@ -79,6 +80,8 @@ struct Writer<'b, 'a> {
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
+    /// The parameters that a nominal can bind.
+    parameters: HashMap<&'a str, &'a DesignParameter>,
     assumed: HashSet<&'a str>,
     systems: HashSet<(Ref, String)>,
     text_property: Option<Ref>,
@@ -153,6 +156,10 @@ impl<'a> Builder<'a> {
             let faces = surfaces.entry(face.surface.as_str()).or_default();
             faces.push(face.id.clone());
         }
+        let parameters = ir.design.parameters.iter();
+        let parameters = parameters
+            .map(|parameter| (parameter.id.as_str(), parameter))
+            .collect();
         let mut writer = Writer {
             b: self,
             context,
@@ -165,6 +172,7 @@ impl<'a> Builder<'a> {
             formats: HashMap::new(),
             formatted: HashMap::new(),
             surfaces,
+            parameters,
             assumed: HashSet::new(),
             systems: HashSet::new(),
             text_property: None,

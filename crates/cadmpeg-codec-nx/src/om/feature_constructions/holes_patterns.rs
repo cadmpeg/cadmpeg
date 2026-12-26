@@ -20,7 +20,6 @@ use crate::om::reference_index::PayloadIndexToken;
 
 const HOLE_ANCHOR_TAIL: [u8; 5] = [0x01, 0x00, 0x00, 0x01, 0x00];
 const LINEAR_DIR_ANCHOR: [u8; 4] = [0xff, 0x00, 0x00, 0x01];
-const CIRCULAR_AXIS_ANCHOR: [u8; 3] = [0xff, 0x00, 0x00];
 const INTEGER_COUNT_TOLERANCE: f64 = 1.0e-6;
 
 /// Parametric shape and extent expressions decoded from an NX hole OM record.
@@ -454,12 +453,17 @@ fn parse_circular_pattern(
             continue;
         };
         at += count_tok.raw().len();
-        if window.get(at..at + 3) != Some(&[0xff, 0x00, 0xff])
-            || !matches!(window.get(at + 3), Some(0x01 | 0x02))
-        {
+        if window.get(at..at + 2) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at += 4;
+        at += 2;
+        if window.get(at) == Some(&0xff) {
+            at += 1;
+        }
+        if !matches!(window.get(at), Some(0x01 | 0x02)) {
+            continue;
+        }
+        at += 1;
         let Some(pitch_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };
@@ -494,10 +498,13 @@ fn parse_circular_pattern(
             continue;
         };
         at += ref_dir_tok.raw().len();
-        if window.get(at..at + CIRCULAR_AXIS_ANCHOR.len()) != Some(&CIRCULAR_AXIS_ANCHOR) {
+        if window.get(at..at + 2) != Some(&[0xff, 0x00]) {
             continue;
         }
-        at += CIRCULAR_AXIS_ANCHOR.len();
+        at += 2;
+        if window.get(at) == Some(&0x00) {
+            at += 1;
+        }
         let Some(axis_tok) = PayloadIndexToken::read(window.get(at..).unwrap_or(&[])) else {
             continue;
         };

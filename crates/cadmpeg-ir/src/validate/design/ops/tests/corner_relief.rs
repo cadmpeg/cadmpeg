@@ -2,7 +2,7 @@
 //! A corner relief's corners are pairs of distinct single edges (§6.6).
 
 use super::*;
-use crate::design::ops::sheet_metal::CornerRelief;
+use crate::design::ops::sheet_metal::{CornerRelief, CornerReliefCentre};
 
 fn edge(index: u32) -> SetSelection {
     named(vec![entity(NameKind::Edge, index)])
@@ -14,6 +14,7 @@ fn corner_relief(corners: Vec<[SetSelection; 2]>) -> CadIr {
         relief: CornerRelief::Square {
             width: Some(Dimension::Literal(positive(2.0))),
         },
+        centre: CornerReliefCentre::BendCentreLines,
     }))
 }
 

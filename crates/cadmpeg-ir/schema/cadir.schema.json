@@ -8764,6 +8764,21 @@
         }
       ]
     },
+    "CornerReliefCentre": {
+      "description": "The point that a corner relief is cut about, in the flat state.",
+      "oneOf": [
+        {
+          "description": "The corner point: where the centre lines of the two bends' developed\nzones meet.",
+          "type": "string",
+          "const": "bend_centre_lines"
+        },
+        {
+          "description": "Where the lines of the two walls' end faces at the corner meet.",
+          "type": "string",
+          "const": "wall_end_lines"
+        }
+      ]
+    },
     "CornerRound": {
       "description": "The corners of a thin wall.",
       "oneOf": [
@@ -54496,12 +54511,17 @@
                 "relief": {
                   "description": "The relief.",
                   "$ref": "#/$defs/CornerRelief"
+                },
+                "centre": {
+                  "description": "The point the relief is cut about.",
+                  "$ref": "#/$defs/CornerReliefCentre"
                 }
               },
               "additionalProperties": false,
               "required": [
                 "corners",
-                "relief"
+                "relief",
+                "centre"
               ]
             }
           },
