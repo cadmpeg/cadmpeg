@@ -65,6 +65,8 @@ use cadmpeg_codec_usd::UsdCodec;
 use cadmpeg_codec_vwx::VwxCodec;
 #[cfg(feature = "xt")]
 use cadmpeg_codec_xt::XtCodec;
+#[cfg(feature = "zw3d")]
+use cadmpeg_codec_zw3d::Zw3dCodec;
 #[cfg(feature = "onshape")]
 use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -157,6 +159,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(RvtCodec),
         #[cfg(feature = "dwg")]
         Box::new(DwgCodec),
+        #[cfg(feature = "zw3d")]
+        Box::new(Zw3dCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

@@ -276,6 +276,40 @@ fn extrude_decodes_non_symmetric_and_symmetric_limits_and_chamfer_and_blend() {
         })
     );
 
+    // Chamfer: legacy 15-scalar header accepts nonzero 1-, 4-, and 8-byte OM scalars.
+    let exp_table = ExpressionObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &exp_sec,
+    })
+    .unwrap();
+    let mut legacy_chamfer = vec![0x13, 0x00, 0x00, 0x01, 0x00];
+    legacy_chamfer.extend_from_slice(&[0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b]);
+    legacy_chamfer.extend_from_slice(&[0x81, 0x00, 0x00]); // 3x 1-byte scalars
+    legacy_chamfer.extend_from_slice(&[0x50, 0x36, 0x00, 0x00]); // 1x 4-byte scalar
+    legacy_chamfer.extend_from_slice(&[0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b]); // 1x 8-byte scalar
+    legacy_chamfer.extend_from_slice(&[0x00; 10]); // remaining 10x 1-byte scalars (= 15 total)
+    legacy_chamfer.extend_from_slice(&[0xf0, 0x02, 0xf0, 0x03, 0xf0, 0x03, 0xff]);
+    assert_eq!(
+        parse_chamfer_construction(&legacy_chamfer, &ext_links, &[exp_table]),
+        Some(ResolvedChamfer::Asymmetric {
+            first: "p8".to_owned(),
+            second: "p9".to_owned(),
+        })
+    );
+    let exp_table = ExpressionObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &exp_sec,
+    })
+    .unwrap();
+    let mut short_legacy = vec![0x13, 0x00, 0x00, 0x01, 0x00];
+    short_legacy.extend_from_slice(&[0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b]);
+    short_legacy.extend_from_slice(&[0x00; 14]);
+    short_legacy.extend_from_slice(&[0xf0, 0x02, 0xf0, 0x03, 0xf0, 0x03, 0xff]);
+    assert_eq!(
+        parse_chamfer_construction(&short_legacy, &ext_links, &[exp_table]),
+        None
+    );
+
     // Blend constant radius
     let exp_table = ExpressionObjectTable::parse(OmSectionSpan {
         file_offset: 0,
@@ -934,11 +968,57 @@ fn hole_and_pattern_constructions_decode_and_refuse_invalid() {
         }
     }
 
-    // 6. Linear pattern with count1 == 1 must be refused.
+    // 6. Circular pattern without optional ff/00 gap bytes.
+    let mut circ_compact = vec![0x44, 0x00, 0x00, 0x01, 0x00];
+    circ_compact.extend_from_slice(&[0x00; 8]);
+    circ_compact.extend_from_slice(&[
+        0x61, 0xf0, 0x09, 0xff, 0x00, 0x01, 0xf0, 0x0e, 0xf0, 0x0c, 0xf0, 0x0e, 0x01, 0x61, 0xf0,
+        0x0a, 0xff, 0x00, 0x01, 0xf0, 0x0d, 0xf0, 0x0d, 0xff, 0x62, 0xf0, 0x0e, 0xf0, 0x0e, 0xff,
+        0x00, 0xf0, 0x12,
+    ]);
+    let pat_compact = parse_pattern_construction(
+        &circ_compact,
+        &ext_links,
+        &[model_table()],
+        &[exp_table()],
+        1.0,
+    )
+    .expect("compact circular pattern");
+    match pat_compact {
+        ResolvedPattern::Circular {
+            axis,
+            count,
+            pitch_angle_expression,
+            radial,
+        } => {
+            assert_eq!(count, 4);
+            assert_eq!(pitch_angle_expression, "p_ang");
+            assert_eq!(axis.origin.get(), Point3::new(1.0, 0.0, 0.0));
+            assert_eq!(axis.direction, UnitVector3::Z_AXIS);
+            assert_eq!(radial, Some((3, "p_pitch2".to_owned())));
+        }
+        other @ ResolvedPattern::Linear { .. } => {
+            panic!("expected circular pattern, got {other:?}")
+        }
+    }
+
+    // 7. Linear pattern with count1 == 1 must be refused.
     let mut bad_lin = lin_pat.clone();
     bad_lin[15] = 0x0b; // p_cnt_one = 1
     assert!(parse_pattern_construction(
         &bad_lin,
+        &ext_links,
+        &[model_table()],
+        &[exp_table()],
+        1.0
+    )
+    .is_none());
+
+    // 8. Circular pattern missing the ff 00 gap before axis_ref must be refused.
+    let mut bad_circ = circ_compact;
+    bad_circ[42] = 0x01; // corrupt ff before axis_ref
+    assert!(parse_pattern_construction(
+        &bad_circ,
         &ext_links,
         &[model_table()],
         &[exp_table()],

@@ -4,6 +4,7 @@
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod chain;
+mod face_extend;
 mod opposed_normal;
 mod other_component;
 pub(super) mod profile_place;
@@ -190,12 +191,11 @@ pub(super) fn extrude(
     }
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
-    if let Some(Span::Between { start, end }) = &span {
-        if [start, end]
-            .iter()
-            .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
-        {
+    if let Some(span) = &mut span {
+        if ends_at_geometry(span) {
             match extent_word(prologue) {
+                Some(word)
+                    if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
                 Some(word) => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:extent_word"),
@@ -330,7 +330,7 @@ fn walls_behind_opaque_word(
 fn type_version(source: &Source<'_>) -> Option<u32> {
     let scope = source.scope;
     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = cadmpeg_f3d_native::ids::decode_identity_key_component(stream)?;
+    let entry = cadmpeg_core::text::percent_decoded(stream)?;
     let record = u64::from(scope.record_index);
     let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
         row.type_guid
@@ -738,6 +738,15 @@ pub(super) fn plane(
         )],
         Some(plane),
     ))
+}
+
+fn ends_at_geometry(span: &Span<Length>) -> bool {
+    let Span::Between { start, end } = span else {
+        return false;
+    };
+    [start, end]
+        .iter()
+        .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
 }
 
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {

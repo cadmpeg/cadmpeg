@@ -66,7 +66,7 @@ fn baseline_unit(
     table: &SubtypeTable,
     stream: &str,
 ) -> Result<AsmBrep, CodecError> {
-    let mut out = decode_graph_with_workers(
+    let out = decode_graph_with_workers(
         ctx,
         records,
         (header, table),
@@ -75,7 +75,6 @@ fn baseline_unit(
         Purpose::Unit(bytes),
         (None, 1),
     )?;
-    out.order = None;
     Ok(out)
 }
 
@@ -138,7 +137,7 @@ fn run_step_and_assert_oracle(
     let ctx_base = default_ctx(&arena_base);
     let expected = baseline_unit(&ctx_base, &sorted, bytes, header, &table, stream)
         .unwrap_or_else(|err| panic!("{label}: baseline failed: {err}"));
-    let actual = output.to_asm_brep_for_oracle();
+    let actual = output.to_asm_brep();
     assert_asm_brep_eq(&actual, &expected, label);
     output
 }

@@ -1579,7 +1579,10 @@ fn decode_container<'a>(
             &projected_operations,
             &feature_inventory,
         ));
-        losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
+        losses.extend(crate::feature::sheet_metal::retained_control_losses(
+            read,
+            &unresolved.whole_edge_joints,
+        ));
         losses.extend(crate::feature::sheet_metal::relief_form_losses(
             &feature_inventory,
             read,
@@ -2549,6 +2552,7 @@ struct UnresolvedDesign {
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     refused_surface_lofts: std::collections::HashSet<String>,
+    whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2665,6 +2669,7 @@ fn project_design(
             edge_treatment_losses: features.edge_treatment_losses,
             loft_losses: features.loft_losses,
             refused_surface_lofts: features.refused_surface_lofts,
+            whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
             thicken_losses: features.thicken_losses,
             bend_part_losses: features.bend_part_losses,

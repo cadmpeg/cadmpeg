@@ -180,19 +180,6 @@ fn table_end(bytes: &[u8]) -> Option<usize> {
         )
 }
 
-/// A `u32` count and that many `u32` identifiers, and the offset after them.
-fn id_list(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let list = at.checked_add(4)?;
-    if count > bytes.len().checked_sub(list)? / 4 {
-        return None;
-    }
-    let ids = (0..count)
-        .map(|index| View::u32_le_at(bytes, list + index * 4))
-        .collect::<Option<_>>()?;
-    Some((ids, list.checked_add(count.checked_mul(4)?)?))
-}
-
 /// The bodies that the groups at `at` absorb, one group for each absorbing
 /// feature, and the offset after the groups.
 fn absorbed_by_groups(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
@@ -200,7 +187,7 @@ fn absorbed_by_groups(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)>
     let mut next = at.checked_add(4)?;
     let mut absorbed = BTreeSet::new();
     for _ in 0..count {
-        let (bodies, end) = id_list(bytes, next.checked_add(4)?)?;
+        let (bodies, end) = crate::counted_words::<BTreeSet<_>>(bytes, next.checked_add(4)?)?;
         absorbed.extend(bodies);
         next = end;
     }
@@ -271,24 +258,26 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
             start.checked_add(tail::FEATURE_COUNT)?,
         ),
         BODY_ORIGIN => (None, start.checked_add(tail::FEATURE_COUNT)?),
-        NAMED_ORIGIN if kind == KIND_CONSTRUCTION => (None, after_text(bytes, origin_at, 1)?),
+        NAMED_ORIGIN if kind == KIND_CONSTRUCTION => {
+            (None, crate::counted_span(bytes, origin_at, 1)?.1)
+        }
         _ => return None,
     };
     let mut absorbed = None;
     if marker & ABSORBS != 0 {
-        let (bodies, end) = id_list(bytes, next)?;
+        let (bodies, end) = crate::counted_words(bytes, next)?;
         absorbed = Some(bodies);
         next = end;
     }
-    let (features, end) = id_list(bytes, next)?;
+    let (features, end) = crate::counted_words(bytes, next)?;
     next = end;
     if marker & HAS_IDENTIFIER_FUNCTION != 0 {
-        next = after_text(bytes, next, 1)?;
+        next = crate::counted_span(bytes, next, 1)?.1;
     }
     let mut name = None;
     if form & NAMED != 0 {
-        let end = after_text(bytes, next, 2)?;
-        name = Some(utf16le(bytes.get(next.checked_add(4)?..end)?)?);
+        let (text, end) = crate::counted_utf16(bytes, next)?;
+        name = Some(text);
         next = end;
     }
     let ordinal = View::u32_le_at(bytes, next)?;
@@ -310,22 +299,6 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
         ordinal,
     };
     Some((record, next))
-}
-
-/// The offset after the counted text at `at`, whose code units have `width`
-/// bytes.
-fn after_text(bytes: &[u8], at: usize, width: usize) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let end = at.checked_add(4)?.checked_add(count.checked_mul(width)?)?;
-    (end <= bytes.len()).then_some(end)
-}
-
-fn utf16le(bytes: &[u8]) -> Option<String> {
-    let units = bytes
-        .chunks_exact(2)
-        .map(|unit| View::u16_le_at(unit, 0))
-        .collect::<Option<Vec<_>>>()?;
-    String::from_utf16(&units).ok()
 }
 
 #[cfg(test)]

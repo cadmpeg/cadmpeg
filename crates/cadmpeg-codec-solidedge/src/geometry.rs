@@ -99,7 +99,7 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> 
         return crate::intersection::curve(nodes, node).ok();
     }
     if node.kind() == kind::TRIMMED_CURVE {
-        let basis = referenced(nodes, node, "basis_curve")?;
+        let basis = trim_basis(nodes, node);
         if basis.kind() != kind::TRIMMED_CURVE {
             return curve(nodes, basis);
         }
@@ -209,5 +209,26 @@ mod tests {
                 negative.contains(&10)
             );
         }
+    }
+
+    #[test]
+    fn curve_follows_chained_trimmed_curves_to_basis() {
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let mut builder = XtNodes::new();
+        builder
+            .line(2, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+            .trimmed_curve(3, 2, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], [0.0, 1.0])
+            .trimmed_curve(4, 3, [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0]], [0.0, 0.5]);
+        let bytes = crate::test_support::carrier_partition(builder.stream_body());
+        let records = PrimaryRecords::read(&bytes)
+            .expect("header")
+            .expect("partition");
+        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        assert!(matches!(
+            super::curve(&nodes, nodes[&4]),
+            Some(super::CurveGeometry::Solved(
+                super::SolvedCurveGeometry::Line(_)
+            ))
+        ));
     }
 }

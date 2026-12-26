@@ -109,7 +109,9 @@ impl ChartSamples {
         self.samples.iter().map(|sample| sample.1.get()).collect()
     }
 
-    pub(crate) fn endpoints(&self) -> [Point3; 2] {
+    /// The first and the last model-space chart point.
+    #[must_use]
+    pub fn endpoints(&self) -> [Point3; 2] {
         [self.samples.first().0.get(), self.samples.last().0.get()]
     }
 
@@ -117,7 +119,28 @@ impl ChartSamples {
         [self.samples.first().1.get(), self.samples.last().1.get()]
     }
 
-    pub(super) fn extended_to(&self, end: usize, point: Point3, base_scale: f64) -> Option<Self> {
+    /// The samples with the terminator `(limit, branch)` as the chart end
+    /// `end`, and whether the chart was extended to it. A limit within
+    /// `tolerance` of the stored end replaces it. Another limit extends the
+    /// chart where its branch point is that end. `None` for a terminator that
+    /// does not match the end.
+    #[must_use]
+    pub fn terminated(
+        &self,
+        end: usize,
+        (limit, branch): (Point3, Option<Point3>),
+        tolerance: f64,
+        chord_scale: Option<f64>,
+    ) -> Option<(Self, bool)> {
+        let stored = self.endpoints()[end];
+        if limit.distance(stored) <= tolerance {
+            return Some((self.with_endpoint(end, limit, chord_scale)?, false));
+        }
+        branch.filter(|branch| branch.distance(stored) <= tolerance)?;
+        Some((self.extended_to(end, limit, chord_scale?)?, true))
+    }
+
+    fn extended_to(&self, end: usize, point: Point3, base_scale: f64) -> Option<Self> {
         let point = FinitePoint3::new(point)?;
         let mut samples: Vec<_> = self.samples.iter().copied().collect();
         let (terminal, direction) = if end == 0 {
@@ -138,12 +161,7 @@ impl ChartSamples {
 
     /// On a chart whose parameter runs along its chords at `chord_scale`, the
     /// parameter moves with a point past the end.
-    pub(super) fn with_endpoint(
-        &self,
-        end: usize,
-        point: Point3,
-        chord_scale: Option<f64>,
-    ) -> Option<Self> {
+    fn with_endpoint(&self, end: usize, point: Point3, chord_scale: Option<f64>) -> Option<Self> {
         let point = FinitePoint3::new(point)?;
         let mut samples: Vec<_> = self.samples.iter().copied().collect();
         let beside = if end == 0 {
@@ -220,7 +238,7 @@ pub struct ChartPreamble {
 
 /// A stated chordal error whose millimetre value overflows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FitToleranceOverflow;
+pub struct FitToleranceOverflow;
 impl ChartPreamble {
     /// Admit the serialized chart preamble fields.
     pub fn new(
@@ -267,7 +285,7 @@ impl ChartPreamble {
     /// solved chart; `None` for a null chordal error. A non-negative error
     /// stays non-negative after the conversion, so only an error that
     /// overflows has no tolerance.
-    pub(super) fn fit_tolerance(self) -> Result<Option<FitTolerance>, FitToleranceOverflow> {
+    pub fn fit_tolerance(self) -> Result<Option<FitTolerance>, FitToleranceOverflow> {
         self.chordal_error
             .map(|error| {
                 FitTolerance::from(error)

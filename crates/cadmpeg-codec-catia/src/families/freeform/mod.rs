@@ -54,8 +54,8 @@ pub(crate) mod rolling_ball_patch;
 mod standard_carriers_tests;
 
 use crate::assemble::{
-    annotate, give_up_faces, inadmissible_faces, insert_unresolved_carrier_loss,
-    link_payload_carriers, neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
+    annotate, give_up_faces, inadmissible_faces, link_payload_carriers,
+    neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::assemble::{cgm_source, cgm_source_key};
 use crate::container::{self, ContainerScan};
@@ -1359,7 +1359,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     .with_count(u64_from_index(excluded_groups)),
             );
         }
-        insert_unresolved_carrier_loss(&ir, &mut losses);
         if let Err(error) =
             link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations)
         {
@@ -1958,16 +1957,12 @@ fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
         else {
             continue;
         };
-        if let Some(selected) = by_tag.get_mut(&tag) {
-            *selected = None;
-            continue;
-        }
         let candidate = (!matches!(
             surface.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
         ))
         .then(|| surface.id.clone());
-        by_tag.insert(tag, candidate);
+        cadmpeg_core::decode::insert_unique_with(&mut by_tag, tag, || candidate);
     }
     by_tag
 }

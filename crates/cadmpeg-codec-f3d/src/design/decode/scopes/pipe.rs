@@ -271,10 +271,7 @@ pub(crate) fn bind_constructions(
         };
         let mut indexed = HashMap::new();
         for frame in &frames {
-            indexed
-                .entry(frame.entity_id)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(frame));
+            cadmpeg_core::decode::insert_unique(&mut indexed, frame.entity_id, frame);
         }
         let records = scan.design_record_offsets(&entry.name)?;
         for (ordinal, scope) in scopes.iter().enumerate().filter(|(_, scope)| {

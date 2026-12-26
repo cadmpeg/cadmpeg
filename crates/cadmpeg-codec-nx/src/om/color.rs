@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Palette indices and exact normalized color atoms.
 
-use super::scalar::ShiftedScalar;
+use super::pattern::PatternAtom;
 
 pub(crate) const PALETTE_SIZE: usize = 216;
 pub(crate) const BACKGROUND_NAME: &str = "Background";
@@ -27,20 +27,6 @@ impl PaletteIndex {
 
     pub(crate) fn value(self) -> u16 {
         u16::from(self.0)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn definition_raw(self) -> Vec<u8> {
-        let (bytes, width) = self.definition_token();
-        bytes[..width].to_vec()
-    }
-
-    pub(crate) fn definition_token(self) -> ([u8; 2], usize) {
-        if self.0 < 128 {
-            ([self.0, 0], 1)
-        } else {
-            ([0x80, self.0 - 1], 2)
-        }
     }
 
     pub(crate) fn display_byte_len(self) -> u8 {
@@ -77,7 +63,7 @@ impl PaletteIndex {
 enum ColorAtom {
     Zero,
     One,
-    Shifted(ShiftedScalar, u32),
+    Scaled(PatternAtom, u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,28 +71,26 @@ pub(crate) struct ColorComponent(ColorAtom);
 
 impl ColorComponent {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let atom = match bytes.first()? {
+        Some(Self(match bytes.first()? {
             0 => ColorAtom::Zero,
             1 => ColorAtom::One,
             _ => {
-                let scalar = ShiftedScalar::read(bytes)?;
-                let value = cadmpeg_core::convert::f32_from_f64(scalar.value().get() / 4.0)?;
-                ColorAtom::Shifted(scalar, value.to_bits())
+                let atom = PatternAtom::read(bytes)?;
+                let value = atom.value().get();
+                if !(0.0..=1.0).contains(&value) {
+                    return None;
+                }
+                let value = cadmpeg_core::convert::f32_from_f64(value)?;
+                ColorAtom::Scaled(atom, value.to_bits())
             }
-        };
-        if let ColorAtom::Shifted(scalar, _) = atom {
-            if !(0.0..=1.0).contains(&(scalar.value().get() / 4.0)) {
-                return None;
-            }
-        }
-        Some(Self(atom))
+        }))
     }
 
     pub(crate) fn value(self) -> f32 {
         match self.0 {
             ColorAtom::Zero => 0.0,
             ColorAtom::One => 1.0,
-            ColorAtom::Shifted(_, value_bits) => f32::from_bits(value_bits),
+            ColorAtom::Scaled(_, bits) => f32::from_bits(bits),
         }
     }
 
@@ -114,7 +98,7 @@ impl ColorComponent {
         match &self.0 {
             ColorAtom::Zero => &[0],
             ColorAtom::One => &[1],
-            ColorAtom::Shifted(scalar, _) => scalar.raw(),
+            ColorAtom::Scaled(atom, _) => atom.raw(),
         }
     }
 
