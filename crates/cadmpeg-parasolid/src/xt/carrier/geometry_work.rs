@@ -19,9 +19,9 @@ pub(crate) const MAX_PCURVE_COMPLETION_GEOMETRY_WORK: usize = 8_000_000;
 // resource-cap: MAX_PCURVE_ATTACHMENT_GEOMETRY_WORK = 4
 pub(crate) const MAX_PCURVE_ATTACHMENT_GEOMETRY_WORK: usize = 8_000_000;
 
-// resource-cap: MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK = 4
 /// The geometry work that one check of a fin parameter curve against its edge
 /// can use.
+// resource-cap: MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK = 4
 pub const MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK: usize = 1 << 20;
 
 // resource-cap: MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK = 4
