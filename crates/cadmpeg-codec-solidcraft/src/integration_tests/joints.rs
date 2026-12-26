@@ -164,3 +164,131 @@ fn the_offset_of_a_joint_is_that_of_its_second_frame_from_the_first() {
         );
     }
 }
+
+#[test]
+fn construction_axis_two_planes_decodes_and_resolves_axis_snap_joints() {
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    use cadmpeg_ir::design::ops::shared::Alignment;
+
+    let make_axis = |id: u64, name: &str, component: u64, x_offset: &str| {
+        json!({
+            "id": id,
+            "name": name,
+            "component": component,
+            "suppressed": false,
+            "type": "construction_axis",
+            "def": {
+                "type": "two_planes",
+                "a": {
+                    "type": "plane",
+                    "plane": {"type": "placed", "origin": [x_offset, "0 mm", "0 mm"], "x_dir": [0.0, 1.0, 0.0], "y_dir": [0.0, 0.0, 1.0]}
+                },
+                "b": {
+                    "type": "plane",
+                    "plane": {"type": "placed", "origin": ["0 mm", "10 mm", "0 mm"], "x_dir": [-1.0, 0.0, 0.0], "y_dir": [0.0, 0.0, 1.0]}
+                }
+            }
+        })
+    };
+    let document = json!({
+        "format": "solidcraft/87",
+        "name": "Hinges",
+        "units": "mm",
+        "params": [{"name": "w", "expr": "40 mm", "unit": "mm", "model": false}],
+        "features": [
+            make_axis(10, "HingeSeat", 1, "w / 2"),
+            make_axis(11, "HingePin", 2, "w / 2"),
+            {
+                "id": 12,
+                "name": "Parallel",
+                "component": 1,
+                "suppressed": false,
+                "type": "construction_axis",
+                "def": {
+                    "type": "two_planes",
+                    "a": {"type": "plane", "plane": {"type": "origin", "name": "XY"}},
+                    "b": {"type": "plane", "plane": {"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": "5 mm"}}
+                }
+            }
+        ],
+        "components": [
+            {"id": 1, "name": "Frame", "parent": 0},
+            {"id": 2, "name": "Door", "parent": 0}
+        ],
+        "occurrences": [
+            {"id": 100, "component": 1, "parent": 0},
+            {"id": 200, "component": 2, "parent": 0}
+        ],
+        "assembly": {"joints": [
+            {
+                "id": 1, "name": "ById", "kind": "revolute", "flip": false,
+                "values": [0.0], "limits": [[0.0, 1.5]],
+                "a": {"occurrence": 100, "snap": {"type": "axis", "axis": {"type": "construction", "feature": 10}, "x": [0.0, -1.0, 0.0]}},
+                "b": {"occurrence": 200, "snap": {"type": "axis", "axis": {"type": "construction", "feature": 11}, "x": [0.0, -1.0, 0.0]}}
+            },
+            {
+                "id": 2, "name": "ByNameFlipped", "kind": "revolute", "flip": true,
+                "values": [0.0], "limits": [null],
+                "a": {"occurrence": 100, "snap": {"type": "axis", "axis": {"type": "construction", "name": "HingeSeat"}, "x": [0.0, -1.0, 0.0]}},
+                "b": {"occurrence": 200, "snap": {"type": "axis", "axis": {"type": "construction", "name": "HingePin"}, "x": [0.0, -1.0, 0.0]}}
+            },
+            {
+                "id": 3, "name": "CrossComponent", "kind": "revolute",
+                "values": [0.0], "limits": [null],
+                "a": {"occurrence": 100, "snap": {"type": "axis", "axis": {"type": "construction", "feature": 11}, "x": [0.0, -1.0, 0.0]}},
+                "b": {"occurrence": 200, "snap": {"type": "axis", "axis": {"type": "construction", "feature": 11}, "x": [0.0, -1.0, 0.0]}}
+            }
+        ]}
+    });
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let report =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .unwrap();
+    assert!(report.is_ok(), "{:?}", report.findings);
+
+    let axis_feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#10"))
+        .unwrap();
+    let FeatureOperation::Datum(datum) = &axis_feature.definition.operation else {
+        panic!("expected datum axis");
+    };
+    let DatumElement::Axis(axis) = &datum.element else {
+        panic!("expected DatumElement::Axis");
+    };
+    let resolved = axis.resolved.as_ref().unwrap();
+    assert!((resolved.origin.get().x - 20.0).abs() < 1e-9);
+    assert!((resolved.origin.get().y - 10.0).abs() < 1e-9);
+    assert!((resolved.origin.get().z - 0.0).abs() < 1e-9);
+    assert!((resolved.direction.as_raw().z.abs() - 1.0).abs() < 1e-9);
+
+    // Parallel-plane axis stays native.
+    assert_eq!(charges(&result, SolidcraftLossCode::HistoryUndecoded), 1);
+
+    // First two joints resolve with datum-to-datum flip semantics; cross-component is refused.
+    let joints: Vec<_> = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|f| match &f.definition.operation {
+            FeatureOperation::Joint(joint) => Some((f.name.as_deref(), joint.as_ref())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(joints.len(), 2);
+    assert_eq!(joints[0].1.alignment, Some(Alignment::Aligned));
+    assert_eq!(joints[1].1.alignment, Some(Alignment::Opposed));
+    assert_eq!(
+        charges(&result, SolidcraftLossCode::AssemblyJointUnresolved),
+        1
+    );
+}

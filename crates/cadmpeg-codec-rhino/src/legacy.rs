@@ -2573,9 +2573,15 @@ pub(crate) fn decode_v1(
         );
     }
     for (typecode, count) in omitted {
-        losses.push(RhinoLossCode::ObjectFamilyNotTransferred.note(format_args!(
-            "V1 typecode {typecode:#010x}: {count} records not transferred"
-        )));
+        losses.push(match document::untyped_settings(typecode) {
+            Some(settings) => RhinoLossCode::SettingsRecordNotTyped.note(format_args!(
+                "V1 {settings} settings (typecode {typecode:#010x}): {count} records retained \
+                 without a typed reading"
+            )),
+            None => RhinoLossCode::ObjectFamilyNotTransferred.note(format_args!(
+                "V1 typecode {typecode:#010x}: {count} records not transferred"
+            )),
+        });
     }
     losses.append(&mut tolerance_losses);
     losses.append(&mut brep_losses);
@@ -3672,6 +3678,47 @@ mod tests {
             .losses
             .iter()
             .any(|loss| loss.message.contains("ffffffff")));
+    }
+
+    #[test]
+    fn v1_settings_without_a_typed_reading_are_not_objects() {
+        let settings = [
+            (0x0020_0001, "V1 annotation settings"),
+            (0x0040_0020, "V1 render-mesh settings"),
+        ];
+        let unknown = 0x0040_0021;
+        let mut bytes = archive(&[[1.0, 2.0, 3.0]]);
+        for typecode in settings
+            .map(|(typecode, _)| typecode)
+            .into_iter()
+            .chain([unknown])
+        {
+            bytes.extend(chunk(typecode, &[0; 80]));
+        }
+        let result = EditableDecodeResult::from(sealed_v1(&bytes, "settings are retained"));
+        assert_eq!(result.ir().geometry.points.len(), 1);
+        let charged = |code: RhinoLossCode| {
+            cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let typed = charged(RhinoLossCode::SettingsRecordNotTyped);
+        assert_eq!(typed.len(), settings.len());
+        for (message, (typecode, name)) in typed.iter().zip(settings) {
+            assert!(message.contains(name), "{message}");
+            assert!(message.contains(&format!("{typecode:#010x}")), "{message}");
+        }
+        let [family] = charged(RhinoLossCode::ObjectFamilyNotTransferred)
+            .try_into()
+            .expect("only the unknown typecode is a family");
+        assert!(family.contains("0x00400021"), "{family}");
+        let retained = result.source_fidelity().retained_records();
+        for typecode in ["00200001", "00400020", "00400021"] {
+            assert!(retained.iter().any(|(id, record)| {
+                id.as_str().contains(typecode) && record.data().is_some_and(|data| data.len() == 88)
+            }));
+        }
     }
 
     #[test]
