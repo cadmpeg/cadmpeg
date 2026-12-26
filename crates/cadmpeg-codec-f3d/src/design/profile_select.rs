@@ -830,6 +830,9 @@ fn placed_profile(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
 ) -> Option<crate::design::profiles::PlanarProfileRef> {
+    if travel.operation != DesignExtrudeOperation::NewBody {
+        return None;
+    }
     let (places, sketch) = places.zip(sketch)?;
     let operand = scope
         .extrude_profile()
@@ -843,8 +846,16 @@ fn placed_profile(
     )?;
     let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
     let states = states_of_scope(scope, histories)?;
-    let scoped = resolution.scoped(histories);
-    cap_regions::placed::new_body_regions(sketch, places, scoped, states, travel, &named)
+    let work = resolution.profile_work.with_isolated_flags();
+    let scoped = ExtrudeProfileResolution {
+        profile_work: &work,
+        ..*resolution
+    }
+    .scoped(histories);
+    let selected =
+        cap_regions::placed::new_body_regions(sketch, places, scoped, states, travel, &named);
+    resolution.profile_work.note_skips_of(&work);
+    selected
 }
 
 /// The state of a scope and the one before it.

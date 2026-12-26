@@ -11,7 +11,6 @@ use std::collections::HashSet;
 use std::f64::consts::TAU;
 
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
-use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -23,6 +22,7 @@ use super::{
     polygon_area, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchFrame, SketchGeometry};
@@ -80,9 +80,6 @@ pub(in crate::design::profile_select) fn new_body_regions(
     travel: &ExtrudeTravel,
     named: &HashSet<SketchEntityId>,
 ) -> Option<PlanarProfileRef> {
-    if travel.operation != DesignExtrudeOperation::NewBody {
-        return None;
-    }
     let tolerance = resolution.linear_tolerance;
     let heights = travel.heights()?;
     if (heights[1] - heights[0]).abs() <= tolerance {
@@ -125,6 +122,13 @@ pub(in crate::design::profile_select) fn new_body_regions(
         .iter()
         .flat_map(|cap| &cap.pieces)
         .collect::<Vec<_>>();
+    let compared = curves
+        .len()
+        .checked_add(edges.len())
+        .and_then(|each| each.checked_mul(named.len()));
+    if !resolution.profile_work.charge_walks(compared) {
+        return None;
+    }
     let on_outline = |id: &SketchEntityId| {
         curves
             .iter()
@@ -202,7 +206,13 @@ fn face_region(
         for (edge, from, to) in edges {
             let (piece, _) = edge_piece(frame, index, face, edge, (from, to), tolerance)?;
             push_polyline(&piece, &mut polygon);
-            uses.extend(uses_along(&piece, curves, named, tolerance)?);
+            uses.extend(uses_along(
+                &piece,
+                curves,
+                named,
+                tolerance,
+                resolution.profile_work,
+            )?);
         }
         rings.push((polygon_area(&polygon), uses));
     }
@@ -237,15 +247,17 @@ fn face_region(
 }
 
 /// The parts of the curves that run along the whole of `edge`, in its direction.
-/// Of several curves on one part, one that the stored rings name comes first.
+/// Of several curves on one part, one that the stored rings name comes first, then
+/// the one that runs farthest, then the first in the order of the identifiers.
 fn uses_along(
     edge: &PlanarSegment,
     curves: &[Curve<'_>],
     named: &HashSet<SketchEntityId>,
     tolerance: f64,
+    work: &ProfileGeometryWork,
 ) -> Option<Vec<SketchProfileBoundaryUse>> {
     let length = length(edge);
-    if length <= tolerance {
+    if length <= tolerance || !work.charge_walks(Some(curves.len())) {
         return None;
     }
     let runs = curves
@@ -255,6 +267,9 @@ fn uses_along(
     let mut uses = Vec::new();
     let mut at = 0.0;
     while length - at > tolerance {
+        if !work.charge_walks(Some(runs.len())) {
+            return None;
+        }
         let run = runs
             .iter()
             .filter(|run| run.span[0] <= at + tolerance && run.span[1] > at + tolerance)
