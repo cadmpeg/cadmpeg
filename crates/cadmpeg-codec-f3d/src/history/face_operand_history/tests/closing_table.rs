@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face recipes whose prefix ends with a closing table.
 
-use super::deleted_group::{bind_member_of, operation_scope};
+use super::deleted_group::{bind_recipe_member, operation_scope};
 use crate::design::decode::own_reference::precedes_closing_table;
 use crate::test_support::history::{
     face_name_tag, face_operand_21, tetrahedron_topology, unlocated_recipe_reference,
@@ -43,13 +43,12 @@ fn selected(kind: ConstructionRecipeKind, closing_table: bool, updated: &[i64]) 
             offset: 0,
         }),
     };
-    let (faces, _) = bind_member_of(
+    let (faces, _) = bind_recipe_member(
         &operation_scope(DesignFeatureKind::Mirror),
         &[21],
-        operand,
+        (operand, &[recipe]),
         (topology.clone(), topology),
         updated,
-        &[recipe],
     );
     faces
 }

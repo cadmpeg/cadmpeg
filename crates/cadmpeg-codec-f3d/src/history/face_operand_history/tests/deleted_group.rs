@@ -15,6 +15,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::HashMap;
 
@@ -50,20 +51,19 @@ pub(super) fn bind_member(
     scope: &DesignParameterScope,
     members: &[u32],
     operand: DesignFaceOperand,
-    (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
+    states: (AsmHistoricalTopology, AsmHistoricalTopology),
     updated: &[i64],
 ) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
-    bind_member_of(scope, members, operand, (previous, result), updated, &[])
+    bind_recipe_member(scope, members, (operand, &[]), states, updated)
 }
 
-/// [`bind_member`] with the construction recipes `recipes`.
-pub(super) fn bind_member_of(
+/// [`bind_member`] for an operand whose recipe is one of `recipes`.
+pub(super) fn bind_recipe_member(
     scope: &DesignParameterScope,
     members: &[u32],
-    operand: DesignFaceOperand,
+    (operand, recipes): (DesignFaceOperand, &[ConstructionRecipe]),
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     updated: &[i64],
-    recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
 ) -> (Vec<i64>, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let state = |state_id, link, topology| {
         let mut state = crate::test_support::history::linked_state(state_id, link);
