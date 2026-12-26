@@ -2353,6 +2353,47 @@ mod tests {
                 &mut overflow_state,
             );
             assert!(matches!(res, super::ReadStep::Malformed));
+            assert_eq!(materialized, min_inline + 2 * ov_chunk);
+        });
+
+        // Claimed payload_len larger than the database length fails before any allocation.
+        let mut oversized = Vec::new();
+        push_varint(
+            &mut oversized,
+            u64::try_from(min_inline + 4 * ov_chunk).unwrap(),
+        );
+        push_varint(&mut oversized, 1);
+        oversized.extend_from_slice(&inline);
+        oversized.extend_from_slice(&3_u32.to_be_bytes());
+        let oversized_leaf = make_leaf_page(ps, 0, &[oversized]);
+        let mut oversized_db = db_bytes[..ps].to_vec();
+        oversized_db.extend_from_slice(&oversized_leaf);
+        oversized_db.extend_from_slice(&ov1);
+        oversized_db.extend_from_slice(&ov2);
+        with_ctx(&oversized_db, |_ctx, view| {
+            let header = parse_header(view).unwrap();
+            let mut cell_view = page_slice(view, ps, 2).unwrap();
+            let ptr = u16::from_be_bytes([cell_view.window()[8], cell_view.window()[9]]);
+            cell_view.skip(usize::from(ptr)).unwrap();
+            let budget = super::WorkBudget::new(64);
+            let mut visited_overflow = std::collections::BTreeSet::new();
+            let mut materialized = 0_usize;
+            let mut overflow_state = super::OverflowState {
+                db_len: oversized_db.len(),
+                max_record_bytes: oversized_db.len(),
+                visited: &mut visited_overflow,
+                materialized: &mut materialized,
+            };
+            let res = super::read_cell_payload(
+                view,
+                &header,
+                4,
+                cell_view,
+                true,
+                &budget,
+                &mut overflow_state,
+            );
+            assert!(matches!(res, super::ReadStep::Malformed));
             assert_eq!(materialized, 0);
         });
     }
