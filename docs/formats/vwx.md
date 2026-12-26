@@ -130,6 +130,7 @@ Records appear in depth-first pre-order. The parent address at `0x26` encodes tr
 - A nonzero parent address absent from the open stack opens a new child frame under the immediately preceding record.
 - A zero parent address attaches the record to the active frame without pushing onto the stack.
 - A type `0` record (`header_len + 8` bytes total) terminates the children of its enclosing container, or the document root at EOF.
+- When a type `0` record carries a nonzero `u64` LE value at offset `0x10`, an immediately following type `76` user-data record whose parent address matches the enclosing type `11` group record's tail auxiliary pointer (immediately before the unset `-f64::MAX` 3D bounding-box sentinel at payload `+0x48` in versions `195` through `203` or `+0x4c` in versions `210` through `232`) attaches to that group without pushing a stack frame.
 
 ## 4. Document tables
 

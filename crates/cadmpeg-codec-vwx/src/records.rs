@@ -627,6 +627,7 @@ impl<'a> RecordTree<'a> {
 
         let mut iter = RecordIter::new(body, layout);
         let mut prev_type: Option<u8> = None;
+        let mut prev_end_has_aux = false;
         let mut nodes_charged: usize = 0;
 
         for item in iter.by_ref() {
@@ -719,12 +720,18 @@ impl<'a> RecordTree<'a> {
                 )?;
                 chain.last().map_or(NO_RECORD, |frame| frame.parent)
             } else if prev_type == Some(kind::END) {
-                record_anomaly(
-                    &mut report,
-                    format!(
-                        "record {idx} follows container end marker with unseen parent address 0x{parent_addr:x}; attached to active container"
-                    ),
-                )?;
+                if !(prev_end_has_aux
+                    && rec_type == kind::USER_DATA
+                    && active_group_aux_tail(body.window(), layout, &nodes, chain.last())
+                        == Some(parent_addr))
+                {
+                    record_anomaly(
+                        &mut report,
+                        format!(
+                            "record {idx} follows container end marker with unseen parent address 0x{parent_addr:x}; attached to active container"
+                        ),
+                    )?;
+                }
                 chain.last().map_or(NO_RECORD, |frame| frame.parent)
             } else {
                 let prev_idx = idx - 1;
@@ -799,6 +806,7 @@ impl<'a> RecordTree<'a> {
             }
 
             prev_type = Some(rec_type);
+            prev_end_has_aux = rec_type == kind::END && rec.field_10() != 0;
             report.record_count = checked_inc(report.record_count, "record_count")?;
         }
 
@@ -893,6 +901,43 @@ impl<'a> RecordTree<'a> {
             index = self.parent(index)?;
         }
     }
+}
+
+fn active_group_aux_tail(
+    body: &[u8],
+    layout: RecordHeaderLayout,
+    nodes: &[RecordNode],
+    frame: Option<&OpenFrame>,
+) -> Option<u64> {
+    const NEG_DBL_MAX_BITS: u64 = 0xffef_ffff_ffff_ffff;
+    let frame = frame?;
+    if frame.parent == NO_RECORD {
+        return None;
+    }
+    let pnode = nodes.get(usize::try_from(frame.parent).ok()?)?;
+    let end = pnode.offset.checked_add(pnode.len)?;
+    let rec_bytes = body.get(pnode.offset..end)?;
+    if rec_bytes.get(layout.off_type()).copied()? != kind::GROUP {
+        return None;
+    }
+    let payload = rec_bytes.get(layout.header_len()..)?;
+    // Group payloads store (aux_first, aux_last) directly before the unset
+    // 3D bounding-box sentinel (-f64::MAX).
+    let (tail_off, sentinel_off) = match layout {
+        RecordHeaderLayout::V195 => (0x40, 0x48),
+        RecordHeaderLayout::V200 => {
+            if View::u64_le_at(payload, 0x48) == Some(NEG_DBL_MAX_BITS) {
+                (0x40, 0x48)
+            } else {
+                (0x44, 0x4c)
+            }
+        }
+        RecordHeaderLayout::V146 | RecordHeaderLayout::V182 => return None,
+    };
+    if View::u64_le_at(payload, sentinel_off) != Some(NEG_DBL_MAX_BITS) {
+        return None;
+    }
+    View::u64_le_at(payload, tail_off).filter(|&addr| addr != 0)
 }
 
 fn record_anomaly(report: &mut WalkReport, detail: String) -> Result<(), CodecError> {
@@ -1061,5 +1106,78 @@ mod tests {
         assert_eq!(tree.walk_report().tree_anomalies, 1);
         assert_eq!(tree.parent(4), None);
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn attaches_post_end_user_data_matching_group_aux_tail() {
+        const NEG_DBL_MAX_BITS: u64 = 0xffef_ffff_ffff_ffff;
+        let layout = RecordHeaderLayout::V195;
+        let mut group_payload = vec![0_u8; 0x78];
+        group_payload[0x40..0x48].copy_from_slice(&0x9000_u64.to_le_bytes());
+        group_payload[0x48..0x50].copy_from_slice(&NEG_DBL_MAX_BITS.to_le_bytes());
+
+        let build_case = |end_f10: u64, ud_parent: u64| {
+            let mut body = Vec::new();
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::GROUP,
+                1,
+                0,
+                0x1000,
+                [0; 16],
+                &group_payload,
+            ));
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::LINE,
+                2,
+                0,
+                0x2000,
+                [0; 16],
+                b"line",
+            ));
+            let mut end_rec = build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[0; 8]);
+            end_rec[0x10..0x18].copy_from_slice(&end_f10.to_le_bytes());
+            body.extend_from_slice(&end_rec);
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::USER_DATA,
+                0,
+                0,
+                ud_parent,
+                [0; 16],
+                b"TDMD\x05\x00ndst\x00\x00\x00\x00\x00\x00",
+            ));
+            body.extend_from_slice(&build_record(
+                layout,
+                kind::END,
+                0,
+                0,
+                0x1000,
+                [0; 16],
+                &[0; 8],
+            ));
+            body
+        };
+
+        let arena = DecodeArena::new();
+        let work = WorkBudget::new(1024);
+
+        let valid = build_case(0x7000, 0x9000);
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&valid, &arena, &DecodePolicy::default()).unwrap();
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        assert_eq!(tree.walk_report().tree_anomalies, 0);
+        assert_eq!(tree.parent(3), Some(0));
+        ctx.finish_session().unwrap();
+
+        for (end_f10, ud_parent) in [(0, 0x9000), (0x7000, 0x9999)] {
+            let bad = build_case(end_f10, ud_parent);
+            let (ctx, view) =
+                DecodeContext::from_root_bytes(&bad, &arena, &DecodePolicy::default()).unwrap();
+            let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+            assert_eq!(tree.walk_report().tree_anomalies, 1);
+            ctx.finish_session().unwrap();
+        }
     }
 }

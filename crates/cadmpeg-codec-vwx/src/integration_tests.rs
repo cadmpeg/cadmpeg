@@ -471,6 +471,76 @@ fn reports_wrong_parent_address_and_cutoff_record_preserving_prefix() {
 }
 
 #[test]
+fn accepts_post_end_user_data_matching_group_aux_tail_without_anomaly() {
+    let layout = RecordHeaderLayout::V195;
+    let doc = build_doc_header(0x9d4, -12, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+    let mut group_payload = vec![0_u8; 0x78];
+    group_payload[0x40..0x48].copy_from_slice(&0x9000_u64.to_le_bytes());
+    group_payload[0x48..0x50].copy_from_slice(&0xffef_ffff_ffff_ffff_u64.to_le_bytes());
+
+    let mut records = Vec::new();
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::GROUP,
+        1,
+        0,
+        0x1000,
+        [0; 16],
+        &group_payload,
+    ));
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::LINE,
+        2,
+        0,
+        0x2000,
+        [0; 16],
+        b"line",
+    ));
+    let mut end_rec = build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[0; 8]);
+    end_rec[0x10..0x18].copy_from_slice(&0x7000_u64.to_le_bytes());
+    records.extend_from_slice(&end_rec);
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::USER_DATA,
+        0,
+        0,
+        0x9000,
+        [0; 16],
+        b"TDMD\x05\x00ndst\x00\x00\x00\x00\x00\x00",
+    ));
+    records.extend_from_slice(&build_record(
+        layout,
+        kind::END,
+        0,
+        0,
+        0x1000,
+        [0; 16],
+        &[0; 8],
+    ));
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        version_banner: "VectorWorks 199",
+        format_version: 199,
+        compression: 0,
+        doc_header_override: Some(&doc),
+        body_bytes: &records,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let attrs = &decoded.ir().source.as_ref().unwrap().attributes;
+    assert_eq!(attrs.get("vwx.record_count").map(String::as_str), Some("5"));
+    assert!(!attrs.contains_key("vwx.tree_anomalies"));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VwxLossCode::RecordTreeAnomaly.matches(loss)));
+}
+
+#[test]
 fn emits_container_noncanonical_when_header_lengths_disagree() {
     let vwx = build_vwx(&VwxFixtureSpec {
         declared_file_len_override: Some(999_999),
