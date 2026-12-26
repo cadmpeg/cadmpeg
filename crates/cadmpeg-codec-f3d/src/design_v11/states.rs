@@ -417,7 +417,7 @@ impl PreparedScope {
         Self {
             outcome: PreparedOutcome::Projected(projection),
             #[cfg(test)]
-            scope_index: scope_index,
+            scope_index,
         }
     }
 
@@ -427,7 +427,7 @@ impl PreparedScope {
         Self {
             outcome: PreparedOutcome::Unread(loss),
             #[cfg(test)]
-            scope_index: scope_index,
+            scope_index,
         }
     }
 
