@@ -1,54 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_bytes::shifted_f64_bytes;
 use crate::test_support::test_bytes::with_byte;
-use crate::test_support::test_om::indexed_om_section;
+use crate::test_support::test_om::{color_table, indexed_om_section, ColorNames};
 
 use crate::om::color_tables;
 use crate::om::indexed_sections;
 use crate::om::tests::section_budget;
 use crate::om::ExpressionUnit;
-
-fn sample_color_table_bytes() -> Vec<u8> {
-    let mut bytes = vec![0x02, 0x80, 0xd9, 0x01];
-    for ordinal in 0..=216 {
-        let name = if ordinal == 0 {
-            "Background".to_string()
-        } else {
-            format!("Color {ordinal}")
-        };
-        bytes.push(u8::try_from(name.len() + 2).unwrap());
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.push(0);
-    }
-    bytes.extend_from_slice(&[
-        0x02, 0x14, 0xff, 0x06, 0x00, 0xf0, 0x02, 0x80, 0x9d, 0x80, 0xc7, 0x00, 0xc0, 0x13, 0x0a,
-        0xc6, 0x01, 0x80, 0xd9, 0x80, 0xc8, 0x01, 0x01, 0x01,
-    ]);
-    for color_index in 1u16..=216 {
-        bytes.push(0x05);
-        if color_index < 128 {
-            bytes.push(u8::try_from(color_index).expect("fixture value fits u8"));
-        } else {
-            bytes.extend_from_slice(&[
-                0x80,
-                u8::try_from(color_index - 1).expect("fixture value fits u8"),
-            ]);
-        }
-        bytes.extend_from_slice(&[0x01, 0x80, 0xc8]);
-        if color_index == 2 {
-            bytes.extend_from_slice(&shifted_f64_bytes(2.0));
-            let mut binary32 = 1.0_f32.to_be_bytes();
-            binary32[0] += 0x10;
-            bytes.extend_from_slice(&binary32);
-            bytes.push(0x00);
-        } else {
-            bytes.extend_from_slice(&[0x01, 0x01, 0x01]);
-        }
-    }
-
-    bytes
-}
 
 fn expression_declaration_name_for_test(
     bytes: &[u8],
@@ -57,39 +15,85 @@ fn expression_declaration_name_for_test(
 }
 
 #[test]
-fn om_color_table_requires_complete_names_indices_and_rgb_atoms() {
-    let bytes = sample_color_table_bytes();
+fn a_color_table_states_its_names_in_a_roster_or_in_its_entries() {
+    for names in [ColorNames::Roster, ColorNames::Entries] {
+        for class in [&[0x80, 0xc8][..], &[0x81, 0x2e], &[0x7f]] {
+            let bytes = color_table(class, names);
+            let tables = color_tables(&bytes);
+            let [table] = tables.as_slice() else {
+                panic!("one color table");
+            };
+            assert_eq!(
+                table.background.map(|(component, _)| component.value()),
+                [1.0; 3]
+            );
+            assert_eq!(table.definitions.len(), 216);
+            assert_eq!(table.definitions[0].name, "Color 1");
+            assert_eq!(table.definitions[215].name, "Color 216");
+            let rgb = |index: usize| {
+                table.definitions[index - 1]
+                    .components
+                    .map(|(component, _)| component.value())
+            };
+            assert_eq!(rgb(1), [1.0; 3]);
+            assert_eq!(rgb(2), [0.5, 0.25, 0.0]);
+            for definition in &table.definitions {
+                assert!(bytes[definition.offset..].starts_with(class));
+            }
+        }
+    }
+}
 
-    let tables = color_tables(&bytes);
-    assert_eq!(tables.len(), 1);
-    assert_eq!(
-        tables[0].background.map(|(component, _)| component.value()),
-        [1.0, 1.0, 1.0]
-    );
-    assert_eq!(tables[0].definitions.len(), 216);
-    assert_eq!(tables[0].definitions[0].name, "Color 1");
-    assert_eq!(
-        tables[0].definitions[0]
-            .components
-            .map(|(component, _)| component.value()),
-        [1.0, 1.0, 1.0]
-    );
-    assert_eq!(
-        tables[0].definitions[1]
-            .components
-            .map(|(component, _)| component.value()),
-        [0.5, 0.25, 0.0]
-    );
-    let index_offset = tables[0].definitions[127].offset + 1;
-    assert_eq!(bytes[index_offset..index_offset + 2], [0x80, 0x7f]);
+#[test]
+fn corpus_palettes_hold_their_named_colors() {
+    for (bytes, steel) in [
+        (
+            &include_bytes!("../../../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt")
+                [..],
+            [152.0, 170.0, 175.0],
+        ),
+        (
+            &include_bytes!("../../../../../../corpus/nist-pmi/nx/NIST mtc crada assembly.prt")[..],
+            [156.0, 168.0, 171.0],
+        ),
+    ] {
+        let tables = color_tables(bytes);
+        let [table] = tables.as_slice() else {
+            panic!("one color table");
+        };
+        for (index, name, levels) in [
+            (44, "Light Gray", [204.0; 3]),
+            (87, "Silver Gray", [153.0; 3]),
+            (129, "Medium Steel", steel),
+            (130, "Granite Gray", [102.0; 3]),
+        ] {
+            let definition = &table.definitions[index - 1];
+            assert_eq!(definition.name, name);
+            for ((component, _), level) in definition.components.iter().zip(levels) {
+                assert!((component.value() * 255.0 - level).abs() < 2e-5, "{name}");
+            }
+        }
+    }
+}
 
-    assert!(color_tables(&with_byte(&bytes, 5, b'b')).is_empty());
-
-    let mut malformed = bytes.clone();
-    *malformed.last_mut().unwrap() = 0x02;
-    assert!(color_tables(&malformed).is_empty());
-    let truncated = &bytes[..bytes.len() - 1];
-    assert!(color_tables(truncated).is_empty());
+#[test]
+fn a_color_table_that_leaves_its_grammar_is_refused() {
+    let background = |bytes: &[u8]| {
+        memchr::memmem::find(bytes, b"Background").expect("the background has a name")
+    };
+    for names in [ColorNames::Roster, ColorNames::Entries] {
+        let bytes = color_table(&[0x80, 0xc8], names);
+        assert!(color_tables(&with_byte(&bytes, background(&bytes), b'b')).is_empty());
+        assert!(color_tables(&bytes[..bytes.len() - 1]).is_empty());
+        // The last entry names another class.
+        let last = memchr::memmem::rfind(&bytes, &[0x80, 0xc8]).expect("an entry class");
+        assert!(color_tables(&with_byte(&bytes, last + 1, 0xc9)).is_empty());
+    }
+    let roster = color_table(&[0x80, 0xc8], ColorNames::Roster);
+    // The last entry names the roster entry of another ordinal.
+    assert!(color_tables(&with_byte(&roster, roster.len() - 2, 0xd7)).is_empty());
+    // No roster comes before the entries.
+    assert!(color_tables(&with_byte(&roster, 0, 0x03)).is_empty());
 }
 
 #[test]

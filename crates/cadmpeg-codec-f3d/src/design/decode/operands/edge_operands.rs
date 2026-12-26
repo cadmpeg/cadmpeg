@@ -218,12 +218,10 @@ pub(crate) fn decode_edge_operands(
             let stream_end = u64::try_from(bytes.len()).map_err(|_| {
                 CodecError::malformed("Fusion Design BulkStream exceeds the addressable range")
             })?;
-            let terminal_group_limit = terminal_group_member.then(|| {
-                limits
-                    .get(stream)
-                    .and_then(|limits| RecordLimits::first_after(&limits.ends, header.byte_offset))
-                    .unwrap_or(stream_end)
-            });
+            let member_end = limits
+                .get(stream)
+                .and_then(|limits| RecordLimits::first_after(&limits.ends, header.byte_offset))
+                .unwrap_or(stream_end);
             let parse = |limit| {
                 parse_edge_operand(
                     ctx,
@@ -232,16 +230,16 @@ pub(crate) fn decode_edge_operands(
                     scope,
                     (ordinal, header),
                     recipes,
-                    limit,
+                    (Some(limit), terminal_group_member),
                 )
             };
-            let Some(operand) = parse(terminal_group_limit) else {
+            let Some(operand) = parse(member_end) else {
                 continue;
             };
-            let passed = terminal_group_limit.and_then(|limit| {
-                RecordLimits::first_after(&limits.get(stream)?.passed, header.byte_offset)
-                    .filter(|position| *position < limit)
-            });
+            let passed = limits
+                .get(stream)
+                .and_then(|limits| RecordLimits::first_after(&limits.passed, header.byte_offset))
+                .filter(|position| *position < member_end);
             let Some(operand) = recover(
                 operand,
                 losses,
@@ -260,7 +258,7 @@ pub(crate) fn decode_edge_operands(
             else {
                 continue;
             };
-            if passed.is_some() && parse(passed).is_none() {
+            if passed.is_some_and(|position| parse(position).is_none()) {
                 *past_a_position.entry(stream).or_default() += 1;
             }
 

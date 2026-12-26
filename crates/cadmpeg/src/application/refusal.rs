@@ -848,7 +848,10 @@ mod tests {
         policy.limits.max_entities = 0;
         let finished = || {
             let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-            assert!(ctx.charge_entities(1, "test").is_err());
+            assert!(matches!(
+                ctx.charge_entities(1, "test"),
+                Err(CodecError::ResourceLimit(_))
+            ));
             ctx.finish_session()
         };
         let is_limit = |error: &anyhow::Error| {

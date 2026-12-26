@@ -270,14 +270,6 @@ pub(crate) fn a5_surface_tail() -> Vec<u8> {
     )
 }
 
-pub(crate) fn a5_surface_extrapolated_tail() -> Vec<u8> {
-    a5_surface_parameter_tail(
-        [0x05, 0x05, 0x01],
-        &[0.25, 0.5, 0.25, 0.75, 0.5, 0.75, 0.5, 1.0],
-        &[0x09, 0x00, 0x09, 0x01, 0x05, 0x07, 0x07],
-    )
-}
-
 pub(crate) fn a5_freeform_curve_stream() -> Vec<u8> {
     a5_freeform_curve_stream_with_count(2)
 }
