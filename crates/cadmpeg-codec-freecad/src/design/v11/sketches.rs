@@ -1493,7 +1493,7 @@ fn picks(
 /// reads it: an origin entity as `Principal`, a sketch as the sketch, or as
 /// a principal plane of its frame where `reading` reads a plane, a datum
 /// feature as `Datum`, another feature as its result, and a subelement as a
-/// part of its frame (`sketch_axis`, `datum_part`) or by its native name. A frame reading picks the XY plane of an origin plane
+/// part of its frame (`frame_part`) or by its native name. A frame reading picks the XY plane of an origin plane
 /// and of a datum plane, which is the plane itself, and a plane of a
 /// sketch's frame. `None` where the link names an object that no design
 /// record restates, a feature that places occurrences, which has no result
@@ -1548,12 +1548,8 @@ fn pick_link(
         if matches!(reading, Reading::Frame { .. }) {
             return None;
         }
-        let part = match targets.sketches.get(object) {
-            Some(sketch) => sketch_axis(sketch, sub),
-            None if targets.frames.contains(object) => datum_part(feature, sub),
-            None => None,
-        };
-        return part
+        let frame = targets.frames.contains(object).then_some(feature);
+        return frame_part(targets.sketches.get(object), frame, sub)
             .filter(|part| matches!(reading, Reading::Shape) || targets.is_plane(part))
             .map(|part| pick(part, None))
             .or_else(|| named_pick(NativeOwner::Feature(feature.clone()), sub));
@@ -1627,8 +1623,20 @@ pub(super) fn named_pick(owner: NativeOwner, name: &str) -> Option<Picked> {
     ))
 }
 
-/// The axis of the frame of `sketch` that `FreeCAD` names `name`.
-pub(super) fn sketch_axis(sketch: &SketchId, name: &str) -> Option<PickTarget> {
+/// The axis or plane that `FreeCAD` names `name` of `sketch`, or of `frame`, a
+/// coordinate system.
+pub(crate) fn frame_part(
+    sketch: Option<&SketchId>,
+    frame: Option<&FeatureId>,
+    name: &str,
+) -> Option<PickTarget> {
+    match sketch {
+        Some(sketch) => sketch_axis(sketch, name),
+        None => datum_part(frame?, name),
+    }
+}
+
+fn sketch_axis(sketch: &SketchId, name: &str) -> Option<PickTarget> {
     let entity = match name {
         "H_Axis" => PrincipalEntity::XAxis,
         "V_Axis" => PrincipalEntity::YAxis,
@@ -1641,9 +1649,7 @@ pub(super) fn sketch_axis(sketch: &SketchId, name: &str) -> Option<PickTarget> {
     })
 }
 
-/// The axis or plane that `FreeCAD` names `name` of `frame`, a datum that is a
-/// coordinate system.
-pub(super) fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
+fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
     let entity = match name {
         "X_Axis" | "XAxis" | "X" => PrincipalEntity::XAxis,
         "Y_Axis" | "YAxis" | "Y" => PrincipalEntity::YAxis,

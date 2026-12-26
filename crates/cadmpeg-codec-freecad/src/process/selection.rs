@@ -54,7 +54,10 @@ pub(super) fn entry(
                 Some(place) => place.source.clone(),
                 None => graph.design(object).cloned(),
             };
-            pick(PickTarget::Native { within }, Some(sub))
+            match graph.frame_part(within.as_ref(), sub.as_str()) {
+                Some(part) => pick(part, None),
+                None => pick(PickTarget::Native { within }, Some(sub)),
+            }
         }
     };
     Some((place.map(|place| place.index), picked))
