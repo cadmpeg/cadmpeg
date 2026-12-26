@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::WorkBudget;
 
 use super::{blob_end, ListItem, PayloadField};
-use crate::native::feature_tree::{field_token, CatiaFieldToken};
 use crate::wire::tokens::entity_identity;
+use crate::wire::tokens::{field_token, CatiaFieldToken};
 
 // resource-cap: MAX_MEMBER_READS_PER_PAYLOAD_BYTE = 4
 const MAX_MEMBER_READS_PER_PAYLOAD_BYTE: usize = 4;

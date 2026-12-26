@@ -29,6 +29,8 @@ pub struct AppearanceCatalog {
     /// Distances of textures whose unit has no length conversion. No
     /// appearance refers to these textures.
     pub untyped_distances: usize,
+    /// Texture GUIDs whose properties contribute to `untyped_distances`, in record order.
+    pub untyped_distance_textures: Vec<String>,
 }
 
 /// Turns the records of a Protein library into appearances and connects each
@@ -45,6 +47,7 @@ pub fn appearance_catalog<'r, K>(
             TextureAssetResult::NotTexture => continue,
             TextureAssetResult::UnknownDistanceUnit { count } => {
                 catalog.untyped_distances += count;
+                catalog.untyped_distance_textures.push(record.guid.clone());
                 continue;
             }
             TextureAssetResult::Usable(texture) => *texture,

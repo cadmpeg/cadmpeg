@@ -390,8 +390,17 @@ pub(crate) enum SldprtLossCode {
     DesignSheetWallFirstFlagUnread,
     DesignSheetFlangeUnread,
     DesignSheetFlangeReliefUnread,
+    /// A flange over a part of its edge states the two setbacks of its bend
+    /// faces from the ends of the edge in the final body. The stored extent
+    /// option, a width from a corner or two offsets, is not read.
+    DesignSheetFlangeExtentAssumed,
     DesignSheetThicknessNameConflict,
     DesignSheetConvertUnread,
+    /// A Corner Relief stays native, or holds operands the decoder does not
+    /// read.
+    DesignSheetCornerReliefUnread,
+    /// A Hem stays native, or holds operands the decoder does not read.
+    DesignSheetHemUnread,
     DesignSheetKindNative,
     DesignSheetBreakCornerUnproven,
     DesignFlatPatternFolderSplit,
@@ -466,6 +475,8 @@ pub(crate) enum SldprtLossCode {
     DesignPatternCountUnread,
     DesignPatternAngleUnread,
     DesignPatternSpacingNative,
+    /// A fill pattern keeps its layout and the seed that it makes as native options.
+    DesignPatternLayoutNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
@@ -508,6 +519,8 @@ pub(crate) enum SldprtLossCode {
     /// Drafts whose pull the decoder takes to run along the normal of the plane
     /// or the face that gives it.
     DesignDraftPullSenseAssumed,
+    /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
+    DesignHelixFrameAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -906,8 +919,11 @@ impl SldprtLossCode {
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
+            Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
+            Self::DesignSheetCornerReliefUnread => "design.sheet-corner-relief-unread",
+            Self::DesignSheetHemUnread => "design.sheet-hem-unread",
             Self::DesignSheetKindNative => "design.sheet-kind-native",
             Self::DesignSheetBreakCornerUnproven => "design.sheet-break-corner-unproven",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
@@ -961,6 +977,7 @@ impl SldprtLossCode {
             Self::DesignPatternCountUnread => "design.pattern-count-unread",
             Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
             Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
+            Self::DesignPatternLayoutNative => "design.pattern-layout-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
@@ -989,6 +1006,7 @@ impl SldprtLossCode {
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
+            Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1354,6 +1372,7 @@ impl SldprtLossCode {
             | Self::DesignPatternCountUnread
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
+            | Self::DesignPatternLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1381,6 +1400,7 @@ impl SldprtLossCode {
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
             | Self::DesignDraftPullSenseAssumed
+            | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1426,8 +1446,11 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetFlangeExtentAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetCornerReliefUnread
+            | Self::DesignSheetHemUnread
             | Self::DesignSheetKindNative
             | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
@@ -1560,8 +1583,11 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetFlangeExtentAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
+            | Self::DesignSheetCornerReliefUnread
+            | Self::DesignSheetHemUnread
             | Self::DesignSheetKindNative
             | Self::DesignSheetBreakCornerUnproven
             | Self::DesignNativeValueOmitted
@@ -1599,6 +1625,7 @@ impl SldprtLossCode {
             | Self::DesignPatternCountUnread
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
+            | Self::DesignPatternLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1626,6 +1653,7 @@ impl SldprtLossCode {
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
             | Self::DesignDraftPullSenseAssumed
+            | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2218,8 +2246,11 @@ mod tests {
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
+                "design.sheet-flange-extent-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
+                "design.sheet-corner-relief-unread",
+                "design.sheet-hem-unread",
                 "design.sheet-kind-native",
                 "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",
@@ -2271,6 +2302,7 @@ mod tests {
                 "design.pattern-count-unread",
                 "design.pattern-angle-unread",
                 "design.pattern-spacing-native",
+                "design.pattern-layout-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
@@ -2298,6 +2330,7 @@ mod tests {
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
                 "design.draft-pull-sense-assumed",
+                "design.helix-frame-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

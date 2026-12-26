@@ -18,6 +18,17 @@ use cadmpeg_core::text::{CodecId, NonBlankString};
 
 /// A total order on a value of a wire type, in §2.5's derived structural
 /// order.
+///
+/// `#[derive(cadmpeg_derive::StructuralOrd)]` refuses malformed `#[serde]`
+/// attributes:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::StructuralOrd)]
+/// struct MalformedSerde {
+///     #[serde]
+///     a: u32,
+/// }
+/// ```
 pub trait StructuralOrd {
     /// Compares `self` with `other` in §2.5's derived structural order.
     fn structural_cmp(&self, other: &Self) -> Ordering;

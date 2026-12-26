@@ -6,15 +6,23 @@ use crate::test_support::indexed_header;
 use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
 use cadmpeg_f3d_native::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
 use cadmpeg_f3d_native::records::identity::{Located, RecordedValue, ReferenceRun};
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use std::io::{Cursor, Write};
@@ -76,7 +84,6 @@ fn axis_input(
 ) -> Vec<DatumInputPick> {
     let bulk = format!("{FOLDER}/BulkStream.dat");
     let stream = cadmpeg_f3d_native::ids::native_scope(&bulk);
-    let meta = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
     let mut reference = vec![1];
     reference.extend_from_slice(&u64::from(input).to_le_bytes());
@@ -110,6 +117,25 @@ fn axis_input(
         }],
         ..DesignWorkAxisConstruction::default()
     });
+    read_scope(
+        &scope,
+        &[],
+        &[],
+        (bytes.as_slice(), record_at, name_at),
+        kind,
+    )
+}
+
+fn read_scope(
+    scope: &DesignParameterScope,
+    groups: &[DesignConstructionOperandGroup],
+    sketch_points: &[SketchPoint],
+    (bytes, record_at, name_at): (&[u8], usize, usize),
+    kind: ConstructionRecipeKind,
+) -> Vec<DatumInputPick> {
+    let bulk = format!("{FOLDER}/BulkStream.dat");
+    let stream = cadmpeg_f3d_native::ids::native_scope(&bulk);
+    let meta = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
     let recipe = ConstructionRecipe {
         id: format!("{stream}:construction-recipe#{name_at}"),
         byte_offset: u64::try_from(name_at).unwrap(),
@@ -127,26 +153,32 @@ fn axis_input(
         class_tag: "369".to_owned().try_into().unwrap(),
         record_index: SELECTION,
     };
+    let selection_guid = if sketch_points.is_empty() {
+        RECIPE_GUID
+    } else {
+        "5A1BF548-241F-46FD-9FB5-E4B05126EB9D"
+    };
     let types = [
-        type_row(&meta, 0, RECIPE_GUID, SELECTION),
+        type_row(&meta, 0, selection_guid, SELECTION),
         type_row(&meta, 1, POINT_DATA_TYPE_GUID, POINT),
     ];
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(&bulk, stored).unwrap();
-    zip.write_all(&bytes).unwrap();
+    zip.write_all(bytes).unwrap();
     let archive = zip.finish().unwrap().into_inner();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         read(
             &ctx,
             scan,
-            std::slice::from_ref(&scope),
+            std::slice::from_ref(scope),
             DatumInputRecords {
                 headers: std::slice::from_ref(&header),
+                groups,
                 recipes: std::slice::from_ref(&recipe),
-                sketch_points: &[],
+                sketch_points,
                 types: &types,
             },
         )
@@ -211,4 +243,89 @@ fn a_recipe_input_of_an_axis_is_sought_where_its_rule_puts_it() {
             locus,
         );
     }
+}
+
+fn point_limit(
+    locators: u32,
+    sketch_points: &[SketchPoint],
+    selected: (&[u8], usize, usize),
+    kind: ConstructionRecipeKind,
+) -> Vec<DatumInputPick> {
+    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{stream}:design-parameter-scope#1"),
+        DesignFeatureKind::Extrude,
+        1,
+    )
+    .unwrap();
+    let DesignScopePayloadMut::Extrude(payload) = scope.payload_mut() else {
+        panic!("an Extrude scope")
+    };
+    *payload = Some(DesignExtrudeScope {
+        extrude_prologue: Some(crate::test_support::extrusion::prologue(
+            DesignExtrudeExtent::OneSidedToFace,
+            DesignExtrudeStart::ProfilePlane,
+        )),
+        ..DesignExtrudeScope::default()
+    });
+    let wire = crate::test_support::history::operand_group_wire(
+        &format!("{stream}:operand-group#43"),
+        1,
+        &[SELECTION],
+    );
+    let mut group: DesignConstructionOperandGroup =
+        cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
+    group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::Faces,
+        usage: DesignExtrudeFaceRole::Termination,
+    };
+    group.frame.auxiliary_records = (100..100 + locators)
+        .map(|value| Located { value, offset: 0 })
+        .collect();
+    read_scope(&scope, &[group], sketch_points, selected, kind)
+}
+
+#[test]
+fn a_vertex_recipe_limits_an_extrude_in_its_own_occurrence() {
+    let vertex = ConstructionRecipeKind::Vertex;
+    let (bytes, record_at, name_at) = selection(b"vertex_recipe_data", &[-1, 1, 0, -1]);
+    let selected = (bytes.as_slice(), record_at, name_at);
+    assert_recipe(
+        &point_limit(0, &[], selected, vertex),
+        SELECTION,
+        vertex,
+        DatumLocus::Unplaced,
+    );
+    assert!(point_limit(2, &[], selected, vertex).is_empty());
+    let (bytes, record_at, name_at) = selection(b"bounded_face_recipe_data", &[0, -1]);
+    let selected = (bytes.as_slice(), record_at, name_at);
+    assert!(point_limit(0, &[], selected, ConstructionRecipeKind::BoundedFace).is_empty());
+}
+
+#[test]
+fn a_sketch_point_limits_an_extrude() {
+    const ID: &str = "sketch-point#7";
+    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
+    let mut point = crate::design::test_support::sketch_point_draft(format!("{stream}:{ID}"), 7);
+    point.owner_reference = Some(304);
+    let point = SketchPoint::try_from(point).unwrap();
+    let bytes = crate::design::test_support::nested_selection_envelope(
+        *b"369",
+        SELECTION,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+        [*b"260", *b"278", *b"364", *b"368"],
+        &super::super::tests::compact_identity(304, 7),
+        *b"348",
+        SELECTION + 4,
+    );
+    let selected = (bytes.as_slice(), 0, 1);
+    let picks = point_limit(0, &[point], selected, ConstructionRecipeKind::Vertex);
+    let [pick] = picks.as_slice() else {
+        panic!("one point, found {picks:?}")
+    };
+    assert_eq!(pick.record_index, SELECTION);
+    assert_eq!(
+        pick.name,
+        DatumInputName::SketchPoint(format!("{stream}:{ID}"))
+    );
 }

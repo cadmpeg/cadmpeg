@@ -15,8 +15,9 @@ use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity};
 
-use super::placements::{principal, Placed};
+use super::placements::principal;
 use super::selections::{self, Reach};
+use crate::operation::Placed;
 use crate::operation::{Definition, Input, Pick, PrincipalPlane, Reference, Target};
 
 pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {

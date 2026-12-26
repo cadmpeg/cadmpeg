@@ -27,7 +27,7 @@ pub enum Chain {
 }
 
 /// The closed loops of a set of curves and the curves that are in none.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct Loops {
     /// The loops, as [`Chain::Closed`] states them.
     pub closed: Vec<Vec<Link>>,
@@ -66,7 +66,7 @@ pub fn loops<K: Ord>(ends: &[[K; 2]]) -> Loops {
 }
 
 /// The one open or closed path that a set of curves makes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct Path {
     /// The curves in the order of the path.
     pub links: Vec<Link>,

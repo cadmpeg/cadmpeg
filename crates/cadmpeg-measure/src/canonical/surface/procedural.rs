@@ -238,6 +238,19 @@ pub(super) fn refine_with_cache(
         let mut cached_length: Option<f64> = None;
         let mut next_distance = 0.0;
         let mut check_reject = |reached: Point3| {
+            if reached.is_finite() && point.is_finite() {
+                let max_d = (reached.x - point.x)
+                    .abs()
+                    .max((reached.y - point.y).abs())
+                    .max((reached.z - point.z).abs());
+                let definitely_rejected = match slack {
+                    None => max_d > distance,
+                    Some(slack) => max_d - distance > slack,
+                };
+                if definitely_rejected {
+                    return true;
+                }
+            }
             let d = reached.distance(point);
             next_distance = d;
             let rise = d - distance;

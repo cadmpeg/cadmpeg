@@ -12,7 +12,7 @@ use super::geometry::{
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
-use crate::global::{ProjectedGlobal, RealPrecision};
+use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_core::decode::DecodeContext;
@@ -1876,6 +1876,18 @@ fn edge_range_matches_curve(
     match geometry.zip(edge.param_range()) {
         Some((geometry, range)) => range_ends_at(ctx, geometry, range, points, tolerance),
         None => Ok(false),
+    }
+}
+
+/// Whether `entry` carries the Entity Use Flag of a Type 142 parameter curve:
+/// 05, or 00 for a Type 102 in IGES 4.0, whose Table 3 admits 00 only.
+fn parameter_curve_use_flag_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
+    match entry.status.use_flag(global_table) {
+        Some(UseFlag::Parametric) => true,
+        Some(UseFlag::Geometry) => {
+            matches!(global_table, GlobalTable::V4_0) && entry.entity_type == 102
+        }
+        _ => false,
     }
 }
 
@@ -4290,7 +4302,7 @@ pub(super) fn project(
                 );
                 continue;
             };
-            if pcurve_entry.status.use_flag(global.global_table()) != Some(UseFlag::Parametric) {
+            if !parameter_curve_use_flag_valid(pcurve_entry, global.global_table()) {
                 losses.push(IgesLossCode::DirectoryMetadataNoncanonical.note(format!(
                     "Directory D{} Type 142 parameter curve D{} does not have entity-use flag 05; retained",
                     entry.sequence, pcurve_sequence,

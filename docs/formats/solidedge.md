@@ -635,7 +635,11 @@ function `JMBodyFeatureAssocFunc` reads as a stored base body with
 `feature.stored-body-assumed`.
 
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
-Bit `0x10` set states that the feature is suppressed.
+Bit `0x10` set states that the feature is suppressed. Bit `0x08` set marks a
+feature that Solid Edge keeps in the feature list but does not apply, for
+example a chamfer that it cannot make. The stored body does not show such a
+feature. When bit `0x08` is set and bit `0x10` is clear, the decoder states the
+feature as suppressed and charges `feature.not-applied-assumed`.
 
 A `CLSID_JMPart` object stores its function name. The `u32` at object offset
 132 is a byte count `L`, and `L` bytes follow it. A `u32` byte count `s`
@@ -1908,6 +1912,26 @@ Its object identifiers after the end of its function name are:
 72 bytes after the name. A round of the three edges that meet at one corner
 holds three sets of kind `1`, one for each edge, each with its own radius.
 
+The face that a round makes continues past the end of a stored edge. Where it
+leaves the body, the round ends. Where it does not leave the body, the round
+changes the next tangent edge too, except in one save (DR-5238). For an arc and
+the straight edges that are tangent to it, the saves show:
+
+| Corner | Stored edge | Tangent edge | Changed |
+| --- | --- | --- | --- |
+| convex | straight | arc | no |
+| convex | arc | straight | yes |
+| concave | straight | arc | yes |
+| concave | arc | straight | no |
+
+The proxies do not store the changed edges, and they do not state on which side
+of an edge the body is. When every stored edge reads and each end of every
+curved edge of the round meets another stored edge, the decoder states the
+stored edges as a selection with propagation off. When a straight edge of this
+selection has an end that meets no other stored edge, the decoder assumes that
+no concave corner follows and charges `feature.edge-stop-assumed`. In all other
+cases it does not state the propagation.
+
 A radius slot can name a `Double Value Object` in place of a `CLSID_JDim`. The
 decoder reads its value (§6.1) as the constant radius of the set in metres and
 charges `feature.round-radius-assumed`. A value that is not a positive length
@@ -1935,6 +1959,22 @@ object identifiers after the end of its function name:
 | 128 | the `CLSID_JMTopologyProxy` of the edges |
 | 156 | the first setback, a `CLSID_JDim` |
 | 184 | the second setback or the angle, a `CLSID_JDim`, or `0` |
+
+The table gives the offsets of a chamfer with one edge set. A chamfer of type
+`41` can hold `n` edge sets, which all have the one setback. The `n`
+`CLSID_JMTopologyProxy` identifiers of the edges are 20 bytes apart from
+offset 128, and the first setback is at offset 136 + 20·n. The count `n` is
+the number of consecutive proxy identifiers. A chamfer of another type with
+several edge sets stays unresolved (DR-5237).
+
+The face of a chamfer continues past the end of a stored edge, but a chamfer
+does not change a tangent edge that is not stored. Solid Edge refuses a chamfer
+of only an arc of a convex corner between straight edges, and also a chamfer of
+the arc and one of the two straight edges. When every stored edge of a chamfer
+reads, the decoder states its edges as a selection with propagation off, except
+that the edges of a `SEGetSmoothEdgeSeq` selector keep the tangent-connected
+selection of §7.6. When a stored edge does not read, the selection states no
+propagation.
 
 Chamfer type `41` has one setback on both faces. Type `43` has two setbacks;
 the first setback is on the reference face. Type `42` has a setback on the
@@ -3479,9 +3519,11 @@ points of its own, so the decoder admits it without the evaluation check that
 other constructions pass; a blend that rolls on it evaluates its contact on
 the edge. A record with one zero
 range, or a subtype E record with zero ranges, is refused.
-Subtype E uses the shared constant circular canal reading and charges
-`surface.blend-subtype-assumed`, as the shared Parasolid driver does
-([`parasolid.md`](parasolid.md) §6.5). Other blend subtypes and support pairs
+Subtype E uses the shared constant circular canal reading
+([`parasolid.md`](parasolid.md) §6.5). Where no support of it is the
+zero-radius canal of an edge, the decoder charges
+`surface.blend-subtype-assumed`, as the shared Parasolid driver does. Other
+blend subtypes and support pairs
 retain an unknown carrier and charge `surface.unsupported`. Failed
 construction attempts retain no new dependency records or assumption losses.
 Swept (67) and spun (68) supports resolve recursively before the dependent
@@ -4738,7 +4780,7 @@ thickness side. The start of the walk is read in this way:
   the other members.
 - When the profile has one member, the walk follows its stored direction.
 - When the first listed member has a neighbour at each end, the walk goes
-  towards the neighbour that is listed first.
+  towards the stored start of that member, matching §6.2.
 
 The decoder charges `sheet-metal.contour-thickness-assumed` for each stated
 thickness side. It charges the code also when the slot at offset 96 does not
@@ -4918,9 +4960,10 @@ then zero or more counted blocks, then closing byte `0xED`. A word other than
 The decoder emits a face or body style as a neutral appearance only when a
 body, face, triangle-group, or `DefaultStyles` fallback binding uses it. Each
 emitted appearance carries its name, its diffuse RGB colour and opacity
-`1.0 - transparency`, and the four scalar properties (`shininess`,
-`transparency`, `reflectivity`, `refraction`). View styles are not emitted as
-surface appearances.
+`1.0 - transparency`, the four scalar properties (`shininess`, `transparency`,
+`reflectivity`, `refraction`), and the remaining RGBA channels (`ambient.*`,
+`specular.*`, `secondary.*`, `emission.*`, each with `.r`, `.g`, `.b`, `.a`).
+View styles are not emitted as surface appearances.
 
 `Display/Styles/DefaultStyles` is 12 bytes (`default_styles`): little-endian
 `u32 1`, `u32` model style key, and `u32` construction style key. When a body
@@ -5075,7 +5118,7 @@ negative revolved sweep angle):
 | `JMHelixProtrusionFunction`, `JMHelixCutoutFunction` | `212` (§6.5) | helix pitch (skipped when the stored parameter is `0`) |
 | `JMRoundFunction` | `96 + 40 * n + 20 * k` (§7.3) | constant-radius set `k` |
 | `JMHoleFunction` | `124`, `152`, `264`, `460`, `488`, `516` (§7.2) | counterbore depth, countersink angle, finite depth, thread depth, bore diameter, head diameter |
-| `JMChamferFunction` | `156`, `184` (§7.4) | first setback, second setback or angle |
+| `JMChamferFunction` | `136 + 20 * n`, and `184` when `n` is `1` (§7.4) | first setback of all `n` edge sets, second setback or angle |
 | `JMThinwallAssocFunctionNew` | `96` (§7.5) | wall thickness |
 | `JMBaseTabFunction` | `100`, `100 + 20 * (n - 1)`, or `96` (§15.2) | wall thickness |
 | `JMTabFunction` | `128 + 20 * (n - 1)` or `124` (§15.2) | wall thickness |

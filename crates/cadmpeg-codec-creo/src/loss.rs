@@ -41,6 +41,7 @@ pub(crate) enum CreoLossCode {
     /// Legacy type-10 string element retains non-UTF-8 source bytes.
     LegacyStringEncodingRetained,
     GeometryLengthUnitAssumed,
+    RevolvedRowExtentAssumed,
     PmiAssociationsUnresolved,
     PmiRecordUnresolved,
     PmiModifiersUnresolved,
@@ -65,6 +66,7 @@ pub(crate) enum CreoLossCode {
     BrepCompactFrameComponentUnresolved,
     BrepCompactFrameBoundaryUnresolved,
     SectionSplineUnresolved,
+    SplineRowExtentsAssumed,
     SurfacePrototypeFieldRetained,
     PlaneCompactFrameUnresolved,
     PlaneAngularFrameUnresolved,
@@ -134,6 +136,7 @@ pub(crate) enum CreoLossCode {
     TopologyUnownedComponent,
     TopologyNonBodyComponent,
     TopologyExplicitUnownedSurface,
+    TopologyRowOwnersInferred,
     TopologyVertexIdentifierUnstatable,
     TopologyFaceBoundaryUnstated,
     FeatureNeutralSemanticsIncomplete,
@@ -210,6 +213,7 @@ impl CreoLossCode {
             Self::LegacyStringContinuationUndefined => "legacy.string-continuation-undefined",
             Self::LegacyStringEncodingRetained => "legacy.string-encoding-retained",
             Self::GeometryLengthUnitAssumed => "geometry.length-unit-assumed",
+            Self::RevolvedRowExtentAssumed => "geometry.revolved-row-extent-assumed",
             Self::PmiAssociationsUnresolved => "pmi.associations-unresolved",
             Self::PmiRecordUnresolved => "pmi.record-unresolved",
             Self::PmiModifiersUnresolved => "pmi.modifiers-unresolved",
@@ -237,6 +241,7 @@ impl CreoLossCode {
             Self::BrepCompactFrameBoundaryUnresolved => {
                 "geometry.brep-compact-frame-boundary-unresolved"
             }
+            Self::SplineRowExtentsAssumed => "geometry.spline-row-extents-assumed",
             Self::SectionSplineUnresolved => "geometry.section-spline-unresolved",
             Self::SurfacePrototypeFieldRetained => "geometry.surface-prototype-field-retained",
             Self::SweepEnvelopeReplayUnresolved => "geometry.sweep-envelope-replay-unresolved",
@@ -321,6 +326,7 @@ impl CreoLossCode {
             Self::TopologyUnownedComponent => "topology.unowned-component",
             Self::TopologyNonBodyComponent => "topology.non-body-component",
             Self::TopologyExplicitUnownedSurface => "topology.explicit-unowned-surface",
+            Self::TopologyRowOwnersInferred => "topology.row-owners-inferred",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
@@ -423,6 +429,8 @@ impl CreoLossCode {
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
             Self::GeometryLengthUnitAssumed
+            | Self::TopologyRowOwnersInferred
+            | Self::RevolvedRowExtentAssumed
             | Self::PmiAssociationsUnresolved
             | Self::PmiRecordUnresolved
             | Self::PmiModifiersUnresolved
@@ -443,6 +451,7 @@ impl CreoLossCode {
             | Self::PmiAngularUnitAssumed
             | Self::PmiDimensionLimitFormAssumed
             | Self::SectionSplineUnresolved
+            | Self::SplineRowExtentsAssumed
             | Self::CompressedSectionUnexpanded
             | Self::PhysicalGeometryOwnerUnresolved
             | Self::SurfaceRowRepeated
@@ -581,6 +590,8 @@ impl CreoLossCode {
             | Self::PmiDatumTargetUnresolved
             | Self::PmiTargetNamespaceAmbiguous => LossTaxonomy::PmiOmitted,
             Self::GeometryLengthUnitAssumed
+            | Self::TopologyRowOwnersInferred
+            | Self::RevolvedRowExtentAssumed
             | Self::PmiDimensionLimitFormAssumed
             | Self::PmiLengthUnitAssumed
             | Self::PmiAttributeUnitAssumed
@@ -650,7 +661,8 @@ impl CreoLossCode {
             | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
             Self::CountFramedCurveCarrierUnverified
             | Self::PeriodicTwinCarrierAssumed
-            | Self::CylinderPointOutlineAssumed => LossTaxonomy::CarrierAxisInferred,
+            | Self::CylinderPointOutlineAssumed
+            | Self::SplineRowExtentsAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
             | Self::TopologyNonBodyComponent
@@ -783,6 +795,7 @@ mod tests {
                 "legacy.string-continuation-undefined",
                 "legacy.string-encoding-retained",
                 "geometry.length-unit-assumed",
+                "geometry.revolved-row-extent-assumed",
                 "pmi.associations-unresolved",
                 "pmi.record-unresolved",
                 "pmi.modifiers-unresolved",
@@ -807,6 +820,7 @@ mod tests {
                 "geometry.brep-compact-frame-component-unresolved",
                 "geometry.brep-compact-frame-boundary-unresolved",
                 "geometry.section-spline-unresolved",
+                "geometry.spline-row-extents-assumed",
                 "geometry.surface-prototype-field-retained",
                 "geometry.plane-compact-frame-unresolved",
                 "geometry.plane-angular-frame-unresolved",
@@ -876,6 +890,7 @@ mod tests {
                 "topology.unowned-component",
                 "topology.non-body-component",
                 "topology.explicit-unowned-surface",
+                "topology.row-owners-inferred",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
                 "feature.neutral-semantics-incomplete",

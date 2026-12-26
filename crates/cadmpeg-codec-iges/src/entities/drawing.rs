@@ -786,7 +786,7 @@ pub(crate) fn admit(
         ..
     } in pending
     {
-        if !crate::native::delivers_native_arenas(ctx) {
+        if !crate::depth::delivers_native_arenas(ctx) {
             drawing.native_ref = None;
         }
         if ctx

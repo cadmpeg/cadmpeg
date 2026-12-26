@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The records that datum features take as their inputs, and what each names.
+//! The records that datum features take as their inputs, and the points that
+//! limit an Extrude, and what each names.
 
 use super::entity_selections::parse_work_point_sketch_point_frame;
 use super::recipe_operands::{parse_recipe_operand, RecipeOperandTerminator};
@@ -12,6 +13,7 @@ use crate::design::decode::scopes::point_data::{
 use crate::design::decode::scopes::point_direction::{
     point_direction_carrier_at, PointDirectionBoundary,
 };
+use crate::design::extrude_travel::LimitGroups;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
@@ -30,6 +32,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
 };
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::HashMap;
@@ -52,6 +55,8 @@ pub(crate) enum DatumLocus {
     Line(Point3, Vector3),
     Normal(Point3, Vector3),
     Axis(Point3, Vector3),
+    /// The feature stores no geometry of the input.
+    Unplaced,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +83,7 @@ pub(crate) struct DatumInputPick {
 #[derive(Clone, Copy)]
 pub(crate) struct DatumInputRecords<'a> {
     pub(crate) headers: &'a [DesignRecordHeader],
+    pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) sketch_points: &'a [SketchPoint],
     pub(crate) types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
@@ -95,6 +101,15 @@ pub(crate) fn read(
             headers.insert((stream, header.record_index), header);
         }
     }
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    for group in inputs.groups {
+        if let Some(stream) = native_stream(&group.id) {
+            groups
+                .entry((stream, group.scope_record_index))
+                .or_default()
+                .push(group);
+        }
+    }
     let mut picks = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
         if !matches!(
@@ -103,12 +118,19 @@ pub(crate) fn read(
                 | DesignFeatureKind::WorkPoint
                 | DesignFeatureKind::JointOrigin
                 | DesignFeatureKind::CoordinateSystem
-        ) {
+        ) && scope.extrude_prologue().is_none()
+        {
             continue;
         }
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
+        let limits = groups
+            .get(&(stream, scope.record_index))
+            .map_or_else(Vec::new, |groups| limit_records(scope, groups));
+        if scope.extrude_prologue().is_some() && limits.is_empty() {
+            continue;
+        }
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -124,7 +146,12 @@ pub(crate) fn read(
             recipes: inputs.recipes,
             sketch_points: inputs.sketch_points,
         };
-        for (record_index, name) in reader.scope(scope)? {
+        let names = if scope.extrude_prologue().is_some() {
+            reader.limits(&limits)?
+        } else {
+            reader.scope(scope)?
+        };
+        for (record_index, name) in names {
             picks.push(DatumInputPick {
                 scope: position,
                 record_index,
@@ -133,6 +160,28 @@ pub(crate) fn read(
         }
     }
     Ok(picks)
+}
+
+/// The members of the start and termination groups of `scope` that select in the
+/// occurrence of the Extrude: a group with two locators can select in another.
+fn limit_records(
+    scope: &DesignParameterScope,
+    groups: &[&DesignConstructionOperandGroup],
+) -> Vec<u32> {
+    let Some(prologue) = scope.extrude_prologue() else {
+        return Vec::new();
+    };
+    let limits = LimitGroups::read(scope, prologue, groups.iter().copied());
+    limits
+        .start
+        .iter()
+        .chain(&limits.ends)
+        .filter(|group| group.frame.auxiliary_records.len() != 2)
+        .filter_map(|group| match group.members() {
+            [member] => Some(member.value),
+            _ => None,
+        })
+        .collect()
 }
 
 struct Reader<'a, 'c> {
@@ -186,6 +235,44 @@ impl Reader<'_, '_> {
                 .map(|record| Ok((record, self.frame_input(record)?)))
                 .collect(),
         }
+    }
+
+    fn limits(&self, records: &[u32]) -> Result<Vec<(u32, DatumInputName)>, CodecError> {
+        let mut names = Vec::new();
+        for &record in records {
+            let name = if self.registered(record, RECIPE_GUID) {
+                self.vertex_recipe(record)
+                    .map_or(DatumInputName::Unread, DatumInputName::Recipe)
+            } else {
+                self.selection(record, DatumLocus::Unplaced)?
+            };
+            if name != DatumInputName::Unread {
+                names.push((record, name));
+            }
+        }
+        Ok(names)
+    }
+
+    fn vertex_recipe(&self, record: u32) -> Option<DatumRecipe> {
+        let header = self.headers.get(&(self.stream, record))?;
+        let limit = recipe_envelope_end(self.bytes, self.records, header)?;
+        let kind = ConstructionRecipeKind::Vertex;
+        let parsed = parse_recipe_operand(
+            self.bytes,
+            self.records,
+            self.stream,
+            header,
+            self.recipes,
+            (
+                kind,
+                RecipeOperandTerminator::NextIndexedAfterRecipe { limit },
+            ),
+        )?;
+        Some(DatumRecipe {
+            kind,
+            references: parsed.recipe_references,
+            locus: DatumLocus::Unplaced,
+        })
     }
 
     fn axis(

@@ -7,30 +7,10 @@
 //! format at once — and it settles nothing about a dialect.
 //! [`crate::resolve_and_inspect_with`] opens the resolved container.
 
+use crate::descriptors::ForcedInput;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, FormatId};
-
-/// Explicit input selection that bypasses content detection.
-#[derive(Debug, Clone, Copy)]
-pub enum ForcedInput {
-    /// Force the registered native codec witnessed by this descriptor.
-    Codec(&'static crate::descriptors::NativeDescriptor),
-    /// Force CADIR JSON parsing.
-    Cadir,
-}
-
-impl PartialEq for ForcedInput {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Codec(left), Self::Codec(right)) => std::ptr::eq(*left, *right),
-            (Self::Cadir, Self::Cadir) => true,
-            (Self::Codec(_), Self::Cadir) | (Self::Cadir, Self::Codec(_)) => false,
-        }
-    }
-}
-
-impl Eq for ForcedInput {}
 
 enum InputKind {
     Neutral {
@@ -73,7 +53,7 @@ impl InputDescriptor {
         if let InputKind::Native { native, .. } = &self.kind {
             return native.scan_with_budget(input, budget);
         }
-        crate::scan::no_design_scan(self.format_id().as_str(), budget)
+        crate::descriptors::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -257,7 +237,11 @@ impl InputCatalog {
                             feature = "3dxml",
                             feature = "skp",
                             feature = "prc",
-                            feature = "rvt"
+                            feature = "rvt",
+                            feature = "jt",
+                            feature = "dwg",
+                            feature = "zw3d",
+                            feature = "plasticity"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -489,7 +473,8 @@ pub(crate) fn is_cadir_prefix(prefix: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     mod seekable;
-    use super::{ForcedInput, InputCatalog, ResolvedSource};
+    use super::{InputCatalog, ResolvedSource};
+    use crate::descriptors::ForcedInput;
 
     fn resolve<'a>(
         catalog: &'a InputCatalog,
@@ -517,7 +502,11 @@ mod tests {
         feature = "skp",
         feature = "usd",
         feature = "vwx",
-        feature = "3dxml"
+        feature = "3dxml",
+        feature = "jt",
+        feature = "dwg",
+        feature = "zw3d",
+        feature = "plasticity"
     ))]
     #[track_caller]
     fn registered_descriptor<'a>(
@@ -719,6 +708,50 @@ mod tests {
         let descriptor = registered_descriptor(&catalog, "prc", &["prc", "pdf"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("prc")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "jt")]
+    #[test]
+    fn jt_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "jt", &["jt"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("jt")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "dwg")]
+    #[test]
+    fn dwg_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "dwg", &["dwg"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("dwg")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "zw3d")]
+    #[test]
+    fn zw3d_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "zw3d", &["z3", "z3prt", "z3asm"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("zw3d")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "plasticity")]
+    #[test]
+    fn plasticity_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "plasticity", &["plasticity"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("plasticity")
             .expect("registry loads")
             .is_none());
     }

@@ -131,9 +131,9 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 use std::io::Write;
 
+use cadmpeg_ir::codec::write::kept_source::{admitted, read_back, KeptSource};
+use cadmpeg_ir::codec::write::target::{Catalog, ResolvedWrite};
 use cadmpeg_ir::codec::write::{
-    kept_source::{admitted, read_back, KeptSource},
-    target::{Catalog, ResolvedWrite},
     ArenaCoverage, ArenaDispositions, Consumption, EditSupport, EncodeInput, EncoderBackend,
     ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };

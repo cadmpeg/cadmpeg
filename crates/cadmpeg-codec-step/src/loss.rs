@@ -87,6 +87,9 @@ pub(crate) enum StepLossCode {
     SurfaceSideInvalid,
     SurfaceTransparencyConflict,
     SurfaceTransparencyMisplaced,
+    /// A transparency is outside `0.0..=1.0`. A sole value is read as the
+    /// nearer end of that range; beside a value inside it, it is not read.
+    SurfaceTransparencyOutOfRange,
     DrawingFactUnstated,
     TessellationItemBodyUnresolved,
     TessellationItemUndeclared,
@@ -98,6 +101,8 @@ pub(crate) enum StepLossCode {
     NoExportableSolids,
     LayerItemWithoutCarrier,
     LayerHierarchyFlattened,
+    /// A layer item of one placed instance is written for every instance.
+    LayerItemInstanceWidened,
     OccurrenceUnresolvedParent,
     OccurrenceNoLocalProduct,
     OccurrencePlacementNotRigid,
@@ -159,6 +164,11 @@ pub(crate) enum StepLossCode {
     AssemblyJointOmitted,
     ProductNonPartKind,
     ProductBomPropertyOmitted,
+    /// The summary title of a product definition was not represented.
+    ProductTitleOmitted,
+    /// A material or mass property has no written product definition or no
+    /// STEP form.
+    MaterialPropertyNotWritten,
     OccurrenceExternalProduct,
     ExternalDocumentReduced,
     OccurrenceNoWritableProduct,
@@ -250,6 +260,9 @@ pub(crate) enum StepLossCode {
     CsgDesignUnscoped,
     TorusSheetUnresolved,
     TorusSheetAssumed,
+    /// A trim of a `TRIMMED_CURVE` is read from the selector that the source
+    /// does not prefer, or without a stated preference.
+    TrimSelectorAssumed,
     CalloutTextApart,
     PmiNoteUnread,
     PmiDimensionTextUnread,
@@ -352,6 +365,7 @@ impl StepLossCode {
             Self::SurfaceSideInvalid => "presentation.surface-side-invalid",
             Self::SurfaceTransparencyConflict => "presentation.surface-transparency-conflict",
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
+            Self::SurfaceTransparencyOutOfRange => "presentation.surface-transparency-out-of-range",
             Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
@@ -363,6 +377,7 @@ impl StepLossCode {
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
+            Self::LayerItemInstanceWidened => "layer.item-instance-widened",
             Self::OccurrenceUnresolvedParent => "occurrence.unresolved-parent",
             Self::OccurrenceNoLocalProduct => "occurrence.no-local-product",
             Self::OccurrencePlacementNotRigid => "occurrence.placement-not-rigid",
@@ -428,6 +443,8 @@ impl StepLossCode {
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
             Self::ProductBomPropertyOmitted => "product.bom-property-omitted",
+            Self::ProductTitleOmitted => "product.title-omitted",
+            Self::MaterialPropertyNotWritten => "material.property-not-written",
             Self::OccurrenceExternalProduct => "occurrence.external-product",
             Self::ExternalDocumentReduced => "product.external-document-reduced",
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
@@ -511,6 +528,7 @@ impl StepLossCode {
             Self::CsgDesignUnscoped => "csg.design-unscoped",
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
             Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
+            Self::TrimSelectorAssumed => "geometry.trim-selector-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiNoteUnread => "pmi.note-unread",
             Self::PmiDimensionTextUnread => "pmi.dimension-text-unread",
@@ -582,6 +600,7 @@ impl StepLossCode {
             | Self::AssemblyJointOmitted
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
             | Self::SourceAssociationOmitted
@@ -639,9 +658,12 @@ impl StepLossCode {
             | Self::SurfaceSideInvalid
             | Self::SurfaceTransparencyConflict
             | Self::SurfaceTransparencyMisplaced
+            | Self::SurfaceTransparencyOutOfRange
             | Self::DrawingFactUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
+            | Self::MaterialPropertyNotWritten
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
@@ -650,6 +672,7 @@ impl StepLossCode {
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
+            | Self::LayerItemInstanceWidened
             | Self::HiddenBodyVisibilityUnsupported
             | Self::HiddenAppearanceVisibilityUnsupported
             | Self::HiddenPresentationLayerVisibilityUnsupported
@@ -761,7 +784,8 @@ impl StepLossCode {
             | Self::OccurrencePlacementInferred
             | Self::TorusSheetUnresolved
             | Self::RevolvedSphereUnresolved
-            | Self::TorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::TorusSheetAssumed
+            | Self::TrimSelectorAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable
             | Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
@@ -947,6 +971,7 @@ mod tests {
                 "presentation.surface-side-invalid",
                 "presentation.surface-transparency-conflict",
                 "presentation.surface-transparency-misplaced",
+                "presentation.surface-transparency-out-of-range",
                 "drawing.fact-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
@@ -958,6 +983,7 @@ mod tests {
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",
+                "layer.item-instance-widened",
                 "occurrence.unresolved-parent",
                 "occurrence.no-local-product",
                 "occurrence.placement-not-rigid",
@@ -1015,6 +1041,8 @@ mod tests {
                 "assembly.joint-omitted",
                 "product.non-part-kind",
                 "product.bom-property-omitted",
+                "product.title-omitted",
+                "material.property-not-written",
                 "occurrence.external-product",
                 "product.external-document-reduced",
                 "occurrence.no-writable-product",
@@ -1094,6 +1122,7 @@ mod tests {
                 "csg.design-unscoped",
                 "geometry.torus-sheet-unresolved",
                 "geometry.torus-sheet-assumed",
+                "geometry.trim-selector-assumed",
                 "pmi.callout-text-apart",
                 "pmi.note-unread",
                 "pmi.dimension-text-unread",

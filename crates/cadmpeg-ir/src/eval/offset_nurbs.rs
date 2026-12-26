@@ -6,7 +6,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use super::admission::EvaluationAdmission;
 use super::decode::curve_point_solved;
 use super::{curve_tangent_solved, finite_or_refusal, projected_curve, EvaluationFailure};
-use crate::codec::write::approximation::{distinct_knots, follow_spans, TOLERANCE_FRACTION};
+use crate::eval::approximation::{distinct_knots, follow_spans, TOLERANCE_FRACTION};
 use crate::geometry::curve_offsets::PlaneOffset;
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};

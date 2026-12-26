@@ -206,8 +206,6 @@ pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, H
     Some((owner(record)?, naming.family, naming.sources()?))
 }
 
-pub(crate) const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Selector {
     source: u32,
@@ -265,14 +263,11 @@ pub(super) const fn class_chain_matched_schema(schema: u32) -> bool {
 }
 
 pub(super) fn records_by_index(records: &[Record]) -> HashMap<i64, &Record> {
-    cadmpeg_core::decode::unique_index(
+    cadmpeg_core::decode::unique_entries(
         records
             .iter()
             .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
     )
-    .into_iter()
-    .filter_map(|(index, record)| Some((index, record?)))
-    .collect()
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -545,7 +540,7 @@ pub(super) fn inventory(
                 .filter_map(|record| {
                     Some((
                         record.ordinal,
-                        historical::source(record.payload, version).ok()?,
+                        crate::pmdc::state_source_index(record.payload, version).ok()?,
                     ))
                 }),
         );
@@ -557,7 +552,7 @@ pub(super) fn inventory(
             if record.type_id == super::FEATURE_TYPE
                 || super::PATTERN_FEATURE_TYPES.contains(&record.type_id)
             {
-                if let Ok(source) = historical::source(record.payload, version) {
+                if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
                     record_sources.insert(source);
                 }
             }
@@ -565,7 +560,7 @@ pub(super) fn inventory(
                 record.type_id,
                 super::face_selection::SELECTOR_TYPE | super::face_selection::DIRECT_SELECTOR_TYPE
             ) {
-                if let Ok(source) = historical::source(record.payload, version) {
+                if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
                     *face_sources.entry(source).or_default() += 1;
                 }
                 let parsed = if record.type_id == super::face_selection::DIRECT_SELECTOR_TYPE {
@@ -588,10 +583,10 @@ pub(super) fn inventory(
                 }
                 continue;
             }
-            if record.type_id != SELECTOR_TYPE {
+            if record.type_id != crate::sketch::projection::SELECTOR_TYPE {
                 continue;
             }
-            if let Ok(source) = historical::source(record.payload, version) {
+            if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
                 *selector_sources.entry(source).or_default() += 1;
             }
             let stored = match historical::parse(ctx, record.payload, version) {
@@ -852,7 +847,7 @@ pub(super) fn generated_names(
             let entity = sketch_entity(feature, name)?;
             let feature = match consumed.get(&(token.clone(), feature.identity.record_ordinal)) {
                 Some(contour) => contour.clone(),
-                None => super::history_feature_id(&feature.identity).ok()?,
+                None => crate::record_identity::history_feature_id(&feature.identity).ok()?,
             };
             let local_id = NonBlankString::new(format!(
                 "inventor:nmx:{}:sketch-entity:{}:role:{}",

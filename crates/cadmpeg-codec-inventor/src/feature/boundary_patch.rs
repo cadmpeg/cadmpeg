@@ -8,7 +8,8 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::operation::Operation;
 use super::result::FeatureResult;
-use super::{BoundaryProfile, ClassId, PmDcFeature, PmDcFeatureLabel, ProjectionIndex};
+use super::{BoundaryProfile, PmDcFeature, ProjectionIndex};
+use crate::label::{ClassId, PmDcFeatureLabel};
 
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x8f, 0xbf, 0x94, 0x8a, 0x9a, 0x40, 0x7b, 0xc5, 0xf5, 0x3d, 0xce, 0xae, 0xad, 0xac, 0x7b, 0x53,

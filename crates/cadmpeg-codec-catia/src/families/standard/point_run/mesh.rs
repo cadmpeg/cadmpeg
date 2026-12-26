@@ -25,8 +25,8 @@ use crate::families::standard::records::{
     cone_axis_without_angle, roster_uses_ffff_freeform, standard_face_bounds, PointRunPopulation,
     PointRunPopulations, StandardCurveGeometry, StandardSurfaceRecord,
 };
-use crate::families::standard::trim_packet::handle_width;
 use crate::layout::fbb_face_row as fbb_row;
+use crate::trim_packet::handle_width;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
 
 const ZERO_COORDINATE: f64 = 1.0e-9;

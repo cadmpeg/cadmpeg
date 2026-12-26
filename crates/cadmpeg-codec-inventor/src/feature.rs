@@ -15,16 +15,22 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
 use serde::{Deserialize, Serialize};
 
+use crate::label::{
+    linked_header, parse_label, ClassId, PmDcFeatureLabel, PmDcLinkedHeader, FEATURE_LABEL_TYPE,
+};
 use crate::layout::pm_dc_work_point_fields as work_point;
 use crate::pmdc::{
-    content_header, entity_values, inventor_id, reference_list, state_content_header,
+    content_header, entity_values, frame_marker, inventor_id, reference_list, state_content_header,
     type_id_string, u32_list, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
 };
 use crate::reader::Cursor;
-use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
+use crate::record_identity::{
+    history_feature_id, push_identity, push_record, Located, RecordPayload,
+};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{ReadEntity, ReadSketch};
+use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
 use crate::{
     design::{DesignInventory, ReadParameter},
     sketch::SketchInventory,
@@ -194,13 +200,6 @@ const FORM_29_PARAMETER_BYTES: usize = 116;
 const FORM_73_SURFACE_FORM: u32 = 73;
 const FORM_73_PARAMETER_BYTES: usize = 156;
 const SURFACE_EXTENSION_FIRST_MAJOR: u8 = 22;
-pub(crate) const WORK_POINT_TYPE: [u8; 16] = [
-    0x3e, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
-pub(crate) const WORK_PLANE_FRAME_MARKER: u32 = 0x203;
-pub(crate) const WORK_AXIS_TYPE: [u8; 16] = [
-    0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
-];
 pub(crate) const ORIGIN_FOLDER_TYPE: [u8; 16] = [
     0x09, 0x13, 0x24, 0x2b, 0xd2, 0x11, 0xcc, 0x72, 0x60, 0x00, 0x7b, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
 ];
@@ -208,9 +207,6 @@ pub(crate) const USER_COORDINATE_SYSTEM_TYPE: [u8; 16] = [
     0x4d, 0x20, 0xca, 0x4a, 0x7b, 0x40, 0x3e, 0x43, 0x9a, 0x1b, 0x1c, 0x82, 0x46, 0x47, 0xee, 0xc9,
 ];
 const REVOLVE_EXTENT_FULL: u16 = 3;
-pub(crate) const FEATURE_LABEL_TYPE: [u8; 16] = [
-    0x2b, 0xa4, 0x48, 0x2b, 0xd2, 0x11, 0x58, 0x64, 0x60, 0x00, 0x74, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
-];
 
 #[derive(Debug, Default)]
 pub(crate) struct FeatureInventory {
@@ -272,6 +268,9 @@ pub(crate) struct FeatureProjection {
     pub(crate) bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    /// The attached plates and bends whose history step proves that the bend
+    /// takes the whole joined edge.
+    pub(crate) whole_edge_joints: HashSet<FeatureId>,
     pub(crate) operations: BTreeMap<String, operation::Operation>,
     pub(crate) selection_reads: BTreeMap<String, loft_sweep::ResolvedSelection>,
     pub(crate) nodes: Vec<node::Node>,
@@ -556,187 +555,12 @@ pub(crate) enum PmDcFeatureReferenceFamily {
     SheetMetalFoldList,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PmDcLinkedHeader {
-    header_value: u32,
-    header_id: u16,
-    values: [u32; 2],
-    /// The u32 that segment major versions from 28 store after `values`.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_linked_flags_extension"
-    )]
-    flags_extension: Option<u32>,
-    pub(crate) owner: crate::pmdc::PmDcReference,
-    pub(crate) parent: crate::pmdc::PmDcReference,
-    pub(crate) next: crate::pmdc::PmDcReference,
-}
-
-cadmpeg_core::named_optional_field!(deserialize_linked_flags_extension, u32, "flags_extension");
 cadmpeg_core::named_optional_field!(deserialize_surface_extension, u32, "extension");
 cadmpeg_core::named_optional_field!(
     deserialize_edge_set_option,
     crate::pmdc::PmDcReference,
     "option"
 );
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
-pub(crate) struct ClassId(NativeBytes<[u8; 16]>);
-
-impl std::fmt::Display for ClassId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-impl Serialize for ClassId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
-    }
-}
-
-impl TryFrom<String> for ClassId {
-    type Error = String;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.len() != 32
-            || !value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err("class_id must contain 32 lowercase hexadecimal digits".into());
-        }
-        let mut bytes = [0; 16];
-        for (byte, digits) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-            let digit = |value: u8| match value {
-                b'0'..=b'9' => value - b'0',
-                _ => value - b'a' + 10,
-            };
-            *byte = digit(digits[0]) * 16 + digit(digits[1]);
-        }
-        Ok(Self(bytes.into()))
-    }
-}
-
-impl From<ClassId> for String {
-    fn from(value: ClassId) -> Self {
-        type_id_string(value.0.into_inner())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "PmDcFeatureLabelPayloadWire")]
-pub(crate) struct PmDcFeatureLabelPayload {
-    save_version_major: u8,
-    pub(crate) header: PmDcLinkedHeader,
-    index: u32,
-    pub(crate) participants: PmDcReferenceList,
-    name: String,
-    /// The stored code units, present only when they hold an unpaired
-    /// surrogate that `name` replaces with U+FFFD.
-    name_units: Option<Vec<u16>>,
-    class_id: ClassId,
-}
-
-#[derive(Serialize)]
-struct PmDcFeatureLabelPayloadRef<'a> {
-    save_version_major: u8,
-    header: &'a PmDcLinkedHeader,
-    index: u32,
-    participants: &'a PmDcReferenceList,
-    name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name_units: Option<&'a [u16]>,
-    class_id: &'a ClassId,
-}
-
-impl Serialize for PmDcFeatureLabelPayload {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        PmDcFeatureLabelPayloadRef {
-            save_version_major: self.save_version_major,
-            header: &self.header,
-            index: self.index,
-            participants: &self.participants,
-            name: self.name.as_str(),
-            name_units: self.name_units.as_deref(),
-            class_id: &self.class_id,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct PmDcFeatureLabelPayloadWire {
-    save_version_major: u8,
-    header: PmDcLinkedHeader,
-    index: u32,
-    participants: PmDcReferenceList,
-    name: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name_units"
-    )]
-    name_units: Option<Vec<u16>>,
-    class_id: String,
-}
-
-cadmpeg_core::named_optional_field!(deserialize_name_units, Vec<u16>, "name_units");
-
-impl TryFrom<PmDcFeatureLabelPayloadWire> for PmDcFeatureLabelPayload {
-    type Error = String;
-    fn try_from(wire: PmDcFeatureLabelPayloadWire) -> Result<Self, Self::Error> {
-        // Exact code units accompany a name only when they are not valid
-        // UTF-16 and the name is their replacement decoding.
-        if let Some(units) = &wire.name_units {
-            if String::from_utf16(units).is_ok() || String::from_utf16_lossy(units) != wire.name {
-                return Err(
-                    "Inventor feature label code units are valid UTF-16 or differ from its name"
-                        .into(),
-                );
-            }
-        }
-        Ok(Self {
-            save_version_major: wire.save_version_major,
-            header: wire.header,
-            index: wire.index,
-            participants: wire.participants,
-            name: wire.name,
-            name_units: wire.name_units,
-            class_id: ClassId::try_from(wire.class_id)?,
-        })
-    }
-}
-
-impl From<PmDcFeatureLabelPayload> for PmDcFeatureLabelPayloadWire {
-    fn from(value: PmDcFeatureLabelPayload) -> Self {
-        Self {
-            save_version_major: value.save_version_major,
-            header: value.header,
-            index: value.index,
-            participants: value.participants,
-            name: value.name.as_str().to_owned(),
-            name_units: value.name_units,
-            class_id: value.class_id.into(),
-        }
-    }
-}
-
-impl PmDcFeatureLabelPayload {
-    pub(crate) fn name(&self) -> Option<&str> {
-        (!self.name.trim().is_empty()).then_some(self.name.as_str())
-    }
-
-    pub(crate) fn class_id(&self) -> ClassId {
-        self.class_id
-    }
-
-    pub(crate) fn name_replaced(&self) -> bool {
-        self.name_units.is_some()
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PmDcEntityStyleLinkPayload {
@@ -835,10 +659,9 @@ pub(crate) fn inventory(
             .iter()
             .any(|record| record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE);
         for record in &table.records {
-            record_types
-                .entry(record.ordinal)
-                .and_modify(|previous| *previous = None)
-                .or_insert_with(|| Some(type_id_string(record.type_id)));
+            cadmpeg_core::decode::insert_unique_with(record_types, record.ordinal, || {
+                Some(type_id_string(record.type_id))
+            });
             if has_rectangular_pattern {
                 inventory.pattern_operands.note_record(
                     segment.pair.token.as_str(),
@@ -1671,17 +1494,6 @@ pub(crate) fn parse_kernel_entity_link(
     })
 }
 
-pub(crate) fn frame_marker(
-    cursor: &mut Cursor<'_>,
-    field: &'static str,
-) -> Result<bool, CodecError> {
-    let marker = cursor.peek_u32(field)? == WORK_PLANE_FRAME_MARKER;
-    if marker {
-        cursor.u32(field)?;
-    }
-    Ok(marker)
-}
-
 pub(crate) fn parse_work_plane(
     source: View<'_>,
     version: u8,
@@ -1954,46 +1766,6 @@ fn parse_face_item(
         }
         Ok(PmDcFeaturePropertyKind::FaceItem { index_references })
     })
-}
-
-fn linked_header(cursor: &mut Cursor<'_>, version: u8) -> Result<PmDcLinkedHeader, CodecError> {
-    Ok(PmDcLinkedHeader {
-        header_value: cursor.u32("linked header value")?,
-        header_id: cursor.u16("linked header id")?,
-        values: [
-            cursor.u32("linked header value 0")?,
-            cursor.u32("linked header value 1")?,
-        ],
-        flags_extension: crate::pmdc::flags_extension(cursor, version)?,
-        owner: cursor.reference("linked header owner reference")?,
-        parent: cursor.reference("linked header parent reference")?,
-        next: cursor.reference("linked header next reference")?,
-    })
-}
-
-pub(crate) fn parse_label(
-    ctx: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeatureLabelPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = linked_header(&mut cursor, version)?;
-    let index = cursor.u32("feature label index")?;
-    let participants = reference_list(&mut cursor, 2, "feature-label participants")?;
-    let (name, name_units) = cursor.utf16_units(ctx, "feature label")?;
-    let class_id_bytes = cursor.array("feature-label class id")?;
-    let class_id = type_id_string(class_id_bytes);
-    cursor.finish("feature label")?;
-    PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
-        save_version_major: version,
-        header,
-        index,
-        participants,
-        name,
-        name_units,
-        class_id,
-    })
-    .map_err(CodecError::malformed)
 }
 
 const BASE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
@@ -2435,6 +2207,7 @@ pub(crate) fn project(
                 node::Nodes::EMPTY,
                 &[],
             ),
+            whole_edge_joints: HashSet::new(),
             nodes: Vec::new(),
             operations: BTreeMap::new(),
             selection_reads: BTreeMap::new(),
@@ -2995,6 +2768,7 @@ pub(crate) fn project(
                             .iter()
                             .map(|record| &record.identity),
                     )
+                    .chain(inventory.work_planes.iter().map(|record| &record.identity))
                     .map(|identity| (identity.record_ordinal, identity)),
             );
             (index, seeds)
@@ -3375,10 +3149,12 @@ pub(crate) fn project(
         |source, slot| length_parameter(source, slot, &index),
         |source, slot| angle_parameter(source, slot, &index),
     )?;
+    sheet_metal::joint::settle_unattached(&nodes, &mut operations, inventory);
     let read = node::Nodes {
         nodes: &nodes,
         operations: &operations,
     };
+    let whole_edge_joints = sheet_metal::joint::whole_edge_joints(ctx, read, inventory, &index)?;
     let unread_chamfers = read
         .stated()
         .filter_map(|(_, operation)| match operation {
@@ -3431,6 +3207,7 @@ pub(crate) fn project(
             .chain(corner_losses)
             .collect(),
         mirror_losses: mirror::native_losses(&inventory.pattern_features, read, &mirror_refusals),
+        whole_edge_joints,
         results,
         operations,
         selection_reads,
@@ -3524,15 +3301,6 @@ fn work_item_inputs(item: &HistoryItem<'_>, work_ids: &HashMap<u32, FeatureId>) 
         }
     }
     inputs
-}
-
-pub(crate) fn history_feature_id(
-    identity: &crate::record_identity::RecordIdentity,
-) -> Result<FeatureId, CodecError> {
-    Ok(FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-        identity.key()?,
-    ))
 }
 
 pub(crate) fn unrecognized_class_losses(
@@ -5450,12 +5218,6 @@ impl RecordPayload for PmDcPatternFeaturePayload {
     const KIND: &'static str = "pattern-feature";
 }
 
-pub(crate) type PmDcFeatureLabel = Located<PmDcFeatureLabelPayload>;
-
-impl RecordPayload for PmDcFeatureLabelPayload {
-    const KIND: &'static str = "feature-label";
-}
-
 pub(crate) type PmDcEntityStyleLink = Located<PmDcEntityStyleLinkPayload>;
 
 impl RecordPayload for PmDcEntityStyleLinkPayload {
@@ -5508,13 +5270,17 @@ pub(crate) mod tests {
     mod thicken;
 
     use super::{
-        parse_label, ClassId, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature,
-        PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
-        PmDcFeatureLabelPayloadWire, PmDcFeaturePayload, PmDcFeatureProperty,
-        PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-        PmDcLinkedHeader, PmDcWorkPlane, PmDcWorkPlanePayload, ProjectionIndex, BOOLEAN_TYPE,
-        END_OF_FEATURES_TYPE, ENTITY_STYLE_LINK_TYPE, EXTRUSION_CLASS_ID, FEATURE_LABEL_TYPE,
-        FEATURE_TYPE, PLANE_SURFACE_FORM, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
+        PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature, PmDcFeatureEnumFamily,
+        PmDcFeaturePayload, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+        PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PmDcWorkPlane,
+        PmDcWorkPlanePayload, ProjectionIndex, BOOLEAN_TYPE, END_OF_FEATURES_TYPE,
+        ENTITY_STYLE_LINK_TYPE, EXTRUSION_CLASS_ID, FEATURE_TYPE, PLANE_SURFACE_FORM,
+        SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
+    };
+    use crate::label::PmDcFeatureLabelPayloadWire;
+    use crate::label::{
+        parse_label, ClassId, PmDcFeatureLabel, PmDcFeatureLabelPayload, PmDcLinkedHeader,
+        FEATURE_LABEL_TYPE,
     };
 
     use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
@@ -5671,7 +5437,9 @@ pub(crate) mod tests {
                     references: [reference_list(&[]), reference_list(&[])],
                 },
             },
-            crate::record_identity::RecordTypeId::from_bytes(super::WORK_POINT_TYPE),
+            crate::record_identity::RecordTypeId::from_bytes(
+                crate::sketch::spatial::WORK_POINT_TYPE,
+            ),
             segment(),
             ordinal,
         )
@@ -5845,7 +5613,9 @@ pub(crate) mod tests {
                     state: 0,
                 },
             },
-            crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_AXIS_TYPE),
+            crate::record_identity::RecordTypeId::from_bytes(
+                crate::sketch::spatial::WORK_AXIS_TYPE,
+            ),
             segment(),
             ordinal,
         )

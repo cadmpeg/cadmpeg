@@ -43,6 +43,23 @@ fn two_named_faces_that_bind_the_same_nodes_need_a_complete_name() {
     ]
     .into();
     assert_eq!(own_name(&operand, &topology), None);
+
+    // The operation settles which of the two faces the recipe names.
+    let index = FaceRecipeIndex::new(&topology);
+    let admitted = |faces: &[i64]| {
+        let work = WorkBudget::new(10_000);
+        let admits = |face| faces.contains(&face);
+        let admitted = index.resolve_admitted_own_name(&operand, &topology, admits, &work);
+        let deleted = faces.iter().copied().collect();
+        let of_deleted = index.resolve_deleted_own_name(&operand, &topology, &deleted, &work);
+        let of_deleted = of_deleted.map(|read| read.map(|(face, _)| face));
+        assert_eq!(admitted, of_deleted, "{faces:?}");
+        admitted.unwrap()
+    };
+    assert_eq!(admitted(&[]), None);
+    assert_eq!(admitted(&[100]), Some(100));
+    assert_eq!(admitted(&[101, 102]), Some(101));
+    assert_eq!(admitted(&[100, 101]), None);
 }
 
 #[test]

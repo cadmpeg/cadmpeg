@@ -2,8 +2,9 @@
 //! Bundle product structure projection.
 
 use super::external::Reference;
-use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report, Session, ROWS};
+use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report, Session};
 use crate::archive::Bundle;
+use crate::archive::ROWS;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use cadmpeg_core::decode::DecodeContext;
@@ -69,7 +70,7 @@ pub(super) fn read<'a>(
     let mut single_bodies = BTreeMap::new();
     let mut studio_infos = BTreeMap::new();
     let mut all_elements = rows(manifest, "elements").map_err(Error::Decode)?.to_vec();
-    for (_, prefix) in super::external::entries(manifest) {
+    for (_, prefix) in crate::archive::external_entries(manifest) {
         ctx.charge_entities(1, "Onshape fetched studio")?;
         all_elements.push(cadmpeg_core::json!({"id":prefix,"type":"PARTSTUDIO"}));
     }
@@ -235,15 +236,15 @@ pub(super) fn read<'a>(
                 continue;
             }
             own_bodies.push(body.id.clone());
-            single_bodies
-                .entry(eid.to_owned())
-                .and_modify(|body| *body = None)
-                .or_insert_with(|| Some(body.id.clone()));
+            cadmpeg_core::decode::insert_unique_with(&mut single_bodies, eid.to_owned(), || {
+                Some(body.id.clone())
+            });
             if !eid.starts_with("external/") {
-                bodies
-                    .entry((eid.to_owned(), body.name.clone().unwrap_or_default()))
-                    .and_modify(|value| *value = None)
-                    .or_insert_with(|| Some(body.id.clone()));
+                cadmpeg_core::decode::insert_unique_with(
+                    &mut bodies,
+                    (eid.to_owned(), body.name.clone().unwrap_or_default()),
+                    || Some(body.id.clone()),
+                );
             }
         }
         let existing_definitions: BTreeSet<ProductDefinitionId> = model
@@ -1227,7 +1228,7 @@ impl Structure<'_, '_> {
             product.bodies.push(body.clone());
         } else {
             let wanted = Reference::of(instance);
-            let captured = super::external::entries(self.index.manifest)
+            let captured = crate::archive::external_entries(self.index.manifest)
                 .find(|(entry, _)| wanted.same_element(&Reference::of(entry)))
                 .map(|(_, prefix)| prefix);
             if captured.is_some() {

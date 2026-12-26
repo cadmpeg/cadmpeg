@@ -51,7 +51,6 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
-use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
     assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
@@ -61,6 +60,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::units::MM_PER_M;
 
 type OperandGroup = (usize, Option<usize>, usize);
 
@@ -176,11 +176,10 @@ fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     if View::u32_le_at(bytes, 8)? != ASM_REF_PLANE_TAG {
         return None;
     }
-    let name_units = usize::try_from(View::u32_le_at(bytes, 12)?).ok()?;
-    if name_units > ASM_REF_PLANE_NAME_UNITS_MAX {
+    let (name, header_at) = crate::counted_span(bytes, 12, 2)?;
+    if name.len() > 2 * ASM_REF_PLANE_NAME_UNITS_MAX {
         return None;
     }
-    let header_at = 16usize.checked_add(name_units.checked_mul(2)?)?;
     if bytes.get(header_at..header_at.checked_add(ASM_REF_PLANE_HEADER.len())?)?
         != ASM_REF_PLANE_HEADER
     {
@@ -359,48 +358,24 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 source_settings: BTreeMap::new(),
             })
         }
-        TypedRelation::Axial { occurrences, axes } => {
-            let mut connectors = Vec::with_capacity(2);
-            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
-                connectors.push(JointConnector::Axis(Construction::on_pick(
-                    Some(ConstructionRelation::Coincident),
-                    pick_selection(Some(occurrence.clone()), origin, direction),
-                    Some(AxisValue { origin, direction }),
-                )));
-            }
-            let [first, second] = connectors
-                .try_into()
-                .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
-            Ok(Joint {
-                connectors: [first, second],
-                kind: JointKind::Concentric,
-                alignment: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })
-        }
+        TypedRelation::Axial { occurrences, axes } => Ok(Joint {
+            connectors: axial_connectors(occurrences, axes)?,
+            kind: JointKind::Concentric,
+            alignment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }),
         TypedRelation::AxialDistance {
             occurrences,
             axes,
             distance_mm,
         } => {
-            let mut connectors = Vec::with_capacity(2);
-            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
-                connectors.push(JointConnector::Axis(Construction::on_pick(
-                    Some(ConstructionRelation::Coincident),
-                    pick_selection(Some(occurrence.clone()), origin, direction),
-                    Some(AxisValue { origin, direction }),
-                )));
-            }
-            let [first, second] = connectors
-                .try_into()
-                .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
             let distance = Dimension::Literal(
                 Length::new(*distance_mm)
                     .ok_or_else(|| CodecError::malformed("non-finite axial distance"))?,
             );
             Ok(Joint {
-                connectors: [first, second],
+                connectors: axial_connectors(occurrences, axes)?,
                 kind: JointKind::Distance {
                     distance: Some(distance),
                     limits: None,
@@ -411,6 +386,23 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             })
         }
     }
+}
+
+fn axial_connectors(
+    occurrences: &[OccurrenceId],
+    axes: &[LocalPick],
+) -> Result<[JointConnector; 2], CodecError> {
+    let mut connectors = Vec::with_capacity(2);
+    for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
+        connectors.push(JointConnector::Axis(Construction::on_pick(
+            Some(ConstructionRelation::Coincident),
+            pick_selection(Some(occurrence.clone()), origin, direction),
+            Some(AxisValue { origin, direction }),
+        )));
+    }
+    connectors
+        .try_into()
+        .map_err(|_| CodecError::malformed("expected two axial connectors"))
 }
 
 fn placed_pick(
@@ -762,7 +754,7 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
     }
     let reference = word(bytes, assembly_ground::REFERENCE)?;
     let placed = operand(placements, reference)?;
-    let frame = super::rigid(super::stored_matrix(
+    let frame = crate::placement::rigid(crate::placement::stored_matrix(
         bytes,
         assembly_ground::ROTATION,
         assembly_ground::TRANSLATION,

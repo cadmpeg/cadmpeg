@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a compact face-mesh node.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View, WorkBudget};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Face;
@@ -15,7 +14,6 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::FaceCarrier;
-use crate::families::standard::point_run::parse_count;
 use crate::grouped_mesh::{grouped_mesh, oriented, GroupedMesh, MeshPacket};
 use crate::layout::{
     compact_face_count_first_header as count_first, compact_face_count_u8_header as count_u8,
@@ -23,8 +21,10 @@ use crate::layout::{
 };
 use crate::loss::CatiaLossCode;
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
+use crate::surfacic_mesh::vertex_boxes;
 use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 use crate::visualization_table::coordinate;
+use crate::wire::bytes::parse_count;
 
 const NODE: [u8; 4] = [0x04, 0x04, 0xfd, 0xff];
 const TOKEN: [u8; 4] = [0xff, 0xff, 0x02, 0x00];
@@ -731,68 +731,6 @@ fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
             let reach = (INCIDENCE_MM + vertex_rounding(point)).min(INDEX_CELL_MM);
             !index.within(point, reach).is_empty()
         })
-}
-
-pub(crate) struct VertexBoxes {
-    pub(crate) model: Option<[f64; 6]>,
-    pub(crate) bodies: BTreeMap<BodyId, [f64; 6]>,
-}
-
-impl VertexBoxes {
-    fn all(&self) -> Vec<[f64; 6]> {
-        self.model
-            .iter()
-            .chain(self.bodies.values())
-            .copied()
-            .collect()
-    }
-}
-
-pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
-    let geometry = &ir.geometry;
-    let points: HashMap<_, _> = geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect();
-    let positions: HashMap<_, _> = geometry
-        .vertices
-        .iter()
-        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
-        .collect();
-    let all: Vec<Point3> = positions.values().copied().collect();
-    let model = point_box(&all);
-    if geometry.bodies.len() < 2 {
-        return VertexBoxes {
-            model,
-            bodies: BTreeMap::new(),
-        };
-    }
-    let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let loops: HashMap<_, _> = geometry
-        .loops
-        .iter()
-        .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
-        .collect();
-    let ends: HashMap<_, _> = geometry
-        .edges
-        .iter()
-        .filter_map(|edge| Some((&edge.id, edge.ends.as_ref()?)))
-        .collect();
-    let mut bodies = BTreeMap::<&BodyId, Vec<Point3>>::new();
-    for coedge in &geometry.coedges {
-        if let (Some(body), Some(ends)) = (loops.get(&coedge.owner_loop), ends.get(&coedge.edge)) {
-            let points = [&ends.start, &ends.end]
-                .into_iter()
-                .filter_map(|vertex| positions.get(vertex).copied());
-            bodies.entry(body).or_default().extend(points);
-        }
-    }
-    let bodies = bodies
-        .into_iter()
-        .filter_map(|(body, points)| Some((body.clone(), point_box(&points)?)))
-        .collect();
-    VertexBoxes { model, bodies }
 }
 
 fn boxes_agree(vertices: &[Point3], stored: &[[f64; 6]], sag: f64) -> bool {

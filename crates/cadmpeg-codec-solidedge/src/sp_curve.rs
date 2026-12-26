@@ -16,7 +16,9 @@ use cadmpeg_parasolid::geometry::nurbs::{self, BCurve};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 
-use crate::geometry::{self, Nodes};
+use crate::carrier;
+use crate::carrier::Nodes;
+use crate::geometry;
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
@@ -119,7 +121,7 @@ pub(crate) fn sample(
     let support = sp
         .pointer("surface")
         .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::surface(nodes, node));
+        .and_then(|node| carrier::surface(nodes, node));
     let Some(BCurve::Planar(stored)) = sp
         .pointer("b_curve")
         .and_then(|index| nodes.get(&index).copied())
@@ -459,10 +461,8 @@ fn sample_polyline(
         cadmpeg_core::decode::u64_from_index(refined_points.len()),
         "sample tolerant edge carrier",
     )?;
-    let last = refined_points.len() - 1;
     let knots = linear_knots(refined_parameters);
-    let closed = refined_points[0] == refined_points[last];
-    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, closed) else {
+    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, false) else {
         return Ok(None);
     };
     Ok(Some(Sampled {
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn edge_owned_pcurves_sample_plane_and_cylinder_with_trim() {
-        use crate::geometry::Nodes;
+        use crate::carrier::Nodes;
         use cadmpeg_parasolid::records::PrimaryRecords;
         for cylinder in [false, true] {
             for trimmed in [false, true] {

@@ -190,7 +190,7 @@ fn discover(
             .iter()
             .map(cadmpeg_ir::unknown::part::GivenUpPart::loss),
     );
-    (admitted.occurrences, losses, admitted.superseded)
+    (admitted.occurrences, losses, admitted.superseded.count())
 }
 
 const OWNER_TYPE: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";
@@ -374,4 +374,14 @@ fn a_class_256_leading_flag_frame_stores_a_matrix_only_after_ordinal_one() {
     assert!(losses.is_empty());
 
     assert!(!parse(&frame(true)).unwrap().is_class_256_first_matrix());
+}
+
+#[test]
+fn a_leading_flag_frame_states_no_source_record() {
+    let record = parse(&frame(true)).unwrap();
+    let source = std::num::NonZeroU64::new(90).unwrap();
+    assert_eq!(
+        record.with_source_record(source).unwrap_err(),
+        "only a fixed untyped frame stores this source reference"
+    );
 }

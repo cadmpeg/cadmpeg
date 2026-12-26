@@ -43,7 +43,6 @@ pub(crate) mod face_selections;
 pub(crate) mod feature_outputs;
 pub(crate) mod fragment_fallback;
 pub(crate) mod hem_gap_forms;
-mod historical_index;
 pub(crate) mod input_states;
 pub(crate) mod limit_face;
 pub(crate) mod owners;
@@ -100,6 +99,7 @@ mod loop_index;
 mod mirror_result;
 mod output_chain;
 mod own_edge;
+mod pick_tags;
 mod recipe_index;
 pub(crate) mod reference_edge;
 mod reference_face;
@@ -108,6 +108,7 @@ pub(crate) mod selection;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;
 pub(crate) mod silhouette_cut;
+mod split_tool;
 pub(crate) mod stored_bodies;
 pub(crate) mod tied_members;
 mod topology_cache;
@@ -571,7 +572,7 @@ pub(crate) fn history_stream(history_id: &str) -> Option<String> {
     let (stream, _) = history_id
         .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)?
         .rsplit_once(":asm-history#")?;
-    cadmpeg_f3d_native::ids::decode_identity_key_component(stream)
+    cadmpeg_core::text::percent_decoded(stream)
 }
 
 pub(crate) fn restore_state_children(

@@ -3,7 +3,7 @@
 
 use crate::decode::analytic::equations::{
     intersect_plane_with_two_quadrics, intersect_two_planes_with_torus, CarrierEquation,
-    ConeEquation, CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
+    ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
 };
 use crate::decode::analytic::planes::{point_on_carrier, solve_carriers};
 use crate::decode::surfaces::intersection_candidates::{
@@ -17,6 +17,7 @@ use crate::decode::surfaces::intersection_resolve::{
     fc14_held_coordinate, select_fc14_axis_coordinate_candidate, select_unique_curve_candidate,
 };
 use crate::decode::surfaces::intersections::carrier_intersection_curve;
+use crate::plane::PlaneEquation;
 use cadmpeg_ir::geometry::CurveGeometry::Solved;
 use cadmpeg_ir::geometry::SolvedCurveGeometry::{Circle, Ellipse, Hyperbola, Line, Parabola};
 use cadmpeg_ir::math::Point3;

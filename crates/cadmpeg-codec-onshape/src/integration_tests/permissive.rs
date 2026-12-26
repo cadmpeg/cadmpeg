@@ -173,7 +173,7 @@ fn an_oversized_topology_table_keeps_other_tables_and_degrades_its_consumer() {
             if path.ends_with("bodydetails/2.json") {
                 let rows = cadmpeg_core::json!([null]);
                 let oversized = Value::Array(
-                    std::iter::repeat_n(rows[0].clone(), crate::reader::ROWS + 1).collect(),
+                    std::iter::repeat_n(rows[0].clone(), crate::archive::ROWS + 1).collect(),
                 );
                 match table {
                     "bodies" => response["bodies"] = oversized,

@@ -371,7 +371,7 @@ impl<K: ConstructionKind> From<ConstructionWire<K>> for Construction<K> {
 }
 
 /// One constraint of a construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConstructionInput {
@@ -713,7 +713,7 @@ pub enum FrameAxis {
 
 /// The source's name for its construction method, tagged with its codec,
 /// with the method options the source stores beside it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SourceMode {
