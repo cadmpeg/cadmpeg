@@ -6,15 +6,13 @@
 //! parameter-space packets, consolidated plane carriers, and consolidated UV
 //! pcurves.
 
-#[cfg(test)]
-use crate::wire::records::ConsolidatedPcurve;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
-use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, NonNegativeLength, NonZeroLength, NonZeroReal, PositiveLength, PositiveReal,
+    Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
@@ -23,22 +21,27 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 
-use crate::analytic::{periodic_angular_range_is_valid, sphere_angular_ranges_are_valid};
+use crate::analytic::{
+    angular_range_is_in_turn, azimuth_sense, cone_radius_at, periodic_angular_range_is_valid,
+    sphere_angular_ranges_are_valid,
+};
 use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
     RelaxedDeviation, RelaxedUnitVector2, RelaxedUnitVector3, SquaredLength, UnitFrame3,
 };
 use crate::families::a5a8::records::FreeformSurface;
+use crate::families::chart_curve::LineRecord;
+use crate::families::offset_record::OffsetRecord;
 use crate::native::owner_chart::{CatiaOwnerChartMiddleControl, CatiaOwnerChartTerminalControl};
 use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
     allocation_reference, compact_int, f64_le, f64_point, finite_f64_lane, read_f64_array,
-    u32_le_24, AllocationReferenceEncoding,
+    AllocationReference, AllocationReferenceEncoding,
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
 #[cfg(test)]
-use crate::wire::records::{b_family_frames, consolidated_records};
+use crate::wire::records::consolidated_records;
 use crate::wire::records::{
     consolidated_frame, family_frames_from_records, records_are_contiguous, ConsolidatedFamily,
     ConsolidatedFrame, ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame,
@@ -54,57 +57,31 @@ pub(crate) const B2_SINGLE_CHILD_ALLOCATION_PAYLOAD: &[u8; 4] = &[0x81, 0x03, 0x
 /// kind-`0x01` `b2 03 30` construction-use record.
 #[derive(Debug, Clone)]
 pub(in crate::families) struct B2OffsetSupport {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Referenced carrier-surface identifier.
     pub(in crate::families) support_id: u32,
-    /// Signed normal offset distance in millimetres.
     pub(in crate::families) distance: FiniteReal,
-    /// Carrier U sub-interval.
     pub(in crate::families) u_range: IncreasingParameterInterval,
-    /// Carrier V sub-interval.
     pub(in crate::families) v_range: IncreasingParameterInterval,
 }
 
-/// Parameter-space data stored in a `b2/b3/b4 03 18` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2ParameterPoint {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Exclusive end of the complete framed record.
     pub(crate) end: usize,
-    /// Source-local representation operand with its compact encoding.
     pub(crate) operand: CompactUnsigned,
-    /// Scalar control immediately following the operand.
     pub(crate) control: u8,
-    /// Layout-specific finite scalar lane.
     pub(crate) payload: B2ParameterPointPayload,
 }
 
 impl B2ParameterPoint {
+    pub(in crate::families) fn line(&self) -> Option<LineRecord> {
+        self.payload.line(self.control)
+    }
+
     pub(in crate::families) fn axis_line(&self) -> Option<[[f64; 2]; 2]> {
-        let axis = self.control & 3;
-        if self.control >= 0x20 || !matches!(axis, 1 | 2) {
-            return None;
-        }
-        let (scalars, count) = self.payload.scalars();
-        let mut values = scalars.get(..count)?.iter().copied();
-        let [fixed, first, last] = [0x10, 0x04, 0x08].map(|mask| {
-            if self.control & mask == 0 {
-                values.next()
-            } else {
-                Some(0.0)
-            }
-        });
-        let (fixed, first, last) = (fixed?, first?, last?);
-        if first == last {
-            return None;
-        }
-        Some(if axis == 1 {
-            [[fixed, first], [fixed, last]]
-        } else {
-            [[first, fixed], [last, fixed]]
-        })
+        let line = self.line()?;
+        let ends = line.ends();
+        (matches!(line, LineRecord::Constant { .. }) && ends[0] != ends[1]).then_some(ends)
     }
 }
 
@@ -145,33 +122,23 @@ impl B2ParameterPointPayload {
         operand.byte_len() + 1 + 8 * count
     }
 
-    pub(in crate::families::b2) fn scalars(&self) -> ([f64; 5], usize) {
-        match self {
+    fn line(&self, control: u8) -> Option<LineRecord> {
+        let (scalars, count) = match self {
             Self::Scalar { value } => ([value.get(), 0.0, 0.0, 0.0, 0.0], 1),
             Self::TwoScalars { values } => ([values[0], values[1], 0.0, 0.0, 0.0], 2),
             Self::ThreeScalars { values } => ([values[0], values[1], values[2], 0.0, 0.0], 3),
-            Self::FiveScalars { values } => {
-                ([values[0], values[1], values[2], values[3], values[4]], 5)
-            }
-        }
+            Self::FiveScalars { values } => (values.get(), 5),
+        };
+        LineRecord::compact(control, &scalars[..count])
     }
 
-    /// Whether the scalar count and direction satisfy the stored control.
     pub(crate) fn matches_control(&self, control: u8) -> bool {
-        let (values, len) = self.scalars();
-        match control {
-            0x08 => {
-                len == 5
-                    && values[0] < 0.0
-                    && (values[3].hypot(values[4]) - 1.0).abs() <= EPS_PARAMETER_LINE
+        self.line(control).is_some_and(|line| match line {
+            LineRecord::Directed { direction, .. } => {
+                (direction[0].hypot(direction[1]) - 1.0).abs() <= EPS_PARAMETER_LINE
             }
-            0x48 | 0x88 => len == 3 && values[0] < 0.0,
-            control if control < 0x20 && matches!(control & 3, 1 | 2) => {
-                usize::try_from((control & 0x1c).count_ones())
-                    .is_ok_and(|omitted| len + omitted == 3)
-            }
-            _ => false,
-        }
+            LineRecord::Constant { .. } | LineRecord::Axial { .. } => true,
+        })
     }
 }
 
@@ -300,73 +267,48 @@ impl B2PlaneCarrierPayload {
     }
 }
 
-/// One complete consolidated `b2/b3/b4 03 27` plane-carrier record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2PlaneCarrier {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Exclusive end of the complete framed record.
     pub(crate) end: usize,
-    /// Header-token width in bytes.
     pub(crate) width: ConsolidatedFrameWidth,
-    /// Independent frame flag.
     pub(crate) flag: ConsolidatedFrameFlag,
-    /// Width-coded frame header token.
     pub(crate) header_token: u32,
-    /// Selector-specific finite scalar payload.
     pub(crate) payload: B2PlaneCarrierPayload,
 }
 
-/// Persistent-tag reference list stored in a `b2/b3/b4 03 37` record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct B2ReferenceList {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Compact persistent-tag references in serialization order.
     pub(crate) references: Vec<u32>,
 }
 
-/// Nine-reference owner packet stored in a `b2/b3/b4 03 62` record with a
-/// structurally decoded numeric tail.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2OwnerPacket {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Zero-based bounded record-source ordinal.
     pub(crate) source_index: usize,
-    /// Width-coded header token.
     pub(crate) header_token: u32,
-    /// Reference grammar selected by the complete fixed-nine reference lane.
     pub(crate) reference_encoding: B2OwnerReferenceEncoding,
     /// Nine compact persistent identities following the `0x89` count.
     pub(crate) references: [u32; 9],
-    /// Exact wire addressing form of each identity in source order.
     pub(crate) identity_encodings: [B2OwnerIdentityEncoding; 9],
-    /// Fixed-width class-specific numeric tail.
     pub(crate) numeric_tail: CatiaOwnerNumericTail,
 }
 
-/// One fixed-nine owner identity resolved by its backward-distance token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct B2OwnerIdentityTarget {
     /// Owning class-`0x62` packet offset.
     pub(crate) owner_pos: usize,
-    /// Zero-based bounded record-source ordinal.
     pub(crate) source_index: usize,
-    /// Zero-based identity slot in the fixed-nine packet.
     pub(crate) slot: u8,
-    /// Decoded backward distance.
     pub(crate) distance: u32,
     /// Selected class-`0x5d` or class-`0x5e` record offset.
     pub(crate) target_pos: usize,
-    /// Selected record class.
     pub(crate) target_class: crate::native::CatiaOwnerIdentityClass,
 }
 
-/// One fixed-nine identity that resolves to a closed owner-boundary edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct B2OwnerBoundaryEdge {
-    /// Identity slot in the fixed-nine packet.
     pub(crate) slot: u8,
     /// Resolved class-`0x5e` edge-record offset.
     pub(crate) target_pos: usize,
@@ -374,57 +316,40 @@ pub(crate) struct B2OwnerBoundaryEdge {
     pub(crate) endpoint_records: [usize; 2],
 }
 
-/// Carrier production that opens a fixed owner chart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2OwnerChartCarrier {
     /// B-family class-`0x28` cylinder carrier.
     B28,
     /// B-family class-`0x2b` torus carrier.
     B2b,
-    /// A-family class-`0x32` carrier.
     A32,
 }
 
 /// One allocation-local reference in a class-`0x37` owner-chart bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct B2OwnerChartBridgeReference {
-    /// Decoded allocation-local value.
     pub(crate) value: u32,
-    /// Wire addressing form retained from the allocation-reference token.
     pub(crate) encoding: AllocationReferenceEncoding,
 }
 
 /// Structurally complete class-`0x37` owner-chart bridge.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum B2OwnerChartBridge {
-    /// Five-reference supported-surface construction.
     SupportedSurface {
-        /// Record byte offset.
         pos: usize,
-        /// Constructed carrier surface.
         carrier_surface: B2OwnerChartBridgeReference,
-        /// Two supporting surfaces.
         support_surfaces: [B2OwnerChartBridgeReference; 2],
-        /// Pcurves on the two supporting surfaces.
         support_pcurves: [B2OwnerChartBridgeReference; 2],
-        /// Independent middle construction controls.
         middle_controls: [CatiaOwnerChartMiddleControl; 2],
-        /// Independent terminal control.
         terminal_control: CatiaOwnerChartTerminalControl,
-        /// Positive construction radius.
         construction_radius: PositiveLength,
     },
-    /// Eight-reference A-family production without an assigned object role.
     Extended {
-        /// Record byte offset.
         pos: usize,
-        /// Counted allocation references in storage order.
         references: [B2OwnerChartBridgeReference; 8],
     },
 }
 
-/// A rolling-ball construction whose five source-local references resolve to
-/// its carrier, support surfaces, and support pcurves.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2RollingBallConstruction {
     pub(crate) pos: usize,
@@ -443,13 +368,9 @@ pub(crate) struct B2RollingBallConstruction {
 /// reproduce the owner's complete parameter rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2OwnerChart {
-    /// Fixed-nine owner packet offset.
     pub(crate) owner_pos: usize,
-    /// Zero-based bounded record-source ordinal.
     pub(crate) source_index: usize,
-    /// Carrier record offset.
     pub(crate) carrier_pos: usize,
-    /// Family-and-class carrier production.
     pub(crate) carrier: B2OwnerChartCarrier,
     /// Immediately following class-`0x37` bridge record.
     pub(crate) bridge: B2OwnerChartBridge,
@@ -457,7 +378,6 @@ pub(crate) struct B2OwnerChart {
 }
 
 impl B2OwnerChart {
-    /// Parameter point offsets in selector-prefix order.
     pub(crate) fn parameter_point_offsets(&self) -> [usize; 4] {
         self.parameter_points
     }
@@ -466,17 +386,12 @@ impl B2OwnerChart {
 /// Count-framed class-`0x62` owner record with a class-specific tail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct B2CountedOwner {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Zero-based bounded record-source ordinal.
     pub(crate) source_index: usize,
-    /// Width-coded header token.
     pub(crate) header_token: u32,
     /// Persistent identities selected by the leading `0x80+n` count.
     pub(crate) references: Vec<u32>,
-    /// Addressing form of each count-selected reference.
     pub(crate) reference_encodings: Vec<AllocationReferenceEncoding>,
-    /// Nonempty class-specific bytes after the reference lane.
     pub(crate) tail: super::counted_owner_tail::CountedOwnerTail,
 }
 
@@ -485,19 +400,13 @@ pub(crate) struct B2CountedOwner {
 pub(crate) enum B2OwnerReferenceEncoding {
     /// Strong identities use `0x0a <u16le>` and weak identities use compact integers.
     TaggedU16Strong,
-    /// Strong identities use width-coded compact integers and weak identities
-    /// are raw one-byte values.
     WidthCodedStrong,
-    /// All nine identities use the compact-integer reference grammar.
     AllCompact,
 }
 
-/// Wire addressing form of one identity in a fixed-nine owner packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2OwnerIdentityEncoding {
-    /// One token from the allocation-reference grammar.
     Allocation(AllocationReferenceEncoding),
-    /// Raw one-byte weak identity in the width-coded alternating dialect.
     RawU8,
 }
 
@@ -507,22 +416,16 @@ pub(crate) enum B2OwnerIdentityEncoding {
 /// assigned until a source-closed relation establishes one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct B2Class5b5cRecord {
-    /// Framed record.
     pub(crate) frame: ConsolidatedRawFrame,
-    /// Zero-based bounded record-source ordinal.
     pub(crate) source_index: usize,
-    /// Logical offset within the bounded record source.
     pub(crate) source_offset: usize,
-    /// Record class.
     pub(crate) class: crate::native::class5b5c::CatiaClass5b5c,
 }
 
 /// Target encoding of a structurally complete class-`0x5f` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2FaceNode5fTargetEncoding {
-    /// Width-coded compact target.
     Compact,
-    /// Zero-based ordinal in the face node's owned allocation.
     OwnedChild,
     /// Strong persistent target encoded as `0x0a <u16le>`.
     TaggedU16Strong,
@@ -531,15 +434,12 @@ pub(crate) enum B2FaceNode5fTargetEncoding {
 /// Structurally complete class-`0x5f` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct B2FaceNode5f {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Width-coded header token.
     pub(crate) header_token: u32,
     /// Target encoding selected after the `0x82` lead.
     pub(crate) target_encoding: B2FaceNode5fTargetEncoding,
     /// Persistent target between the `0x82` lead and the terminal pair.
     pub(crate) target: u32,
-    /// Two terminal bytes that exhaust the complete payload.
     pub(crate) terminal: [u8; 2],
 }
 
@@ -551,7 +451,6 @@ pub(crate) struct B2FaceNode5f {
 pub(crate) struct B2AdjacentFaceOwner {
     /// Class-`0x5f` node immediately preceding the class-`0x62` packet.
     pub(crate) face_node: B2FaceNode5f,
-    /// Nine-reference owner packet.
     pub(crate) owner: B2OwnerPacket,
 }
 
@@ -561,41 +460,32 @@ pub(crate) struct B2AdjacentFaceOwner {
 pub(crate) struct B2AdjacentFaceCountedOwner {
     /// Class-`0x5f` node immediately preceding the class-`0x62` packet.
     pub(crate) face_node: B2FaceNode5f,
-    /// Count-framed owner packet.
     pub(crate) owner: B2CountedOwner,
 }
 
 /// Settled terminal sense code in a class-`0x06` consolidated use record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2UseSense {
-    /// Terminal byte `0x84`.
     Sense84,
-    /// Terminal byte `0x88`.
     Sense88,
 }
 
 /// Closed payload grammar of a class-`0x06` consolidated use record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum B2UsePayload {
-    /// Compact references and a terminal sense that exhaust the payload.
     Closed {
         sense: B2UseSense,
         references: Vec<u32>,
     },
-    /// Terminal sense without a closed compact-reference lane.
     SenseOnly(B2UseSense),
-    /// Payload that does not end in a settled sense.
     Opaque,
 }
 
 /// Byte-level metadata from a class-`0x06` consolidated use record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct B2UseMetadata {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Complete payload bytes.
     pub(super) payload: Vec<u8>,
-    /// Closed payload grammar.
     kind: B2UsePayload,
 }
 
@@ -615,51 +505,20 @@ impl B2UseMetadata {
     }
 }
 
-/// Byte-level metadata from a class-`0x5e` consolidated record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg(test)]
-struct B2EdgeMetadata {
-    /// Record byte offset.
-    pos: usize,
-    /// Complete payload bytes.
-    pub(super) payload: Vec<u8>,
-    /// Values carried by each `0x0a <u16le>` reference token.
-    pub(super) references: Vec<u16>,
-}
-
 /// Structurally decoded width-coded class-`0x5e` edge node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct B2EdgeNode {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Width-coded header token following the payload length.
     pub(crate) header_token: u32,
-    /// Allocation-local curve-support reference terminating the use chain.
     pub(crate) curve_ref: u32,
-    /// Native start-vertex identity.
     pub(crate) start_vertex_ref: u32,
-    /// Native end-vertex identity.
     pub(crate) end_vertex_ref: u32,
-    /// Allocation-local start-parameter selector.
     pub(crate) start_parameter_ref: u32,
-    /// Allocation-local end-parameter selector.
     pub(crate) end_parameter_ref: u32,
-    /// Addressing forms of the five references in payload order.
     pub(crate) reference_encodings: [AllocationReferenceEncoding; 5],
-    /// Decoded value of the one-byte terminal allocation reference.
     pub(crate) terminal_value: u32,
-    /// Wire addressing form of the terminal allocation reference.
     pub(crate) terminal_encoding: AllocationReferenceEncoding,
-    /// Terminal byte following the five references.
     pub(crate) tail: u8,
-}
-
-/// Decode class-`0x06` payloads and their settled terminal sense codes.
-#[must_use]
-#[cfg(test)]
-pub(in crate::families) fn b2_use_metadata(data: &[u8]) -> Vec<B2UseMetadata> {
-    let records = consolidated_records(data);
-    b2_use_metadata_from_records(data, &records)
 }
 
 pub(in crate::families) fn b2_use_metadata_from_records(
@@ -715,40 +574,6 @@ pub(in crate::families) fn b2_use_metadata_from_records(
     uses
 }
 
-/// Decode class-`0x5e` payloads and their `0x0a <u16le>` reference tokens.
-#[must_use]
-#[cfg(test)]
-fn b2_edge_metadata(data: &[u8]) -> Vec<B2EdgeMetadata> {
-    b_family_frames(data, 0x5e)
-        .into_iter()
-        .map(|frame| {
-            let payload = data[frame.payload..frame.end].to_vec();
-            let mut references = Vec::new();
-            let mut at = 0;
-            while at < payload.len() {
-                if let Some(value) = payload
-                    .get(at)
-                    .copied()
-                    .filter(|byte| *byte == 0x0a)
-                    .and_then(|_| View::u16_le_at(&payload, at + 1))
-                {
-                    references.push(value);
-                    at += 3;
-                } else {
-                    at += 1;
-                }
-            }
-            B2EdgeMetadata {
-                pos: frame.pos,
-                payload,
-                references,
-            }
-        })
-        .collect()
-}
-
-/// Decode length-closed `b2/b3/b4 03 5e` records containing five
-/// allocation-local references and one terminal byte.
 #[must_use]
 #[cfg(test)]
 pub(in crate::families) fn b2_edge_nodes(data: &[u8]) -> Vec<B2EdgeNode> {
@@ -881,14 +706,6 @@ fn two_edge_complement_relation(
     (same != opposite).then_some(same)
 }
 
-/// Decode `b2/b3/b4 03 37` compact reference lists with their unit tail.
-#[must_use]
-#[cfg(test)]
-fn b2_reference_lists(data: &[u8]) -> Vec<B2ReferenceList> {
-    let records = consolidated_records(data);
-    b2_reference_lists_from_records(data, &records)
-}
-
 pub(crate) fn b2_reference_lists_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -920,15 +737,6 @@ pub(crate) fn b2_reference_lists_from_records(
         }
     }
     lists
-}
-
-/// Decode class-`0x62` owner packets whose leading count fixes the persistent
-/// reference lane and leaves a nonempty class-specific tail.
-#[must_use]
-#[cfg(test)]
-fn b2_counted_owners(data: &[u8]) -> Vec<B2CountedOwner> {
-    let records = consolidated_records(data);
-    b2_counted_owners_from_records(data, &records)
 }
 
 pub(in crate::families) fn b2_counted_owner_payload(
@@ -1019,7 +827,6 @@ pub(crate) fn b2_owner_packets_from_records<'a>(
         .filter_map(|(frame, source_index)| b2_owner_packet_from_frame(data, frame, source_index))
 }
 
-/// Decode exactly one fixed-nine reference dialect from a complete payload.
 pub(crate) fn b2_owner_packet_from_frame(
     data: &[u8],
     frame: ConsolidatedFrame,
@@ -1112,10 +919,6 @@ pub(crate) fn b2_owner_identity_targets_from_records(
     targets
 }
 
-/// Select a fixed-nine boundary only when its complete resolved target set is
-/// one simple four-edge cycle. The endpoint records remain allocation-local;
-/// this predicate does not assign a face or promote the records to a global
-/// identity namespace.
 pub(in crate::families) fn b2_closed_owner_boundary_edges(
     targets: &[B2OwnerIdentityTarget],
     endpoint_records: &HashMap<usize, [usize; 2]>,
@@ -1184,7 +987,6 @@ pub(in crate::families) fn b2_closed_owner_boundary_edges(
         .then_some(edges)
 }
 
-/// Decode source-closed carrier/reference/side/owner chart productions.
 pub(crate) fn b2_owner_charts_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -1442,66 +1244,55 @@ fn owner_chart_bounds_match(
     tail: &CatiaOwnerNumericTail,
 ) -> bool {
     let (axis, lower, upper) = if carrier == B2OwnerChartCarrier::B28 {
-        (1, tail.lower(), tail.upper())
+        (0, tail.lower(), tail.upper())
     } else {
         (
-            2,
+            1,
             [tail.lower()[1], tail.lower()[0]],
             [tail.upper()[1], tail.upper()[0]],
         )
     };
     let side_lower = [lower[0], lower[1], upper[1]];
     let side_upper = [upper[0], lower[1], upper[1]];
-    let sides_match = (parameter_point_matches_tuple(points[0], axis, side_lower)
-        && parameter_point_matches_tuple(points[1], axis, side_upper))
-        || (parameter_point_matches_tuple(points[0], axis, side_upper)
-            && parameter_point_matches_tuple(points[1], axis, side_lower));
+    let sides_match = (is_constant_line(points[0], axis, side_lower)
+        && is_constant_line(points[1], axis, side_upper))
+        || (is_constant_line(points[0], axis, side_upper)
+            && is_constant_line(points[1], axis, side_lower));
     sides_match
-        && parameter_point_matches_boundary(points[2], axis, lower[1], [lower[0], upper[0]])
-        && parameter_point_matches_boundary(points[3], axis, upper[1], [lower[0], upper[0]])
+        && is_chart_boundary(points[2], axis, lower[1], [lower[0], upper[0]])
+        && is_chart_boundary(points[3], axis, upper[1], [lower[0], upper[0]])
 }
 
-fn parameter_point_matches_tuple(point: &B2ParameterPoint, axis: u8, expected: [f64; 3]) -> bool {
-    let control = expected
-        .iter()
-        .zip([0x10, 0x04, 0x08])
-        .fold(axis, |control, (value, bit)| {
-            if *value == 0.0 {
-                control | bit
-            } else {
-                control
-            }
-        });
-    let (values, len) = point.payload.scalars();
-    point.control == control
-        && expected
-            .into_iter()
-            .filter(|value| *value != 0.0)
-            .eq(values[..len].iter().copied())
+fn is_constant_line(point: &B2ParameterPoint, axis: usize, expected: [f64; 3]) -> bool {
+    point.line()
+        == Some(LineRecord::Constant {
+            axis,
+            fields: expected.map(|value| (value != 0.0).then_some(value)),
+        })
 }
 
-fn parameter_point_matches_boundary(
+fn is_chart_boundary(
     point: &B2ParameterPoint,
-    side_axis: u8,
+    side_axis: usize,
     boundary: f64,
     range: [f64; 2],
 ) -> bool {
-    if parameter_point_matches_tuple(point, 3 - side_axis, [boundary, range[0], range[1]]) {
+    if is_constant_line(point, 1 - side_axis, [boundary, range[0], range[1]]) {
         return true;
     }
     let half_span = range[1] * 0.5 - range[0] * 0.5;
     let midpoint = range[0] * 0.5 + range[1] * 0.5;
-    let (control, expected) = if side_axis == 1 {
-        (0x88, [-half_span, midpoint, boundary])
-    } else {
-        (0x48, [-half_span, boundary, midpoint])
+    let near = |actual: f64, expected: f64| {
+        (actual - expected).abs() <= EPS_PARAMETER_LINE * expected.abs().max(1.0)
     };
-    let (values, len) = point.payload.scalars();
-    point.control == control
-        && len == 3
-        && values[..3].iter().zip(expected).all(|(actual, expected)| {
-            (*actual - expected).abs() <= EPS_PARAMETER_LINE * expected.abs().max(1.0)
-        })
+    matches!(
+        point.line(),
+        Some(LineRecord::Axial { origin, axis, range: [first, _] })
+            if axis == side_axis
+                && near(first, -half_span)
+                && near(origin[axis], midpoint)
+                && near(origin[1 - axis], boundary)
+    )
 }
 
 fn b2_fixed_owner_packet(
@@ -1602,18 +1393,6 @@ fn b2_owner_numeric_tail(data: &[u8]) -> Option<CatiaOwnerNumericTail> {
     CatiaOwnerNumericTail::new(header, lower, upper, bounds)
 }
 
-/// Decode complete B-family class-`0x5b` and class-`0x5c` control records.
-///
-/// The B-family length byte closes the frame. The complete payload stays
-/// opaque until a source-closed field relation is established.
-#[must_use]
-#[cfg(test)]
-fn b2_class5b5c_records(data: &[u8]) -> Vec<B2Class5b5cRecord> {
-    let records = consolidated_records(data);
-    b2_class5b5c_records_from_records(data, &records)
-        .expect("decode the B2 class 5B and 5C control records")
-}
-
 pub(crate) fn b2_class5b5c_records_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -1638,14 +1417,6 @@ pub(crate) fn b2_class5b5c_records_from_records(
         });
     }
     Ok(output)
-}
-
-/// Decode structurally complete class-`0x5f` nodes.
-#[must_use]
-#[cfg(test)]
-fn b2_face_nodes_5f(data: &[u8]) -> Vec<B2FaceNode5f> {
-    let records = consolidated_records(data);
-    b2_face_nodes_5f_from_records(data, &records).collect()
 }
 
 pub(in crate::families) fn b2_face_nodes_5f_from_records<'a>(
@@ -1682,9 +1453,6 @@ pub(in crate::families) fn b2_face_nodes_5f_from_records<'a>(
     })
 }
 
-/// Bind immediately adjacent `5f,62` records when the terminal admits the
-/// packet dialect and its ninth identity is the checked successor of the node
-/// target.
 #[must_use]
 #[cfg(test)]
 fn b2_adjacent_face_owners(data: &[u8]) -> Vec<B2AdjacentFaceOwner> {
@@ -1733,15 +1501,6 @@ pub(crate) fn b2_adjacent_face_owners_from_records(
         }
     }
     adjacent
-}
-
-/// Bind immediately adjacent `5f,62` records when the count-framed packet's
-/// final identity is the checked successor of the node target.
-#[must_use]
-#[cfg(test)]
-fn b2_adjacent_face_counted_owners(data: &[u8]) -> Vec<B2AdjacentFaceCountedOwner> {
-    let records = consolidated_records(data);
-    b2_adjacent_face_counted_owners_from_records(data, &records)
 }
 
 pub(crate) fn b2_adjacent_face_counted_owners_from_records(
@@ -1844,7 +1603,6 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
     adjacent
 }
 
-/// Decode width-coded `b2/b3/b4 03 18` parameter-space records.
 #[must_use]
 #[cfg(test)]
 fn b2_parameter_points(data: &[u8]) -> Vec<B2ParameterPoint> {
@@ -1856,23 +1614,8 @@ pub(crate) fn b2_parameter_points_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2ParameterPoint> + 'a {
-    parameter_points(data, records, false)
-}
-
-pub(in crate::families) fn owned_parameter_points<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = B2ParameterPoint> + 'a {
-    parameter_points(data, records, true)
-}
-
-fn parameter_points<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-    owned: bool,
-) -> impl Iterator<Item = B2ParameterPoint> + 'a {
     family_frames_from_records(records, ConsolidatedFamily::B, 0x18).filter_map(move |frame| {
-        if frame.header_token != 5 && !owned {
+        if frame.header_token != 5 {
             return None;
         }
         let bytes = data.get(frame.payload..frame.end)?;
@@ -1945,56 +1688,33 @@ pub(crate) fn b2_plane_carriers_from_records(
             if lane.len() != count * size_of::<f64>() {
                 continue;
             }
-            let parsed = match layout {
-                B2PlaneCarrierLayout::ImplicitX | B2PlaneCarrierLayout::ImplicitY => {
-                    read_f64_array::<6>(lane, 0).map(|values| {
-                        let direction = if layout == B2PlaneCarrierLayout::ImplicitX {
-                            [1.0, 0.0, 0.0]
-                        } else {
-                            [0.0, 1.0, 0.0]
-                        };
-                        (
-                            [values[0], values[1]],
-                            None,
-                            direction,
-                            [values[2], values[3], values[4], values[5]],
-                        )
-                    })
-                }
-                B2PlaneCarrierLayout::DirectionX | B2PlaneCarrierLayout::DirectionY => {
-                    read_f64_array::<7>(lane, 0).map(|values| {
-                        let direction = if layout == B2PlaneCarrierLayout::DirectionX {
-                            [values[2].get(), 0.0, 0.0]
-                        } else {
-                            [0.0, values[2].get(), 0.0]
-                        };
-                        (
-                            [values[0], values[1]],
-                            None,
-                            direction,
-                            [values[3], values[4], values[5], values[6]],
-                        )
-                    })
-                }
-                B2PlaneCarrierLayout::DirectionXY => read_f64_array::<8>(lane, 0).map(|values| {
-                    (
-                        [values[0], values[1]],
-                        None,
-                        [values[2].get(), values[3].get(), 0.0],
-                        [values[4], values[5], values[6], values[7]],
-                    )
-                }),
-                B2PlaneCarrierLayout::SpatialImplicitY => {
-                    read_f64_array::<7>(lane, 0).map(|values| {
-                        (
-                            [values[0], values[1]],
-                            Some(values[2]),
-                            [0.0, 1.0, 0.0],
-                            [values[3], values[4], values[5], values[6]],
-                        )
-                    })
-                }
+            let Some(scalars) = finite_f64_lane(lane) else {
+                continue;
             };
+            let mut scalars = scalars.into_iter();
+            let mut next = || scalars.next();
+            let parsed = (|| {
+                let point = [next()?, next()?];
+                let origin_z = match layout {
+                    B2PlaneCarrierLayout::SpatialImplicitY => Some(next()?),
+                    _ => None,
+                };
+                let direction = match layout {
+                    B2PlaneCarrierLayout::ImplicitX => [1.0, 0.0, 0.0],
+                    B2PlaneCarrierLayout::ImplicitY | B2PlaneCarrierLayout::SpatialImplicitY => {
+                        [0.0, 1.0, 0.0]
+                    }
+                    B2PlaneCarrierLayout::DirectionX => [next()?.get(), 0.0, 0.0],
+                    B2PlaneCarrierLayout::DirectionY => [0.0, next()?.get(), 0.0],
+                    B2PlaneCarrierLayout::DirectionXY => [next()?.get(), next()?.get(), 0.0],
+                };
+                Some((
+                    point,
+                    origin_z,
+                    direction,
+                    [next()?, next()?, next()?, next()?],
+                ))
+            })();
             let Some((point, origin_z, direction, bounds)) = parsed else {
                 continue;
             };
@@ -2037,8 +1757,6 @@ pub(crate) fn b2_plane_carriers_from_records(
     carriers
 }
 
-/// Return the plane chart of a known selector. U is the stored or implicit
-/// horizontal direction, V is global +Z, and the normal is `unit(U × V)`.
 pub(in crate::families) fn b2_plane_geometry(carrier: &B2PlaneCarrier) -> Option<SurfaceGeometry> {
     let B2PlaneCarrierPayload::Plane {
         point,
@@ -2100,24 +1818,18 @@ pub(in crate::families) fn b2_class25_descriptors_from_records(
 /// Shared-edge parameter range stored in a `b2 03 23` packet.
 #[derive(Debug, Clone)]
 pub(crate) struct B2EdgeParameters {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Native shared-edge parameter range.
     pub(crate) range: IncreasingParameterInterval,
-    /// Shared-edge geometric tolerance.
     pub(crate) tolerance: FiniteReal,
 }
 
 /// Typed class-`0x18` descriptor immediately preceding a class-`0x25` edge.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Class25Descriptor {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Width-coded allocation identity.
     pub(crate) record_id: u32,
     /// Descriptor control byte (`0x02` or `0x0a`).
     pub(crate) control: u8,
-    /// Complete finite scalar lane containing two or three values.
     pub(crate) values: Vec<FiniteReal>,
 }
 
@@ -2141,13 +1853,13 @@ pub(in crate::families) fn b2_cone_point(cone: &B2Cone, uv: [f64; 2]) -> Option<
         phi.cos() * t1[1] + phi.sin() * t2[1],
         phi.cos() * t1[2] + phi.sin() * t2[2],
     ];
-    let axial = cone.half_angle.get().cos();
-    let transverse = cone.half_angle.get().sin();
-    let apex = cone.apex.get();
+    let height = uv[1] * cone.radial_angle.get().sin();
+    let radius = uv[1].mul_add(cone.radial_angle.get().cos(), cone.reference_radius.get());
+    let origin = cone.origin.get();
     Some(Point3::new(
-        apex.x + uv[1] * (axial * axis[0] + transverse * radial[0]),
-        apex.y + uv[1] * (axial * axis[1] + transverse * radial[1]),
-        apex.z + uv[1] * (axial * axis[2] + transverse * radial[2]),
+        origin.x + height * axis[0] + radius * radial[0],
+        origin.y + height * axis[1] + radius * radial[1],
+        origin.z + height * axis[2] + radius * radial[2],
     ))
 }
 
@@ -2182,63 +1894,28 @@ pub(in crate::families) fn b2_cylinder_point(
 /// Arc-length circle support stored in a `b2 03 19` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Circle {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Payload-layout discriminator.
     pub(crate) layout: crate::native::CatiaCircleLayout,
-    /// Compact persistent record identifier.
     pub(crate) record_id: u32,
-    /// Frame token following the record length.
     pub(crate) frame_token: u8,
-    /// Two center coordinates in the host-implied carrier plane.
     pub(crate) center_pair: FiniteVector<2>,
-    /// Circle radius in millimetres.
     pub(crate) radius: PositiveLength,
-    /// Arc-length parameter interval.
     pub(crate) range: IncreasingParameterInterval,
-    /// Length-valued angular chart shift.
     pub(crate) chart_shift: FiniteReal,
-}
-
-#[cfg(test)]
-impl B2Circle {
-    /// Whether the interval spans one complete circumference.
-    fn full_circle(&self) -> bool {
-        circle_range_is_full_turn(self.radius.get(), self.range.endpoints())
-    }
-}
-
-/// One clamped rational NURBS curve stored in a `b2 03 16` record.
-#[derive(Debug, Clone, PartialEq)]
-pub(in crate::families) struct B2NurbsCurve {
-    /// Record byte offset.
-    pub(in crate::families) pos: usize,
-    /// Width-coded record token.
-    pub(in crate::families) header_token: u32,
-    /// Exact neutral rational curve.
-    pub(in crate::families) geometry: NurbsCurve,
 }
 
 /// One spatial circle carrier stored in a `b2 03 0f` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) struct B2SpatialCircle {
-    /// Record byte offset.
     pub(in crate::families) pos: usize,
-    /// Width-coded record token.
     pub(in crate::families) header_token: u32,
-    /// Circle centre.
     pub(in crate::families) center: FinitePoint3,
-    /// Unit circle-plane normal and unit radial reference direction.
     pub(in crate::families) frame: OrthonormalFrame3,
-    /// Positive radius in millimetres.
     pub(in crate::families) radius: PositiveLength,
-    /// Stored arc-length interval.
     pub(in crate::families) range: IncreasingParameterInterval,
-    /// Stored chart shift.
     pub(in crate::families) chart_shift: FiniteReal,
 }
 
-/// Decode length-closed `b2/b3/b4 03 0f` spatial circles.
 #[must_use]
 #[cfg(test)]
 fn b2_spatial_circles(data: &[u8]) -> Vec<B2SpatialCircle> {
@@ -2283,149 +1960,19 @@ fn parse_b2_spatial_circle(data: &[u8], frame: ConsolidatedFrame) -> Option<B2Sp
     })
 }
 
-/// Decode length-closed `b2 03 16` rational NURBS curves.
-///
-/// The record stores one clamped span. The first compact integer is the degree,
-/// so the control-point and weight cardinalities are both `degree + 1`. The two
-/// knot limits occur twice and the second pair must reproduce the first pair.
-#[cfg(test)]
-fn b2_nurbs_curves(data: &[u8]) -> Vec<B2NurbsCurve> {
-    let records = consolidated_records(data);
-    b2_nurbs_curves_from_records(data, &records, &mut crate::nurbs::LaneRefusals::new())
-}
-
-pub(in crate::families) fn b2_nurbs_curves_from_records(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Vec<B2NurbsCurve> {
-    let mut curves = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x16) {
-        if let Some(curve) = parse_b2_nurbs_curve(data, frame, refusal) {
-            curves.push(curve);
-        }
-    }
-    curves
-}
-
-fn parse_b2_nurbs_curve(
-    data: &[u8],
-    frame: ConsolidatedFrame,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<B2NurbsCurve> {
-    let (degree, control_count, knot_start, knot_end, point_start, weight_start) = (|| {
-        let mut at = frame.payload;
-        let degree = compact_int(data, &mut at)?;
-        let control_count = usize::try_from(degree.checked_add(1)?).ok()?;
-        if !(1..=64).contains(&degree) || compact_int(data, &mut at)? != 2 {
-            return None;
-        }
-        if data.get(at) != Some(&0x0c) {
-            return None;
-        }
-        at += 1;
-        let knot_start = f64_le(data, at)?.get();
-        let knot_end = f64_le(data, at + 8)?.get();
-        at += 16;
-        if knot_start >= knot_end || compact_int(data, &mut at)? != 1 {
-            return None;
-        }
-        let point_start = at;
-        for _ in 0..control_count {
-            f64_point(data, at)?;
-            at += 24;
-        }
-        let weight_start = at;
-        for _ in 0..control_count {
-            PositiveReal::new(f64_le(data, at)?.get())?;
-            at += 8;
-        }
-        if compact_int(data, &mut at)? != 1 || compact_int(data, &mut at)? != 1 {
-            return None;
-        }
-        let repeated_start = f64_le(data, at)?.get();
-        let repeated_end = f64_le(data, at + 8)?.get();
-        let scale = f64_le(data, at + 16)?.get();
-        let offset = f64_le(data, at + 24)?.get();
-        at += 32;
-        if repeated_start.to_bits() != knot_start.to_bits()
-            || repeated_end.to_bits() != knot_end.to_bits()
-            || scale.to_bits() != 1.0f64.to_bits()
-            || offset.to_bits() != 0.0f64.to_bits()
-            || data.get(at..frame.end) != Some(&[0x00, 0x07])
-        {
-            return None;
-        }
-        Some((
-            degree,
-            control_count,
-            knot_start,
-            knot_end,
-            point_start,
-            weight_start,
-        ))
-    })()?;
-    let mut control_points = Vec::new();
-
-    for index in 0..control_count {
-        let point = f64_point(data, point_start + index * 24)?;
-        control_points.push(point);
-    }
-    let mut weights = Vec::new();
-
-    for index in 0..control_count {
-        let weight = f64_le(data, weight_start + index * 8)
-            .and_then(|weight| PositiveReal::new(weight.get()))?;
-        weights.push(NonZeroReal::from(weight));
-    }
-    let mut knots = Vec::new();
-
-    knots.extend(std::iter::repeat_with(|| knot_start).take(control_count));
-    knots.extend(std::iter::repeat_with(|| knot_end).take(control_count));
-    crate::nurbs::give_up_refused(
-        NurbsCurve::from_checked_lanes(degree, knots, control_points, Some(weights), false),
-        refusal,
-        format_args!("b2 NURBS curve record at byte {}", frame.pos),
-        crate::nurbs::SourceFrame {
-            kind: B2_NURBS_CURVE_PART,
-            offset: frame.pos,
-            bytes: data.get(frame.pos..frame.end)?,
-        },
-    )
-    .map(|geometry| B2NurbsCurve {
-        pos: frame.pos,
-        header_token: frame.header_token,
-        geometry,
-    })
-}
-
-/// The part a refused `b2 03 16` record is given up as (`catia.md`, Partial
-/// decode).
-const B2_NURBS_CURVE_PART: &str = "b2-nurbs-curve";
-
 /// Analytic cylinder support stored in a `b2 03 28` record.
 #[derive(Debug, Clone)]
 pub(crate) struct B2Cylinder {
-    /// Complete packed frame token with its declared width.
     pub(crate) header: crate::wire::records::WidthCodedToken,
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Cylinder-axis origin.
     pub(crate) origin: FinitePoint3,
-    /// Cylinder-axis unit direction and the unit direction from which the
-    /// circumferential parameter is measured.
     pub(crate) frame: UnitFrame3<RelaxedDeviation, HypotLength>,
-    /// Cylinder radius.
     pub(crate) radius: PositiveLength,
-    /// Arc-length circumferential range.
     pub(crate) u_range: IncreasingParameterInterval,
-    /// Axial range.
     pub(crate) v_range: IncreasingParameterInterval,
-    /// Layout-specific frame data.
     pub(crate) layout: B2CylinderLayout,
 }
 
-/// Layout of a consolidated `B:28` cylinder chart.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum B2CylinderLayout {
     /// Layout `0x5a` with a stored frame token.
@@ -2464,188 +2011,118 @@ impl B2Cylinder {
 /// Slant-coordinate cone chart stored in a `b2 03 29` record.
 #[derive(Debug, Clone)]
 pub(crate) struct B2Cone {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Cone apex.
-    pub(crate) apex: FinitePoint3,
-    /// Cone-axis unit direction and the first transverse unit direction.
+    pub(crate) origin: FinitePoint3,
     pub(crate) frame: UnitFrame3<RelaxedDeviation, SquaredLength>,
-    /// Second transverse unit direction.
     pub(crate) t2: RelaxedUnitVector3,
-    /// Cone half-angle in radians.
-    pub(crate) half_angle: Angle,
-    /// Reference radius of the conical surface, independent of the active chart ranges.
+    pub(crate) radial_angle: Angle,
     pub(crate) reference_radius: FiniteReal,
-    /// Active azimuth interval.
     pub(crate) angular_range: IncreasingParameterInterval,
-    /// Native slant-coordinate range.
     pub(crate) slant_range: IncreasingParameterInterval,
-    /// Divisor mapping the stored U coordinate to azimuth.
     pub(crate) angular_scale: PositiveReal,
-    /// Full-turn azimuth chart domain.
     pub(crate) angular_domain: IncreasingParameterInterval,
-    /// Neutral carrier: its origin is the axis point at the slant-interval
-    /// start and its radius is the cross-section radius there.
     pub(crate) surface: ConeSurface,
+}
+
+impl B2Cone {
+    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
+        azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get()))
+    }
+
+    pub(in crate::families) fn axial_per_slant(&self) -> f64 {
+        self.radial_angle.get().sin()
+    }
+
+    pub(in crate::families) fn surface_from_apex(&self) -> Option<ConeSurface> {
+        let height = self.reference_radius.get() * self.radial_angle.get().tan();
+        let apex = self
+            .origin
+            .get()
+            .translated(Vector3::from(self.frame.axis().get()), -height);
+        Some(ConeSurface::new(
+            FinitePoint3::new(apex)?,
+            self.frame.into(),
+            NonNegativeLength::ZERO,
+            PositiveReal::ONE,
+            self.surface.half_angle(),
+        ))
+    }
 }
 
 /// Axis-and-profile surface of revolution stored in a `b2 03 2d` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Revolution {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Reference-token dialect.
     pub(crate) reference_token: crate::native::CatiaRevolutionReferenceToken,
-    /// Stored nonzero profile reference; its namespace is unresolved.
     pub(crate) profile_reference: u16,
-    /// Axis-frame origin.
     pub(crate) origin: FinitePoint3,
-    /// First transverse unit direction, the profile-circle normal, as the
-    /// first direction and the second transverse unit direction, the
-    /// profile-circle zero-angle direction, as the second.
     pub(crate) profile_frame: UnitFrame3<ExactDeviation, SquaredLength>,
-    /// Revolution-axis direction.
     pub(crate) axis: ExactUnitVector3,
-    /// Stored angular parameter interval.
     pub(crate) angular_range: IncreasingParameterInterval,
-    /// Revolution-angle interval in radians: the stored angular parameter
-    /// interval divided by the angular scale.
     pub(crate) angular_interval: IncreasingParameterInterval,
-    /// Stored profile parameter interval.
     pub(crate) profile_range: IncreasingParameterInterval,
-    /// Positive angular chart scale.
     pub(crate) angular_scale: PositiveReal,
 }
 
-/// One revolution record whose profile interval identifies exactly one
-/// consolidated circle record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2ResolvedRevolution {
-    /// Ordinal among all decoded revolution records.
     pub(in crate::families) revolution_index: usize,
-    /// Surface-of-revolution record.
     pub(crate) revolution: B2Revolution,
-    /// Unique profile circle with the same stored parameter interval.
     pub(crate) profile: B2Circle,
 }
 
-/// Metric line profile stored in a `b2/b3/b4 03 0e` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2LineProfile {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Stored line origin.
     pub(crate) origin: FinitePoint3,
-    /// Unit line direction.
     pub(crate) direction: ExactUnitVector3,
-    /// Increasing stored parameter interval.
     pub(crate) range: IncreasingParameterInterval,
 }
 
 /// Radius-scaled sphere chart stored in a `b2 03 2a` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Sphere {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Sphere centre.
     pub(crate) center: FinitePoint3,
-    /// Sphere-axis unit direction and the first transverse unit direction.
     pub(crate) frame: UnitFrame3<ExactDeviation, HypotLength>,
-    /// Second transverse unit direction.
     pub(crate) direction_y: ExactHypotUnitVector3,
-    /// Sphere radius.
     pub(crate) radius: PositiveLength,
-    /// Parameterization radius scaling the native azimuth/latitude chart.
     pub(crate) construction_radius: PositiveLength,
-    /// Active azimuth interval.
     pub(crate) azimuth_range: IncreasingParameterInterval,
-    /// Active latitude interval.
     pub(crate) latitude_range: IncreasingParameterInterval,
 }
 
 /// Doubly periodic torus chart stored in a `b2 03 2b` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Torus {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Torus centre.
     pub(crate) center: FinitePoint3,
-    /// Torus-axis unit direction and the first transverse unit direction.
     pub(crate) frame: UnitFrame3<ExactDeviation, SquaredLength>,
-    /// Second transverse unit direction.
     pub(crate) direction_y: ExactUnitVector3,
-    /// Major radius.
     pub(crate) major_radius: PositiveLength,
-    /// Minor radius.
     pub(crate) minor_radius: PositiveLength,
-    /// Active major-angle interval.
     pub(crate) major_angular_range: IncreasingParameterInterval,
-    /// Full-turn major-angle chart domain.
     pub(crate) major_angular_domain: IncreasingParameterInterval,
-    /// Active minor-angle interval.
     pub(crate) minor_angular_range: IncreasingParameterInterval,
-    /// Full-turn minor-angle chart domain.
     pub(crate) minor_angular_domain: IncreasingParameterInterval,
-    /// Scale from major angle to stored U parameter.
     pub(crate) major_scale: PositiveReal,
-    /// Scale from minor angle to stored V parameter.
     pub(crate) minor_scale: PositiveReal,
 }
 
-fn b2_construction_offset_supports_from_records(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-) -> Vec<B2OffsetSupport> {
-    let mut out = Vec::new();
-    for frame in family_frames_from_records(records, ConsolidatedFamily::B, 0x30) {
-        let pos = frame.pos;
-        let payload = frame.payload;
-        if frame.header_token != 5 || data.get(payload) != Some(&0x05) {
-            continue;
-        }
-        let (support_id, at) = match data.get(payload + 1) {
-            Some(0x08) => {
-                let Some(value) = View::u16_le_at(data, payload + 2) else {
-                    continue;
-                };
-                (u32::from(value), payload + 4)
-            }
-            Some(0x0c) => {
-                let Some(value) = u32_le_24(data, payload + 2) else {
-                    continue;
-                };
-                (value, payload + 5)
-            }
-            _ => continue,
-        };
-        let Some(distance) = f64_le(data, at) else {
-            continue;
-        };
-        let Some(&kind) = data.get(at + 8) else {
-            continue;
-        };
-        let Some(fields) = read_f64_array::<4>(data, at + 9) else {
-            continue;
-        };
-        if kind != 0x01 || at + 41 != frame.end {
-            continue;
-        }
-        let fields = fields.map(FiniteReal::get);
-        let (Some(u_range), Some(v_range)) = (
-            IncreasingParameterInterval::new([fields[0], fields[1]]),
-            IncreasingParameterInterval::new([fields[2], fields[3]]),
-        ) else {
-            continue;
-        };
-        out.push(B2OffsetSupport {
-            pos,
-            support_id,
-            distance,
-            u_range,
-            v_range,
-        });
+impl B2Sphere {
+    pub(in crate::families) fn angles(&self, uv: [f64; 2]) -> [f64; 2] {
+        uv.map(|stored| stored / self.construction_radius.get())
     }
-    out
+}
+
+impl B2Torus {
+    pub(in crate::families) fn angles(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        let sense = azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()));
+        [
+            sense * u / self.major_scale.get(),
+            v / self.minor_scale.get(),
+        ]
+    }
 }
 
 /// Decode `b2 03 29` analytic cone charts.
@@ -2660,20 +2137,13 @@ pub(crate) fn b2_cones_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Cone> + 'a {
-    cone_charts(data, records, false).map(|(cone, _)| cone)
+    b2_cone_charts(data, records).map(|(cone, _)| cone)
 }
 
-pub(in crate::families) fn owned_cone_charts<'a>(
+/// The cone charts, each with whether its azimuth runs clockwise about the axis.
+pub(in crate::families) fn b2_cone_charts<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = (B2Cone, bool)> + 'a {
-    cone_charts(data, records, true)
-}
-
-fn cone_charts<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-    owned: bool,
 ) -> impl Iterator<Item = (B2Cone, bool)> + 'a {
     let mut frames = family_frames_from_records(records, ConsolidatedFamily::B, 0x29);
     std::iter::from_fn(move || loop {
@@ -2686,8 +2156,8 @@ fn cone_charts<'a>(
         let Some(stored) = read_f64_array::<23>(data, p) else {
             continue;
         };
-        let apex = FinitePoint3::from_coordinates(stored[0], stored[1], stored[2]);
-        let half_angle = Angle::from_assigned_real(stored[12]);
+        let origin = FinitePoint3::from_coordinates(stored[0], stored[1], stored[2]);
+        let radial_angle = Angle::from_assigned_real(stored[12]);
         let reference_radius = stored[13];
         let values = stored.map(FiniteReal::get);
         let t1: [f64; 3] = [values[3], values[4], values[5]];
@@ -2710,83 +2180,54 @@ fn cone_charts<'a>(
         ) else {
             continue;
         };
-        let frame = UnitFrame3::right_handed(axis, t1, t2)
-            .map(|f| (f, false))
-            .or_else(|| {
-                if !owned {
-                    return None;
-                }
-                let flipped = unit(t2.get().map(|value| -value))?;
-                Some((UnitFrame3::right_handed(axis, t1, flipped)?, true))
-            });
-        let Some((frame, reversed)) = frame else {
+        let Some((frame, reversed)) = UnitFrame3::either_handed(axis, t1, t2) else {
             continue;
         };
-        if !(0.0 < half_angle.get()
-            && half_angle.get() < std::f64::consts::FRAC_PI_2
-            && (periodic_angular_range_is_valid(angular_range, angular_domain)
-                || owned
-                    && periodic_angular_range_is_valid(angular_domain, angular_domain)
-                    && angular_domain[0] <= angular_range[0]
-                    && angular_range[0] < angular_range[1]
-                    && angular_range[1] <= angular_domain[1])
+        if !(0.0 < radial_angle.get()
+            && radial_angle.get() < std::f64::consts::FRAC_PI_2
+            && angular_range_is_in_turn(angular_range, angular_domain)
             && values[19] == 1.0
             && values[20] == 0.0)
         {
             continue;
         }
-        // The angular check admits a strictly increasing range inside a
-        // strictly increasing full-turn domain.
         let (Some(angular_range), Some(angular_domain)) = (
             IncreasingParameterInterval::new(angular_range),
             IncreasingParameterInterval::new(angular_domain),
         ) else {
             continue;
         };
-        let (axial, radius, axis_angle) = if owned {
-            let angle = Angle::new(std::f64::consts::FRAC_PI_2 - half_angle.get())?;
-            let slant_start = slant_range.lower();
-            let axial = slant_start * half_angle.get().sin();
-            let radius = NonNegativeLength::new(
-                slant_start.mul_add(half_angle.get().cos(), reference_radius.get()),
-            )?;
-            (axial, radius, angle)
-        } else {
-            let Some(slant_start) = NonNegativeLength::new(slant_range.lower()) else {
-                continue;
-            };
-            (
-                slant_start.get() * half_angle.get().cos(),
-                slant_start.scaled_by_sine(half_angle),
-                half_angle,
-            )
+        let (Some(half_angle), Some(radius)) = (
+            Angle::new(std::f64::consts::FRAC_PI_2 - radial_angle.get()),
+            cone_radius_at(reference_radius.get(), radial_angle, slant_range.lower()),
+        ) else {
+            continue;
         };
-        let (apex_point, axis) = (apex.get(), axis.get());
-        let Some(origin) = FinitePoint3::new(Point3::new(
-            apex_point.x + axial * axis[0],
-            apex_point.y + axial * axis[1],
-            apex_point.z + axial * axis[2],
-        )) else {
+        let start = origin.get().translated(
+            Vector3::from(axis.get()),
+            slant_range.lower() * radial_angle.get().sin(),
+        );
+        let Some(start) = FinitePoint3::new(start) else {
             continue;
         };
         return Some((
             B2Cone {
                 pos,
-                apex,
+                origin,
                 frame,
                 t2,
-                half_angle,
+                radial_angle,
                 reference_radius,
                 angular_range,
                 slant_range,
                 angular_scale,
                 angular_domain,
                 surface: ConeSurface::new(
-                    origin,
+                    start,
                     frame.into(),
                     radius,
                     PositiveReal::ONE,
-                    axis_angle,
+                    half_angle,
                 ),
             },
             reversed,
@@ -2852,9 +2293,6 @@ pub(crate) fn b2_revolutions_from_records<'a>(
         else {
             continue;
         };
-        // The cyclic form of the right-handed frame (direction_x,
-        // direction_y, axis): direction_y is perpendicular to the axis and
-        // their cross product is direction_x.
         let Some(profile_frame) = UnitFrame3::right_handed(direction_x, direction_y, axis) else {
             continue;
         };
@@ -2893,7 +2331,6 @@ pub(crate) fn b2_revolutions_from_records<'a>(
     })
 }
 
-/// Bind revolution profiles only by an exact, unique stored parameter interval.
 #[must_use]
 #[cfg(test)]
 fn b2_resolved_revolutions(data: &[u8]) -> Vec<B2ResolvedRevolution> {
@@ -2933,7 +2370,6 @@ pub(crate) fn b2_resolved_revolutions_from_records(
         .collect()
 }
 
-/// Decode exact B-family metric line profiles.
 #[must_use]
 #[cfg(test)]
 fn b2_line_profiles(data: &[u8]) -> Vec<B2LineProfile> {
@@ -3011,15 +2447,8 @@ fn torus_charts<'a>(
         let direction_x = ExactUnitVector3::new(direction_x)?;
         let direction_y = ExactUnitVector3::new(direction_y)?;
         let axis = ExactUnitVector3::new(axis)?;
-        let (axis_frame, reversed) = UnitFrame3::right_handed(axis, direction_x, direction_y)
-            .map(|frame| (frame, false))
-            .or_else(|| {
-                if !allow_reversed {
-                    return None;
-                }
-                let flipped = ExactUnitVector3::new(direction_y.get().map(|value| -value))?;
-                Some((UnitFrame3::right_handed(axis, direction_x, flipped)?, true))
-            })?;
+        let (axis_frame, reversed) = UnitFrame3::either_handed(axis, direction_x, direction_y)
+            .filter(|(_, reversed)| allow_reversed || !reversed)?;
         let major_radius = PositiveLength::new(major_radius)?;
         let minor_radius = PositiveLength::new(minor_radius)?;
         let major_scale = PositiveReal::new(major_scale)?;
@@ -3028,8 +2457,6 @@ fn torus_charts<'a>(
             && periodic_angular_range_is_valid(minor_angular_range, minor_angular_domain)
             && values[24] == 0.0)
             .then_some(())?;
-        // Each angular check admits a strictly increasing range inside a
-        // strictly increasing full-turn domain.
         Some((
             B2Torus {
                 pos: frame.pos,
@@ -3100,21 +2527,17 @@ pub(crate) fn b2_spheres_from_records<'a>(
             direction_y,
             radius,
             construction_radius,
-            // The sphere chart check admits strictly increasing azimuth
-            // and latitude ranges.
             azimuth_range: IncreasingParameterInterval::new(azimuth_range)?,
             latitude_range: IncreasingParameterInterval::new(latitude_range)?,
         })
     })
 }
 
-/// Return the neutral carrier of a decoded B2 slant-coordinate cone chart.
 #[must_use]
 pub(in crate::families) fn b2_cone_geometry(cone: &B2Cone) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.surface))
 }
 
-/// Build the exact neutral carrier of a validated radius-scaled sphere chart.
 #[must_use]
 pub(in crate::families) fn b2_sphere_geometry(sphere: &B2Sphere) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
@@ -3126,7 +2549,6 @@ pub(in crate::families) fn b2_sphere_geometry(sphere: &B2Sphere) -> SurfaceGeome
     ))
 }
 
-/// Build the exact neutral carrier of a validated doubly periodic torus chart.
 #[must_use]
 pub(in crate::families) fn b2_torus_geometry(torus: &B2Torus) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
@@ -3264,14 +2686,6 @@ pub(crate) fn cylinder_range_origin(radius: f64, u_range: [f64; 2]) -> f64 {
     (u_range[0] + u_range[1]) * 0.5 - std::f64::consts::PI * radius
 }
 
-/// Decode `b2 03 19` arc-length circle supports.
-#[must_use]
-#[cfg(test)]
-fn b2_circles(data: &[u8]) -> Vec<B2Circle> {
-    let records = consolidated_records(data);
-    b2_circles_from_records(data, &records).collect()
-}
-
 pub(crate) fn b2_circles_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
@@ -3379,54 +2793,44 @@ pub(in crate::families) fn b2_edge_parameters_from_records<'a>(
     })
 }
 
-/// Decode `b2 03 31` offset-surface constructors.
-#[must_use]
-#[cfg(test)]
-fn b2_offset_supports(data: &[u8]) -> Vec<B2OffsetSupport> {
-    let records = consolidated_records(data);
-    b2_offset_supports_from_records(data, &records)
-}
-
 pub(in crate::families) fn b2_offset_supports_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2OffsetSupport> {
-    let mut offsets = family_frames_from_records(records, ConsolidatedFamily::B, 0x31)
-        .filter_map(|frame| {
-            if frame.header_token != 5 {
+    const PRECEDING_RECORD: AllocationReference = AllocationReference {
+        value: 1,
+        encoding: AllocationReferenceEncoding::BackwardDistance,
+    };
+    let mut offsets = records
+        .iter()
+        .filter(|record| record.family() == ConsolidatedFamily::B && record.header_token() == 5)
+        .filter_map(|record| {
+            let offset = OffsetRecord::read(record.class(), data.get(record.payload()?)?)?;
+            let scalars = offset.scalars?;
+            if offset.support.encoding != AllocationReferenceEncoding::WidthCoded
+                || offset
+                    .result
+                    .is_some_and(|result| result != PRECEDING_RECORD)
+                || scalars
+                    .result_class
+                    .is_some_and(|class| class != (ConsolidatedFamily::B, 0x31))
+            {
                 return None;
             }
-            let length = frame.end - frame.payload;
-            let (support_id, at) = match data.get(frame.payload) {
-                Some(0x08) if length == 0x2b => (
-                    u32::from(View::u16_le_at(data, frame.payload + 1)?),
-                    frame.payload + 3,
-                ),
-                Some(0x0c) if length == 0x2c => {
-                    (u32_le_24(data, frame.payload + 1)?, frame.payload + 4)
-                }
-                _ => return None,
-            };
-            let [distance, u0, v0, u1, v1] = read_f64_array::<5>(data, at)?;
+            let [u_range, v_range] = scalars.limits;
             Some(B2OffsetSupport {
-                pos: frame.pos,
-                support_id,
-                distance,
-                u_range: IncreasingParameterInterval::new([u0.get(), u1.get()])?,
-                v_range: IncreasingParameterInterval::new([v0.get(), v1.get()])?,
+                pos: record.byte_offset(),
+                support_id: offset.support.value,
+                distance: scalars.distance,
+                u_range,
+                v_range,
             })
         })
         .collect::<Vec<_>>();
-    let extra = b2_construction_offset_supports_from_records(data, records);
-
-    offsets.extend(extra);
-    offsets.sort_unstable_by_key(|left| left.pos);
+    offsets.sort_unstable_by_key(|offset| offset.pos);
     offsets
 }
 
-/// Bind each offset constructor to the unique consolidated NURBS carrier whose
-/// parameter domain contains the offset box and whose V-knot lane contains both
-/// serialized V limits.
 pub(in crate::families) fn offset_support_carriers(
     offsets: &[B2OffsetSupport],
     carriers: &[FreeformSurface],
@@ -3472,14 +2876,6 @@ pub(in crate::families) fn offset_support_carriers(
         bindings.push(if ambiguous { None } else { selected });
     }
     bindings
-}
-
-/// Decode width-coded `b2/b3/b4 03 20` consolidated UV jets.
-#[must_use]
-#[cfg(test)]
-fn b2_pcurves(data: &[u8]) -> Vec<ConsolidatedPcurve> {
-    let records = consolidated_records(data);
-    crate::wire::records::family_pcurves_from_records(data, &records, ConsolidatedFamily::B)
 }
 
 #[cfg(test)]

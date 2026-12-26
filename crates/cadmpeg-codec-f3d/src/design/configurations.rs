@@ -6,13 +6,15 @@ use cadmpeg_core::container::ContainerRole;
 use crate::container::ContainerScan;
 use crate::design::parameters::Parameter;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::records::configuration::table::{
-    ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
-};
-use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind};
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::configuration::table::{
+    ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
+};
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
+use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -31,17 +33,12 @@ fn configuration_property_key(
         .ok_or_else(|| CodecError::malformed("configuration property key is blank"))
 }
 
-/// Configuration documents and the count of root records that no table
-/// document receives.
 #[derive(Debug, Default)]
 pub(crate) struct DecodedConfigurations {
     pub(crate) documents: Vec<DesignConfiguration>,
-    pub(crate) unbound_roots: usize,
+    pub(crate) unbound_roots: NamedRecords,
 }
 
-/// Decode every JSON design-configuration table and rule entry, and attach the
-/// active row of the Design root record to its table document. An entry that
-/// does not decode is given up as an archive-entry part into `given_up`.
 pub(crate) fn decode_configurations(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -64,7 +61,8 @@ pub(crate) fn decode_configurations(
         }
     }
     let roots = crate::design::decode::configuration_root::decode_configuration_roots(scan)?;
-    let unbound_roots = roots.unparsed + attach_roots(&mut documents, roots.rows)?;
+    let mut unbound_roots = roots.unparsed;
+    unbound_roots.append(&attach_roots(&mut documents, roots.rows)?);
     Ok(DecodedConfigurations {
         documents,
         unbound_roots,
@@ -90,27 +88,29 @@ fn decode_configuration_document(
     DesignConfiguration::try_new(name.to_owned(), kind, payload)
 }
 
-/// Attach the active row of the one root record to its table document, and
-/// count the root records that no table document receives.
 fn attach_roots(
     documents: &mut [DesignConfiguration],
-    rows: Vec<crate::records::configuration::DesignConfigurationActiveRow>,
-) -> Result<usize, CodecError> {
+    rows: Vec<cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow>,
+) -> Result<NamedRecords, CodecError> {
+    let name = |row: &cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow| {
+        format!("record {} of table {}", row.record_index, row.table_id)
+    };
+    let mut unbound = NamedRecords::default();
     if rows.len() > 1 {
-        return Ok(rows.len());
+        for row in &rows {
+            unbound.push(&name(row));
+        }
+        return Ok(unbound);
     }
-    let mut unbound = 0;
     for row in rows {
         match root_document(documents, &row.table_id) {
             Some(index) => documents[index].set_active_row(row)?,
-            None => unbound += 1,
+            None => unbound.push(&name(&row)),
         }
     }
     Ok(unbound)
 }
 
-/// The table document that holds `table_id`; with no such document, the only
-/// table document.
 pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -> Option<usize> {
     let table_documents = || {
         documents
@@ -128,17 +128,13 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     candidates.is_empty().then_some(index)
 }
 
-/// The stored records that configured objects name by indexed-record index.
 pub(crate) struct ConfigurationTargets<'a> {
-    pub(crate) parameters: &'a [crate::records::parameters::DesignParameter],
-    pub(crate) owners: &'a [crate::records::parameters::DesignParameterOwner],
-    pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
-    /// The prefix of the one document whose records the columns name, or
-    /// `None` where the records are of one document.
+    pub(crate) parameters: &'a [cadmpeg_f3d_native::records::parameters::DesignParameter],
+    pub(crate) owners: &'a [cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
+    pub(crate) scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     pub(crate) document: Option<&'a str>,
 }
 
-/// The first of `values`, where all of them have one `key`.
 fn unique<T, K: PartialEq>(
     mut values: impl Iterator<Item = T>,
     key: impl Fn(&T) -> K,
@@ -151,33 +147,30 @@ fn unique<T, K: PartialEq>(
 impl<'a> ConfigurationTargets<'a> {
     fn holds(&self, id: &str) -> bool {
         self.document
-            .is_none_or(|document| crate::ids::document_prefix(id) == document)
+            .is_none_or(|document| cadmpeg_f3d_native::ids::document_prefix(id) == document)
     }
 
-    /// The parameter record `record_index`, limited to `stream` when it is
-    /// stated.
     fn parameter_in(
         &self,
         record_index: u32,
         stream: Option<&str>,
-    ) -> Option<&'a crate::records::parameters::DesignParameter> {
+    ) -> Option<&'a cadmpeg_f3d_native::records::parameters::DesignParameter> {
         unique(
             self.parameters.iter().filter(|parameter| {
                 parameter.record_index == record_index
                     && self.holds(&parameter.id)
                     && stream.is_none_or(|stream| {
-                        crate::ids::native_stream(&parameter.id) == Some(stream)
+                        cadmpeg_f3d_native::ids::native_stream(&parameter.id) == Some(stream)
                     })
             }),
             |parameter| crate::record_ids::neutral_parameter_id(parameter),
         )
     }
 
-    /// The parameter record that a column of `target` names.
     pub(crate) fn parameter(
         &self,
         target: &ColumnTarget,
-    ) -> Option<&'a crate::records::parameters::DesignParameter> {
+    ) -> Option<&'a cadmpeg_f3d_native::records::parameters::DesignParameter> {
         match target {
             ColumnTarget::Parameter(record) => self.parameter_in(*record, None),
             ColumnTarget::OwnedParameter(record) => {
@@ -187,25 +180,24 @@ impl<'a> ConfigurationTargets<'a> {
                         .filter(|owner| owner.record_index() == *record && self.holds(owner.id())),
                     |owner| {
                         (
-                            crate::ids::native_stream(owner.id()).map(str::to_owned),
+                            cadmpeg_f3d_native::ids::native_stream(owner.id()).map(str::to_owned),
                             owner.parameter_record_index(),
                         )
                     },
                 )?;
                 self.parameter_in(
                     owner.parameter_record_index(),
-                    Some(crate::ids::native_stream(owner.id())?),
+                    Some(cadmpeg_f3d_native::ids::native_stream(owner.id())?),
                 )
             }
             ColumnTarget::Property(_) | ColumnTarget::Feature(_) => None,
         }
     }
 
-    /// The parameter scope record `record_index`.
     pub(crate) fn scope(
         &self,
         record_index: u32,
-    ) -> Option<&'a crate::records::feature::scope::DesignParameterScope> {
+    ) -> Option<&'a cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> {
         unique(
             self.scopes
                 .iter()
@@ -215,8 +207,6 @@ impl<'a> ConfigurationTargets<'a> {
     }
 }
 
-/// What the columns of a configuration table name, each column by its id and
-/// target.
 pub(crate) trait ColumnRecords {
     /// A parameter and the quantity of its number, where it has one.
     fn parameter(
@@ -228,8 +218,6 @@ pub(crate) trait ColumnRecords {
     fn feature(&self, column: &str, scope: u32) -> Option<FeatureId>;
 }
 
-/// What the columns name of the features and the parameters that the records
-/// state.
 pub(crate) struct StatedTargets<'a> {
     pub(crate) targets: ConfigurationTargets<'a>,
     pub(crate) parameters: &'a HashMap<&'a ParameterId, &'a Parameter>,
@@ -253,22 +241,18 @@ impl ColumnRecords for StatedTargets<'_> {
     }
 }
 
-/// A row of a configuration table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Configuration {
     pub(crate) id: ConfigurationId,
-    /// The id of the document that holds the table.
     pub(crate) document: String,
     pub(crate) ordinal: u32,
     pub(crate) active: bool,
     pub(crate) name: Option<String>,
     pub(crate) properties: BTreeMap<NonBlankString, String>,
     pub(crate) parameters: BTreeMap<ParameterId, ParameterCell>,
-    /// Whether the row computes each feature that it toggles.
     pub(crate) features: BTreeMap<FeatureId, bool>,
 }
 
-/// The expression and the value that a row gives a parameter.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ParameterCell {
     pub(crate) expression: String,
@@ -289,7 +273,6 @@ pub(crate) enum CellValue {
 }
 
 impl CellValue {
-    /// The number `value` of `quantity`, in mm, in rad, or without a unit.
     fn of(quantity: Quantity, value: FiniteReal) -> Option<Self> {
         match quantity {
             Quantity::LENGTH => Length::new(value.get()).map(Self::Length),
@@ -298,8 +281,16 @@ impl CellValue {
         }
     }
 
-    /// `value` of a design parameter of `kind`. A value of no stated kind has
-    /// none.
+    pub(crate) fn number(&self) -> Option<Value> {
+        let (value, quantity) = match self {
+            Self::Length(value) => (FiniteReal::new(value.get())?, Quantity::LENGTH),
+            Self::Angle(value) => (FiniteReal::new(value.get())?, Quantity::ANGLE),
+            Self::Real(value) => (*value, Quantity::REAL),
+            Self::Integer(_) | Self::Boolean(_) | Self::String(_) => return None,
+        };
+        Some(Value::Number { value, quantity })
+    }
+
     pub(crate) fn stated(value: &ParameterValue, kind: Option<&ValueKind>) -> Option<Self> {
         let kind = kind?;
         match value {
@@ -320,7 +311,6 @@ impl CellValue {
         }
     }
 
-    /// The value as a design parameter states it.
     pub(crate) fn design(&self) -> Option<ParameterValue> {
         match self {
             Self::Length(length) => FiniteReal::new(length.get()).map(ParameterValue::Number),
@@ -332,7 +322,6 @@ impl CellValue {
         }
     }
 
-    /// The quantity of the value, where it is a number.
     pub(crate) fn quantity(&self) -> Option<Quantity> {
         match self {
             Self::Length(_) => Some(Quantity::LENGTH),
@@ -342,8 +331,6 @@ impl CellValue {
         }
     }
 
-    /// The value of the same quantity whose number in database units is
-    /// `evaluated`.
     pub(crate) fn evaluated(&self, evaluated: FiniteReal) -> Option<Self> {
         Self::of(
             self.quantity()?,
@@ -355,14 +342,12 @@ impl CellValue {
     }
 }
 
-/// A parameter in a row that has no cell for it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnParameter {
     pub(crate) name: String,
     pub(crate) cell: ParameterCell,
 }
 
-/// A feature in a row that has no cell for it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnFeature {
     pub(crate) name: Option<String>,
@@ -375,8 +360,6 @@ impl OwnFeature {
     }
 }
 
-/// The one table whose rows the configurations state, the only
-/// table of `native` that holds rows, with the position of its document.
 fn projected_table<'a>(
     native: &[&'a DesignConfiguration],
 ) -> Result<Option<(usize, &'a ConfigurationTable)>, CodecError> {
@@ -400,9 +383,6 @@ fn projected_table<'a>(
     Ok(first)
 }
 
-/// The table at `table`, the position of a document of `documents` and of
-/// the table in the document's `tables` array, with the position of its
-/// document.
 pub(crate) fn table_at(
     documents: &[DesignConfiguration],
     table: Option<(usize, usize)>,
@@ -416,18 +396,12 @@ pub(crate) fn table_at(
     Some((document, table))
 }
 
-/// The configurations of configuration documents, and the table whose rows
-/// state them.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TableRows {
-    /// The position of the table's document, and of the table in the
-    /// document's `tables` array.
     pub(crate) table: Option<(usize, usize)>,
     pub(crate) configurations: Vec<Configuration>,
 }
 
-/// Read the rows of the one populated table. Rule documents remain native
-/// because a rule is a selector, not a model variant.
 pub(crate) fn read(
     native: &[&DesignConfiguration],
     targets: &impl ColumnRecords,
@@ -482,12 +456,12 @@ fn read_row(
     targets: &impl ColumnRecords,
 ) -> Result<Configuration, CodecError> {
     let record = document.id();
-    let (namespace, _) = crate::ids::derived(
+    let (namespace, _) = cadmpeg_f3d_native::ids::derived(
         &record,
         cadmpeg_ir::identity_namespace!("f3d", "configuration", "variant"),
     );
     let mut configuration = Configuration {
-        id: crate::ids::configuration_id(&namespace, document.entry_name(), &row.id),
+        id: cadmpeg_f3d_native::ids::configuration_id(&namespace, document.entry_name(), &row.id),
         document: record,
         ordinal,
         active,
@@ -565,7 +539,7 @@ fn read_row(
 /// supplies the state of a feature whose records do not decide it and which is
 /// not of `producers` (f3d.md §1.2). Returns these states by feature.
 pub(crate) fn configure(
-    native: &mut crate::native::F3dNative,
+    native: &mut cadmpeg_f3d_native::native::F3dNative,
     producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
 ) -> BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool> {
     let mut configured = BTreeMap::new();

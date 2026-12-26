@@ -10,14 +10,15 @@ use std::num::NonZeroU32;
 use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, ScaleFrom};
+use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId};
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
@@ -33,7 +34,7 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
-use super::hosts::{follow, Frame, Host, Hosts, On};
+use super::hosts::{Frame, Host, Hosts, On};
 use super::{
     bool_property, dimension_type, number_format, optional_scalar_property,
     optional_vector_property, texts, DimensionType,
@@ -46,8 +47,6 @@ use crate::native::{
     model_id, parse_bool, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
 };
 
-/// The stored properties that state how the application edits and draws an
-/// annotation.
 const SETTINGS: &[&str] = &[
     "AnnoText",
     "AreaLeaderPoint",
@@ -77,7 +76,6 @@ const SETTINGS: &[&str] = &[
     "Width",
 ];
 
-/// The options of a dimension object that its presentation holds.
 const DISPLAY_OPTIONS: &[&str] = &[
     "AngleOverride",
     "Arbitrary",
@@ -89,7 +87,6 @@ const DISPLAY_OPTIONS: &[&str] = &[
     "Y",
 ];
 
-/// The types of a stored deviation that `FreeCAD` restores.
 const TOLERANCE_TYPES: &[&str] = &[
     "App::PropertyQuantityConstraint",
     "App::PropertyQuantity",
@@ -107,7 +104,6 @@ pub(crate) struct Sources<'a> {
     pub(crate) program_version: Option<&'a str>,
 }
 
-/// The records the annotation objects state.
 #[derive(Default)]
 struct Stated {
     annotations: Vec<PmiAnnotation>,
@@ -186,8 +182,6 @@ pub(crate) fn transfer(
     Ok(())
 }
 
-/// The leader objects whose view provider reads the way points as the pixels
-/// that `FreeCAD` before 1.0 stored.
 fn pixel_leaders(gui: &crate::gui::Graph) -> HashSet<&str> {
     let pixels = gui
         .properties
@@ -209,7 +203,6 @@ fn pixel_leaders(gui: &crate::gui::Graph) -> HashSet<&str> {
         .collect()
 }
 
-/// The scale and the rotation of the drawing records that hold annotations.
 struct Frames<'a> {
     drawings: HashMap<&'a DrawingId, &'a Drawing>,
     listed: HashMap<&'a DrawingId, (&'a DrawingId, Option<Angle>)>,
@@ -255,29 +248,19 @@ impl<'a> Frames<'a> {
         }
     }
 
-    /// The scale in force: the record's own, or that of the group that lists
-    /// it, or the page's where the record takes it from there.
     fn scale(&self, id: &DrawingId) -> Option<PositiveReal> {
-        let (own, from) = match &self.drawings.get(id)?.definition {
-            DrawingDefinition::View(view) => {
-                let group = self.listed.get(id).and_then(|(lister, _)| {
-                    let lister = self.drawings.get(lister)?;
-                    matches!(lister.definition, DrawingDefinition::ProjectionGroup(_))
-                        .then_some(&lister.id)
-                });
-                let of_group = || self.scale(group?);
-                (view.scale.or_else(of_group), view.scale_from)
-            }
-            DrawingDefinition::ProjectionGroup(group) => (group.scale, group.scale_from),
-            _ => return None,
+        let DrawingDefinition::View(view) = &self.drawings.get(id)?.definition else {
+            return None;
         };
-        own.or_else(|| {
-            from.filter(|from| *from == ScaleFrom::Sheet)?;
-            self.sheet_scales.get(id).copied().flatten()
-        })
+        let group = self.listed.get(id).and_then(|(lister, _)| {
+            match &self.drawings.get(lister)?.definition {
+                DrawingDefinition::ProjectionGroup(group) => Some(group),
+                _ => None,
+            }
+        });
+        view.scale_in_force(group, self.sheet_scales.get(id).copied().flatten())
     }
 
-    /// Whether the record that lists `id` does not turn it.
     fn is_upright(&self, id: &DrawingId) -> bool {
         self.listed
             .get(id)
@@ -292,26 +275,17 @@ impl<'a> Frames<'a> {
     }
 }
 
-/// Reads one annotation object.
 struct Reader<'a, 'ctx> {
     facts: Facts<'a, 'ctx>,
     record: &'a SemanticAnnotationRecord,
     sources: &'a Sources<'a>,
     frames: &'a Frames<'a>,
     pixel_leaders: &'a HashSet<&'a str>,
-    /// The program that wrote the document turns a balloon's tip with its
-    /// view, a picture and a symbol without what lies on them, and moves a
-    /// weld symbol to its position.
     since_1_0: bool,
-    /// The program that wrote the document draws a text with the stored size
-    /// as its em.
     em_heights: bool,
-    /// The pictures and the symbols that have a rotation.
     turned: &'a HashSet<&'a str>,
     host: Option<&'a Host>,
-    /// A link of the object names more than the annotation's targets state.
     members_left_out: bool,
-    /// The values of the properties whose type gives them no option.
     options: BTreeMap<&'static str, NativeOption>,
 }
 
@@ -404,6 +378,10 @@ impl Reader<'_, '_> {
         presentation.assets = self
             .facts
             .assets(self.sources.entries, &mut stated.assets)?;
+        if presentation.form == Some(PresentationForm::Symbol) {
+            let picture = self.facts.symbol_picture(&mut stated.assets)?;
+            presentation.assets.extend(picture);
+        }
         let mut annotation = PmiAnnotation::new(
             annotation_id(&self.record.object, "presentation")?,
             Vec::new(),
@@ -457,7 +435,6 @@ impl Reader<'_, '_> {
             });
         }
         let targets = self.targets(&dimension.dimension);
-        // Each of two references is a side.
         if targets.len() == 2 && !self.members_left_out && dimension.dimension.admits_first_side() {
             dimension.first_side = Some(NonZeroU32::MIN);
         }
@@ -524,9 +501,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// States the remaining properties, and charges what is unstated. The
-    /// shown tolerance texts are display facts, unless they are the
-    /// tolerance.
     fn finish(
         mut self,
         mut presentation: PmiAnnotation,
@@ -590,9 +564,6 @@ impl Reader<'_, '_> {
         stated.annotations.push(presentation);
     }
 
-    /// Where the annotation lies, with the position `at` reads where the
-    /// stored one is measured from there. A position read in the listing
-    /// frame carries the loss that names that frame.
     fn placement(
         &mut self,
         losses: &mut Vec<LossNote>,
@@ -655,8 +626,6 @@ impl Reader<'_, '_> {
         }))
     }
 
-    /// The stored position, millimetres on the sheet from what the
-    /// annotation lies on.
     fn offset(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
         let position = self.position()?;
         if position.is_some() {
@@ -677,7 +646,6 @@ impl Reader<'_, '_> {
             .and_then(|(x, y)| FiniteVector::new([x, y])))
     }
 
-    /// A picture, a symbol, and a note turn about their position.
     fn rotation(&mut self, placement: &mut Option<Placement>) -> Result<(), CodecError> {
         if !self.host.is_some_and(Host::positions) {
             return Ok(());
@@ -692,7 +660,6 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// The view the annotation is placed on and measured from.
     fn view(&self) -> Option<&DrawingId> {
         match self.host {
             Some(Host {
@@ -708,7 +675,6 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// `FreeCAD` scales a balloon's position by its view.
     fn balloon_at(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
         let Some(scale) = self.view().and_then(|view| self.frames.scale(view)) else {
             return Ok(None);
@@ -723,8 +689,6 @@ impl Reader<'_, '_> {
         Ok(at)
     }
 
-    /// What a balloon points at, in the frame of its view. `FreeCAD` before
-    /// 1.0 turns a view and not the tips in it.
     fn tip(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
         let framed = self
             .view()
@@ -743,13 +707,6 @@ impl Reader<'_, '_> {
         Ok(tip)
     }
 
-    /// The attach point and the path of a leader, both from its view's origin
-    /// in sheet millimetres. The stored attach point is scaled and turned with
-    /// the view. The stored points run from the attach point with y down, and
-    /// `Scalable` and `RotatesWithParent` state what they follow.
-    /// `AutoHorizontal` lays the last segment along the sheet's x axis: where
-    /// the view turns too, releases differ on the outcome, which is unstated.
-    /// Releases that store no `RotatesWithParent` store the points in pixels.
     fn leader(&mut self) -> Result<(Option<FiniteVector<2>>, Vec<FiniteVector<2>>), CodecError> {
         let nothing = (None, Vec::new());
         let Some((view, scale)) = self
@@ -820,14 +777,11 @@ impl Reader<'_, '_> {
         Ok((at, path))
     }
 
-    /// The points of a vector list, where its side entry reads.
     fn points(&self, name: &str) -> Option<Vec<FiniteVector<3>>> {
         let property = self.facts.stored(name).ok()??;
         crate::product::parse_vector_list(property, self.sources.entries).ok()
     }
 
-    /// Where a model-space annotation's text is. A label's text position is
-    /// measured from its base, where its line starts.
     fn model_point(&mut self) -> Result<Option<FinitePoint3>, CodecError> {
         let vector = |reader: &Self, name| {
             let vector = optional_vector_property(
@@ -866,8 +820,6 @@ impl Reader<'_, '_> {
         (!text.is_empty()).then_some(text)
     }
 
-    /// A rich annotation is HTML. Where it marks its characters up, the
-    /// source text stays a setting.
     fn rich_text(&mut self, text: Option<Vec<String>>) -> Option<String> {
         let stored = text?.join("\n");
         let shown = super::text::plain(&stored);
@@ -903,8 +855,6 @@ impl Reader<'_, '_> {
         Ok((!style.is_empty()).then_some(style))
     }
 
-    /// The kind of what a dimension measures. The selection of a horizontal
-    /// or vertical distance, and that of an extent, is `along`.
     fn kind(&mut self, kind: &DimensionType) -> Result<PmiDimensionKind, CodecError> {
         if self.record.kind == AnnotationRuntimeType::DrawViewDimExtent {
             return Ok(PmiDimensionKind::Extent);
@@ -945,8 +895,6 @@ impl Reader<'_, '_> {
         Ok(measured)
     }
 
-    /// The sheet axis of a value measured in a view. `FreeCAD` measures the
-    /// full length in the model.
     fn along(
         &mut self,
         kind: &DimensionType,
@@ -973,9 +921,6 @@ impl Reader<'_, '_> {
         Ok(Some(along))
     }
 
-    /// States the tolerance, and whether the tolerance texts are the
-    /// tolerance. Stored deviations that the dimension does not show stay
-    /// options.
     fn tolerance(&mut self, dimension: &mut PmiDimension) -> Result<bool, CodecError> {
         let basic = self.facts.flag("TheoreticalExact")? == Some(true);
         let ctx = self.facts.ctx;
@@ -1005,14 +950,16 @@ impl Reader<'_, '_> {
         let under = deviation("UnderTolerance")?;
         let upper = over;
         let lower = if equal { over.map(|over| -over) } else { under };
-        // A deviation the source does not store is zero in the application.
         let limits = (upper.unwrap_or(0.0), lower.unwrap_or(0.0));
         let shown = over.is_some() || under.is_some();
         if basic {
             dimension.tolerance = Some(Tolerance::Basic);
-        } else if !texts && quantity.is_some() && limits.0 > limits.1 {
-            if let Some((lower, upper)) = FiniteReal::new(limits.1).zip(FiniteReal::new(limits.0)) {
-                dimension.tolerance = Some(Tolerance::Deviations(Deviations { lower, upper }));
+        } else if !texts && quantity.is_some() {
+            let pair = FiniteReal::new(limits.1).zip(FiniteReal::new(limits.0));
+            if let Some(DeviationPair::Ordered(deviations)) =
+                pair.map(|(lower, upper)| DeviationPair::new(lower, upper))
+            {
+                dimension.tolerance = Some(Tolerance::Deviations(deviations));
             }
         }
         let stated = matches!(dimension.tolerance, Some(Tolerance::Deviations(_)));
@@ -1034,7 +981,6 @@ impl Reader<'_, '_> {
         Ok(texts)
     }
 
-    /// The directions of a distance's lines, where the dimension has its own.
     fn line_directions(&mut self, admitted: bool) -> Result<Option<LineDirections>, CodecError> {
         match bool_property(self.facts.ctx, self.facts.owned, "AngleOverride")? {
             Some(true) if admitted => {}
@@ -1067,9 +1013,6 @@ impl Reader<'_, '_> {
         }))
     }
 
-    /// What a dimension measures: the model entities it references, and
-    /// otherwise the elements of its view. The view itself is measured by an
-    /// extent only.
     fn targets(&mut self, kind: &PmiDimensionKind) -> Vec<InstanceTarget<PmiTarget>> {
         let links = |name: &str| {
             self.record
@@ -1089,7 +1032,6 @@ impl Reader<'_, '_> {
                 }
             }
             self.facts.consume_links(&["References3D"]);
-            // The first link is the view the dimension lies on.
             let unread = flat.iter().flatten().enumerate().any(|(index, link)| {
                 index > 0 || link.subelements().iter().any(|name| !name.is_empty())
             });
@@ -1143,8 +1085,6 @@ impl Reader<'_, '_> {
     }
 }
 
-/// Whether `FreeCAD` before 1.0 turns the whole of an annotation of the kind
-/// `kind`, with what lies on it.
 fn turns_whole(kind: AnnotationRuntimeType) -> bool {
     use AnnotationRuntimeType as Kind;
     matches!(
@@ -1156,7 +1096,6 @@ fn turns_whole(kind: AnnotationRuntimeType) -> bool {
     )
 }
 
-/// The point of what `FreeCAD` centres on a stored position.
 fn centered(placement: Option<&Placement>) -> Option<TextAnchor> {
     match placement? {
         Placement::Drawing { at, .. } | Placement::Annotation { at, .. } => {
@@ -1170,7 +1109,6 @@ fn annotation_id(object: &str, part: &str) -> Result<PmiId, CodecError> {
     PmiId::mint(model_id("pmi", object, part)).map_err(CodecError::malformed)
 }
 
-/// A deviation as an option, in the unit of the dimension's quantity.
 fn quantity_option(value: f64, quantity: Option<PmiQuantity>) -> Option<NativeOption> {
     match quantity {
         Some(PmiQuantity::Length) => Some(NativeOption::Length(Dimension::Literal(Length::new(

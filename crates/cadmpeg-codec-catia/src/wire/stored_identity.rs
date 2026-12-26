@@ -4,21 +4,16 @@
 use cadmpeg_core::decode::View;
 
 use crate::layout::stored_identity_header as header;
+use crate::layout::stored_identity_prefixed_name as prefixed;
 use crate::layout::stored_identity_time as tail;
 
-/// The byte before the identity of an entity in a name.
 const ENTITY_NAME: u8 = 0x09;
 
-/// An entity of a document, named by the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoredIdentity<'a> {
     pub(crate) document: [u8; 16],
-    /// Counted names, the outermost first.
     names: &'a [u8],
-    /// The identity states the application that wrote it. It then names an
-    /// entity of another container of the same document.
     pub(crate) in_document: bool,
-    /// The time of the document, in seconds since 1970-01-01.
     pub(crate) time: Option<u32>,
 }
 
@@ -49,18 +44,25 @@ impl<'a> StoredIdentity<'a> {
         })
     }
 
-    /// The name of the entity. `None` where the identity counts several.
     pub(crate) fn name(&self) -> Option<&'a [u8]> {
         let (name, rest) = counted(self.names)?;
         rest.is_empty().then_some(name)
     }
 
-    /// The entity that the name states by its identity.
     pub(crate) fn entity(&self) -> Option<u32> {
         match self.name()? {
             [ENTITY_NAME, identity @ ..] if identity.len() == 4 => View::u32_le_at(identity, 0),
             _ => None,
         }
+    }
+
+    /// The prefix and number of a prefixed name (`02 10 <prefix:12> <number:u32be>`).
+    pub(crate) fn prefixed_name(&self) -> Option<([u8; 12], u32)> {
+        let name = self.name()?;
+        (name.len() == prefixed::LEN && name.starts_with(&prefixed::OPENING_VALUE)).then_some(())?;
+        let prefix = *name.get(prefixed::PREFIX..)?.first_chunk()?;
+        let number = View::u32_be_at(name, prefixed::NUMBER)?;
+        Some((prefix, number))
     }
 }
 
@@ -120,7 +122,32 @@ mod tests {
             let read = StoredIdentity::read(&bytes).expect("a stored identity");
             assert_eq!(read.document, DOCUMENT);
             assert_eq!(read.entity(), Some(262));
+            assert_eq!(read.prefixed_name(), None);
             assert_eq!((read.in_document, read.time), (in_document, stored));
+        }
+    }
+
+    #[test]
+    fn a_prefixed_name_states_its_prefix_and_big_endian_number() {
+        let prefix = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let mut name = vec![0x02, 0x10];
+        name.extend(prefix);
+        name.extend(36_u32.to_be_bytes());
+        let bytes = identity(&[&name], &time(b"", 9));
+        let read = StoredIdentity::read(&bytes).expect("a stored identity");
+        assert_eq!(read.entity(), None);
+        assert_eq!(read.prefixed_name(), Some((prefix, 36)));
+
+        let mut wrong_opening = name.clone();
+        wrong_opening[1] = 0x11;
+        for names in [
+            vec![wrong_opening.as_slice()],
+            vec![&name[..17]],
+            vec![name.as_slice(), b"a"],
+        ] {
+            let bytes = identity(&names, &[]);
+            let read = StoredIdentity::read(&bytes).expect("stored");
+            assert_eq!(read.prefixed_name(), None);
         }
     }
 

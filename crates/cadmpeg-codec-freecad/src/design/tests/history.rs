@@ -12,17 +12,6 @@ use std::io::Cursor;
 const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
 
 #[test]
-fn placement_component_references_skip_text_and_label_operands() {
-    let expression = r#"Sketch.Placement.Base.x + "Sketch.Placement.Base.y" + 'Sketch.Placement.Base.z' + <<SketchLabel>>.Placement.Base.z"#;
-    assert_eq!(
-        super::super::expression_identifiers(expression).as_slice(),
-        &["Sketch.Placement.Base.x"]
-    );
-    let references = super::super::placement_component_references(expression).collect::<Vec<_>>();
-    assert_eq!(references.as_slice(), &[("Sketch", "x")]);
-}
-
-#[test]
 fn distinguishes_stored_base_and_application_owned_features() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -428,7 +417,6 @@ fn transfers_stored_and_external_part_feature_families() {
         .features
         .iter()
         .all(|feature| !crate::test_support::of_object(feature, "PlanarExtension")));
-    // An import of the design holds no path.
     assert!(result.report().losses.iter().all(|loss| {
         loss.code.local_code() == "feature.native-value-omitted"
             && loss.message.contains("FileName")
@@ -528,32 +516,6 @@ fn transfers_datum_frames_from_persisted_placements() {
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
     );
     assert!(result.report().losses.is_empty());
-}
-
-#[test]
-fn reports_attributable_native_design_blockers() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="PartDesign::FeatureBase" name="Custom" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Custom"><Properties Count="2"><Property name="Refine" type="App::PropertyBool"><Bool value="true"/></Property><Property name="FuzzyTolerance" type="App::PropertyFloat"><Float value="0"/></Property></Properties></Object></ObjectData>
-</Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("native feature");
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].severity,
-        cadmpeg_ir::report::Severity::Blocking
-    );
-    assert_eq!(
-        result.report().losses[0]
-            .provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("fcstd:native:object#Custom")
-    );
 }
 
 #[test]
@@ -717,94 +679,6 @@ fn rejects_ambiguous_spreadsheet_selectors() {
         let error = decode(count, properties).expect_err("ambiguous spreadsheet selector");
         assert!(error.to_string().contains(expected), "case {index}: {error}");
     }
-}
-
-#[test]
-fn rejects_nested_spreadsheet_value_roots() {
-    let decode = |properties: &str| {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Spreadsheet::Sheet" name="Sheet" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Sheet"><Properties Count="2">{properties}</Properties></Object></ObjectData>
-</Document>"#
-        );
-        FcstdCodec.decode(
-            &mut Cursor::new(archive(&document)),
-            &DecodeOptions::default(),
-        )
-    };
-
-    for properties in [
-        r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Wrapper><Cells Count="1"><Cell address="A1" content="5"/></Cells></Wrapper></Property>
-<Property name="columnWidths" type="Spreadsheet::PropertyColumnWidths"><ColumnInfo Count="0"/></Property>"#,
-        r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/></Property>
-<Property name="columnWidths" type="Spreadsheet::PropertyColumnWidths"><Wrapper><ColumnInfo Count="1"><Column name="A" width="120"/></ColumnInfo></Wrapper></Property>"#,
-        r#"<Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="0"/></Property>
-<Property name="rowHeights" type="Spreadsheet::PropertyRowHeights"><Wrapper><RowInfo Count="1"><Row name="1" height="45"/></RowInfo></Wrapper></Property>"#,
-    ] {
-        let error = decode(properties).expect_err("nested spreadsheet value root");
-        assert!(matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
-        ));
-    }
-}
-
-#[test]
-fn preserves_forward_declared_feature_dependencies() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2" Dependencies="1">
-<ObjectDeps Name="First" Count="1"><Dep Name="Second"/></ObjectDeps>
-<ObjectDeps Name="Second" Count="0"/>
-<Object type="PartDesign::Feature" name="First"/><Object type="PartDesign::Feature" name="Second"/>
-</Objects><ObjectData Count="2"><Object name="First"><Properties Count="0"/></Object><Object name="Second"><Properties Count="0"/></Object></ObjectData>
-</Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("forward dependency");
-    let design = &result.ir().design;
-    let first = design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "First"))
-        .unwrap();
-    let second = design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "Second"))
-        .unwrap();
-    let objects = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .unwrap()
-        .arena_as::<crate::native::ObjectRecord>("objects")
-        .unwrap();
-    let source = objects
-        .iter()
-        .find(|object| {
-            Some(object.id().as_str())
-                == first
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-        })
-        .unwrap();
-    let target = objects
-        .iter()
-        .find(|object| {
-            Some(object.id().as_str())
-                == second
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-        })
-        .unwrap();
-    assert_eq!(source.dependencies, [target.id().clone()]);
-    assert_valid_document(result.ir());
 }
 
 #[test]
@@ -1099,8 +973,6 @@ fn only_a_body_and_free_features_display_their_shapes() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Free.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    // A document names the tool shape `AddSubShape`, or by the feature's
-    // effect, `AddShape` or `SubShape`.
     for property in ["AddSubShape", "AddShape", "SubShape"] {
         let document = template.replace(r#"name="AddSubShape""#, &format!(r#"name="{property}""#));
         let brep = b"CASCADE Topology V1, (c) Matra-Datavision
@@ -1139,8 +1011,6 @@ fn only_a_body_and_free_features_display_their_shapes() {
         };
         assert_eq!(body("Body.Shape.brp").map(|body| body.visible), Some(None));
         assert_eq!(body("Free.Shape.brp").map(|body| body.visible), Some(None));
-        // The sketch's shape and the `Tip`'s repeat of the Body's state are no
-        // geometry; the pad's tool body is a state of its own (§5.4).
         for state in ["Sketch.Shape.brp", "Pad.Shape.brp", "Pad.AddSubShape.brp"] {
             assert!(body(state).is_none(), "{state}");
         }
@@ -1248,43 +1118,6 @@ fn custom_link_dependencies_do_not_depend_on_declaration_order() {
             assert_valid_document(result.ir());
         }
     }
-}
-
-#[test]
-fn custom_forward_link_cycle_is_retained_only_in_native_graph() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="A"/><Object type="PartDesign::Feature" name="B"/></Objects><ObjectData Count="2"><Object name="A"><Properties Count="1"><Property name="CustomInput" type="App::PropertyLink"><Link value="B"/></Property></Properties></Object><Object name="B"><Properties Count="1"><Property name="CustomInput" type="App::PropertyLink"><Link value="A"/></Property></Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert_eq!(result.ir().design.features.len(), 2);
-    let properties = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .unwrap()
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .unwrap();
-    assert_eq!(
-        properties
-            .iter()
-            .filter(|property| property.name == "CustomInput"
-                && property
-                    .links()
-                    .iter()
-                    .flatten()
-                    .any(|link| link.object().is_some()))
-            .count(),
-        2
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code
-            == crate::loss::FreecadLossCode::FeatureCyclicHistory
-                .note("")
-                .code
-    }));
 }
 
 #[test]

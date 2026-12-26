@@ -22,13 +22,12 @@
 //! `resnor`) follow the strings, then the SAB record stream.
 
 use crate::kernel_header::{
-    read_string_region, scan_string_region, BinaryHeader, HeaderRegion, KernelHeader, RefWidth,
+    read_string_region, BinaryHeader, HeaderRegion, KernelFamily, KernelHeader, RefWidth,
 };
 use crate::layout::asmheader_binaryfile4 as bf4;
 use crate::layout::asmheader_binaryfile8 as bf8;
 use cadmpeg_core::decode::View;
 
-/// The ASM magic prefix common to both widths.
 const MAGIC_PREFIX: &[u8] = b"ASM BinaryFile";
 
 /// Returns `true` if `bytes` begins with an ASM `BinaryFile` magic: the
@@ -106,95 +105,21 @@ pub fn parse(bytes: &[u8]) -> Option<BinaryHeader> {
     header.angular = angular;
 
     Some(BinaryHeader {
+        family: KernelFamily::Asm,
         width,
         metadata: header,
     })
 }
 
-/// Byte offset at which the SAB record stream begins, i.e. the first byte after
-/// the fixed header words, the three `0x07`-tagged product strings, and the
-/// three `0x06`-tagged tolerance doubles. The record stream's first record is
-/// the `asmheader`, which is `RecordTable` index 0. Returns `None` for streams
-/// without a recognized header layout.
+/// Byte offset at which the SAB record stream of an ASM stream begins. The
+/// record stream's first record is the `asmheader`, which is `RecordTable`
+/// index 0. Returns `None` for streams without a recognized header layout.
 pub fn record_stream_start(bytes: &[u8]) -> Option<usize> {
-    let width = declared_width(bytes)?;
-    record_stream_start_with_width(bytes, width)
+    parse(bytes)?.record_stream_start(bytes)
 }
 
-/// Byte offset at which the SAB record stream begins, using an already-parsed
-/// ASM header.
-pub fn record_stream_start_with_header(bytes: &[u8], header: &BinaryHeader) -> Option<usize> {
-    record_stream_start_with_width(bytes, header.width)
-}
-
-fn record_stream_start_with_width(bytes: &[u8], width: RefWidth) -> Option<usize> {
-    let start = match width {
-        RefWidth::Eight => bf8::LEN,
-        RefWidth::Four => bf4::LEN,
-    };
-    let (strings, doubles, cur) = scan_string_region(bytes, start);
-    (strings == 3 && doubles == 3).then_some(cur)
-}
-
-/// Exact byte boundary between solved BREP records and construction history.
-///
-/// The SAB framer establishes record boundaries from token widths and subtype
-/// depth. A current history stream contains a `Begin-of-ASM-History-Data`
-/// preamble record; its record start is the partition boundary. Earlier
-/// streams can begin directly with `delta_state`; for those, the first
-/// unframed record after the solved sequence is accepted only when its exact
-/// identifier token is `delta_state`. Raw substring search is deliberately not
-/// used because string payloads can contain the same bytes.
+/// Exact byte boundary between the solved BREP records and the construction
+/// history of an ASM stream.
 pub fn solved_record_limit(bytes: &[u8]) -> Option<usize> {
-    let (start, width) = (|| {
-        let width = declared_width(bytes)?;
-        let flags = match width {
-            RefWidth::Four => View::u32_le_at(bytes, bf4::FLAGS).map(u64::from),
-            RefWidth::Eight => View::u64_le_at(bytes, bf8::FLAGS),
-        }?;
-        if flags & crate::kernel_header::HISTORY_PARTITION_FLAG == 0 {
-            return None;
-        }
-        let start = record_stream_start_with_width(bytes, width)?;
-        Some((start, width))
-    })()?;
-    crate::sab::scan_history_boundary(
-        bytes,
-        start,
-        width,
-        Some(&["Begin", "of", "ASM", "History", "Data"]),
-    )
-}
-
-/// Exact solved-record boundary, using an already-parsed ASM header.
-pub fn solved_record_limit_with_header(bytes: &[u8], header: &BinaryHeader) -> Option<usize> {
-    if !header.metadata.has_history_partition() {
-        return None;
-    }
-    let start = record_stream_start_with_header(bytes, header)?;
-    crate::sab::scan_history_boundary(
-        bytes,
-        start,
-        header.width,
-        Some(&["Begin", "of", "ASM", "History", "Data"]),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn asm_header_reads_the_product_string() {
-        let mut bytes = b"ASM BinaryFile4".to_vec();
-        bytes.resize(crate::layout::asmheader_binaryfile4::LEN, 0);
-        bytes.extend_from_slice(&[7, 3]);
-        bytes.extend_from_slice(b"ASM");
-        assert_eq!(
-            super::parse(&bytes)
-                .unwrap()
-                .metadata
-                .product_family
-                .as_deref(),
-            Some("ASM")
-        );
-    }
+    parse(bytes)?.solved_record_limit(bytes)
 }

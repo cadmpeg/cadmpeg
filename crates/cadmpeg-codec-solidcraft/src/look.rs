@@ -7,23 +7,27 @@
 //! binds to the bodies and faces it colours, once per distinct look. A body
 //! that the document gives a material binds the material's name as the
 //! `physical_material` channel; a user material is an appearance and a
-//! physical material with its density. A hidden body is not visible. A look
+//! physical material with its density, which the mass record of each body of
+//! that material names. A hidden body is not visible. A look
 //! of a whole component is retained without decoding.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{Identity, IdentityKey};
-use cadmpeg_ir::topology::Body;
+use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey, MassPropertiesId};
+use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::{Body, Color};
 use serde_json::{Map, Value};
 
-/// A document density is in g/cm³; the neutral unit is kg/mm³.
+use crate::loss::SolidcraftLossCode;
+
 const KG_PER_MM3_PER_G_PER_CM3: f64 = 1.0e-6;
 
-/// The identity of a record of `kind` keyed by `key`.
 fn id(kind: &'static str, key: &str) -> String {
     let namespace = match kind {
         "appearance" => cadmpeg_ir::identity_namespace!("solidcraft", "design", "appearance"),
@@ -41,15 +45,29 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft look record: {error}"))
 }
 
-/// The wire record of the appearance of `look`, with the identity key that
-/// the same look always gets.
-fn appearance(look: &Value) -> Option<(String, Value)> {
+fn color(look: &Value) -> Option<Color> {
     let channels = look.get("color")?.as_array()?;
     let [r, g, b] = channels.as_slice() else {
         return None;
     };
     let channel = |value: &Value| Some(f64::from(u8::try_from(value.as_u64()?).ok()?) / 255.0);
-    let opacity = look.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
+    let opaque = Color::new(channel(r)?, channel(g)?, channel(b)?, 1.0)?;
+    let stated = look.get("opacity").and_then(Value::as_f64);
+    Some(
+        stated
+            .and_then(|opacity| opaque.with_alpha(opacity))
+            .unwrap_or(opaque),
+    )
+}
+
+fn unread_opacity(look: &Value) -> Option<f64> {
+    look.get("opacity")
+        .and_then(Value::as_f64)
+        .filter(|opacity| !(0.0..=1.0).contains(opacity))
+}
+
+fn appearance(look: &Value) -> Option<(String, Value)> {
+    let color = color(look)?;
     let name = look.get("name").and_then(Value::as_str);
     let mut properties = Map::new();
     if let Some(pbr) = look.get("pbr").and_then(Value::as_object) {
@@ -60,7 +78,7 @@ fn appearance(look: &Value) -> Option<(String, Value)> {
         }
     }
     let mut record = json!({
-        "base_color": {"r": channel(r)?, "g": channel(g)?, "b": channel(b)?, "a": opacity},
+        "base_color": {"r": color.r(), "g": color.g(), "b": color.b(), "a": color.a()},
         "properties": properties,
         "schema": "solidcraft look",
         "textures": [],
@@ -71,24 +89,17 @@ fn appearance(look: &Value) -> Option<(String, Value)> {
     Some((look.to_string(), record))
 }
 
-/// The appearances, bindings, and physical materials of one decode.
 pub(crate) struct Looks<'a> {
-    /// The document's appearances: bodies by name, and faces.
     appearances: Option<&'a Value>,
-    /// The face looks of each body name, in document order.
     faces: BTreeMap<Option<&'a str>, Vec<&'a Value>>,
-    /// The document's material of each body name.
     materials: Option<&'a Map<String, Value>>,
-    /// The document's user materials.
     user_materials: &'a [Value],
-    /// The names of the hidden bodies.
     hidden: BTreeSet<&'a str>,
-    /// Whether the document records visibility.
     visibility: bool,
-    /// The appearance records by identity.
     records: BTreeMap<String, Value>,
-    /// The binding records.
     bindings: Vec<Value>,
+    assigned: Vec<(BodyId, String)>,
+    unread_opacities: BTreeSet<String>,
 }
 
 impl<'a> Looks<'a> {
@@ -123,17 +134,23 @@ impl<'a> Looks<'a> {
             visibility: visibility.is_some(),
             records: BTreeMap::new(),
             bindings: Vec::new(),
+            assigned: Vec::new(),
+            unread_opacities: BTreeSet::new(),
         }
     }
 
-    /// The face looks that name the body `body`, in document order.
-    pub(crate) fn of_faces<'s>(&'s self, body: Option<&'s str>) -> &'s [&'a Value] {
-        self.faces.get(&body).map_or(&[], Vec::as_slice)
+    fn appearance(&mut self, look: &Value) -> Option<(String, Value)> {
+        let appearance = appearance(look)?;
+        if let Some(opacity) = unread_opacity(look) {
+            let name = look.get("name").and_then(Value::as_str).unwrap_or("");
+            self.unread_opacities
+                .insert(format!("{name:?} ({opacity})"));
+        }
+        Some(appearance)
     }
 
-    /// The identity of the appearance of `look`, recording it.
     fn record(&mut self, look: &Value) -> Option<String> {
-        let (key, record) = appearance(look)?;
+        let (key, record) = self.appearance(look)?;
         let appearance_id = id("appearance", &key);
         let mut record = record;
         record["id"] = json!(appearance_id);
@@ -141,7 +158,6 @@ impl<'a> Looks<'a> {
         Some(appearance_id)
     }
 
-    /// The identity of the appearance of the material `name`.
     fn material(&mut self, name: &str) -> String {
         let appearance_id = id("appearance", &format!("material:{name}"));
         if !self.records.contains_key(&appearance_id) {
@@ -151,7 +167,7 @@ impl<'a> Looks<'a> {
                 .find(|user| user.get("name").and_then(Value::as_str) == Some(name));
             let mut record = user
                 .and_then(|user| user.get("appearance"))
-                .and_then(appearance)
+                .and_then(|look| self.appearance(look))
                 .map_or_else(
                     || json!({"properties": {}, "textures": []}),
                     |(_, record)| record,
@@ -174,9 +190,6 @@ impl<'a> Looks<'a> {
         }));
     }
 
-    /// Binds the looks of one body and of its faces, and sets whether it is
-    /// visible. `faces` are the ids of its faces in face order and
-    /// `face_names` their persistent names.
     pub(crate) fn body(&mut self, body: &mut Body, faces: &[String], face_names: &[String]) {
         let Some(name) = body.name.clone() else {
             return;
@@ -193,6 +206,9 @@ impl<'a> Looks<'a> {
             .appearances
             .and_then(|appearances| appearances.get("bodies")?.get(&name))
             .and_then(|look| self.record(look));
+        if let Some(material) = &material {
+            self.assigned.push((body.id.clone(), material.clone()));
+        }
         let channels = material.as_ref().map_or_else(
             || json!({}),
             |material| json!({"physical_material": material}),
@@ -211,10 +227,9 @@ impl<'a> Looks<'a> {
                 &channels,
             );
         }
-        let looks = self.of_faces(Some(&name)).to_vec();
-        if looks.is_empty() {
+        let Some(looks) = self.faces.get(&Some(name.as_str())).cloned() else {
             return;
-        }
+        };
         let indices: BTreeMap<_, _> = face_names
             .iter()
             .enumerate()
@@ -237,14 +252,12 @@ impl<'a> Looks<'a> {
         }
     }
 
-    /// Adds the appearances, the bindings, and the physical materials of the
-    /// user materials to `ir`.
     pub(crate) fn finish(
         mut self,
+        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         annotations: &mut AnnotationBuilder,
-    ) -> Result<(), CodecError> {
-        // The schema names are this decoder's own, not the document's.
+    ) -> Result<Option<LossNote>, CodecError> {
         for appearance_id in self.records.keys() {
             annotations.field_exactness(
                 &Identity::new(appearance_id.clone()).map_err(malformed)?,
@@ -277,6 +290,31 @@ impl<'a> Looks<'a> {
                 .physical_materials
                 .push(cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?);
         }
+        let materials: BTreeMap<_, _> = ir
+            .model
+            .physical_materials
+            .iter()
+            .filter_map(|material| Some((material.name.as_deref()?, &material.id)))
+            .collect();
+        for (body, name) in &self.assigned {
+            let Some(&material) = materials.get(name.as_str()) else {
+                continue;
+            };
+            ctx.charge_entities(1, "solidcraft body material")?;
+            let id = MassPropertiesId::compose(
+                &cadmpeg_ir::identity_namespace!("solidcraft", "design", "mass-properties"),
+                IdentityKey::encode_segment(body.as_str()),
+            );
+            let target = PhysicsTarget::Body { body: body.clone() };
+            ir.model.mass_properties.push(MassProperties {
+                material: Some(material.clone()),
+                ..MassProperties::new(id, target.into())
+            });
+        }
+        ctx.charge_entities(
+            u64_from_index(self.records.len() + self.bindings.len()),
+            "solidcraft looks",
+        )?;
         for record in self.records.into_values() {
             ir.model
                 .appearances
@@ -287,6 +325,13 @@ impl<'a> Looks<'a> {
                 .appearance_bindings
                 .push(cadmpeg_core::serde_erase::json::from_value(binding).map_err(malformed)?);
         }
-        Ok(())
+        if self.unread_opacities.is_empty() {
+            return Ok(None);
+        }
+        let looks: Vec<_> = self.unread_opacities.into_iter().collect();
+        Ok(Some(SolidcraftLossCode::LookOpacityUnread.note(format!(
+            "looks whose opacity is not in 0 to 1 are read as opaque: {}",
+            looks.join(", ")
+        ))))
     }
 }

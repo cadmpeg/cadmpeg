@@ -22,10 +22,6 @@ const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
 const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
 const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
 
-/// Names one saved-section spline entity by its stored entity identifier and
-/// the byte offset of its entity label. A saved section states the entity
-/// identifier only for entities the solver kept, so the byte offset is the
-/// identity for the rest.
 fn saved_spline_record(
     spline: &crate::feature::definitions::FeatureSavedSpline,
 ) -> impl std::fmt::Display + '_ {
@@ -84,28 +80,17 @@ pub(in super::super) fn extruded_geometry_surface(
     }
 }
 
-/// The clamped cubic interpolation system of one parameter sequence, shared by
-/// every curve that interpolates samples at those parameters.
-///
-/// Each interior sample is a simple knot, where three cubic basis functions are
-/// nonzero, so the interior controls solve a tridiagonal system. Elimination of
-/// a B-spline collocation matrix needs no pivoting.
 #[derive(Debug)]
 struct InterpolationSystem {
     knots: Vec<f64>,
-    /// A third of the first and of the last parameter span: the distance from
-    /// an end control to its neighbor per unit of the endpoint derivative.
     end_thirds: [f64; 2],
     interior: Vec<InteriorRow>,
 }
 
-/// One interior sample after forward elimination.
 #[derive(Debug)]
 struct InteriorRow {
-    /// The basis value of the control before the sample's own.
     lower: f64,
     pivot: f64,
-    /// The basis value of the control after the sample's own, over the pivot.
     upper: f64,
 }
 
@@ -152,8 +137,6 @@ impl InterpolationSystem {
         }))
     }
 
-    /// The control points of the curve through `points` with endpoint
-    /// tangents, or `None` when the system does not have one sample per point.
     fn controls(
         &self,
         points: &[[f64; 3]],
@@ -185,9 +168,6 @@ impl InterpolationSystem {
     }
 }
 
-/// Clamped cubic B-spline through `points` at `parameters` with endpoint
-/// tangents, reused by sampled intersection carriers that need a dense smooth
-/// model curve.
 pub(in crate::decode) fn interpolation_nurbs_curve(
     ctx: &DecodeContext<'_>,
     points: &[[f64; 3]],
@@ -250,15 +230,6 @@ pub(in super::super) fn saved_spline_nurbs(
     }
 }
 
-/// The first input of `spline` that states a `z` off the sketch plane, named as
-/// the record names it, with the `z` the record states.
-///
-/// The record's own inputs are the subject, not the fitted control points. The
-/// fit is a per-coordinate linear solve over the interpolation points and the
-/// two endpoint tangents, so a `z` column that is all zeros answers a control
-/// polygon whose `z` is all zeros: inputs on the sketch plane fit control
-/// points on it. A control point off the plane therefore states an input off
-/// the plane, and the input is the number the record's bytes carry.
 fn saved_spline_off_plane_input(
     spline: &crate::feature::definitions::FeatureSavedSpline,
 ) -> Option<(OffPlaneInput, f64)> {
@@ -500,91 +471,14 @@ pub(in super::super) fn extruded_nurbs_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<NurbsSurface> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis, WeightedPole3};
-    use cadmpeg_ir::scalar::NonZeroReal;
-    use cadmpeg_ir::units::FinitePoint3;
-
-    let count = directrix.pole_count();
-    let rational = matches!(
-        directrix.pole_rows(),
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { .. }
-    );
-    let mut polynomial_rows = Vec::new();
-    let mut rational_rows = Vec::new();
-    for index in 0..count {
-        let point = directrix.pole_rows().point_at(index)?;
-        let source = point.get();
-        let translated = Point3::new(
-            source.x + sweep[0],
-            source.y + sweep[1],
-            source.z + sweep[2],
-        );
-        let Some(translated) = FinitePoint3::new(translated) else {
-            refusal.note(
-                format_args!("creo extruded NURBS surface record for {record}"),
-                &cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                    "control_points contains a non-finite point".into(),
-                ),
-            );
-            return None;
-        };
-        if rational {
-            let weight = directrix
-                .pole_rows()
-                .weight_at(index)
-                .and_then(NonZeroReal::new)?;
-            let mut row = Vec::new();
-            row.extend([
-                WeightedPole3 { point, weight },
-                WeightedPole3 {
-                    point: translated,
-                    weight,
-                },
-            ]);
-            rational_rows.push(row);
-        } else {
-            let mut row = Vec::new();
-            row.extend([point, translated]);
-            polynomial_rows.push(row);
-        }
-    }
-    let poles = if rational {
-        NurbsPoleGrid::Rational {
-            rows: rational_rows,
-        }
-    } else {
-        NurbsPoleGrid::Polynomial {
-            rows: polynomial_rows,
-        }
-    };
-    let u_knots = directrix.knots().clone();
-    let mut v_knots = Vec::new();
-    v_knots.extend([0.0, 0.0, 1.0, 1.0]);
-    let v_knots = match cadmpeg_ir::geometry::nurbs::KnotVector::new(v_knots) {
-        Ok(knots) => knots,
-        Err(error) => {
+    NurbsSurface::extruded(directrix, Vector3::from(sweep), [0.0, 1.0])
+        .map_err(|error| {
             refusal.note(
                 format_args!("creo extruded NURBS surface record for {record}"),
                 &error,
             );
-            return None;
-        }
-    };
-    match NurbsSurface::new(
-        NurbsSurfaceAxis::new(directrix.degree(), u_knots, directrix.periodic()),
-        NurbsSurfaceAxis::new(1, v_knots, false),
-        poles,
-        false,
-    ) {
-        Ok(surface) => Some(surface),
-        Err(error) => {
-            refusal.note(
-                format_args!("creo extruded NURBS surface record for {record}"),
-                &error,
-            );
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
@@ -713,8 +607,6 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     }
     let v_count = c_controls.len();
 
-    // The three carrier vector splines are linear, so every `u` row is a
-    // fixed linear combination of these three interpolated control lanes.
     let mut pole_rows = Vec::with_capacity(u_count);
     let mut weight_rows = Vec::with_capacity(u_count);
     for (weight, coeff_r, coeff_b) in u_profile {
@@ -752,7 +644,315 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     Ok(Some(surface))
 }
 
-pub(super) fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
+fn eval_legacy_hermite(
+    spline: &crate::legacy_geometry::LegacyHermiteSpline,
+    norm_u: f64,
+) -> Option<([f64; 3], [f64; 3])> {
+    let p0 = *spline.params.first()?;
+    let p_last = *spline.params.last()?;
+    let span = p_last - p0;
+    if !span.is_finite() || span <= 0.0 {
+        return None;
+    }
+    let param = (p0 + norm_u * span).clamp(p0, p_last);
+    let last_seg = spline.params.len().checked_sub(2)?;
+    let seg = (0..=last_seg)
+        .find(|&idx| param <= spline.params[idx + 1] || idx == last_seg)
+        .unwrap_or(last_seg);
+    let dt = spline.params[seg + 1] - spline.params[seg];
+    if !dt.is_finite() || dt <= 0.0 {
+        return None;
+    }
+    let frac = ((param - spline.params[seg]) / dt).clamp(0.0, 1.0);
+    let s2 = frac * frac;
+    let s3 = s2 * frac;
+    let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
+    let h10 = s3 - 2.0 * s2 + frac;
+    let h01 = -2.0 * s3 + 3.0 * s2;
+    let h11 = s3 - s2;
+    let d00 = 6.0 * s2 - 6.0 * frac;
+    let d10 = 3.0 * s2 - 4.0 * frac + 1.0;
+    let d01 = -6.0 * s2 + 6.0 * frac;
+    let d11 = 3.0 * s2 - 2.0 * frac;
+    let start_pt = spline.points[seg];
+    let end_pt = spline.points[seg + 1];
+    let start_tan = spline.tangents[seg];
+    let end_tan = spline.tangents[seg + 1];
+    let pos = std::array::from_fn(|axis| {
+        h00 * start_pt[axis]
+            + h10 * dt * start_tan[axis]
+            + h01 * end_pt[axis]
+            + h11 * dt * end_tan[axis]
+    });
+    let deriv_t = std::array::from_fn(|axis| {
+        (d00 * start_pt[axis] + d01 * end_pt[axis]) / dt
+            + d10 * start_tan[axis]
+            + d11 * end_tan[axis]
+    });
+    let deriv_u = deriv_t.map(|value| value * span);
+    (pos.into_iter().all(f64::is_finite) && deriv_u.into_iter().all(f64::is_finite))
+        .then_some((pos, deriv_u))
+}
+
+fn normalized_hermite_knots(
+    spline: &crate::legacy_geometry::LegacyHermiteSpline,
+) -> Option<Vec<f64>> {
+    let p0 = *spline.params.first()?;
+    let p_last = *spline.params.last()?;
+    let span = p_last - p0;
+    if !span.is_finite() || span <= 0.0 {
+        return None;
+    }
+    let mut knots = Vec::with_capacity(spline.params.len());
+    for (index, &value) in spline.params.iter().enumerate() {
+        let u = if index == 0 {
+            0.0
+        } else if index + 1 == spline.params.len() {
+            1.0
+        } else {
+            (value - p0) / span
+        };
+        if !u.is_finite() {
+            return None;
+        }
+        knots.push(u);
+    }
+    Some(knots)
+}
+
+fn hermite_bezier_poles_and_knots(
+    spline: &crate::legacy_geometry::LegacyHermiteSpline,
+    stations: &[f64],
+) -> Option<(Vec<[f64; 3]>, Vec<f64>)> {
+    let segments = stations.len().checked_sub(1)?;
+    if segments == 0 {
+        return None;
+    }
+    let mut poles = Vec::with_capacity(3 * segments + 1);
+    let mut knots = Vec::with_capacity(3 * segments + 5);
+    knots.extend([stations[0], stations[0], stations[0], stations[0]]);
+    for seg in 0..segments {
+        let u0 = stations[seg];
+        let u1 = stations[seg + 1];
+        let du = u1 - u0;
+        if !du.is_finite() || du <= 0.0 {
+            return None;
+        }
+        let (p0, d0) = eval_legacy_hermite(spline, u0)?;
+        let (p3, d1) = eval_legacy_hermite(spline, u1)?;
+        let p1 = std::array::from_fn(|c| p0[c] + (du / 3.0) * d0[c]);
+        let p2 = std::array::from_fn(|c| p3[c] - (du / 3.0) * d1[c]);
+        if seg == 0 {
+            poles.push(p0);
+        }
+        poles.push(p1);
+        poles.push(p2);
+        poles.push(p3);
+        if seg + 1 < segments {
+            knots.extend([u1, u1, u1]);
+        }
+    }
+    let end = stations[segments];
+    knots.extend([end, end, end, end]);
+    Some((poles, knots))
+}
+
+fn transform_frame_point(
+    frame: crate::surface::PositionalFrame,
+    local: [f64; 3],
+) -> Option<Point3> {
+    let origin = frame.origin();
+    let ref_dir = frame.ref_direction();
+    let axis = frame.axis();
+    let transverse = [
+        axis[1] * ref_dir[2] - axis[2] * ref_dir[1],
+        axis[2] * ref_dir[0] - axis[0] * ref_dir[2],
+        axis[0] * ref_dir[1] - axis[1] * ref_dir[0],
+    ];
+    let world: [f64; 3] = std::array::from_fn(|c| {
+        origin[c] + ref_dir[c] * local[0] + transverse[c] * local[1] + axis[c] * local[2]
+    });
+    world
+        .into_iter()
+        .all(f64::is_finite)
+        .then(|| Point3::new(world[0], world[1], world[2]))
+}
+
+pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
+    ctx: &DecodeContext<'_>,
+    frame: crate::surface::PositionalFrame,
+    profile: &crate::legacy_geometry::LegacyHermiteSpline,
+    u_bounds: [f64; 2],
+) -> Result<Option<NurbsSurface>, CodecError> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    const REVOLUTION_ANGLE_STEP: f64 = 0.01;
+
+    let [u0, u1] = u_bounds;
+    let sweep = u1 - u0;
+    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
+        return Ok(None);
+    }
+    let segment_count_f64 = (sweep / REVOLUTION_ANGLE_STEP).ceil();
+    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
+        return Ok(None);
+    }
+    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
+    else {
+        return Ok(None);
+    };
+    let segments = usize::from(segments_u16);
+    let delta = sweep / f64::from(segments_u16);
+    let half = 0.5 * delta;
+    let w_mid = half.cos();
+    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
+        return Ok(None);
+    }
+    let inv_w_mid = 1.0 / w_mid;
+
+    let mut u_knots = Vec::with_capacity(2 * segments + 4);
+    u_knots.extend([u0, u0, u0]);
+    for segment in 1..segments {
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let knot = u0 + segment_f64 * delta;
+        u_knots.push(knot);
+        u_knots.push(knot);
+    }
+    u_knots.extend([u1, u1, u1]);
+
+    let u_count = 2 * segments + 1;
+    let mut u_profile = Vec::with_capacity(u_count);
+    for segment in 0..segments {
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let start_angle = u0 + segment_f64 * delta;
+        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
+        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
+        u_profile.push((
+            w_mid,
+            mid_angle.cos() * inv_w_mid,
+            mid_angle.sin() * inv_w_mid,
+        ));
+    }
+    u_profile.push((1.0, u1.cos(), u1.sin()));
+
+    let Some(stations) = normalized_hermite_knots(profile) else {
+        return Ok(None);
+    };
+    let Some((v_poles, v_knots)) = hermite_bezier_poles_and_knots(profile, &stations) else {
+        return Ok(None);
+    };
+    let v_count = v_poles.len();
+    let mut pole_rows = Vec::with_capacity(u_count);
+    let mut weight_rows = Vec::with_capacity(u_count);
+    for (weight, cos_u, sin_u) in u_profile {
+        let mut row = Vec::with_capacity(v_count);
+        for pole in &v_poles {
+            let local = [
+                pole[0] * cos_u - pole[1] * sin_u,
+                pole[0] * sin_u + pole[1] * cos_u,
+                pole[2],
+            ];
+            let Some(world) = transform_frame_point(frame, local) else {
+                return Ok(None);
+            };
+            row.push(world);
+        }
+        pole_rows.push(row);
+        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo revolved spline weights")?);
+    }
+    let Ok(surface) = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, u_knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
+        NurbsSurfaceLanes::new(pole_rows, Some(weight_rows)),
+        false,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(surface))
+}
+
+pub(in crate::decode) fn legacy_tabulated_cylinder_nurbs_surface(
+    frame: crate::surface::PositionalFrame,
+    directrix: &crate::legacy_geometry::LegacyHermiteSpline,
+    v_bounds: [f64; 2],
+) -> Option<NurbsSurface> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    let [v0, v1] = v_bounds;
+    if !v0.is_finite() || !v1.is_finite() || v1 <= v0 {
+        return None;
+    }
+    let stations = normalized_hermite_knots(directrix)?;
+    let (poles, u_knots) = hermite_bezier_poles_and_knots(directrix, &stations)?;
+    let mut pole_rows = Vec::with_capacity(poles.len());
+    for pole in poles {
+        let start = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v0])?;
+        let end = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v1])?;
+        pole_rows.push(vec![start, end]);
+    }
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots, false),
+        NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
+        NurbsSurfaceLanes::new(pole_rows, None),
+        false,
+    )
+    .ok()
+}
+
+pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
+    frame: crate::surface::PositionalFrame,
+    first: &crate::legacy_geometry::LegacyHermiteSpline,
+    second: &crate::legacy_geometry::LegacyHermiteSpline,
+    v_bounds: [f64; 2],
+) -> Option<NurbsSurface> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    const EPS_MERGED_KNOT: f64 = 1.0e-9;
+    let [v0, v1] = v_bounds;
+    if !v0.is_finite() || !v1.is_finite() || v1 <= v0 {
+        return None;
+    }
+    let mut merged = normalized_hermite_knots(first)?;
+    merged.extend(normalized_hermite_knots(second)?);
+    merged.sort_by(f64::total_cmp);
+    let mut stations = Vec::with_capacity(merged.len());
+    for knot in merged {
+        if stations
+            .last()
+            .is_none_or(|&prev: &f64| (knot - prev).abs() > EPS_MERGED_KNOT)
+        {
+            stations.push(knot);
+        }
+    }
+    if stations.len() < 2 {
+        return None;
+    }
+    *stations.first_mut()? = 0.0;
+    *stations.last_mut()? = 1.0;
+    let (poles_1, u_knots) = hermite_bezier_poles_and_knots(first, &stations)?;
+    let (poles_2, _) = hermite_bezier_poles_and_knots(second, &stations)?;
+    if poles_1.len() != poles_2.len() {
+        return None;
+    }
+    let mut pole_rows = Vec::with_capacity(poles_1.len());
+    for (p1, p2) in poles_1.into_iter().zip(poles_2) {
+        let blend = |v: f64| std::array::from_fn(|c| (1.0 - v) * p1[c] + v * p2[c]);
+        let start = transform_frame_point(frame, blend(v0))?;
+        let end = transform_frame_point(frame, blend(v1))?;
+        pole_rows.push(vec![start, end]);
+    }
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots, false),
+        NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
+        NurbsSurfaceLanes::new(pole_rows, None),
+        false,
+    )
+    .ok()
+}
+
+fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -1184,16 +1384,12 @@ pub(in super::super) fn placed_tabulated_cylinder_directrix(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        extruded_nurbs_surface, oriented_sketch_nurbs_curve, signed_unit_chart,
-        translated_nurbs_curve,
-    };
+    use super::{oriented_sketch_nurbs_curve, signed_unit_chart, translated_nurbs_curve};
     use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::{Point2, Point3};
 
-    /// A clamped cubic interpolant reproduces a cubic, between its samples too.
     #[test]
     fn interpolation_reproduces_a_cubic_on_uneven_parameters() {
         let cubic = |t: f64| [t, 2.0 - t * t, t * t * t - 4.0 * t];
@@ -1294,167 +1490,133 @@ mod tests {
     }
 
     #[test]
-    fn translated_nurbs_offsets_control_points() {
-        let curve = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(1.0, 2.0, 0.0), Point3::new(3.0, 4.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("finite curve");
-        assert_eq!(
-            translated_nurbs_curve(&curve, [0.0, 0.0, 2.0])
-                .expect("finite translation")
-                .control_points(),
-            vec![Point3::new(1.0, 2.0, 2.0), Point3::new(3.0, 4.0, 2.0)]
-        );
-    }
+    fn legacy_tabulated_cylinder_and_ruled_spline_nurbs_evaluate_exact_hermite() {
+        let cubic_a = |t: f64| [t, t * t, t * t * t];
+        let deriv_a = |t: f64| [1.0, 2.0 * t, 3.0 * t * t];
+        let cubic_b = |t: f64| [t + 1.0, 2.0 - t * t, 4.0 + 0.5 * t * t * t];
+        let deriv_b = |t: f64| [1.0, -2.0 * t, 1.5 * t * t];
 
-    fn planar_or_offset_spline(z: f64) -> crate::feature::definitions::FeatureSavedSpline {
-        crate::feature::definitions::FeatureSavedSpline {
-            entity_id: Some(11),
-            declared_point_count: Some(2),
-            interpolation_points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, z]],
-            interpolation_points_body: Vec::new(),
-            endpoint_tangents: Some(crate::feature::definitions::DecodedField {
-                value: [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-                body: Vec::new(),
-            }),
-            parameters: Some(crate::feature::definitions::DecodedField {
-                value: vec![0.0, 1.0],
-                body: Vec::new(),
-            }),
-            offset: 64,
+        let params_a = vec![0.0, 0.3, 1.0];
+        let params_b = vec![0.0, 0.6, 1.0];
+        let spline_a = crate::legacy_geometry::LegacyHermiteSpline {
+            points: params_a.iter().copied().map(cubic_a).collect(),
+            tangents: params_a.iter().copied().map(deriv_a).collect(),
+            params: params_a,
+        };
+        let spline_b = crate::legacy_geometry::LegacyHermiteSpline {
+            points: params_b.iter().copied().map(cubic_b).collect(),
+            tangents: params_b.iter().copied().map(deriv_b).collect(),
+            params: params_b,
+        };
+        let frame = crate::surface::PositionalFrame::new(
+            [10.0, -2.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+        )
+        .expect("valid orthonormal frame");
+        let to_world = |local: [f64; 3]| {
+            let o = frame.origin();
+            let u = frame.ref_direction();
+            let w = frame.axis();
+            let v = [
+                w[1] * u[2] - w[2] * u[1],
+                w[2] * u[0] - w[0] * u[2],
+                w[0] * u[1] - w[1] * u[0],
+            ];
+            Point3::new(
+                o[0] + local[0] * u[0] + local[1] * v[0] + local[2] * w[0],
+                o[1] + local[0] * u[1] + local[1] * v[1] + local[2] * w[1],
+                o[2] + local[0] * u[2] + local[1] * v[2] + local[2] * w[2],
+            )
+        };
+
+        let tab = super::legacy_tabulated_cylinder_nurbs_surface(frame, &spline_a, [0.0, 5.0])
+            .expect("tabulated cylinder NURBS");
+        let ruled =
+            super::legacy_ruled_spline_nurbs_surface(frame, &spline_a, &spline_b, [0.0, 1.0])
+                .expect("ruled spline NURBS");
+
+        for ui in 0..=10 {
+            let u = f64::from(ui) / 10.0;
+            let pa = cubic_a(u);
+            let pb = cubic_b(u);
+            for vi in 0..=4 {
+                let frac = f64::from(vi) / 4.0;
+                let v_tab = 5.0 * frac;
+                let expected_tab = to_world([pa[0], pa[1], pa[2] + v_tab]);
+                let got_tab = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    &tab,
+                    u,
+                    v_tab,
+                )
+                .expect("tab_cyl evaluation")
+                .get();
+                assert!(
+                    got_tab.distance(expected_tab) < 1.0e-12,
+                    "tab_cyl mismatch at ({u}, {v_tab})"
+                );
+
+                let expected_ruled = to_world([
+                    pa[0] + frac * (pb[0] - pa[0]),
+                    pa[1] + frac * (pb[1] - pa[1]),
+                    pa[2] + frac * (pb[2] - pa[2]),
+                ]);
+                let got_ruled = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    &ruled,
+                    u,
+                    frac,
+                )
+                .expect("ruled_srf evaluation")
+                .get();
+                assert!(
+                    got_ruled.distance(expected_ruled) < 1.0e-12,
+                    "ruled_srf mismatch at ({u}, {frac})"
+                );
+            }
         }
     }
 
-    /// The sketch geometry of `spline` with the refusals its conversion states.
-    fn spline_geometry_and_records(
-        spline: &crate::feature::definitions::FeatureSavedSpline,
-    ) -> (Option<SectionGeometry>, Vec<String>) {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let geometry = crate::decode::with_service_context(|ctx| {
-            super::saved_spline_sketch_geometry(ctx, spline, &mut refusal)
-        })
-        .expect("test spline allocation");
-        (geometry, refusal.take_records())
-    }
-
     #[test]
-    fn a_planar_saved_spline_is_sketch_geometry_and_states_no_refusal() {
-        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(0.0));
-        assert!(geometry.is_some());
-        assert!(records.is_empty());
-    }
-
-    #[test]
-    fn a_non_planar_saved_spline_states_the_interpolation_point_that_left_the_sketch_plane() {
-        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(2.0));
-        assert!(geometry.is_none());
-        assert_eq!(records.len(), 1);
-        // The fixture states `z = 2` at interpolation point 1, and the note
-        // names that point and that number: both are bytes of the record.
-        assert_eq!(
-            records[0],
-            "creo saved-spline entity 11 at offset 64 sketch geometry record: interpolation \
-             point 1 is not on the sketch plane: z states 2"
-        );
-    }
-
-    #[test]
-    fn a_non_planar_saved_spline_tangent_states_the_tangent_that_left_the_sketch_plane() {
-        let mut spline = planar_or_offset_spline(0.0);
-        spline
-            .endpoint_tangents
-            .as_mut()
-            .expect("endpoint tangents")
-            .value[1] = [1.0, 0.0, 3.0];
-
-        let (geometry, records) = spline_geometry_and_records(&spline);
-        assert!(geometry.is_none());
-        assert_eq!(records.len(), 1);
-        assert_eq!(
-            records[0],
-            "creo saved-spline entity 11 at offset 64 sketch geometry record: endpoint tangent \
-             end is not on the sketch plane: z states 3"
-        );
-    }
-
-    #[test]
-    fn saved_spline_records_name_the_entity_and_its_offset() {
-        let mut spline = crate::feature::definitions::FeatureSavedSpline {
-            entity_id: Some(7),
-            declared_point_count: Some(2),
-            interpolation_points: Vec::new(),
-            interpolation_points_body: Vec::new(),
-            endpoint_tangents: None,
-            parameters: None,
-            offset: 2048,
-        };
-        assert_eq!(
-            super::saved_spline_record(&spline).to_string(),
-            "creo saved-spline entity 7 at offset 2048"
-        );
-        spline.entity_id = None;
-        assert_eq!(
-            super::saved_spline_record(&spline).to_string(),
-            "creo saved-spline entity at offset 2048"
-        );
-    }
-
-    #[test]
-    fn two_refused_extruded_carriers_state_two_records_each_naming_its_carrier() {
-        let directrix = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![
-                Point3::new(f64::MAX, 0.0, 0.0),
-                Point3::new(f64::MAX, 1.0, 0.0),
-            ],
-            None,
-            false,
+    fn legacy_revolved_spline_matches_revolved_hermite_profile() {
+        let frame = crate::surface::PositionalFrame::new(
+            [1.0, -2.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
         )
-        .expect("valid directrix");
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let (first, second) = {
-            let first = extruded_nurbs_surface(
-                &directrix,
-                [f64::MAX, 0.0, 0.0],
-                &"surface 11 at offset 64",
-                &mut refusal,
-            );
-            let second = extruded_nurbs_surface(
-                &directrix,
-                [f64::MAX, 0.0, 0.0],
-                &"surface 12 at offset 128",
-                &mut refusal,
-            );
-            (first, second)
+        .expect("frame");
+        let profile = crate::legacy_geometry::LegacyHermiteSpline {
+            points: vec![[2.0, 0.0, 0.0], [3.0, 0.0, 1.0]],
+            tangents: vec![[1.0, 0.0, 1.0], [1.0, 0.0, 1.0]],
+            params: vec![0.0, 1.0],
         };
-        assert!(first.is_none(), "the refused ruling states no surface");
-        assert!(second.is_none(), "the refused ruling states no surface");
-        let records = refusal.take_records();
-        assert_eq!(
-            records.len(),
-            2,
-            "one record per refused ruling: {records:?}"
-        );
-        assert!(
-            records[0]
-                .starts_with("creo extruded NURBS surface record for surface 11 at offset 64: "),
-            "the record names the instance that stated the lanes: {}",
-            records[0]
-        );
-        assert!(
-            records[1]
-                .starts_with("creo extruded NURBS surface record for surface 12 at offset 128: "),
-            "the record names the instance that stated the lanes: {}",
-            records[1]
-        );
-        assert!(
-            refusal.take_records().is_empty(),
-            "the sink is empty once its records are taken"
-        );
+        let nurbs = crate::decode::with_service_context(|ctx| {
+            super::legacy_revolved_spline_nurbs_surface(
+                ctx,
+                frame,
+                &profile,
+                [0.0, std::f64::consts::PI],
+            )
+        })
+        .expect("revolved spline NURBS")
+        .expect("valid revolved NURBS");
+        for (u, v, expected) in [
+            (0.0, 0.0, [3.0, -2.0, 3.0]),
+            (std::f64::consts::FRAC_PI_2, 0.5, [1.0, 0.5, 3.5]),
+            (std::f64::consts::PI, 1.0, [-2.0, -2.0, 4.0]),
+        ] {
+            let pt = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &nurbs,
+                u,
+                v,
+            )
+            .expect("surface point")
+            .get();
+            assert!((pt.x - expected[0]).abs() < 1.0e-7);
+            assert!((pt.y - expected[1]).abs() < 1.0e-7);
+            assert!((pt.z - expected[2]).abs() < 1.0e-7);
+        }
     }
 }

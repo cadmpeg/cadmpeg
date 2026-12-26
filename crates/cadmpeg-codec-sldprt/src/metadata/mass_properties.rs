@@ -2,7 +2,6 @@
 //! Declared geometry measures from saved mass-property caches.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
 use cadmpeg_ir::declared_measures::{
@@ -199,11 +198,7 @@ pub(crate) fn append(
 }
 
 fn property_configuration_index(name: &str) -> Option<u32> {
-    let digits = name.strip_prefix(PROPERTY_PREFIX)?;
-    if !is_decimal_digits(digits) || (digits.len() > 1 && digits.starts_with('0')) {
-        return None;
-    }
-    digits.parse().ok()
+    super::canonical_decimal(name.strip_prefix(PROPERTY_PREFIX)?)
 }
 
 fn saved_measures(attribute: &SourceAttribute) -> Option<SavedMeasures> {
@@ -287,6 +282,7 @@ mod tests {
     use super::{decimal_value_and_error, property_configuration_index, saved_measures};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     use cadmpeg_ir::ids::AttributeId;
+    use cadmpeg_test_support::ids::mint;
 
     const EPS_MASS_PROPERTY_E12: f64 = 1.0e-12;
     const EPS_MASS_PROPERTY_E9: f64 = 1.0e-9;
@@ -300,8 +296,7 @@ mod tests {
 
     fn attribute(name: &str, value: &str) -> SourceAttribute {
         SourceAttribute {
-            id: AttributeId::mint("sldprt:metadata:default_property#1:18:SW-MassProp-Config-0")
-                .expect("attribute id"),
+            id: mint::<AttributeId>("sldprt:metadata:default_property#1:18:SW-MassProp-Config-0"),
             target: AttributeTarget::Document.into(),
             name: name.to_owned(),
             values: vec![Some(AttributeValue::String(value.to_owned()))],

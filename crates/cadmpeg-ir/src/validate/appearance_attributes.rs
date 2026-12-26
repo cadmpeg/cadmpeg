@@ -36,8 +36,9 @@ pub(super) fn check_appearance_attributes_with<'ir>(
         .filter(|definition| !definition.occurrences.is_empty())
         .map(|definition| definition.id.as_str())
         .collect();
-    let mut arenas = ArenaIds::new();
-    let mut stated = std::collections::HashMap::new();
+    let mut arenas = ArenaIds::default();
+    let mut stated =
+        std::collections::HashMap::with_hasher(crate::index::FastBuildHasher::default());
     for binding in &ir.model.appearance_bindings {
         let owner = binding.id.as_str();
         match &binding.target.entity {
@@ -165,8 +166,6 @@ pub(super) fn check_appearance_attributes_with<'ir>(
     }
 }
 
-/// The arenas whose records an arm of `AppearanceTarget` other than `Record`
-/// names, which a `Record` target names instead of that arm.
 const ARM_ARENAS: [&str; 10] = [
     "bodies",
     "occurrences",
@@ -180,8 +179,6 @@ const ARM_ARENAS: [&str; 10] = [
     "tessellations",
 ];
 
-/// The ids of the model arenas that an attribute or a binding names and
-/// that no [`ModelIndex`] lookup indexes.
 struct ModelRecords<'a> {
     product_definitions: BTreeSet<&'a str>,
     occurrences: BTreeSet<&'a str>,
@@ -204,9 +201,6 @@ impl<'a> ModelRecords<'a> {
     }
 }
 
-/// The kind and id of an attribute target that names no record of its kind.
-/// The document, body, face, coedge, edge, vertex, and configuration arms
-/// are the reference checks' own.
 fn unresolved_target<'t>(
     target: &'t AttributeTarget,
     ids: &ModelIndex<'_>,
@@ -282,7 +276,11 @@ fn unresolved_target<'t>(
     (!found).then_some((kind, id))
 }
 
-type ArenaIds<'a> = std::collections::HashMap<&'static str, std::collections::HashSet<&'a str>>;
+type ArenaIds<'a> = std::collections::HashMap<
+    &'static str,
+    std::collections::HashSet<&'a str, crate::index::FastBuildHasher>,
+    crate::index::FastBuildHasher,
+>;
 
 macro_rules! record_arena_holds {
     (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, process) => {};
@@ -293,10 +291,6 @@ macro_rules! record_arena_holds {
         }
     };
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        /// Whether `arena` is the field name of an arena of the topology,
-        /// the model, or the design, and if so, whether a record of one such
-        /// arena has `id`. A field name the design shares with a model arena
-        /// names both.
         fn record_arena_holds<'a>(ir: &'a CadIr, found: &mut ArenaIds<'a>, arena: &str, id: &str) -> Option<bool> {
             let mut named = false;
             if let Some(ids) = found.get(arena) { return Some(ids.contains(id)); }
@@ -307,8 +301,6 @@ macro_rules! record_arena_holds {
 }
 crate::document::every_arena_registry!(record_arena_holds);
 
-/// A `Record` target names an arena of the model, the design, or the
-/// topology, and an id of that arena.
 fn record<'a>(
     ir: &'a CadIr,
     arenas: &mut ArenaIds<'a>,
@@ -332,7 +324,6 @@ fn record<'a>(
     }
 }
 
-/// Every `native_ref` of a binding names a native record of the document.
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     for binding in &ir.model.appearance_bindings {
         let Some(target) = binding.native_ref.as_ref() else {

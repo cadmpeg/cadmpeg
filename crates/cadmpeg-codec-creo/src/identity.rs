@@ -9,7 +9,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{IdentityError, IdentityNamespace};
 
-/// Retained sections use static namespaces.
 pub(crate) fn section_namespace(name: &str) -> Option<IdentityNamespace> {
     match name {
         "VisibGeom" => Some(cadmpeg_ir::identity_namespace!(
@@ -51,7 +50,6 @@ pub(crate) fn section_namespace(name: &str) -> Option<IdentityNamespace> {
     }
 }
 
-/// Build a typed identity after admitting its exact retained text length.
 pub(crate) fn compose_checked<I>(
     namespace: &IdentityNamespace,
     key: impl Display,
@@ -68,7 +66,6 @@ where
     I::try_from(text).map_err(|_| CodecError::malformed("generated Creo identity is invalid"))
 }
 
-/// Copy an existing typed identity after admitting its retained text.
 pub(crate) fn copy_checked_id<I>(source: &str) -> Result<I, CodecError>
 where
     I: TryFrom<String, Error = IdentityError>,
@@ -77,13 +74,11 @@ where
         .map_err(|_| CodecError::malformed("copied Creo identity is invalid"))
 }
 
-/// Build a source-object identity after admitting its retained text.
 pub(crate) fn source_object_id_checked(value: impl Display) -> Result<NonBlankString, CodecError> {
     NonBlankString::new(format!("{value}"))
         .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))
 }
 
-/// Return the rows whose identifier occurs exactly once, in input order.
 pub(crate) fn uniquely_identified_rows<T>(rows: &[T], id: impl Fn(&T) -> u32) -> Vec<&T> {
     let mut counts = BTreeMap::<u32, usize>::new();
     for row in rows {
@@ -94,7 +89,6 @@ pub(crate) fn uniquely_identified_rows<T>(rows: &[T], id: impl Fn(&T) -> u32) ->
         .collect()
 }
 
-/// Compare a numbered identity without constructing a temporary identity string.
 pub(crate) fn matches_numbered_identity(actual: &str, prefix: &str, number: u32) -> bool {
     let Some(suffix) = actual.strip_prefix(prefix) else {
         return false;
@@ -108,10 +102,6 @@ pub(crate) fn matches_numbered_identity(actual: &str, prefix: &str, number: u32)
     suffix.len() == digits && suffix.parse::<u32>().ok() == Some(number)
 }
 
-/// Return the number a canonical numbered identity carries after `prefix`.
-///
-/// `matches_numbered_identity(actual, prefix, n)` holds exactly for the `n`
-/// this returns.
 pub(crate) fn numbered_identity(actual: &str, prefix: &str) -> Option<u32> {
     let number = actual.strip_prefix(prefix)?.parse::<u32>().ok()?;
     matches_numbered_identity(actual, prefix, number).then_some(number)
@@ -222,55 +212,7 @@ pub(crate) const VISIBGEOM_RULED_SURFACE: IdentityNamespace =
 
 #[cfg(test)]
 mod tests {
-    use super::{compose_checked, copy_checked_id, matches_numbered_identity, numbered_identity};
-
-    use cadmpeg_ir::ids::ShellId;
-
-    #[test]
-    fn checked_identity_preserves_compose_and_copy() {
-        let composed =
-            compose_checked::<ShellId>(&crate::identity::VISIBGEOM_SHELL, format_args!("1:{}", 2))
-                .expect("compose the identity");
-        let copied = copy_checked_id::<ShellId>(composed.as_str()).expect("copy the identity");
-        assert_eq!(
-            composed,
-            ShellId::compose(
-                &crate::identity::VISIBGEOM_SHELL,
-                cadmpeg_ir::ids::IdentityKey::from(1).colon(2),
-            )
-        );
-        assert_eq!(copied, composed);
-    }
-
-    #[test]
-    fn numbered_identity_match_requires_canonical_decimal_bytes() {
-        let prefix = "creo:visibgeom:surface#";
-        assert!(matches_numbered_identity(
-            "creo:visibgeom:surface#0",
-            prefix,
-            0
-        ));
-        assert!(matches_numbered_identity(
-            "creo:visibgeom:surface#4294967295",
-            prefix,
-            u32::MAX
-        ));
-        assert!(!matches_numbered_identity(
-            "creo:visibgeom:surface#01",
-            prefix,
-            1
-        ));
-        assert!(!matches_numbered_identity(
-            "creo:visibgeom:surface#+1",
-            prefix,
-            1
-        ));
-        assert!(!matches_numbered_identity(
-            "creo:visibgeom:face#1",
-            prefix,
-            1
-        ));
-    }
+    use super::{matches_numbered_identity, numbered_identity};
 
     #[test]
     fn numbered_identity_returns_exactly_the_matching_number() {

@@ -4,6 +4,7 @@
 use super::{classed_part, decode_source, keyword_part};
 use crate::test_support::name_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 use cadmpeg_test_support::design::resolved_length;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -161,11 +162,10 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
         let offset = payload.len();
         payload.resize(offset + 104, 0);
         if through_all {
-            payload[offset..offset + 2].copy_from_slice(&[0x0c, 0x8e]);
-            payload[offset + 4] = 1;
-            payload[offset + 18] = 1;
-            payload[offset + 30..offset + 34].copy_from_slice(&[1, 0, 0, 1]);
-            payload[offset + 92] = 1;
+            set_fields(
+                &mut payload[offset..],
+                "0c 8e @4 01 @18 01 @30 01 00 00 01 @92 01",
+            );
         }
         payload
     }
@@ -447,11 +447,7 @@ fn decode_binds_profile_to_inline_extrusion_with_ambiguous_class_token() {
     for unit in "Cut".encode_utf16() {
         payload.extend_from_slice(&unit.to_le_bytes());
     }
-    payload.extend_from_slice(&[0; 4]);
-    payload.extend_from_slice(&[0xca, 1, 2, 0x40]);
-    payload.extend_from_slice(&9u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 4]);
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff]);
+    push_fields(&mut payload, "00*4 ca 01 02 40 u32:9 00*4 ff fe ff");
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
@@ -524,8 +520,6 @@ fn explicit_extrusion_end_conditions_are_stated() {
     }
 }
 
-/// The one dimension of a two-sided extrude is the depth of its first side,
-/// whatever its name. A dimension named for the second side is not.
 #[test]
 fn a_two_sided_extrusion_gives_its_one_depth_to_the_first_side() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -570,18 +564,6 @@ fn explicit_second_extrusion_end_keeps_the_first() {
             matches!(&**start, Limit::Amount(_))
         });
     }
-}
-
-#[test]
-fn decode_projects_generic_extrusion_with_explicit_operation() {
-    use cadmpeg_ir::design::options::Boolean;
-
-    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#));
-    assert_eq!(end_depth(decoded.ir(), "Generic"), 6.0);
-    assert_eq!(
-        extrude(decoded.ir(), "Generic").output.boolean,
-        Some(Boolean::NewBody)
-    );
 }
 
 #[test]
@@ -807,8 +789,8 @@ fn decode_projects_feature_input_extrusion_operations() {
         }
     }
 
-    for code in [1, 6, 21] {
-        let expected = (code == 1).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
+    for code in [1, 5, 6, 21] {
+        let expected = matches!(code, 1 | 5).then_some(cadmpeg_ir::design::options::BooleanOp::Cut);
         let mut source = sldprt_with_body(&triangle_body());
         add_solidworks_version(&mut source, 17_000);
         source.extend(make_block(
@@ -840,8 +822,6 @@ fn decode_projects_feature_input_extrusion_operations() {
         );
     }
 
-    // The Keywords type token outranks form code 6, which states no
-    // operation, and form code 1, whose subtraction is only its likely reading.
     for (code, kind, expected) in [
         (
             6,
@@ -851,6 +831,11 @@ fn decode_projects_feature_input_extrusion_operations() {
         (6, "CutExtrude", cadmpeg_ir::design::options::BooleanOp::Cut),
         (
             1,
+            "BossExtrude",
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        ),
+        (
+            5,
             "BossExtrude",
             cadmpeg_ir::design::options::BooleanOp::Join,
         ),

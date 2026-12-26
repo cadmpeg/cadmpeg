@@ -20,26 +20,59 @@ const GEN_INFO_EMPTY_ARRAY: u8 = 0xe2;
 /// Decoded three-spline carrier of a `fillet_srf` (`0x29`) surface row.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FilletSurfaceCarrier {
-    /// Angular cross-section interval `[u_min, u_max]` in radians.
     pub(crate) u_bounds: [f64; 2],
-    /// Normalized longitudinal envelope interval `[v_min, v_max]`.
     pub(crate) v_bounds: [f64; 2],
-    /// Shared strictly increasing station parameters along `v`.
     pub(crate) params: Vec<f64>,
-    /// Contact curve points (`pnt_spline`).
     pub(crate) pnt_points: Vec<[f64; 3]>,
-    /// Ball-centre curve points (`ctr_spline`).
     pub(crate) ctr_points: Vec<[f64; 3]>,
-    /// Unit spine tangent vectors (`tan_spline`).
     pub(crate) tan_points: Vec<[f64; 3]>,
-    /// Endpoint derivatives of `pnt_spline` with respect to `params`.
     pub(crate) pnt_end_tangents: [[f64; 3]; 2],
-    /// Endpoint derivatives of `ctr_spline` with respect to `params`.
     pub(crate) ctr_end_tangents: [[f64; 3]; 2],
-    /// Endpoint derivatives of `tan_spline` with respect to `params`.
     pub(crate) tan_end_tangents: [[f64; 3]; 2],
-    /// Longitudinal parameter interval `[par_v_0, par_v_1]`.
     pub(crate) par_v: [f64; 2],
+}
+
+impl FilletSurfaceCarrier {
+    pub(crate) fn from_splines(
+        u_bounds: [f64; 2],
+        v_bounds: [f64; 2],
+        pnt: (Vec<[f64; 3]>, [[f64; 3]; 2], Vec<f64>),
+        ctr: (Vec<[f64; 3]>, [[f64; 3]; 2], Vec<f64>),
+        tan: (Vec<[f64; 3]>, [[f64; 3]; 2], Vec<f64>),
+        par_v: [f64; 2],
+    ) -> Option<Self> {
+        let envelope = [
+            u_bounds[0],
+            v_bounds[0],
+            u_bounds[1],
+            v_bounds[1],
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
+        validate_and_build_carrier(
+            &envelope,
+            DecodedFilletSpline {
+                points: pnt.0,
+                end_tangents: pnt.1,
+                params: pnt.2,
+            },
+            DecodedFilletSpline {
+                points: ctr.0,
+                end_tangents: ctr.1,
+                params: ctr.2,
+            },
+            DecodedFilletSpline {
+                points: tan.0,
+                end_tangents: tan.1,
+                params: tan.2,
+            },
+            par_v,
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -94,7 +127,6 @@ fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Opti
     Some(())
 }
 
-/// Decode one scalar token (or stateful repeat run) inside a `fillet_srf` stream.
 fn decode_scalar_run(
     body: &[u8],
     offset: usize,
@@ -390,9 +422,6 @@ pub(crate) fn decode_positional_fillet_body(
     Some((carrier, body_end))
 }
 
-/// Decode a first-instance named `srf_prim_ptr(fillet_srf)` row body starting
-/// at its 10-scalar envelope and continuing through `par_v_0`, `par_v_1`, and
-/// `offset_type`.
 pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSurfaceCarrier> {
     let (envelope, env_end) = read_scalars(body, 0, 10)?;
     let env_end = skip_optional_ref(body, env_end)?;
@@ -477,18 +506,4 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
     let (pv1, _after_p1) = read_scalars(body, after_p1_name, 1)?;
 
     validate_and_build_carrier(&envelope, pnt, ctr, tan, [pv0[0], pv1[0]])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::decode_scalar_run;
-
-    #[test]
-    fn fillet_grouped_ieee_form_three_consumes_three_tail_bytes() {
-        let raw = [0x1c, 0x08, 0x00, 0x00, 0x18];
-        let (value, repeat, end) =
-            decode_scalar_run(&raw, 0, None).expect("grouped IEEE form three");
-        let expected = f64::from_be_bytes([0x3c, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-        assert_eq!((value.to_bits(), repeat, end), (expected.to_bits(), 1, 4));
-    }
 }

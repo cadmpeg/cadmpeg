@@ -3,13 +3,10 @@
 //!
 //! Each model parameter is a design parameter under its own id: a variable
 //! is a user parameter of the scope, and a feature's or a sketch's dimension
-//! is owned by that feature. The reader admits only expressions of numbers
-//! in a length or angle unit, variables, `+ - * /`, unary minus, and
-//! parentheses, each with its arithmetic meaning, so every admitted
-//! expression is a neutral tree (§5.13).
+//! is owned by that feature. An expression that `expression::parse` reads and
+//! whose kinds agree is a neutral tree, and another is source text (§5.13).
 
 use std::collections::BTreeMap;
-use std::num::NonZeroI8;
 
 use super::{expression, Sources};
 use crate::reader::expression::Definition;
@@ -19,21 +16,17 @@ use crate::reader::parameter::{self, Kind, Parameter, Row, VariableReferenceScop
 use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
-};
+use cadmpeg_ir::design::edit::parameter_expression_matches;
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
 
-/// The design parameter of each quantity of `parameters` and of the
-/// features, in the scope `scope`, and the ids of those whose expression
-/// stays source text.
 pub(super) fn project(
     parameters: &[Parameter],
     scope: &ProductDefinitionId,
@@ -83,16 +76,10 @@ pub(super) fn project(
     (projected, texts)
 }
 
-/// Whether a feature assigns `parameter` as a variable of the scope.
 fn assigned(parameter: &Parameter) -> bool {
     parameter.owner.is_none() && parameter.row.timeline.is_some()
 }
 
-/// The place of each parameter in its owner's list, or in the scope's.
-///
-/// The captured variable table is the list of the scope's variables. It also
-/// holds the variables that features assign, so such a variable takes its row
-/// there. Without a table the assignments are the list, in feature order.
 fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
     let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
     for source in sources.features.iter().filter(|source| {
@@ -107,14 +94,12 @@ fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usiz
         if sources.variable_rows.is_empty() || !assigned(parameter) {
             return Some(parameter.row.index);
         }
-        // The table has one row for a name that two features assign.
         (uses.get(parameter.name.as_str()) == Some(&1))
             .then(|| sources.variable_rows.get(&parameter.name).copied())
             .flatten()
     }
 }
 
-/// The variable an assignment states whose value the reader does not admit.
 fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Parameter> {
     if source.kind() != Some("assignVariable")
         || super::super::suppression(source.record) != Ok(false)
@@ -145,10 +130,7 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
         name: name.to_owned(),
         dimension,
         value: None,
-        definition: Definition {
-            expression: row.get("expression")?.as_str()?.to_owned(),
-            dependencies: Vec::new(),
-        },
+        definition: Definition::stated(row.get("expression")?.as_str()?.to_owned()),
         kind: Kind::Variable {
             display_unit: None,
             description: source.tag("description").map(str::to_owned),
@@ -159,8 +141,6 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
     })
 }
 
-/// The design parameter of `parameter`, whose expression names variables that
-/// `resolve` gives.
 pub(super) fn project_one<'a>(
     parameter: &Parameter,
     position: Option<usize>,
@@ -175,23 +155,8 @@ pub(super) fn project_one<'a>(
         .units
         .as_deref()
         .and_then(expression::unit)
-        .and_then(|(_, _, canonical)| symbol(canonical))
-        .and_then(unit)
+        .map(|(_, _, symbol)| Unit::from(symbol))
         .or_else(|| tree.as_ref().and_then(declared));
-    let (quantity, units): (_, &[UnitSymbol]) = match parameter.dimension {
-        expression::Dimension::Length => (
-            Quantity::LENGTH,
-            &[
-                UnitSymbol::Mm,
-                UnitSymbol::Cm,
-                UnitSymbol::M,
-                UnitSymbol::In,
-                UnitSymbol::Ft,
-            ],
-        ),
-        expression::Dimension::Angle => (Quantity::ANGLE, &[UnitSymbol::Rad, UnitSymbol::Deg]),
-        expression::Dimension::Scalar | expression::Dimension::Count => (Quantity::REAL, &[]),
-    };
     let option = |value: &str| {
         NonBlankString::new(value).map(|value| NativeOption::Text(Dimension::Literal(value)))
     };
@@ -222,13 +187,13 @@ pub(super) fn project_one<'a>(
         } else {
             match tree {
                 Some(tree) => Expression::Neutral(Neutral(tree)),
-                None => source(parameter, text),
+                None => source(parameter, text, resolve),
             }
         }
     } else {
         match tree {
             Some(tree) => Expression::Neutral(Neutral(tree)),
-            None => source(parameter, text),
+            None => source(parameter, text, resolve),
         }
     };
     let mut source_settings: BTreeMap<cadmpeg_ir::design::names::CodecName, NativeOption> =
@@ -276,15 +241,10 @@ pub(super) fn project_one<'a>(
         position: position.and_then(|index| u32::try_from(index).ok()),
         name: NonBlankString::new(parameter.name.clone()),
         unit: unit.filter(|unit| {
-            unit.0
-                .first()
-                .is_some_and(|factor| units.contains(&factor.symbol))
+            unit.symbol()
+                .is_some_and(|symbol| symbol.canonical().1 == parameter.dimension.quantity())
         }),
-        kind: Some(if parameter.dimension == expression::Dimension::Count {
-            ValueKind::Integer
-        } else {
-            ValueKind::Quantity(quantity)
-        }),
+        kind: Some(parameter.dimension.kind()),
         definition: ParameterDefinition::Expression(definition_expr),
         value: row.value.and_then(|value| {
             if parameter.dimension == expression::Dimension::Count {
@@ -360,47 +320,23 @@ fn variables<'a>(
         }
     }
     for (name, entries) in &mut bindings {
-        if let Some(&ambig_at) = sources.ambiguous_variables.get(*name) {
-            entries.push((ambig_at, None));
+        if let Some(&unbound_at) = sources.unbound_variables.get(*name) {
+            entries.push((unbound_at, None));
         }
         entries.sort_unstable_by_key(|(timeline, _)| *timeline);
     }
     (bindings, barriers)
 }
 
-fn symbol(unit: &str) -> Option<UnitSymbol> {
-    Some(match unit {
-        "mm" => UnitSymbol::Mm,
-        "cm" => UnitSymbol::Cm,
-        "m" => UnitSymbol::M,
-        "in" => UnitSymbol::In,
-        "ft" => UnitSymbol::Ft,
-        "rad" => UnitSymbol::Rad,
-        "deg" => UnitSymbol::Deg,
-        _ => return None,
-    })
-}
-
-/// The unit every literal of `tree` states, where its literals state one
-/// unit.
 fn declared(tree: &Node<ParameterRef>) -> Option<Unit> {
     fn literals<'n>(node: &'n Node<ParameterRef>, units: &mut Vec<&'n Unit>) {
         match node {
             Node::Number { unit, .. } if !unit.0.is_empty() => units.push(unit),
-            Node::Unary { operand, .. } => literals(operand, units),
-            Node::Sum { first, rest } => {
-                literals(first, units);
-                for (_, node) in rest {
-                    literals(node, units);
+            _ => {
+                for operand in node.operands() {
+                    literals(operand, units);
                 }
             }
-            Node::Product { first, rest } => {
-                literals(first, units);
-                for (_, node) in rest {
-                    literals(node, units);
-                }
-            }
-            _ => {}
         }
     }
     let mut units = Vec::new();
@@ -411,230 +347,48 @@ fn declared(tree: &Node<ParameterRef>) -> Option<Unit> {
         .then(|| (*first).clone())
 }
 
-/// The source text `text` of `parameter`, with each variable it reads a
-/// reference.
-fn source(parameter: &Parameter, text: &str) -> Expression {
-    let mut tokens = vec![ExpressionToken::Text(text.to_owned())];
-    tokens.extend(parameter.definition.dependencies.iter().map(|id| {
-        ExpressionToken::Reference(ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        })
-    }));
-    Expression::Source {
-        dialect: ExpressionDialect::Native(cadmpeg_core::nonblank_const!("onshape")),
-        tokens,
-        unplaced: Vec::new(),
+fn reference(id: &ParameterId) -> ParameterRef {
+    ParameterRef {
+        target: RefTarget::Parameter(id.clone()),
+        through: None,
     }
 }
 
-pub(super) fn unit(symbol: UnitSymbol) -> Option<Unit> {
-    NonZeroI8::new(1).map(|power| Unit(vec![UnitFactor { symbol, power }]))
+fn source<'a>(
+    parameter: &Parameter,
+    text: &str,
+    resolve: &impl Fn(&str) -> Option<Variable<'a>>,
+) -> Expression {
+    Expression::source(
+        ExpressionDialect::Native(cadmpeg_core::nonblank_const!("onshape")),
+        text,
+        expression::variables(text)
+            .filter_map(|(span, name)| Some((span, reference(resolve(name)?.0)))),
+        parameter.definition.dependencies.iter().map(reference),
+    )
 }
 
-// resource-cap: MAX_DEPTH = 2
-const MAX_DEPTH: usize = 64;
-
-/// Translate the syntax and dimensions of a quantity independently of its evaluation.
 fn neutral<'a>(
     text: &str,
     expected: expression::Dimension,
     resolve: &impl Fn(&str) -> Option<Variable<'a>>,
 ) -> Option<Node<ParameterRef>> {
-    let mut parser = Parser {
-        rest: text,
-        resolve,
-        nodes: 0,
-    };
-    let (tree, dimension) = parser.sum(0)?;
-    (dimension.expression_dimension() == expected.expression_dimension()
-        && parser.rest.trim().is_empty())
+    let mut kinds = BTreeMap::new();
+    let tree = expression::parse(text, |name| {
+        let (id, dimension) = resolve(name).ok_or("the variable is not resolved")?;
+        kinds.insert(id, dimension.kind());
+        Ok(reference(id))
+    })
+    .ok()?;
+    parameter_expression_matches(
+        &tree,
+        &expected.kind(),
+        &|reference| match &reference.target {
+            RefTarget::Parameter(id) => kinds.get(id),
+            RefTarget::External { .. } => None,
+        },
+    )
     .then_some(tree)
-}
-
-type Term = (Node<ParameterRef>, expression::Dimension);
-
-struct Parser<'t, 'r, R> {
-    rest: &'t str,
-    resolve: &'r R,
-    nodes: usize,
-}
-
-impl<'a, 't, R: Fn(&str) -> Option<Variable<'a>>> Parser<'t, '_, R> {
-    fn take(&mut self, prefix: &str) -> bool {
-        self.rest = self.rest.trim_start();
-        match self.rest.strip_prefix(prefix) {
-            Some(rest) => {
-                self.rest = rest;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn variable_name(&mut self) -> Option<&'t str> {
-        self.rest = self.rest.trim_start();
-        let segment = |text: &str| -> Option<usize> {
-            let mut chars = text.char_indices();
-            let (_, first) = chars.next()?;
-            if !(first.is_ascii_alphabetic() || first == '_') {
-                return None;
-            }
-            let end = text
-                .char_indices()
-                .find(|(index, c)| {
-                    !(c.is_ascii_alphabetic() || *c == '_' || (*index > 0 && c.is_ascii_digit()))
-                })
-                .map_or(text.len(), |(index, _)| index);
-            (end > 0).then_some(end)
-        };
-        let first_len = segment(self.rest)?;
-        let mut total = first_len;
-        if let Some(after_dot) = self.rest[total..].strip_prefix('.') {
-            if let Some(second_len) = segment(after_dot) {
-                total += 1 + second_len;
-            }
-        }
-        let (name, rest) = self.rest.split_at(total);
-        self.rest = rest;
-        Some(name)
-    }
-
-    fn word(&mut self) -> Option<&'t str> {
-        self.rest = self.rest.trim_start();
-        let end = self
-            .rest
-            .char_indices()
-            .find(|(index, c)| {
-                !(c.is_ascii_alphabetic() || *c == '_' || (*index > 0 && c.is_ascii_digit()))
-            })
-            .map_or(self.rest.len(), |(index, _)| index);
-        if end == 0 {
-            return None;
-        }
-        let (word, rest) = self.rest.split_at(end);
-        self.rest = rest;
-        Some(word)
-    }
-
-    fn sum(&mut self, depth: usize) -> Option<Term> {
-        let (mut node, dimension) = self.product(depth)?;
-        loop {
-            let op = if self.take("+") {
-                AddOp::Add
-            } else if self.take("-") {
-                AddOp::Subtract
-            } else {
-                return Some((node, dimension));
-            };
-            let (next, actual) = self.product(depth)?;
-            if actual != dimension {
-                return None;
-            }
-            node = Node::add(node, op, next);
-        }
-    }
-
-    fn product(&mut self, depth: usize) -> Option<Term> {
-        use expression::Dimension::Scalar;
-        let (mut node, mut dimension) = self.atom(depth)?;
-        loop {
-            let op = if self.take("*") {
-                MulOp::Multiply
-            } else if self.take("/") {
-                MulOp::Divide
-            } else {
-                return Some((node, dimension));
-            };
-            let (next, actual) = self.atom(depth)?;
-            dimension = match (op, dimension, actual) {
-                (MulOp::Multiply, Scalar, other) | (_, other, Scalar) => other,
-                (MulOp::Divide, a, b) if a == b => Scalar,
-                _ => return None,
-            };
-            node = Node::mul(node, op, next);
-        }
-    }
-
-    fn atom(&mut self, depth: usize) -> Option<Term> {
-        self.nodes += 1;
-        if depth > MAX_DEPTH || self.nodes > super::super::ROWS {
-            return None;
-        }
-        if self.take("+") {
-            return self.atom(depth + 1);
-        }
-        if self.take("-") {
-            let (operand, dimension) = self.atom(depth + 1)?;
-            return Some((
-                Node::Unary {
-                    op: UnaryOp::Negate,
-                    operand: Box::new(operand),
-                },
-                dimension,
-            ));
-        }
-        if self.take("(") {
-            let term = self.sum(depth + 1)?;
-            return self.take(")").then_some(term);
-        }
-        if self.take("#") {
-            let (id, dimension) = (self.resolve)(self.variable_name()?)?;
-            return Some((
-                Node::Reference(ParameterRef {
-                    target: RefTarget::Parameter(id.clone()),
-                    through: None,
-                }),
-                dimension.expression_dimension(),
-            ));
-        }
-        if self
-            .rest
-            .starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        {
-            return self.number();
-        }
-        let (_, dimension, canonical) = expression::unit(self.word()?)?;
-        Some((
-            Node::Number {
-                value: NonNegativeReal::new(1.0)?,
-                unit: unit(symbol(canonical)?)?,
-            },
-            dimension,
-        ))
-    }
-
-    fn number(&mut self) -> Option<Term> {
-        self.rest = self.rest.trim_start();
-        let bytes = self.rest.as_bytes();
-        let mut end = 0;
-        while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
-            end += 1;
-        }
-        if end < bytes.len() && matches!(bytes[end], b'e' | b'E') {
-            end += 1;
-            if end < bytes.len() && matches!(bytes[end], b'+' | b'-') {
-                end += 1;
-            }
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-        }
-        let (digits, rest) = self.rest.split_at(end);
-        self.rest = rest;
-        let value = NonNegativeReal::new(digits.parse::<f64>().ok()?)?;
-        let (unit, dimension) = if self
-            .rest
-            .trim_start()
-            .starts_with(|c: char| c.is_ascii_alphabetic())
-        {
-            let (_, dimension, canonical) = expression::unit(self.word()?)?;
-            (unit(symbol(canonical)?)?, dimension)
-        } else {
-            (Unit(Vec::new()), expression::Dimension::Scalar)
-        };
-        Some((Node::Number { value, unit }, dimension))
-    }
 }
 
 pub(in crate::reader) fn readable_limit(text: &str, dimension: expression::Dimension) -> bool {

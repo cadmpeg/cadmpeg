@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bundle product structure projection.
 
+use super::external::Reference;
 use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report, Session, ROWS};
 use crate::archive::Bundle;
 use crate::error::Error;
@@ -8,12 +9,13 @@ use crate::loss::OnshapeLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::ids::{component, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
     Representation, RepresentationContent, RepresentationRef, Storage,
 };
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
@@ -24,13 +26,9 @@ pub(in crate::reader) mod mates;
 
 const ASSEMBLY_DEPTH: usize = 64;
 
-/// The rows of an optional array field of a source record.
 enum Rows<'v> {
-    /// The field is absent or holds an array within the row limit.
     Read(&'v [Value]),
-    /// The field holds an array over the row limit.
     Bounded(String),
-    /// The field holds no array.
     Malformed(String),
 }
 
@@ -44,8 +42,6 @@ fn split_rows<'v>(row: &'v Value, field: &str) -> Rows<'v> {
 const MATE_NOTES_PER_LEVEL: usize = 16;
 const MATE_NOTE_LIMIT: usize = 256;
 
-/// The root element of an assembly bundle: `root_element`, or the first
-/// assembly element where the manifest names none.
 pub(super) fn root_element<'v>(manifest: &'v Value, elements: &'v [Value]) -> Option<&'v str> {
     match manifest.get("root_element") {
         None | Some(Value::Null) => elements
@@ -61,7 +57,6 @@ pub(super) fn root_element<'v>(manifest: &'v Value, elements: &'v [Value]) -> Op
 
 pub(super) fn read<'a>(
     ctx: &DecodeContext<'a>,
-    token: NativeToken,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
     bundle: &Bundle<'a>,
@@ -88,7 +83,6 @@ pub(super) fn read<'a>(
     let root_id = root_element(manifest, elements);
     let mut session = Session {
         ctx,
-        token,
         bundle,
         root,
         step_decoder,
@@ -110,7 +104,6 @@ pub(super) fn read<'a>(
             }
         }
         let stated = element.get("id").and_then(Value::as_str);
-        // The give-up of the root names an invalid root id.
         if element.get("type").and_then(Value::as_str) == Some("ASSEMBLY")
             && !stated.is_some_and(element_id)
             && (stated.is_none() || stated != root_id)
@@ -180,7 +173,7 @@ pub(super) fn read<'a>(
                         &studio_prefix(eid),
                         eid,
                         (
-                            crate::archive::cause_of(&error),
+                            Cause::Unreadable.of(&error),
                             OnshapeLossCode::AssemblyReferenceUnresolved,
                         ),
                         error.to_string(),
@@ -193,23 +186,18 @@ pub(super) fn read<'a>(
             cadmpeg_ir::ids::IdentityKey::encode_key_text(eid)
         ))
         .map_err(|e| Error::Decode(e.to_string()))?;
-        let home = Rehome::new(&part.ir, tail);
-        let rescope = |source: &str| Ok(home.map(source));
-        let mut ir = rescope_cadir(ctx, &part.ir, &home)?;
+        let mut part = Rehome::new(&part.ir, tail).apply(ctx, part.into_decoded())?;
         if model.ir.source.is_none() {
-            model.ir.source.clone_from(&ir.source);
+            model.ir.source.clone_from(&part.ir.source);
         }
-        let mut annotations = part.source_fidelity.annotations;
-        annotations
-            .map_ids(rescope)?
-            .map_err(|e| Error::Decode(e.to_string()))?;
         if eid.starts_with("external/") {
             if let Ok(details) = bundle.json(&format!("{eid}/bodydetails.json")) {
                 if let Ok(final_bodies) = rows(details, "bodies") {
                     for native in final_bodies {
                         if let Some(native_id) = native.get("id").and_then(Value::as_str) {
                             let name = native.pointer("/properties/name").and_then(Value::as_str);
-                            let found = ir
+                            let found = part
+                                .ir
                                 .geometry
                                 .bodies
                                 .iter()
@@ -217,8 +205,9 @@ pub(super) fn read<'a>(
                                 .collect::<Vec<_>>();
                             let body = if found.len() == 1 {
                                 found.first().copied()
-                            } else if final_bodies.len() == 1 && ir.geometry.bodies.len() == 1 {
-                                ir.geometry.bodies.first()
+                            } else if final_bodies.len() == 1 && part.ir.geometry.bodies.len() == 1
+                            {
+                                part.ir.geometry.bodies.first()
                             } else {
                                 None
                             };
@@ -233,16 +222,16 @@ pub(super) fn read<'a>(
                 }
             }
         }
-        let nested_file_keys: BTreeSet<String> = ir
+        let nested_file_keys: BTreeSet<String> = part
+            .ir
             .model
             .product_definitions
             .iter()
-            .filter(|definition| is_component_file(definition))
-            .filter_map(|definition| definition_key(definition.id.as_str()).map(str::to_owned))
+            .filter_map(|definition| definition.component_key().map(str::to_owned))
             .collect();
         let mut own_bodies = Vec::new();
-        for body in &ir.geometry.bodies {
-            if id_qualifier(body.id.as_str()).is_some_and(|key| nested_file_keys.contains(key)) {
+        for body in &part.ir.geometry.bodies {
+            if component::key(body.id.as_str()).is_some_and(|key| nested_file_keys.contains(key)) {
                 continue;
             }
             own_bodies.push(body.id.clone());
@@ -264,22 +253,25 @@ pub(super) fn read<'a>(
             .iter()
             .map(|definition| definition.id.clone())
             .collect();
-        strip_existing_components(token, &mut ir, &mut annotations, &existing_definitions);
-        let studio_definition = ir
+        strip_existing_components(&mut part, &existing_definitions);
+        let studio_definition = part
+            .ir
             .model
             .product_definitions
             .iter()
             .find(|definition| definition.is_root())
             .map(|definition| definition.id.clone());
         let has_scope = studio_definition.as_ref().is_some_and(|definition| {
-            ir.design
+            part.ir
+                .design
                 .scopes
                 .iter()
                 .any(|scope| &scope.definition == definition)
         });
         if has_scope {
             if let Some(studio_id) = &studio_definition {
-                let empty_occurrences = ir
+                let empty_occurrences = part
+                    .ir
                     .model
                     .product_definitions
                     .iter()
@@ -287,12 +279,13 @@ pub(super) fn read<'a>(
                     .is_some_and(|definition| definition.occurrences.is_empty());
                 if empty_occurrences {
                     let own_set: BTreeSet<&BodyId> = own_bodies.iter().collect();
-                    for definition in &mut ir.model.product_definitions {
+                    for definition in &mut part.ir.model.product_definitions {
                         if &definition.id != studio_id {
                             definition.bodies.retain(|body| !own_set.contains(body));
                         }
                     }
-                    if let Some(studio_root) = ir
+                    if let Some(studio_root) = part
+                        .ir
                         .model
                         .product_definitions
                         .iter_mut()
@@ -317,41 +310,25 @@ pub(super) fn read<'a>(
                 },
             );
         }
-        for definition in &mut ir.model.product_definitions {
+        let mut file = None;
+        for definition in &mut part.ir.model.product_definitions {
             if definition.is_root() {
-                definition.storage =
-                    ir.source
-                        .clone()
-                        .map_or(Storage::Embedded, |source| Storage::File {
+                definition.storage = match part.ir.source.clone() {
+                    None => Storage::Embedded,
+                    Some(source) => {
+                        file = Some(definition.id.clone());
+                        Storage::File {
                             document: ExternalDocument::path(format!(
                                 "{}/export.step",
                                 studio_prefix(eid)
                             )),
                             source: Some(source),
-                        });
+                        }
+                    }
+                };
             }
         }
-        model
-            .source_fidelity
-            .annotations
-            .append(annotations)
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        merge_design(&mut model.ir.design, ir.design);
-        model
-            .ir
-            .try_append(ir.geometry, ir.model, ir.native, |_| {
-                Ok(Ok::<(), Error>(()))
-            })??;
-        let ledger: cadmpeg_ir::report::decode::TransferLedger =
-            rescope_home(ctx, &part.body.transfer_ledger, &home)?;
-        model.body.transfer_ledger.entries.extend(ledger.entries);
-        let mut losses = part.body.losses;
-        for loss in &mut losses {
-            cadmpeg_ir::unknown::part::rescope_give_up(loss, |id| Ok(home.map(id)))
-                .map_err(|e| Error::Decode(e.to_string()))?;
-        }
-        model.body.losses.extend(losses);
-        model.body.notes.extend(part.body.notes);
+        model.append_component(part, file.as_ref())?;
     }
     model.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
         ctx.depth(),
@@ -520,7 +497,7 @@ pub(super) fn read<'a>(
     } else if let Some(root) = root {
         cadmpeg_ir::design::projection::project_layer(
             ctx,
-            "Onshape assembly",
+            &cadmpeg_ir::codec_id!("onshape"),
             &mut model.ir,
             &mut report.notes,
             |ir, notes| {
@@ -531,9 +508,6 @@ pub(super) fn read<'a>(
     Ok(model)
 }
 
-/// One definition owns each body. A part definition lists the bodies its
-/// instances bind, so the Part Studio definitions in front of `studios` list
-/// only the bodies no part binds.
 fn release_bound_bodies(definitions: &mut [ProductDefinition], studios: usize) {
     let (studio, structure) = definitions.split_at_mut(studios.min(definitions.len()));
     let bound: BTreeSet<&BodyId> = structure
@@ -558,30 +532,11 @@ pub(super) struct Rehome {
     key: Option<String>,
 }
 
-pub(super) fn id_qualifier(id: &str) -> Option<&str> {
-    let scope = id.split(':').nth(1)?;
-    scope.split_once('@').map(|(key, _)| key)
-}
-
-fn definition_key(id: &str) -> Option<&str> {
-    id.split_once('#').map(|(_, key)| key)
-}
-
-fn is_component_file(definition: &ProductDefinition) -> bool {
-    matches!(
-        definition.storage,
-        Storage::File {
-            source: Some(_),
-            ..
-        }
-    )
-}
-
 fn retained_definition_ids(home: &cadmpeg_ir::document::CadIr) -> BTreeSet<String> {
     home.model
         .product_definitions
         .iter()
-        .filter(|definition| is_component_file(definition))
+        .filter(|definition| definition.is_component_file())
         .map(|definition| definition.id.as_str().to_owned())
         .collect()
 }
@@ -607,10 +562,7 @@ impl Rehome {
             .filter(|_| home.source.is_some())
             .and_then(|id| cadmpeg_ir::ids::Identity::new(id.to_owned()).ok())
             .map(|id| id.with_key_tail(&tail).key().as_str().to_owned())
-            .filter(|key| {
-                !key.is_empty()
-                    && !key.contains(|c: char| matches!(c, ':' | '@' | '#') || c.is_whitespace())
-            });
+            .filter(|key| component::is_key(key));
         Self {
             definition,
             target_definition: None,
@@ -632,9 +584,7 @@ impl Rehome {
             .key()
             .as_str()
             .to_owned();
-        if key.is_empty()
-            || key.contains(|c: char| matches!(c, ':' | '@' | '#') || c.is_whitespace())
-        {
+        if !component::is_key(&key) {
             return Err(Error::Decode(
                 "derived Part Studio definition key cannot qualify component records".to_owned(),
             ));
@@ -648,270 +598,68 @@ impl Rehome {
         })
     }
 
-    pub(super) fn map(&self, text: &str) -> String {
-        let Ok(id) = cadmpeg_ir::ids::Identity::new(text.to_owned()) else {
-            return text.to_owned();
-        };
-        if let Some(target) = &self.target_definition {
-            if self.definition.as_deref() == Some(text) {
-                return target.clone();
-            }
+    pub(super) fn apply(
+        &self,
+        ctx: &DecodeContext<'_>,
+        part: Decoded,
+    ) -> Result<Decoded, cadmpeg_core::CodecError> {
+        let mut part = part.rescoped(ctx, &|id| self.identity(id), &|name| self.stream(name))?;
+        part.ir.finalize();
+        Ok(part)
+    }
+
+    pub(super) fn identity(&self, text: &str) -> Option<String> {
+        let is_definition = self.definition.as_deref() == Some(text);
+        if is_definition && self.target_definition.is_some() {
+            return self.target_definition.clone();
         }
-        if self.retained_definitions.contains(text) || id_qualifier(text).is_some() {
-            return text.to_owned();
+        if self.retained_definitions.contains(text) || component::key(text).is_some() {
+            return None;
         }
         match (&self.key, &self.tail) {
-            (Some(key), _) if self.definition.as_deref() != Some(text) => {
-                // Admission guarantees `format:scope:kind#key`.
-                let (format, rest) = text.split_once(':').unwrap_or((text, ""));
-                format!("{format}:{key}@{rest}")
-            }
-            (_, Some(tail)) => id.with_key_tail(tail).as_str().to_owned(),
-            _ => text.to_owned(),
+            (Some(key), _) if !is_definition => component::qualify(text, key),
+            (_, Some(tail)) => Some([text, tail.as_str()].concat()),
+            _ => None,
         }
+    }
+
+    fn stream(&self, name: &str) -> Option<String> {
+        let key = self.key.as_ref()?;
+        component::key(name).is_none().then(|| {
+            let format = crate::dialect::registry_ids::FORMAT;
+            format!("{format}:{}", component::scope(key, name))
+        })
     }
 }
 
 pub(super) fn strip_existing_components(
-    token: NativeToken,
-    ir: &mut cadmpeg_ir::document::CadIr,
-    annotations: &mut cadmpeg_ir::annotations::Annotations,
+    part: &mut Decoded,
     existing: &BTreeSet<ProductDefinitionId>,
 ) {
-    use cadmpeg_ir::schema::ArenaRecord;
-    let mut stripped_keys = BTreeSet::new();
-    ir.model.product_definitions.retain(|definition| {
-        if is_component_file(definition) && existing.contains(&definition.id) {
-            if let Some(key) = definition_key(definition.id.as_str()) {
-                stripped_keys.insert(key.to_owned());
-            }
-            return false;
+    let mut keys = BTreeSet::new();
+    let mut paths = Vec::new();
+    part.ir.model.product_definitions.retain(|definition| {
+        if !definition.is_component_file() || !existing.contains(&definition.id) {
+            return true;
         }
-        true
+        keys.extend(definition.component_key().map(str::to_owned));
+        if let Storage::File { document, .. } = &definition.storage {
+            let path = document.path.as_ref();
+            paths.extend(path.map(|path| component_label(path.as_str())));
+        }
+        false
     });
-    if stripped_keys.is_empty() {
+    if keys.is_empty() {
         return;
     }
-    let keep_id = |id: &str| id_qualifier(id).is_none_or(|key| !stripped_keys.contains(key));
-    macro_rules! retain_arenas {
-        ($home:expr, $($field:ident),* $(,)?) => {
-            $( $home.$field.retain(|record| keep_id(record.record_identity())); )*
-        };
-    }
-    retain_arenas!(
-        ir.geometry,
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        subds,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves,
-    );
-    retain_arenas!(
-        ir.model,
-        assets,
-        product_definitions,
-        occurrences,
-        drawings,
-        tessellations,
-        appearances,
-        appearance_bindings,
-        attributes,
-        pmi,
-        presentation_layers,
-        physical_materials,
-        mass_properties,
-        rigid_bodies,
-        colliders,
-        articulations,
-        physics_scenes,
-        solver_settings,
-        declared_measures,
-        point_clouds,
-    );
-    retain_arenas!(
-        ir.design,
-        scopes,
-        containers,
-        features,
-        sketches,
-        sketch_entities,
-        sketch_constraints,
-        spatial_sketches,
-        spatial_sketch_entities,
-        spatial_sketch_constraints,
-        parameters,
-        spreadsheets,
-        sheet_metal_rules,
-        programs,
-        configurations,
-        arrangements,
-        publications,
-        evaluations,
-    );
-    let mut names = ir.design.names.entries().clone();
-    names.retain(|entity, _| keep_id(entity.id()));
-    ir.design.names = names.into();
-    if ir.native.own(token).is_some() {
-        for records in ir.native.own_mut(token).arenas_mut().values_mut() {
-            records.retain(|record| keep_id(record.id()));
-        }
-    }
-    annotations.retain_entities(|id| keep_id(id));
+    part.retain_records(&|id| component::key(id).is_none_or(|key| !keys.contains(key)));
+    part.body
+        .losses
+        .retain(|loss| !paths.iter().any(|path| loss.message.starts_with(path)));
 }
 
-fn json_record_key<'a>(record: &'a Value, key: &str) -> Option<&'a str> {
-    record
-        .get(key)
-        .or_else(|| record.get("value").and_then(|value| value.get(key)))
-        .and_then(Value::as_str)
-}
-
-fn sort_arena_by_key(records: &mut [Value], key: &str) {
-    records.sort_by(|left, right| {
-        let left_id = json_record_key(left, key);
-        let right_id = json_record_key(right, key);
-        left_id.cmp(&right_id)
-    });
-}
-
-fn visit_rescope_value(
-    ctx: &DecodeContext<'_>,
-    value: &mut Value,
-    rehome: &Rehome,
-) -> Result<(), Error> {
-    let _depth = ctx.enter_nested("Onshape nested home identities")?;
-    let rescope = |text: &str| rehome.map(text);
-    match value {
-        Value::String(text) => *text = rescope(text),
-        Value::Array(values) => {
-            for value in values {
-                visit_rescope_value(ctx, value, rehome)?;
-            }
-        }
-        Value::Object(values) => {
-            for (key, mut value) in std::mem::take(values) {
-                let skip_string = matches!(
-                    key.as_str(),
-                    "name" | "label" | "source_name" | "description" | "expression"
-                );
-                if !(skip_string && value.is_string()) {
-                    visit_rescope_value(ctx, &mut value, rehome)?;
-                }
-                values.insert(rescope(&key), value);
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-pub(super) fn rescope_cadir(
-    ctx: &DecodeContext<'_>,
-    home: &cadmpeg_ir::document::CadIr,
-    rehome: &Rehome,
-) -> Result<cadmpeg_ir::document::CadIr, Error> {
-    let mut trimmed = home.clone();
-    let names: Vec<_> = trimmed
-        .design
-        .names
-        .entries()
-        .iter()
-        .map(|(entity, entry)| (entity.clone(), entry.clone()))
-        .collect();
-    trimmed.design.names = cadmpeg_ir::design::names::NameTable::default();
-    let mut value =
-        cadmpeg_ir::schema::structural::project(ctx, &trimmed, "Onshape home projection")?;
-    visit_rescope_value(ctx, &mut value, rehome)?;
-    for home_key in ["geometry", "model", "design", "process"] {
-        if let Some(Value::Object(arenas)) = value.get_mut(home_key) {
-            for (arena_name, arena_value) in arenas {
-                if let Value::Array(records) = arena_value {
-                    let key = if home_key == "design" && arena_name == "scopes" {
-                        "definition"
-                    } else {
-                        "id"
-                    };
-                    sort_arena_by_key(records, key);
-                }
-            }
-        }
-    }
-    if let Some(Value::Object(namespaces)) = value.get_mut("native") {
-        for namespace in namespaces.values_mut() {
-            if let Some(Value::Object(arenas)) = namespace.get_mut("arenas") {
-                for records in arenas.values_mut() {
-                    if let Value::Array(records) = records {
-                        sort_arena_by_key(records, "id");
-                    }
-                }
-            } else if let Some(arenas) = namespace.as_object_mut() {
-                for records in arenas.values_mut() {
-                    if let Value::Array(records) = records {
-                        sort_arena_by_key(records, "id");
-                    }
-                }
-            }
-        }
-    }
-    let mut rescoped: cadmpeg_ir::document::CadIr =
-        json::from_value(value).map_err(|e| Error::Decode(e.to_string()))?;
-    let rescoped_names: BTreeMap<_, _> = rescope_home(ctx, &names, rehome)?.into_iter().collect();
-    rescoped.design.names = rescoped_names.into();
-    Ok(rescoped)
-}
-
-pub(super) fn rescope_home<T: serde::Serialize + serde::de::DeserializeOwned>(
-    ctx: &DecodeContext<'_>,
-    home: &T,
-    rehome: &Rehome,
-) -> Result<T, Error> {
-    let mut value = cadmpeg_ir::schema::structural::project(ctx, home, "Onshape home projection")?;
-    visit_rescope_value(ctx, &mut value, rehome)?;
-    json::from_value(value).map_err(|e| Error::Decode(e.to_string()))
-}
-
-pub(super) fn merge_design(
-    target: &mut cadmpeg_ir::document::Design,
-    source: cadmpeg_ir::document::Design,
-) {
-    macro_rules! append {
-        ($($field:ident),* $(,)?) => {{
-            let cadmpeg_ir::document::Design { $(mut $field,)* names } = source;
-            $(target.$field.append(&mut $field);)*
-            let mut combined = std::mem::take(&mut target.names).into_entries();
-            combined.extend(names.into_entries());
-            target.names = combined.into();
-        }};
-    }
-    append!(
-        scopes,
-        containers,
-        features,
-        sketches,
-        sketch_entities,
-        sketch_constraints,
-        spatial_sketches,
-        spatial_sketch_entities,
-        spatial_sketch_constraints,
-        parameters,
-        spreadsheets,
-        sheet_metal_rules,
-        programs,
-        configurations,
-        arrangements,
-        publications,
-        evaluations
-    );
+pub(super) fn component_label(path: &str) -> String {
+    format!("{path}: ")
 }
 
 struct StudioInfo {
@@ -928,7 +676,6 @@ struct Structure<'a, 'ctx> {
     report: &'a mut Report,
     model: &'a mut Model,
     index: index::Index<'a>,
-    /// The prototype definition and representation that lists each bound body.
     claimed: BTreeMap<BodyId, (ProductDefinitionId, Option<RepresentationRef>)>,
     representation_names: BTreeMap<usize, BTreeMap<String, usize>>,
     bodies: &'a BTreeMap<(String, String), Option<BodyId>>,
@@ -936,11 +683,8 @@ struct Structure<'a, 'ctx> {
     studio_infos: BTreeMap<String, StudioInfo>,
     microversion: &'a str,
     root_element: &'a str,
-    /// The member path of the assembly definition.
     definition: &'a str,
     placements: BTreeMap<Vec<String>, Placement>,
-    /// The source address of each instance the decode gives up, by its
-    /// occurrence path.
     given_up: BTreeMap<Vec<String>, String>,
     products: BTreeMap<ProductDefinitionId, usize>,
     joint_ids: BTreeSet<cadmpeg_ir::products::JointId>,
@@ -953,8 +697,6 @@ struct Structure<'a, 'ctx> {
     mate_exhausted: bool,
 }
 impl Structure<'_, '_> {
-    /// Each mate whose native paths every placement resolves, with those
-    /// paths as occurrence ids of the definition that lists the mate.
     fn resolved_mates(&mut self) -> Vec<crate::reader::design::assembly::StatedMate> {
         let mates = std::mem::take(&mut self.mates);
         let mut stated = Vec::with_capacity(mates.len());
@@ -977,8 +719,6 @@ impl Structure<'_, '_> {
         stated
     }
 
-    /// The occurrence paths of the connectors of `mate`, and the definition
-    /// that lists it where that is not the root.
     fn mate_paths(
         &self,
         mate: &mates::Mate,
@@ -998,7 +738,6 @@ impl Structure<'_, '_> {
                     .clone(),
             )
         };
-        // A path starts at the definition that lists the mate.
         let local = |path: &[String]| {
             (mate.listed.len() + 1..=path.len())
                 .map(|level| {
@@ -1012,8 +751,6 @@ impl Structure<'_, '_> {
         Some(([local(first)?, local(second)?], component))
     }
 }
-/// The bundle member prefix of a Part Studio element: a fetched external
-/// studio is already named by its `external/<n>` prefix.
 fn studio_prefix(eid: &str) -> String {
     if eid.starts_with("external/") {
         eid.to_owned()
@@ -1050,7 +787,6 @@ fn representation_name(
         .or_else(|| name.and_then(|s| NonBlankString::new(s.trim().to_owned())))
         .or_else(|| NonBlankString::new(body.as_str()))
         .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()))?;
-    // Each reserved name also tracks its next untried suffix as a base.
     if names.is_empty() {
         for existing in product.representations.iter().flatten() {
             names.insert(existing.name.as_str().to_owned(), 2);
@@ -1074,6 +810,7 @@ fn representation_name(
     ))
 }
 fn transform(value: &Value) -> Mapping<Transform> {
+    const MM_PER_METRE: f64 = 1000.0;
     let values = value
         .as_array()
         .filter(|v| v.len() == 16)
@@ -1085,17 +822,12 @@ fn transform(value: &Value) -> Mapping<Transform> {
             .filter(|v| v.is_finite())
             .ok_or("transform coefficient must be finite")?;
     }
-    let [r00, r01, r02, tx, r10, r11, r12, ty, r20, r21, r22, tz, r30, r31, r32, r33] =
-        coefficients;
-    if [r30, r31, r32, r33] != [0.0, 0.0, 0.0, 1.0] {
-        return Err("transform bottom row is invalid".into());
-    }
-    Transform::affine([
-        [r00, r01, r02, tx * 1000.0],
-        [r10, r11, r12, ty * 1000.0],
-        [r20, r21, r22, tz * 1000.0],
-    ])
-    .ok_or_else(|| "transform exceeds finite coordinates".into())
+    let rows =
+        std::array::from_fn(|row| std::array::from_fn(|column| coefficients[4 * row + column]));
+    let transform = Transform::from_matrix(rows).ok_or("transform bottom row is invalid")?;
+    PositiveReal::new(MM_PER_METRE)
+        .and_then(|scale| transform.scaled_translation(scale))
+        .ok_or_else(|| "transform exceeds finite coordinates".into())
 }
 
 impl Structure<'_, '_> {
@@ -1138,8 +870,6 @@ impl Structure<'_, '_> {
         }
         Ok(())
     }
-    /// Maps the assembly `assembly`, the source record at `source`, at the
-    /// occurrence path `path`.
     fn level(
         &mut self,
         assembly: &Value,
@@ -1226,8 +956,6 @@ impl Structure<'_, '_> {
                 Ok(occurrence) => {
                     product.occurrences.push(occurrence);
                     kept.insert(native, instance);
-                    // A later instance that holds the path of a given-up one
-                    // keeps the mates that name the path.
                     self.given_up.remove(&child);
                 }
                 Err(Error::Decode(reason)) => {
@@ -1251,8 +979,6 @@ impl Structure<'_, '_> {
         Ok(pid)
     }
 
-    /// Maps the instance `instance`, whose id is `native`, at the occurrence
-    /// path `path`.
     fn instance(
         &mut self,
         instance: &Value,
@@ -1316,11 +1042,7 @@ impl Structure<'_, '_> {
             || occurrence_suppression == Some(true);
         let (prototype, representation) = match text(instance, "type").map_err(Error::Decode)? {
             "Assembly" => {
-                let sub = self
-                    .index
-                    .subassemblies
-                    .get(&self.index.definition_key(instance))
-                    .copied();
+                let sub = self.index.subassembly(instance);
                 let prototype = match sub {
                     Some((position, sub)) if path.len() < ASSEMBLY_DEPTH => {
                         let source = format!("{}#/subAssemblies/{position}", self.definition);
@@ -1402,7 +1124,7 @@ impl Structure<'_, '_> {
         }
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Part);
-        let part = self.index.parts.get(&reference).copied();
+        let part = self.index.part(instance, reference);
         let name = part
             .and_then(|part| part.get("name"))
             .and_then(Value::as_str);
@@ -1453,8 +1175,6 @@ impl Structure<'_, '_> {
             eid
         };
         if let Some(body) = matched {
-            // Spellings of one part reference that bind the same final body
-            // place the definition that lists it first.
             if let Some((owner, representation)) = self.claimed.get(body) {
                 return Ok((owner.clone(), representation.clone()));
             }
@@ -1506,26 +1226,18 @@ impl Structure<'_, '_> {
             self.claimed.insert(body.clone(), (pid.clone(), None));
             product.bodies.push(body.clone());
         } else {
-            if super::external::entries(self.index.manifest).any(|(entry, _)| {
-                entry.get("documentId") == instance.get("documentId")
-                    && entry.get("elementId") == instance.get("elementId")
-            }) {
+            let wanted = Reference::of(instance);
+            let captured = super::external::entries(self.index.manifest)
+                .find(|(entry, _)| wanted.same_element(&Reference::of(entry)))
+                .map(|(_, prefix)| prefix);
+            if captured.is_some() {
                 self.report.push_coded(&native, OnshapeLossCode::ExternalReferenceMismatch, "fetched reference version, configuration or final part identity does not match");
             }
             let diagnostic_key = if local_document {
                 eid
             } else {
-                fetched
-                    .or_else(|| {
-                        super::external::entries(self.index.manifest).find_map(|(entry, prefix)| {
-                            (entry.get("documentId") == instance.get("documentId")
-                                && entry.get("elementId") == instance.get("elementId"))
-                            .then_some(prefix)
-                        })
-                    })
-                    .unwrap_or(eid)
+                fetched.or(captured).unwrap_or(eid)
             };
-            // A local final body is keyed by the name of its part record, a fetched one by part id.
             let bound = if local_document {
                 name.and_then(|name| self.bodies.get(&(eid.to_owned(), name.to_owned())))
             } else {
@@ -1580,14 +1292,12 @@ impl Structure<'_, '_> {
         Ok((pid, None))
     }
 
-    /// The document, microversion and element that an instance of a target
-    /// outside the pinned bundle names.
     fn external(&self, instance: &Value) -> ExternalDocument {
         let (document, element) = self.index.studio_key(instance);
         ExternalDocument {
             version: self
                 .index
-                .microversion(instance)
+                .state(instance)
                 .and_then(cadmpeg_core::text::NonBlankString::new),
             ..ExternalDocument::document_id(document).with_object(element)
         }
@@ -1623,6 +1333,3 @@ impl Structure<'_, '_> {
         Ok(pid)
     }
 }
-
-#[cfg(test)]
-mod tests;

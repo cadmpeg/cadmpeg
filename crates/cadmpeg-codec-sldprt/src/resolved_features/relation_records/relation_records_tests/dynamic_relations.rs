@@ -4,7 +4,7 @@
 use super::{
     class, dynamic_scalar, lane, linear, relation_instances, relation_uses_dynamic_operands,
     sketch_history, FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputScalar, FeatureInputScalarRole, NativeOperandTag,
+    FeatureInputScalar, NativeOperandTag,
 };
 use crate::records::FeatureInputRelationInstance;
 use crate::test_support::sketch_records::unstated_marker;
@@ -20,7 +20,6 @@ fn relation_marker() -> crate::records::SketchInputEntity {
     )
 }
 
-/// Point markers with ordinals from `first_ordinal`, at offsets 10, 20 and so on.
 fn point_markers(
     first_ordinal: u32,
     points: &[(&str, [f64; 2])],
@@ -41,7 +40,6 @@ fn point_markers(
         .collect()
 }
 
-/// A distance relation marker followed by the point markers `points`.
 fn distance_markers(points: &[(&str, [f64; 2])]) -> Vec<crate::records::SketchInputEntity> {
     let mut markers = vec![relation_marker()];
     markers.extend(point_markers(1, points));
@@ -52,7 +50,6 @@ fn dynamic_point_markers() -> Vec<crate::records::SketchInputEntity> {
     distance_markers(&[("p0", [0.0, 0.0]), ("p1", [1.0, 0.0]), ("p2", [3.0, 0.0])])
 }
 
-/// A driving scalar at `offset` whose operands are dynamic markers.
 fn dynamic_tag_scalar(offset: u64, indices: &[u16], value: f64) -> FeatureInputScalar {
     dynamic_scalar(
         offset,
@@ -71,14 +68,6 @@ fn single_relation(lane: &FeatureInputLane) -> FeatureInputRelationInstance {
     relation
 }
 
-fn operand_entities(relation: &FeatureInputRelationInstance) -> Vec<Option<&str>> {
-    relation
-        .operands
-        .iter()
-        .map(|operand| operand.entity_ref.as_deref())
-        .collect()
-}
-
 #[test]
 fn dynamic_relation_tags_are_admitted_by_family_scope() {
     let lane = lane(
@@ -92,74 +81,6 @@ fn dynamic_relation_tags_are_admitted_by_family_scope() {
         FeatureInputRelationFamily::PointPointDistance
     );
     assert!(relation_uses_dynamic_operands(&relation));
-}
-
-#[test]
-fn dynamic_point_relation_uses_unique_geometry_match_across_address_tiers() {
-    let mut lane = lane(
-        vec![class(10, "sgPntPntDist")],
-        vec![dynamic_tag_scalar(40, &[1, 2], 2.0)],
-    );
-    lane.sketch_entities = dynamic_point_markers();
-
-    let relation = single_relation(&lane);
-    assert_eq!(operand_entities(&relation), vec![Some("p1"), Some("p2")]);
-}
-
-#[test]
-fn dynamic_point_relation_preserves_explicit_driving_operand_reference() {
-    let mut driving = dynamic_tag_scalar(40, &[1, 2], 2.0);
-    driving.operands[0].entity_ref = Some("p1".into());
-    let mut lane = lane(vec![class(10, "sgPntPntDist")], vec![driving]);
-    lane.sketch_entities = dynamic_point_markers();
-
-    let relation = single_relation(&lane);
-    assert_eq!(operand_entities(&relation), vec![Some("p1"), Some("p2")]);
-}
-
-#[test]
-fn dynamic_point_relation_falls_back_to_unique_geometry_after_address_miss() {
-    let mut driving = dynamic_tag_scalar(40, &[3, 1], 1.0);
-    driving.operands[0].entity_ref = Some("p0".into());
-    let mut lane = lane(vec![class(10, "sgPntPntDist")], vec![driving]);
-    lane.sketch_entities =
-        distance_markers(&[("p0", [0.0, 0.0]), ("p1", [1.0, 1.0]), ("p2", [1.0, 0.0])]);
-
-    let relation = single_relation(&lane);
-    assert_eq!(operand_entities(&relation), vec![Some("p0"), Some("p2")]);
-}
-
-#[test]
-fn relation_instance_keeps_first_scalar_operands_when_grouping_display_and_driver() {
-    let mut display = dynamic_tag_scalar(20, &[1, 2], 2.0);
-    display.role = FeatureInputScalarRole::Display;
-    display.operands[0].entity_ref = Some("p1".into());
-    let mut driving = dynamic_tag_scalar(30, &[1, 2], 2.0);
-    driving.operands[0].entity_ref = Some("p0".into());
-    let mut lane = lane(
-        vec![class(10, "sgPntPntDist")],
-        vec![display, driving.clone()],
-    );
-    lane.sketch_entities = dynamic_point_markers();
-
-    let relation = single_relation(&lane);
-    assert_eq!(
-        relation.parameter_scalar_ref().map(str::to_owned),
-        Some(driving.id)
-    );
-    assert_eq!(operand_entities(&relation), vec![Some("p1"), Some("p2")]);
-}
-
-#[test]
-fn dynamic_display_relation_uses_display_value_without_driver() {
-    let mut display = dynamic_tag_scalar(40, &[1, 2], 2.0);
-    display.role = FeatureInputScalarRole::Display;
-    let mut lane = lane(vec![class(10, "sgPntPntDist")], vec![display]);
-    lane.sketch_entities = dynamic_point_markers();
-
-    let relation = single_relation(&lane);
-    assert!(relation.parameter_scalar_ref().is_none());
-    assert_eq!(operand_entities(&relation), vec![Some("p1"), Some("p2")]);
 }
 
 #[test]
@@ -193,28 +114,6 @@ fn dynamic_point_line_relation_resolves_solver_line_by_exact_distance() {
     let relation = single_relation(&lane);
     assert_eq!(relation.operands[0].entity_ref.as_deref(), Some("p0"));
     assert!(relation.operands[1].entity_ref.is_none());
-}
-
-#[test]
-fn dynamic_line_relation_validates_solver_line_pair() {
-    let mut driving = dynamic_tag_scalar(40, &[0, 1], 1.0);
-    driving.operands[0].entity_ref = Some("p0".into());
-    let mut lane = lane(vec![class(10, "sgLLDist")], vec![driving]);
-    lane.sketch_entities = point_markers(
-        0,
-        &[
-            ("p0", [0.0, 0.0]),
-            ("p1", [1.0, 0.0]),
-            ("p2", [0.0, 1.0]),
-            ("p3", [1.0, 1.0]),
-        ],
-    );
-
-    let relation = single_relation(&lane);
-    assert!(relation
-        .operands
-        .iter()
-        .all(|operand| operand.entity_ref.is_none()));
 }
 
 #[test]

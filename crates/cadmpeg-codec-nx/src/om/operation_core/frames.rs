@@ -35,20 +35,8 @@ fn scalar(r: &mut Reader<'_>) -> Option<()> {
     }
     Some(())
 }
-fn inherited_prefix(r: &mut Reader<'_>) -> Option<()> {
-    r.fixed(b"\x0d\x01\x02\x01\0\0\0")?;
-    r.feature()?;
-    r.fixed(b"\x01\x01\x01\x01\x02")?;
-    let triplet = r.take(3)?;
-    r.fixed(triplet)?;
-    r.fixed(b"\x01\0\0\xff\0\xff")?;
-    r.byte()?;
-    r.fixed(b"\xc0\x1f\xff\xff\x01\0\0")
-}
 fn terminal(r: &mut Reader<'_>) -> Option<bool> {
-    let ordinal = r.feature()?;
-    let duplicate = r.feature()?;
-    (ordinal.raw() == duplicate.raw()).then_some(())?;
+    r.repeated_ordinal()?;
     if r.bytes.get(r.at) == Some(&255) {
         r.byte()?;
         Some(true)
@@ -165,7 +153,7 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<Frame> {
         r.fixed(first)?;
         r.fixed(b"\x01\0\0\xff\x0d\xc0\x1f\xff\xfd\x01\0\0")?;
     } else {
-        inherited_prefix(&mut r)?;
+        r.inherited_prefix([0, 0])?;
     }
     let mode = match family {
         Family::Cylinder => {

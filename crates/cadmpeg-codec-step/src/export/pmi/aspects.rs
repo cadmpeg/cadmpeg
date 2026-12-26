@@ -11,18 +11,14 @@ use super::{Writer, DATUM_FEATURE, SHAPE_ASPECT};
 use crate::export::Builder;
 use crate::writer::{refs, string, Ref};
 
-/// A part of a side that one aspect identifies.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Part {
     Items(Vec<Ref>),
-    /// Items of the prototype with the shape `shape`, in the component that
-    /// the assembly usage `usage` places.
     Component {
         usage: Ref,
         shape: Ref,
         items: Vec<Ref>,
     },
-    /// A target known by its name only.
     Named(String),
 }
 
@@ -35,17 +31,14 @@ impl Part {
     }
 }
 
-/// The targets that one aspect of the shape `shape` stands for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Side {
     pub(super) shape: Ref,
     pub(super) parts: Vec<Part>,
-    /// Whether `parts` identify every target.
     pub(super) complete: bool,
 }
 
 impl Side {
-    /// The items of no component, where the side has some.
     pub(super) fn items(&self) -> Option<Vec<Ref>> {
         self.parts.iter().find_map(|part| match part {
             Part::Items(items) => Some(items.clone()),
@@ -53,12 +46,10 @@ impl Side {
         })
     }
 
-    /// Whether a target is known by its name only.
     pub(super) fn named(&self) -> bool {
         self.parts.iter().any(|part| matches!(part, Part::Named(_)))
     }
 
-    /// Each item in a part of its own.
     pub(super) fn apart(&self) -> Self {
         let parts = self.parts.iter().flat_map(|part| match part {
             Part::Items(items) => items.iter().map(|item| Part::Items(vec![*item])).collect(),
@@ -83,12 +74,10 @@ impl Side {
     }
 }
 
-/// The aspects written so far, and the items that they identify.
 pub(super) struct Aspects {
     pub(super) default_shape: Ref,
     written: HashMap<(&'static str, Ref, Vec<Part>), Ref>,
     components: HashMap<(Ref, Vec<Ref>), Ref>,
-    /// The items of each aspect, with the shape that the aspect is of.
     usages: Vec<(Ref, Ref, Vec<Ref>)>,
 }
 
@@ -102,14 +91,12 @@ impl Aspects {
         }
     }
 
-    /// States that `aspect`, which is one of `shape`, identifies `items`.
     pub(super) fn usage(&mut self, shape: Ref, aspect: Ref, items: Vec<Ref>) {
         self.usages.push((shape, aspect, items));
     }
 }
 
 impl Builder<'_> {
-    /// The items that the reader finds `target` by.
     fn pmi_items(&self, target: &PmiTarget) -> Vec<Ref> {
         let reference = match target {
             PmiTarget::Edge { edge } => {
@@ -128,8 +115,10 @@ impl Builder<'_> {
             PmiTarget::Point { point } => self.point_refs.get(point.as_str()),
             PmiTarget::Curve { curve } => self.curve_refs.get(curve.as_str()),
             PmiTarget::Surface { surface } => {
-                let surface = self.surface_refs.get(surface.as_str());
-                surface.map(|surface| &surface.reference)
+                return self
+                    .written_surface_ref(surface.as_str())
+                    .into_iter()
+                    .collect();
             }
             PmiTarget::Tessellation { tessellation } => {
                 self.mesh_step_refs.get(tessellation.as_str())
@@ -148,8 +137,6 @@ impl Builder<'_> {
 }
 
 impl<'a> Writer<'_, 'a> {
-    /// The definition that `target` is of. A surface is of the definition of
-    /// its faces.
     pub(super) fn definition(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
         let (PmiTarget::Surface { surface }, None) = (&target.entity, &target.path) else {
             return self.contexts.of_target(target);
@@ -164,8 +151,6 @@ impl<'a> Writer<'_, 'a> {
             .then_some(first)
     }
 
-    /// The shape of the one definition that `targets` are of, where they name
-    /// one.
     pub(super) fn named_owner<'t>(
         &self,
         targets: impl IntoIterator<Item = &'t InstanceTarget<PmiTarget>>,
@@ -194,8 +179,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The shape that `annotation` is of by `targets`, or else the one that is
-    /// assumed, which is charged where the annotation is written.
     pub(super) fn owner<'t>(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -210,8 +193,6 @@ impl<'a> Writer<'_, 'a> {
         })
     }
 
-    /// The targets of `annotation`, where the file has an item for one of them
-    /// or it has none.
     pub(super) fn target_side(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -263,8 +244,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The part of an aspect of `shape` that `target` is. An element that no
-    /// definition owns is of the definition of its annotation.
     fn part(&self, target: &InstanceTarget<PmiTarget>, shape: Ref) -> Option<Part> {
         if target.state.is_some() {
             return None;
@@ -303,8 +282,6 @@ impl<'a> Writer<'_, 'a> {
         })
     }
 
-    /// The aspect of `side` that semantic annotations share, which is its datum
-    /// feature where it has one.
     pub(super) fn semantic_aspect(&mut self, side: &Side) -> Ref {
         let feature = (DATUM_FEATURE, side.shape, side.parts.clone());
         match self.aspects.written.get(&feature) {
@@ -313,8 +290,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The aspect of `side` that is no datum feature. The reader takes a datum
-    /// feature that a presentation names as the datum.
     pub(super) fn plain_aspect(&mut self, side: &Side) -> Ref {
         let key = (SHAPE_ASPECT, side.shape, side.parts.clone());
         match self.aspects.written.get(&key) {
@@ -323,8 +298,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// An aspect of `side` that is no other aspect. Where `side` has no part,
-    /// no other annotation can be of it.
     pub(super) fn new_aspect(&mut self, entity: &'static str, side: &Side) -> Ref {
         let shape = side.shape;
         if side.parts.is_empty() {
@@ -372,7 +345,6 @@ impl<'a> Writer<'_, 'a> {
         aspect
     }
 
-    /// The all-around aspect of `side`, whose members are its single items.
     pub(super) fn all_around(&mut self, side: &Side) -> Ref {
         let scope = self.emit_aspect("ALL_AROUND_SHAPE_ASPECT", "", side.shape);
         for part in &side.parts {

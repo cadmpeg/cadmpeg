@@ -97,12 +97,53 @@
     },
     "kind": "classified"
   },
-  "losses": [],
+  "losses": [
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "container.integrity-failure",
+          "kind": "integrity_failure",
+          "namespace": "rhino"
+        }
+      },
+      "message": "CRC mismatch at offset 111 for typecode 0x20008076: expected 0x0, got 0xf46c4ebe",
+      "severity": "error"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "container.integrity-failure",
+          "kind": "integrity_failure",
+          "namespace": "rhino"
+        }
+      },
+      "message": "CRC mismatch at offset 534 for typecode 0x20008070: expected 0x0, got 0x9d88d481",
+      "severity": "error"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "container.integrity-failure",
+          "kind": "integrity_failure",
+          "namespace": "rhino"
+        }
+      },
+      "message": "instance-definition record at offset 111: instance definition CRC mismatch at offset 179",
+      "provenance": {
+        "format": "rhino",
+        "offset": 111,
+        "tag": "INSTANCE_DEFINITION_TABLE"
+      },
+      "severity": "error"
+    }
+  ],
   "notes": [
     "archive version 60",
     "CRC mismatch at offset 111 for typecode 0x20008076: expected 0x0, got 0xf46c4ebe",
     "CRC mismatch at offset 534 for typecode 0x20008070: expected 0x0, got 0x9d88d481",
-    "object at 534 has nil object UUID",
     "instance definition CRC mismatch at offset 179"
   ]
 }

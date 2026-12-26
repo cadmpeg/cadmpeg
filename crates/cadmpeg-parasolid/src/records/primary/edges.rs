@@ -7,11 +7,8 @@ use std::ops::Range;
 
 /// The frame of one type-16 EDGE node.
 pub struct EdgeFrame {
-    /// The node's encoded index.
     pub(crate) xmt: NonNullXmt,
-    /// The node's byte range in the stream.
     pub(crate) range: Range<usize>,
-    /// Byte offset of the fixed fields of a unique base-schema EDGE node.
     pub(crate) fixed_fields_at: Option<usize>,
 }
 

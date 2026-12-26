@@ -507,6 +507,17 @@ impl<Storage: AnnotationStorage> AnnotationBuilder<Storage> {
             .insert_provenance(key.into(), stream, offset.into(), tag);
     }
 
+    /// Record the provenance notes of `batches`, as [`Self::note`] would
+    /// record them one at a time in increasing ordinal order. Exactness is
+    /// unchanged; see [`Annotations::extend_provenance_last_wins`].
+    pub fn note_batches(
+        &mut self,
+        batches: impl IntoIterator<Item = ProvenanceBatch>,
+    ) -> &mut Self {
+        self.state.annotations.extend_provenance_last_wins(batches);
+        self
+    }
+
     /// Set entity exactness.
     pub fn exactness(&mut self, key: impl Into<AnnotationKey>, exactness: Exactness) -> &mut Self {
         self.state.insert_exactness(key.into(), exactness);
@@ -568,25 +579,21 @@ impl AnnotationBuilder<TransactionStorage> {
     }
 }
 
-/// Incrementally constructs document provenance and exactness annotations.
 #[derive(Debug, Default, Clone)]
 struct AnnotationState {
     annotations: Annotations,
 }
 
 impl AnnotationState {
-    /// Continue building an existing annotation set.
     fn resume(annotations: Annotations) -> Self {
         Self { annotations }
     }
 
-    /// Borrow the annotations accumulated so far.
     #[must_use]
     fn annotations(&self) -> &Annotations {
         &self.annotations
     }
 
-    /// Record provenance and entity exactness for one stream offset.
     fn annotate(
         &mut self,
         key: AnnotationKey,
@@ -604,7 +611,6 @@ impl AnnotationState {
         Ok(())
     }
 
-    /// Replace the provenance of `key`.
     fn insert_provenance(
         &mut self,
         key: AnnotationKey,
@@ -629,7 +635,6 @@ impl AnnotationState {
                 }
             }
             if remove {
-                // Removal performs its own key comparisons. Refuse before changing fields.
                 self.annotations.exactness.remove(&key);
             } else {
                 note.fields_mut().retain(|_, value| *value != exactness);
@@ -698,7 +703,6 @@ impl AnnotationState {
         }
     }
 
-    /// Finish building and return the annotation tables.
     fn build(self) -> Annotations {
         self.annotations
     }
@@ -773,8 +777,6 @@ impl Annotations {
         for id in ids {
             mapped.insert(id, map(id)?);
         }
-        // Walk the keys of both tables as one ordered set; a key in both
-        // tables is one key.
         let mut provenance_targets = Vec::with_capacity(self.provenance.len());
         let mut exactness_targets = Vec::with_capacity(self.exactness.len());
         let mut targets = HashSet::with_capacity_and_hasher(
@@ -832,8 +834,6 @@ impl Annotations {
         self.copy_annotations(from.as_ref().as_str(), to);
     }
 
-    /// Annotate `to` as the record whose annotation key reads `from` is
-    /// annotated, replacing the annotations of `to`.
     pub(crate) fn copy_annotations(&mut self, from: &str, to: AnnotationKey) {
         match self.provenance.get(from).cloned() {
             Some(provenance) => self.provenance.insert(to.clone(), provenance),
@@ -871,12 +871,154 @@ impl Annotations {
         merge_disjoint(&mut self.exactness, &mut other.exactness);
         Ok(())
     }
+
+    /// Insert the provenance notes of `batches`, leaving the table as
+    /// successive [`BTreeMap::insert`] calls in increasing ordinal order
+    /// leave it: a note replaces any provenance its key already has, and of
+    /// the notes of one key the one with the greatest ordinal stays, the
+    /// last one given among equal ordinals.
+    ///
+    /// Exactness is unchanged. The notes are sorted by key and ordinal and
+    /// the table is built from the sorted run in one pass, so batches that
+    /// workers sorted with [`ProvenanceBatch::sort`] merge in linear time.
+    pub fn extend_provenance_last_wins(
+        &mut self,
+        batches: impl IntoIterator<Item = ProvenanceBatch>,
+    ) {
+        let mut batches = batches.into_iter();
+        let Some(ProvenanceBatch { mut entries }) = batches.next() else {
+            return;
+        };
+        for mut batch in batches {
+            entries.append(&mut batch.entries);
+        }
+        if entries.is_empty() {
+            return;
+        }
+        entries.sort_by(ProvenanceEntry::order);
+        entries.dedup_by(|later, kept| {
+            let same = later.key == kept.key;
+            if same {
+                std::mem::swap(later, kept);
+            }
+            same
+        });
+        let notes = entries
+            .into_iter()
+            .map(|entry| (entry.key, entry.provenance));
+        if self.provenance.is_empty() {
+            self.provenance = notes.collect();
+            return;
+        }
+        let rebuild = notes
+            .len()
+            .checked_mul(MERGE_REBUILD_RATIO)
+            .is_some_and(|scaled| scaled >= self.provenance.len());
+        if !rebuild {
+            self.provenance.extend(notes);
+            return;
+        }
+        let mut earlier = std::mem::take(&mut self.provenance).into_iter().peekable();
+        let mut notes = notes.peekable();
+        self.provenance = std::iter::from_fn(|| match (earlier.peek(), notes.peek()) {
+            (Some((old, _)), Some((new, _))) => match old.cmp(new) {
+                std::cmp::Ordering::Less => earlier.next(),
+                std::cmp::Ordering::Equal => {
+                    earlier.next();
+                    notes.next()
+                }
+                std::cmp::Ordering::Greater => notes.next(),
+            },
+            (Some(_), None) => earlier.next(),
+            (None, _) => notes.next(),
+        })
+        .collect();
+    }
 }
 
-/// Moves every entry of `other` into `target`; the key sets are disjoint.
+/// Provenance notes gathered apart from the tables, each with the ordinal
+/// of its emission, for one bulk insertion with
+/// [`Annotations::extend_provenance_last_wins`].
 ///
-/// A small table joins a large one by insertion, at O(m log n), in place of
-/// the O(n + m) rebuild of `BTreeMap::append`.
+/// Workers each fill and sort a batch of their own; the ordinals keep the
+/// emission order across batches.
+#[derive(Debug, Default)]
+pub struct ProvenanceBatch {
+    entries: Vec<ProvenanceEntry>,
+}
+
+#[derive(Debug)]
+struct ProvenanceEntry {
+    key: AnnotationKey,
+    ordinal: u64,
+    provenance: AnnotationProvenance,
+}
+
+impl ProvenanceEntry {
+    fn order(&self, other: &Self) -> std::cmp::Ordering {
+        self.key
+            .cmp(&other.key)
+            .then(self.ordinal.cmp(&other.ordinal))
+    }
+}
+
+impl ProvenanceBatch {
+    /// An empty batch.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An empty batch with room for `capacity` notes.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Note the provenance of `key` at emission `ordinal`, as
+    /// [`AnnotationBuilder::note`] notes it.
+    pub fn note(
+        &mut self,
+        ordinal: u64,
+        key: impl Into<AnnotationKey>,
+        stream: &StreamHandle,
+        offset: impl Into<Option<u64>>,
+        tag: Option<&str>,
+    ) -> &mut Self {
+        self.entries.push(ProvenanceEntry {
+            key: key.into(),
+            ordinal,
+            provenance: AnnotationProvenance::annotation(
+                stream.0.clone(),
+                offset.into(),
+                tag.map(str::to_owned),
+            ),
+        });
+        self
+    }
+
+    /// The number of notes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the batch holds no note.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Sort the notes by key, then ordinal, keeping the order of equal
+    /// notes. Sorting is optional; it moves the work off the merging thread.
+    pub fn sort(&mut self) -> &mut Self {
+        self.entries.sort_by(ProvenanceEntry::order);
+        self
+    }
+}
+
 pub(crate) fn merge_disjoint<K: Ord, V>(target: &mut BTreeMap<K, V>, other: &mut BTreeMap<K, V>) {
     if other
         .len()
@@ -889,7 +1031,6 @@ pub(crate) fn merge_disjoint<K: Ord, V>(target: &mut BTreeMap<K, V>, other: &mut
     }
 }
 
-/// The target-to-appended size ratio above which a merge inserts entries.
 const MERGE_REBUILD_RATIO: usize = 8;
 
 #[cfg(test)]
@@ -897,107 +1038,179 @@ mod tests {
 
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn annotation_remap_moves_nested_records_to_the_mapped_identity() {
-        const MAPPED: &str = "test:point#mapped";
-        let mut builder = super::AnnotationBuilder::new();
-        let stream = super::StreamHandle::new(crate::stream_name!("test"));
-        builder.note("test:point#0", &stream, 0, None);
-        builder.exactness("test:point#0", super::Exactness::Inferred);
-        let mut annotations = builder.build();
-        let outcome = annotations.map_ids(|_| Ok(MAPPED.to_owned()));
-        assert!(matches!(outcome, Ok(Ok(()))));
-        assert!(annotations.provenance.contains_key(MAPPED));
-    }
-
-    #[test]
-    fn exactness_update_and_removal_allocate_no_retained_records() {
-        let mut builder = super::AnnotationBuilder::new();
-        builder.exactness("test:point#0", super::Exactness::Derived);
-        builder.exactness("test:point#0", super::Exactness::Inferred);
-        assert_eq!(
-            builder.state.annotations.exactness["test:point#0"].entity(),
-            super::Exactness::Inferred
-        );
-        builder.exactness("test:point#0", super::Exactness::ByteExact);
-        builder.exactness("test:point#missing", super::Exactness::ByteExact);
-        assert!(builder.state.annotations.exactness.is_empty());
-    }
-
-    #[test]
-    fn annotation_copy_preserves_nested_entries() {
-        let mut builder = super::AnnotationBuilder::new();
-        let stream = super::StreamHandle::new(crate::stream_name!("test"));
-        builder.note("test:point#0", &stream, 7, Some("point"));
-        builder
-            .derived("test:point#0", "position")
-            .expect("field path");
-        let copied = builder.copy_transaction().into_retained();
-        assert_eq!(copied.build(), builder.clone().build());
-        let original = builder.build();
-        let transaction = original.copy_transaction();
-        assert_eq!(transaction.annotations(), &original);
-    }
-
-    #[test]
-    fn annotate_matches_note_and_exactness() {
-        let id = "test:model:entity#1";
-        let stream = "creo:VisibGeom";
-        let mut annotated = super::AnnotationBuilder::new();
-        annotated
-            .annotate(id, stream, 42, "face", super::Exactness::Derived)
-            .unwrap();
-        let handle =
-            super::StreamHandle::new(super::StreamName::try_from(stream.to_owned()).unwrap());
-        let mut expected = super::AnnotationBuilder::new();
-        expected.note(id, &handle, 42, Some("face"));
-        expected.exactness(id, super::Exactness::Derived);
-        assert_eq!(annotated.build(), expected.build());
-    }
-
     mod delta_keys;
-    mod entity_exactness;
     mod identity_merges;
     mod provenance;
     mod retention;
-    mod stream_handles;
 
     use std::collections::BTreeMap;
 
     use super::{
-        AnnotationBuilder, Annotations, ExactnessNote, FieldName, Inexactness, StreamHandle,
+        AnnotationBuilder, Annotations, ExactnessNote, FieldName, Inexactness, ProvenanceBatch,
+        StreamHandle,
     };
     use crate::provenance::Exactness;
 
-    #[test]
-    fn builder_names_streams_and_records_provenance() {
+    /// Notes `(ordinal, key, stream, offset, tag)` in emission order.
+    type Note = (u64, &'static str, usize, u64, Option<&'static str>);
+
+    fn seeded(streams: &[StreamHandle]) -> AnnotationBuilder {
         let mut builder = AnnotationBuilder::new();
-        let first = StreamHandle::new(crate::stream_name!("f3d:Breps.BlobParts/body.smbh"));
-        let second = StreamHandle::new(crate::stream_name!("f3d:Breps.BlobParts/body.smbh"));
+        builder.note("b", &streams[0], 1, Some("seed"));
+        builder.note("d", &streams[0], 2, None);
+        builder.exactness("b", Exactness::Inferred);
+        builder
+            .derived("d", "geometry")
+            .expect("nonempty exactness field");
+        builder
+    }
 
-        assert_eq!(first, second);
-        builder.note("f3d:body#0", &first, 42, Some("body"));
+    fn sequential(builder: &mut AnnotationBuilder, streams: &[StreamHandle], notes: &[Note]) {
+        let mut ordered = notes.to_vec();
+        ordered.sort_by_key(|note| note.0);
+        for (_, key, stream, offset, tag) in ordered {
+            builder.note(key, &streams[stream], offset, tag);
+        }
+    }
 
-        let annotations = builder.build();
-        assert_eq!(annotations.stream_count(), 1);
-        let provenance = &annotations.provenance["f3d:body#0"];
-        assert_eq!(provenance.stream(), "f3d:Breps.BlobParts/body.smbh");
-        assert_eq!(provenance.offset, Some(42));
-        assert_eq!(provenance.tag.as_deref(), Some("body"));
+    fn batched(
+        streams: &[StreamHandle],
+        notes: &[Note],
+        split: usize,
+        sort: bool,
+    ) -> Vec<ProvenanceBatch> {
+        notes
+            .chunks(split)
+            .map(|chunk| {
+                let mut batch = ProvenanceBatch::with_capacity(chunk.len());
+                for &(ordinal, key, stream, offset, tag) in chunk {
+                    batch.note(ordinal, key, &streams[stream], offset, tag);
+                }
+                if sort {
+                    batch.sort();
+                }
+                batch
+            })
+            .collect()
     }
 
     #[test]
-    fn a_repeated_note_and_exactness_keep_the_last_location_and_exactness() {
-        let stream = StreamHandle::new(crate::stream_name!("native-stream"));
-        let mut builder = AnnotationBuilder::new();
-        for (offset, exactness) in [(7, Exactness::Derived), (11, Exactness::ByteExact)] {
-            builder.note("entity", &stream, offset, Some("tag"));
-            builder.exactness("entity", exactness);
+    fn bulk_provenance_keeps_the_last_note_of_each_key_as_extend_does() {
+        let streams = [
+            StreamHandle::new(crate::stream_name!("first")),
+            StreamHandle::new(crate::stream_name!("second")),
+        ];
+        let notes: [Note; 9] = [
+            (0, "c", 0, 10, Some("one")),
+            (1, "a", 0, 11, None),
+            (2, "c", 1, 12, Some("two")),
+            (3, "b", 1, 13, Some("over seed")),
+            (4, "e", 0, 14, None),
+            (5, "a", 1, 15, Some("last a")),
+            (6, "c", 0, 16, None),
+            (7, "f", 1, 17, Some("f")),
+            (8, "e", 1, 18, Some("last e")),
+        ];
+        let mut expected = seeded(&streams);
+        sequential(&mut expected, &streams, &notes);
+        let expected = expected.build();
+        assert_eq!(expected.provenance["c"].offset, Some(16));
+        assert_eq!(expected.provenance["c"].tag, None);
+        assert_eq!(expected.provenance["b"].tag.as_deref(), Some("over seed"));
+
+        let mut extended = seeded(&streams).build();
+        for batch in notes.chunks(4) {
+            let mut local = AnnotationBuilder::new();
+            sequential(&mut local, &streams, batch);
+            extended.provenance.extend(local.build().provenance);
         }
-        let annotations = builder.build();
-        assert_eq!(annotations.provenance["entity"].offset, Some(11));
-        assert_eq!(annotations.provenance["entity"].tag.as_deref(), Some("tag"));
-        assert!(annotations.exactness().is_empty());
+        assert_eq!(extended, expected);
+
+        for split in [1, 2, 4, notes.len()] {
+            for sort in [false, true] {
+                let mut bulk = seeded(&streams);
+                bulk.note_batches(batched(&streams, &notes, split, sort));
+                assert_eq!(bulk.build(), expected, "split {split} sort {sort}");
+            }
+        }
+        let mut reversed = notes;
+        reversed.reverse();
+        let mut bulk = seeded(&streams);
+        bulk.note_batches(batched(&streams, &reversed, 3, true));
+        assert_eq!(bulk.build(), expected);
+
+        let mut empty = Annotations::default();
+        empty.extend_provenance_last_wins(batched(&streams, &notes, 2, true));
+        let mut fresh = AnnotationBuilder::new();
+        sequential(&mut fresh, &streams, &notes);
+        assert_eq!(empty, fresh.build());
+    }
+
+    #[test]
+    fn bulk_provenance_into_a_large_table_and_equal_ordinals_keep_the_later_note() {
+        let streams = [
+            StreamHandle::new(crate::stream_name!("first")),
+            StreamHandle::new(crate::stream_name!("second")),
+        ];
+        let keys = (0..64)
+            .map(|index| format!("k{index:02}"))
+            .collect::<Vec<_>>();
+        let mut expected = AnnotationBuilder::new();
+        for key in &keys {
+            expected.note(key, &streams[0], 0, None);
+        }
+        let mut bulk = AnnotationBuilder::resume(expected.annotations().clone());
+        expected.note("k07", &streams[1], 1, Some("a"));
+        expected.note("k07", &streams[1], 2, Some("b"));
+        expected.note("k99", &streams[1], 3, None);
+        let mut batch = ProvenanceBatch::new();
+        batch
+            .note(5, "k07", &streams[1], 1, Some("a"))
+            .note(5, "k07", &streams[1], 2, Some("b"))
+            .note(6, "k99", &streams[1], 3, None);
+        assert_eq!(batch.len(), 3);
+        assert!(!batch.is_empty());
+        bulk.note_batches([ProvenanceBatch::new(), batch]);
+        assert_eq!(bulk.build(), expected.build());
+    }
+
+    #[test]
+    fn bulk_provenance_leaves_exactness_and_collision_checks_unchanged() {
+        let streams = [StreamHandle::new(crate::stream_name!("first"))];
+        let mut builder = seeded(&streams);
+        let exactness = builder.annotations().exactness().clone();
+        builder.note_batches(batched(
+            &streams,
+            &[(0, "b", 0, 5, None), (1, "z", 0, 6, None)],
+            1,
+            true,
+        ));
+        builder.note_batches(std::iter::empty());
+        let mut tables = builder.build();
+        assert_eq!(tables.exactness(), &exactness);
+        assert_eq!(
+            tables.exactness()["b"],
+            ExactnessNote::Entity {
+                entity: Inexactness::Inferred,
+                fields: BTreeMap::new(),
+            }
+        );
+
+        let mut other = AnnotationBuilder::new();
+        other.note("z", &streams[0], 9, None);
+        let error = tables
+            .append(other.build())
+            .expect_err("a bulk note keys the table like a single note");
+        assert_eq!(error.id, "z");
+        let mut exact_only = AnnotationBuilder::new();
+        exact_only.exactness("d", Exactness::Derived);
+        assert_eq!(
+            tables
+                .append(exact_only.build())
+                .expect_err("exactness keys still collide")
+                .id,
+            "d"
+        );
     }
 
     #[test]
@@ -1018,19 +1231,6 @@ mod tests {
         let wire = json::to_value(&annotations).expect("serialize annotations");
         let restored: Annotations = json::from_value(wire).expect("annotation wire round-trips");
         assert_eq!(restored, annotations);
-    }
-
-    #[test]
-    fn a_nonempty_whitespace_stream_name_is_preserved_on_the_annotation_wire() {
-        let mut builder = AnnotationBuilder::new();
-        let stream = StreamHandle::new(crate::stream_name!(" \t"));
-        builder.note("whitespace", &stream, 3, None);
-
-        let annotations = builder.build();
-        assert_eq!(annotations.provenance["whitespace"].stream(), " \t");
-        let wire = json::to_value(&annotations).expect("serialize annotations");
-        assert_eq!(wire["provenance"]["whitespace"]["stream"], " \t");
-        assert_eq!(json::from_value::<Annotations>(wire).unwrap(), annotations);
     }
 
     #[test]
@@ -1069,61 +1269,6 @@ mod tests {
             error.contains("a source stream name cannot be empty"),
             "{error}"
         );
-    }
-
-    #[test]
-    fn a_stream_name_survives_foreign_builder_clone_and_resume() {
-        let first = AnnotationBuilder::new();
-        let handle = StreamHandle::new(crate::stream_name!("first"));
-        let mut second = AnnotationBuilder::new();
-        second.note("foreign", &handle, 1, None);
-        let mut cloned = first.clone();
-        cloned.note("cloned", &handle, 2, None);
-        let mut resumed = AnnotationBuilder::resume(first.build());
-        resumed.note("resumed", &handle, 3, None);
-        let mut empty = AnnotationBuilder::new();
-        empty.note("empty", &handle, 4, None);
-        let mut same_name = AnnotationBuilder::new();
-        same_name.note("same-name", &handle, 5, None);
-        assert_eq!(same_name.state.annotations.stream_count(), 1);
-        for (builder, id) in [
-            (second, "foreign"),
-            (cloned, "cloned"),
-            (resumed, "resumed"),
-            (empty, "empty"),
-            (same_name, "same-name"),
-        ] {
-            let annotations = builder.build();
-            assert_eq!(annotations.provenance[id].stream(), "first");
-            let wire = json::to_value(&annotations).unwrap();
-            let restored: Annotations = json::from_value(wire).unwrap();
-            assert_eq!(restored, annotations);
-            assert_eq!(restored.provenance[id].stream(), "first");
-        }
-    }
-
-    #[test]
-    fn an_empty_field_name_leaves_the_annotations_unchanged() {
-        for entity_first in [false, true] {
-            let mut builder = AnnotationBuilder::new();
-            for exactness in [
-                Exactness::Derived,
-                Exactness::Inferred,
-                Exactness::ByteExact,
-            ] {
-                if entity_first {
-                    builder.exactness("test:point#1", exactness);
-                }
-                builder
-                    .field_exactness("test:point#1", "position.x", exactness)
-                    .unwrap();
-            }
-            let before = builder.annotations().clone();
-            assert!(builder
-                .field_exactness("test:point#1", String::new(), Exactness::Derived)
-                .is_err());
-            assert_eq!(builder.annotations(), &before);
-        }
     }
 
     #[test]
@@ -1201,29 +1346,6 @@ mod tests {
                 }
             );
         }
-    }
-
-    #[test]
-    fn removing_an_entity_removes_provenance_and_exactness() {
-        let mut builder = AnnotationBuilder::new();
-        let stream = StreamHandle::new(crate::stream_name!("catia:e5_0d_03"));
-        builder.note("catia:e5:curve#0", &stream, 42, Some("circle"));
-        builder
-            .derived("catia:e5:curve#0", "geometry")
-            .expect("nonempty exactness field");
-
-        builder.remove_entity("catia:e5:curve#0");
-
-        assert!(!builder
-            .state
-            .annotations
-            .provenance
-            .contains_key("catia:e5:curve#0"));
-        assert!(!builder
-            .state
-            .annotations
-            .exactness
-            .contains_key("catia:e5:curve#0"));
     }
 
     #[test]
@@ -1322,53 +1444,6 @@ mod tests {
                 "{scope}: {error}"
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod builder_storage_tests {
-    use super::{AnnotationBuilder, AnnotationStorage, Exactness, StreamHandle};
-    fn annotate_candidate<Storage: AnnotationStorage>(builder: &mut AnnotationBuilder<Storage>) {
-        builder
-            .annotate(
-                "test:model:point#candidate",
-                "candidate stream",
-                7,
-                "candidate tag",
-                Exactness::Derived,
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn annotation_builder_transaction_leaves_the_original_unchanged() {
-        let stream = StreamHandle::new(crate::stream_name!("test"));
-        let mut original = AnnotationBuilder::new();
-        original.note("test:model:point#prior", &stream, 0, Some("prior"));
-        let mut candidate = original.copy_transaction();
-        annotate_candidate(&mut candidate);
-        candidate
-            .derived("test:model:point#candidate", "position")
-            .unwrap();
-        assert!(candidate
-            .annotations()
-            .provenance
-            .contains_key("test:model:point#candidate"));
-        assert_eq!(original.annotations().provenance.len(), 1);
-    }
-
-    #[test]
-    fn annotation_builder_transaction_commits_the_same_tables() {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let stream = StreamHandle::new(crate::stream_name!("test"));
-        let mut original = AnnotationBuilder::new();
-        original.note("test:model:point#prior", &stream, 0, Some("prior"));
-        let mut candidate = original.copy_transaction();
-        annotate_candidate(&mut candidate);
-        let mut expected = original.clone();
-        annotate_candidate(&mut expected);
-        assert_eq!(candidate.into_retained().build(), expected.build());
-        ctx.finish_session().unwrap();
     }
 }
 

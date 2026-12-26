@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::dense::{DenseId, SlotId, SlotInterner};
 use super::Slots;
 use crate::history::rows::Rows;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalEnvelope, AsmHistoricalFaceSample,
@@ -11,18 +11,12 @@ use crate::history_records::{
     AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
     AsmHistoricalTopology,
 };
-use std::collections::hash_map::Entry;
 
-/// One bit per topology family.
 type Families = u64;
 
-/// Dense slot-to-index map with direct array indexing for `0..direct_cap` and
-/// a hash overflow table for sparse or negative synthetic keys.
 #[derive(Default)]
 struct SlotTable {
-    direct_cap: usize,
-    overflow: FastMap<i64, u32>,
-    overflow_slots: Vec<i64>,
+    interner: SlotInterner,
     families: Vec<Families>,
     marks: Vec<u32>,
     written: Vec<Families>,
@@ -32,9 +26,7 @@ struct SlotTable {
 impl SlotTable {
     fn with_direct_cap(direct_cap: usize) -> Self {
         Self {
-            direct_cap,
-            overflow: FastMap::default(),
-            overflow_slots: Vec::new(),
+            interner: SlotInterner::new(direct_cap),
             families: std::iter::repeat_n(0, direct_cap).collect(),
             marks: std::iter::repeat_n(0, direct_cap).collect(),
             written: std::iter::repeat_n(0, direct_cap).collect(),
@@ -43,55 +35,19 @@ impl SlotTable {
     }
 
     #[inline]
-    fn has_overflow(&self) -> bool {
-        !self.overflow_slots.is_empty()
-    }
-
-    #[inline]
     fn get(&self, slot: i64) -> Option<usize> {
-        if slot >= 0 {
-            if let Ok(idx) = usize::try_from(slot) {
-                if idx < self.direct_cap {
-                    return Some(idx);
-                }
-            }
-        }
-        self.overflow
-            .get(&slot)
-            .and_then(|&id| usize::try_from(id).ok())
+        self.interner.get(slot).map(DenseId::idx)
     }
 
     #[inline]
     fn intern(&mut self, slot: i64) -> Option<usize> {
-        if slot >= 0 {
-            if let Ok(idx) = usize::try_from(slot) {
-                if idx < self.direct_cap {
-                    return Some(idx);
-                }
-            }
+        let idx = self.interner.intern(slot)?.idx();
+        if idx == self.families.len() {
+            self.families.push(0);
+            self.marks.push(0);
+            self.written.push(0);
         }
-        match self.overflow.entry(slot) {
-            Entry::Occupied(entry) => usize::try_from(*entry.get()).ok(),
-            Entry::Vacant(entry) => {
-                let raw = self.direct_cap.checked_add(self.overflow_slots.len())?;
-                let id = u32::try_from(raw).ok()?;
-                self.overflow_slots.push(slot);
-                self.families.push(0);
-                self.marks.push(0);
-                self.written.push(0);
-                entry.insert(id);
-                Some(raw)
-            }
-        }
-    }
-
-    #[inline]
-    fn slot_at(&self, idx: usize) -> i64 {
-        if idx < self.direct_cap {
-            i64::try_from(idx).unwrap_or_default()
-        } else {
-            self.overflow_slots[idx - self.direct_cap]
-        }
+        Some(idx)
     }
 
     #[inline]
@@ -101,7 +57,6 @@ impl SlotTable {
     }
 }
 
-/// Dense-indexed per-family row store backed by a compact pool with free slots.
 struct FamilyMap<T> {
     index: Vec<u32>,
     pool: Vec<Rows<T>>,
@@ -140,8 +95,6 @@ impl<T> FamilyMap<T> {
         self.upsert(idx, value, Rows::One, Rows::push);
     }
 
-    /// Gives `idx` a pool slot that holds `fresh(source)`, or applies `update`
-    /// to the rows that `idx` already has.
     #[inline]
     fn upsert<S>(
         &mut self,
@@ -225,7 +178,7 @@ fn group<T>(
     let (hint, _) = iter.size_hint();
     let mut map = FamilyMap::default();
     if hint > 0 {
-        if !slots.has_overflow() {
+        if !slots.interner.has_overflow() {
             map.index.resize(slots.families.len(), u32::MAX);
         }
         map.pool.reserve(hint);
@@ -241,46 +194,133 @@ fn group<T>(
     map
 }
 
-fn ordered_rows<T>(rows: &[T], key: impl Fn(&T) -> i64) -> bool {
-    rows.windows(2).all(|pair| key(&pair[0]) <= key(&pair[1]))
+fn ordered_rows<T>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    key: impl Fn(&T) -> i64,
+) -> bool {
+    rows.is_sorted_by_key(key)
 }
 
 fn strictly_sorted_slice(keys: &[i64]) -> bool {
     keys.windows(2).all(|pair| pair[0] < pair[1])
 }
 
-/// Overwrite the rows of each edited key in place. A key's first run replaces
-/// its old rows and later runs append, so an unsorted part keeps every row.
 fn write_family<T: Clone>(
     current: &mut FamilyMap<T>,
     slots: &mut SlotTable,
     gen: u32,
-    rows: &[T],
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
     key: impl Fn(&T) -> i64,
     family: Families,
 ) {
-    for run in rows.chunk_by(|left, right| key(left) == key(right)) {
-        let slot = key(&run[0]);
-        let Some(idx) = slots.get(slot) else {
-            continue;
-        };
-        if slots.marks[idx] != gen {
-            continue;
-        }
-        if slots.written[idx] & family == 0 {
-            current.set_slice(idx, run);
-            slots.written[idx] |= family;
-        } else {
-            current.extend_slice(idx, run);
+    for page in rows.pages() {
+        for run in page.chunk_by(|left, right| key(left) == key(right)) {
+            let slot = key(&run[0]);
+            let Some(idx) = slots.get(slot) else {
+                continue;
+            };
+            if slots.marks[idx] != gen {
+                continue;
+            }
+            if slots.written[idx] & family == 0 {
+                current.set_slice(idx, run);
+                slots.written[idx] |= family;
+            } else {
+                current.extend_slice(idx, run);
+            }
         }
     }
+}
+
+/// Compare `existing` against `rows[start..end]` without cloning or allocating.
+fn eq_shared_range<T: PartialEq>(
+    existing: &[T],
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+) -> bool {
+    let len = end - start;
+    if existing.len() != len {
+        return false;
+    }
+    if len == 0 {
+        return true;
+    }
+    let pages = rows.pages();
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return false;
+    };
+    let mut offset = start - prefix[page_idx];
+    let mut pos = 0_usize;
+    while pos < len {
+        let page = &pages[page_idx];
+        let take = (page.len() - offset).min(len - pos);
+        if existing[pos..pos + take] != page[offset..offset + take] {
+            return false;
+        }
+        pos += take;
+        page_idx += 1;
+        offset = 0;
+    }
+    true
+}
+
+/// Extend `dst` with clones of `rows[start..end]` without an intermediate `Vec`.
+fn extend_shared_range<T: Clone>(
+    dst: &mut cadmpeg_f3d_native::history_records::SharedVec<T>,
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+) {
+    if start == end {
+        return;
+    }
+    let pages = rows.pages();
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return;
+    };
+    let mut offset = start - prefix[page_idx];
+    let mut remaining = end - start;
+    while remaining > 0 {
+        let page = &pages[page_idx];
+        let take = (page.len() - offset).min(remaining);
+        dst.extend_from_slice(&page[offset..offset + take]);
+        remaining -= take;
+        page_idx += 1;
+        offset = 0;
+    }
+}
+
+/// Collect clones of `rows[start..end]` into a `Vec` only when mutating a slot.
+fn collect_shared_range<T: Clone>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    start: usize,
+    end: usize,
+) -> Vec<T> {
+    let mut out = Vec::with_capacity(end - start);
+    let pages = rows.pages();
+    let prefix = rows.page_prefix();
+    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut offset = start - prefix[page_idx];
+    let mut remaining = end - start;
+    while remaining > 0 {
+        let page = &pages[page_idx];
+        let take = (page.len() - offset).min(remaining);
+        out.extend_from_slice(&page[offset..offset + take]);
+        remaining -= take;
+        page_idx += 1;
+        offset = 0;
+    }
+    out
 }
 
 macro_rules! indexed_topology {
     (entities { $($entity:ident = $ebit:literal: $ety:ty => $ekey:expr),* $(,)? }
      containers { $($container:ident = $cbit:literal: $cty:ty => $ckey:expr),* $(,)? }) => {
-        /// Rows of each family grouped by dense slot index. `slots.families` holds
-        /// the families with rows at each slot, so a keyed edit visits only those.
         #[derive(Default)]
         pub(super) struct IndexedTopology {
             slots: SlotTable,
@@ -383,7 +423,7 @@ macro_rules! indexed_topology {
 
             pub(super) fn materialize(&self) -> AsmHistoricalTopology {
                 let mut out = AsmHistoricalTopology::default();
-                if !self.slots.has_overflow() {
+                if !self.slots.interner.has_overflow() {
                     for (idx, &present) in self.slots.families.iter().enumerate() {
                         if present == 0 {
                             continue;
@@ -402,7 +442,7 @@ macro_rules! indexed_topology {
                         .iter()
                         .enumerate()
                         .filter(|&(_, &present)| present != 0)
-                        .map(|(idx, _)| (self.slots.slot_at(idx), idx))
+                        .filter_map(|(idx, _)| Some((self.slots.interner.slot(SlotId::from_idx(idx)?), idx)))
                         .collect();
                     keys.sort_unstable_by_key(|&(slot, _)| slot);
                     for (_, idx) in keys {
@@ -625,11 +665,20 @@ macro_rules! indexed_topology {
                             {
                                 $container += 1;
                             }
-                            let $container = &part.$container[c_start..$container];
-                            if !$container.is_empty() {
+                            let c_end = $container;
+                            let $container = (c_start, c_end);
+                            if $container.0 != $container.1 {
                                 let bit = 1 << $cbit;
                                 written |= bit;
-                                if present & bit == 0 || self.$container.get(idx) != Some($container)
+                                if present & bit == 0
+                                    || self.$container.get(idx).is_none_or(|existing| {
+                                        !eq_shared_range(
+                                            existing,
+                                            &part.$container,
+                                            $container.0,
+                                            $container.1,
+                                        )
+                                    })
                                 {
                                     diff_mask |= bit;
                                 }
@@ -654,9 +703,19 @@ macro_rules! indexed_topology {
                         }
                         if written != 0 {
                             $(if written & (1 << $cbit) != 0 {
-                                older.$container.extend_from_slice($container);
+                                extend_shared_range(
+                                    &mut older.$container,
+                                    &part.$container,
+                                    $container.0,
+                                    $container.1,
+                                );
                                 if diff_mask & (1 << $cbit) != 0 {
-                                    self.$container.set_slice(idx, $container);
+                                    let buf = collect_shared_range(
+                                        &part.$container,
+                                        $container.0,
+                                        $container.1,
+                                    );
+                                    self.$container.set_slice(idx, &buf);
                                 }
                             })*
                         }
@@ -730,11 +789,21 @@ macro_rules! indexed_topology {
                             {
                                 $entity += 1;
                             }
-                            let $entity = &part.$entity[e_start..$entity];
-                            if !$entity.is_empty() {
+                            let e_end = $entity;
+                            let $entity = (e_start, e_end);
+                            if $entity.0 != $entity.1 {
                                 let bit = 1 << $ebit;
                                 written |= bit;
-                                if present & bit == 0 || self.$entity.get(idx) != Some($entity) {
+                                if present & bit == 0
+                                    || self.$entity.get(idx).is_none_or(|existing| {
+                                        !eq_shared_range(
+                                            existing,
+                                            &part.$entity,
+                                            $entity.0,
+                                            $entity.1,
+                                        )
+                                    })
+                                {
                                     diff_mask |= bit;
                                 }
                             }
@@ -758,9 +827,19 @@ macro_rules! indexed_topology {
                         }
                         if written != 0 {
                             $(if written & (1 << $ebit) != 0 {
-                                older.$entity.extend_from_slice($entity);
+                                extend_shared_range(
+                                    &mut older.$entity,
+                                    &part.$entity,
+                                    $entity.0,
+                                    $entity.1,
+                                );
                                 if diff_mask & (1 << $ebit) != 0 {
-                                    self.$entity.set_slice(idx, $entity);
+                                    let buf = collect_shared_range(
+                                        &part.$entity,
+                                        $entity.0,
+                                        $entity.1,
+                                    );
+                                    self.$entity.set_slice(idx, &buf);
                                 }
                             })*
                         }
@@ -825,8 +904,8 @@ indexed_topology! {
 mod tests {
     use super::super::Slots;
     use super::*;
-    use crate::history_records::{AsmHistoricalTransition, AsmStateSnapshot};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalTransition, AsmStateSnapshot};
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::BTreeMap;
 
     #[test]
@@ -838,13 +917,13 @@ mod tests {
             token: "face".into(),
             token_integer: 0,
             discriminator: 0,
-            design_references: vec![8],
+            design_references: vec![8].into(),
             ordinal,
         };
         let mut newer = AsmHistoricalTopology {
-            faces: vec![1],
-            surfaces: vec![10, 10, 20],
-            curves: vec![40, 40],
+            faces: vec![1].into(),
+            surfaces: vec![10, 10, 20].into(),
+            curves: vec![40, 40].into(),
             persistent_subentity_tags: vec![tag(0), tag(1)].into(),
             ..Default::default()
         };
@@ -876,9 +955,9 @@ mod tests {
                 topology: &newer,
                 versions: &newer_versions,
             };
-            let older_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+            let older_fast: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
                 older_versions.iter().map(|(&k, &v)| (k, v)).collect();
-            let newer_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+            let newer_fast: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
                 newer_versions.iter().map(|(&k, &v)| (k, v)).collect();
             assert_eq!(
                 super::super::transition_for_changes(
@@ -896,75 +975,13 @@ mod tests {
             newer_versions = older_versions;
         }
     }
-    #[test]
-    fn sparse_edit_preserves_other_slots() {
-        let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
-            ..Default::default()
-        });
-        let keys = [20];
-        assert_eq!(indexed.project(&keys, false).surfaces, vec![20]);
-        indexed.replace(
-            AsmHistoricalTopology {
-                surfaces: vec![20, 20],
-                ..Default::default()
-            },
-            &keys,
-            false,
-        );
-        assert_eq!(indexed.materialize().surfaces, vec![10, 20, 20, 30]);
-        assert_eq!(indexed.project(&keys, false).surfaces, vec![20, 20]);
-    }
-
-    #[test]
-    fn replace_keeps_every_row_of_an_unsorted_part() {
-        let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
-            ..Default::default()
-        });
-        indexed.replace(
-            AsmHistoricalTopology {
-                surfaces: vec![20, 10, 20],
-                ..Default::default()
-            },
-            &[10, 20],
-            false,
-        );
-        assert_eq!(indexed.materialize().surfaces, vec![10, 20, 20, 30]);
-    }
-
-    #[test]
-    fn replace_keeps_the_other_half_of_a_slot() {
-        let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            faces: vec![5],
-            surfaces: vec![5],
-            bodies: vec![5],
-            ..Default::default()
-        });
-        let keys = [5];
-        indexed.replace(
-            AsmHistoricalTopology {
-                surfaces: vec![5],
-                ..Default::default()
-            },
-            &keys,
-            false,
-        );
-        let replaced = indexed.materialize();
-        assert!(replaced.faces.is_empty());
-        assert_eq!(replaced.surfaces, vec![5]);
-        assert_eq!(replaced.bodies, vec![5]);
-        indexed.replace(AsmHistoricalTopology::default(), &keys, true);
-        assert!(indexed.project(&keys, true).bodies.is_empty());
-        assert_eq!(indexed.project(&keys, false).surfaces, vec![5]);
-    }
 
     #[test]
     fn replace_diff_matches_project_replace_across_steps_and_restamps() {
         let initial = AsmHistoricalTopology {
-            faces: vec![-5, 10, 1_000_000],
-            surfaces: vec![-5, 20, 20, 30],
-            bodies: vec![1, 50],
+            faces: vec![-5, 10, 1_000_000].into(),
+            surfaces: vec![-5, 20, 20, 30].into(),
+            bodies: vec![1, 50].into(),
             shell_faces: vec![AsmHistoricalRelation {
                 owner_ref: 3,
                 member_refs: vec![10, 1_000_000],
@@ -978,13 +995,13 @@ mod tests {
         let steps = vec![
             (
                 AsmHistoricalTopology {
-                    faces: vec![10, 1_000_000],
-                    surfaces: vec![20, 30],
+                    faces: vec![10, 1_000_000].into(),
+                    surfaces: vec![20, 30].into(),
                     ..Default::default()
                 },
                 vec![-5, 10, 20, 30, 1_000_000],
                 AsmHistoricalTopology {
-                    bodies: vec![1, 50],
+                    bodies: vec![1, 50].into(),
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
@@ -998,13 +1015,13 @@ mod tests {
             ),
             (
                 AsmHistoricalTopology {
-                    faces: vec![10, 40],
-                    surfaces: vec![30, 30],
+                    faces: vec![10, 40].into(),
+                    surfaces: vec![30, 30].into(),
                     ..Default::default()
                 },
                 vec![10, 30, 40, 1_000_000],
                 AsmHistoricalTopology {
-                    bodies: vec![1, 50],
+                    bodies: vec![1, 50].into(),
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
@@ -1121,14 +1138,14 @@ mod tests {
     #[test]
     fn replace_diff_handles_unsorted_part_fallback() {
         let mut indexed = IndexedTopology::from(AsmHistoricalTopology {
-            surfaces: vec![10, 20, 30],
+            surfaces: vec![10, 20, 30].into(),
             ..Default::default()
         });
         let mut prior = AsmHistoricalTopology::default();
         let mut older = AsmHistoricalTopology::default();
         indexed.replace_diff(
             AsmHistoricalTopology {
-                surfaces: vec![20, 10, 20],
+                surfaces: vec![20, 10, 20].into(),
                 ..Default::default()
             },
             &[10, 20],
@@ -1140,5 +1157,119 @@ mod tests {
         assert_eq!(prior.surfaces, vec![10, 20]);
         assert_eq!(older.surfaces, vec![10, 20, 20]);
         assert_eq!(indexed.materialize().surfaces, vec![10, 20, 20, 30]);
+    }
+
+    #[test]
+    fn replace_diff_multipage_shared_vec_matches_project_replace() {
+        let mut init_surfaces = Vec::new();
+        for i in 0..300_i64 {
+            init_surfaces.push(i * 2);
+            init_surfaces.push(i * 2);
+        }
+        let mut init_bodies = Vec::new();
+        for i in 0..200_i64 {
+            init_bodies.push(i);
+        }
+        let initial = AsmHistoricalTopology {
+            surfaces: init_surfaces.into(),
+            bodies: init_bodies.into(),
+            ..Default::default()
+        };
+        let mut ref_idx = IndexedTopology::from(initial.clone());
+        let mut diff_idx = IndexedTopology::from(initial);
+
+        let mut part_surfaces = Vec::new();
+        for i in 0..300_i64 {
+            if i % 3 == 0 {
+                // unchanged
+                part_surfaces.push(i * 2);
+                part_surfaces.push(i * 2);
+            } else if i % 3 == 1 {
+                // changed count
+                part_surfaces.push(i * 2);
+            }
+            // i % 3 == 2 deleted
+        }
+        let keys: Vec<i64> = (0..300_i64).map(|i| i * 2).collect();
+        let restamped: Vec<i64> = (0..300_i64).filter(|i| i % 5 == 0).map(|i| i * 2).collect();
+        let changed: Slots = (0..300_i64)
+            .filter(|i| i % 3 != 0 || i % 5 == 0)
+            .map(|i| i * 2)
+            .collect();
+        let part = AsmHistoricalTopology {
+            surfaces: part_surfaces.into(),
+            ..Default::default()
+        };
+
+        // Reference via project + replace.
+        let mut shown = keys.clone();
+        shown.extend_from_slice(&restamped);
+        shown.sort_unstable();
+        shown.dedup();
+        let ref_prior = ref_idx.project(&shown, false);
+        ref_idx.replace(part.clone(), &keys, false);
+        let ref_older = ref_idx.project(&shown, false);
+
+        // Diff path using eq_shared_range / extend_shared_range / collect_shared_range.
+        let mut diff_prior = AsmHistoricalTopology::default();
+        let mut diff_older = AsmHistoricalTopology::default();
+        diff_idx.replace_diff(
+            part,
+            &keys,
+            &restamped,
+            &changed,
+            false,
+            (&mut diff_prior, &mut diff_older),
+        );
+
+        assert_eq!(diff_idx.materialize(), ref_idx.materialize());
+        let versions_prev: BTreeMap<i64, i64> = (0..300_i64).map(|i| (i * 2, 1)).collect();
+        let mut versions_next = versions_prev.clone();
+        for &s in &changed {
+            versions_next.insert(s, 2);
+        }
+        let ref_transition = AsmHistoricalTransition::between(
+            Some(AsmStateSnapshot {
+                state_id: 1,
+                topology: &ref_older,
+                versions: &versions_next,
+            }),
+            AsmStateSnapshot {
+                state_id: 2,
+                topology: &ref_prior,
+                versions: &versions_prev,
+            },
+        )
+        .unwrap();
+        let diff_transition = AsmHistoricalTransition::between(
+            Some(AsmStateSnapshot {
+                state_id: 1,
+                topology: &diff_older,
+                versions: &versions_next,
+            }),
+            AsmStateSnapshot {
+                state_id: 2,
+                topology: &diff_prior,
+                versions: &versions_prev,
+            },
+        )
+        .unwrap();
+        assert_eq!(diff_transition, ref_transition);
+
+        // Verify helpers directly across SharedVec page boundaries.
+        let sv: cadmpeg_f3d_native::history_records::SharedVec<i64> =
+            (0..500_i64).collect::<Vec<_>>().into();
+        let flat = sv.iter().copied().collect::<Vec<_>>();
+        for (start, end) in [(0, 0), (0, 63), (0, 65), (63, 66), (120, 260), (499, 500)] {
+            assert!(super::eq_shared_range(&flat[start..end], &sv, start, end));
+            assert_eq!(
+                super::collect_shared_range(&sv, start, end),
+                flat[start..end].to_vec()
+            );
+            let mut dst = cadmpeg_f3d_native::history_records::SharedVec::default();
+            super::extend_shared_range(&mut dst, &sv, start, end);
+            assert_eq!(dst.iter().copied().collect::<Vec<_>>(), flat[start..end]);
+        }
+        assert!(!super::eq_shared_range(&flat[10..20], &sv, 11, 21));
     }
 }

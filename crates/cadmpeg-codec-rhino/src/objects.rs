@@ -28,8 +28,6 @@ const CLASS_DATA: u32 = 0x0002_fffc;
 const CLASS_END: u32 = 0x8002_7fff;
 const ANONYMOUS: u32 = 0x4000_8000;
 const LEGACY_OBJECT_ATTRIBUTES_CUTOFF: i64 = 200_712_190;
-/// The display material a version-1 attributes record names where it states
-/// the page of a page-space object.
 const PAGE_SPACE_OBJECT: Uuid = Uuid::from_canonical([
     0x9b, 0xbb, 0x37, 0xe9, 0x21, 0x31, 0x4f, 0xb8, 0xb9, 0xc6, 0x55, 0x24, 0x85, 0x9b, 0x98, 0xb8,
 ]);
@@ -43,11 +41,6 @@ pub(crate) const PER_OBJECT_MESH_PARAMETERS_USERDATA: Uuid = Uuid::from_canonica
     0xb5, 0x62, 0x8c, 0xa9, 0x82, 0xc4, 0x4c, 0xae, 0x98, 0x83, 0x48, 0x7b, 0x3e, 0x4a, 0xb2, 0x8b,
 ]);
 
-/// Reads the class UUID a `CLASS_UUID` chunk carries.
-///
-/// The specification states the body outright: twenty bytes, the sixteen-byte
-/// UUID and then its checksum. Both facts are proved here, so the answer is the
-/// array the UUID needs and no later read restates the width.
 fn class_uuid_wire(
     bytes: &[u8],
     uuid_chunk: &Chunk,
@@ -75,7 +68,6 @@ const HISTORY_DATA: u32 = 0x0200_8076;
 const HIDDEN_OBJECT_MODE: u8 = 1;
 const IDEF_OBJECT_MODE: u8 = 3;
 
-/// A class-userdata descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UserdataDescriptor {
     Known(ClassUserdata),
@@ -86,7 +78,6 @@ pub(crate) enum UserdataDescriptor {
     },
 }
 
-/// Fields supplied by recognized class-userdata framing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClassUserdata {
     pub(crate) range: Range<usize>,
@@ -100,7 +91,6 @@ pub(crate) struct ClassUserdata {
     pub(crate) payload_range: Range<usize>,
 }
 
-/// Save metadata stored together by class-userdata version 2.2 and later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UserdataSaveContext {
     pub(crate) last_saved_as_goo: bool,
@@ -117,14 +107,12 @@ impl UserdataDescriptor {
     }
 }
 
-/// An attribute-userdata record, retained independently of object attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AttributeUserdataDescriptor {
     Unknown { range: Range<usize> },
     Known(AttributeUserdata),
 }
 
-/// Fields supplied by recognized attribute-userdata framing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AttributeUserdata {
     pub(crate) range: Range<usize>,
@@ -144,15 +132,12 @@ impl AttributeUserdataDescriptor {
     }
 }
 
-/// Raw object attributes decoded from an object-attributes chunk.
-/// Which source an object's display color is taken from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorSource {
     Layer,
     Object,
     Material,
     Parent,
-    /// A selector outside the documented set, retained as written.
     Invalid(u8),
 }
 
@@ -180,186 +165,114 @@ impl ColorSource {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ObjectAttributes {
-    /// Complete source range.
     source: SourceRange,
-    /// Packed attribute version.
     version: (u8, u8),
-    /// Raw object UUID.
     pub(crate) object_id: Uuid,
-    /// Raw layer archive index.
     pub(crate) layer_index: i32,
-    /// Raw render-material archive index.
     pub(crate) material_index: i32,
-    /// Raw object color.
     pub(crate) color: [u8; 4],
-    /// Obsolete line style width.
     obsolete_line_style: i16,
-    /// Obsolete line style index.
     obsolete_line_style_index: i16,
-    /// Obsolete thickness.
     obsolete_thickness: FiniteReal,
-    /// Obsolete scale.
     obsolete_scale: FiniteReal,
-    /// Raw visibility.
     pub(crate) visible: bool,
-    /// Color source selector.
     pub(crate) color_source: ColorSource,
-    /// Raw linetype source selector.
     pub(crate) linetype_source: u8,
-    /// Raw material source selector.
     pub(crate) material_source: u8,
-    /// Raw plot-color source selector.
     pub(crate) plot_color_source: u8,
-    /// Raw plot-weight source selector.
     pub(crate) plot_weight_source: u8,
-    /// Raw linetype archive index.
     pub(crate) linetype_index: i32,
-    /// Raw plot color.
     pub(crate) plot_color: [u8; 4],
-    /// Plot weight in millimeters.
     pub(crate) plot_weight: FiniteReal,
-    /// Raw object mode.
     pub(crate) object_mode: u8,
-    /// Raw decoration flags.
     pub(crate) decoration: i32,
-    /// Raw wire density.
     pub(crate) wire_density: i32,
-    /// Raw object name.
     pub(crate) name: String,
-    /// Raw object URL.
     pub(crate) url: String,
-    /// Bounded rendering-attributes payload range.
-    pub(crate) rendering_range: Option<Range<usize>>,
-    /// Referenced group indexes.
+    pub(crate) rendering: Option<settings::RenderingAttributes>,
     pub(crate) groups: Vec<i32>,
-    /// Viewport/display-material pairs.
     pub(crate) display_materials: Vec<(Uuid, Uuid)>,
-    /// Active space selector.
     pub(crate) active_space: u8,
     pub(crate) model_space: bool,
-    /// Viewport selector.
     pub(crate) viewport_id: Uuid,
-    /// Display order.
     pub(crate) display_order: i32,
-    /// Clipping-plane participation selector.
     clip_participation_source: u8,
-    /// Clipping participation flags.
     pub(crate) clipping: ObjectClippingFlags,
-    /// Clipping-plane UUIDs.
     pub(crate) clipping_plane_ids: Vec<Uuid>,
-    /// Section-attributes source selector.
     section_attributes_source: u8,
-    /// Hatch-pattern archive index.
     pub(crate) hatch_pattern_index: i32,
-    /// Section-hatch scale.
     pub(crate) section_hatch_scale: FiniteReal,
-    /// Section-hatch rotation.
     pub(crate) section_hatch_rotation: FiniteReal,
-    /// Linetype-pattern scale.
     pub(crate) linetype_pattern_scale: FiniteReal,
-    /// Hatch background color.
     pub(crate) hatch_background: [u8; 4],
-    /// Hatch and detail display flags.
     pub(crate) display: ObjectDisplayFlags,
-    /// Object frame transform.
     object_frame: Option<Xform>,
-    /// Section-fill rule.
     pub(crate) section_fill_rule: u8,
-    /// Obsolete line-cap source.
     line_cap_source: u8,
-    /// Obsolete line-cap style.
     line_cap_style: u8,
-    /// Obsolete line-join source.
     line_join_source: u8,
-    /// Obsolete line-join style.
     line_join_style: u8,
-    /// Clipping-plane label style.
     pub(crate) clipping_plane_label_style: u8,
-    /// Direct embedded linetype.
     embedded_linetype: Option<settings::EmbeddedDescriptor>,
-    /// Direct embedded section style.
     embedded_section_style: Option<settings::EmbeddedDescriptor>,
-    /// Per-object custom render-mesh settings.
     pub(crate) custom_render_mesh: Option<settings::MeshParameters>,
-    /// Per-object mesh modifier userdata.
     pub(crate) mesh_modifiers: Option<crate::mesh_modifiers::MeshModifiers>,
 }
 
-/// Clipping participation switches in object attributes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ObjectClippingFlags {
     pub(crate) proof: bool,
     pub(crate) selective_list: bool,
 }
 
-/// Hatch and detail display switches in object attributes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ObjectDisplayFlags {
     pub(crate) hatch_boundary_visible: bool,
     pub(crate) detail_background_visible: bool,
 }
 
-/// Resolved source identity and display state for one object.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SourceIdentity {
-    /// Stable source identifier.
-    pub(crate) source_id: String,
-    /// Raw object UUID.
+    pub(crate) source_order: usize,
+    pub(crate) key: String,
     pub(crate) object_id: Uuid,
-    /// Object class UUID.
     pub(crate) class_uuid: Uuid,
-    /// Object name.
     pub(crate) name: String,
-    /// Raw layer archive index.
     pub(crate) layer_index: i32,
-    /// Resolved layer from the document layer table.
     pub(crate) layer: Option<LayerRef>,
-    /// Effective display color.
     pub(crate) effective_color: Option<[u8; 4]>,
-    /// Effective visibility after layer combination.
     pub(crate) effective_visible: bool,
-    /// The object's own colour, where its colour source is the object.
     pub(crate) own_color: Option<[u8; 4]>,
-    /// The object's own visibility flag, where its attributes are read.
     pub(crate) own_visible: Option<bool>,
-    /// Raw object mode.
     pub(crate) object_mode: u8,
-    /// Object frame transform.
     pub(crate) object_frame: Option<Xform>,
-    /// Complete source range.
     pub(crate) source: SourceRange,
 }
 
 impl SourceIdentity {
-    /// Whether the object is shown, where its attributes state it.
     pub(crate) fn shown(&self) -> Option<bool> {
         self.own_visible.map(|_| self.effective_visible)
     }
+
+    pub(crate) fn record_id(&self) -> cadmpeg_ir::ids::UnknownId {
+        crate::container::object_record_id(self.source_order)
+    }
 }
 
-/// Resolved layer identity from one document lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LayerRef {
-    /// Layer UUID, when the layer record carries one.
     pub(crate) id: Option<Uuid>,
-    /// Layer name.
     pub(crate) name: String,
 }
 
-/// A bounded object-history descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HistoryDescriptor {
-    /// Complete history wrapper range.
     range: Range<usize>,
-    /// Packed history version.
     version: (u8, u8),
-    /// History header child range.
     header_range: Option<Range<usize>>,
-    /// History data child range.
     data_range: Option<Range<usize>>,
 }
 
-/// Attribute payload admission state for a framed object.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AttributeState {
     Missing,
@@ -376,46 +289,28 @@ impl AttributeState {
     }
 }
 
-/// A fully framed Rhino object record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ObjectDescriptor<I = SourceIdentity> {
-    /// Complete object-record range.
     pub(crate) range: Range<usize>,
-    /// Object type filter bits.
     pub(crate) object_type: u32,
-    /// Class UUID.
     pub(crate) class_uuid: Uuid,
-    /// Class-data payload range.
     pub(crate) class_data_range: Range<usize>,
-    /// Attribute payload admission state.
     pub(crate) attributes: AttributeState,
-    /// Attribute-userdata descriptors.
     pub(crate) attributes_userdata: Vec<AttributeUserdataDescriptor>,
-    /// Resolved source identity.
     pub(crate) identity: I,
-    /// Class userdata descriptors.
     pub(crate) userdata: Vec<UserdataDescriptor>,
-    /// Optional history descriptor.
     pub(crate) history: Option<HistoryDescriptor>,
-    /// Unknown bounded trailer child ranges.
     pub(crate) unknown_trailer: Vec<Range<usize>>,
-    /// Checksum warning messages.
     pub(crate) checksum_warnings: Diagnostics,
-    /// Object-local attribute and identity warnings.
     pub(crate) warnings: Diagnostics,
 }
 
-/// A scanned object record: framed contents, or a degraded outer range.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ObjectRecord<I = SourceIdentity> {
-    /// Bounded inner framing was malformed; only the outer range survived.
     Degraded {
-        /// Complete object-record range.
         range: Range<usize>,
-        /// Framing failure note.
         warning: String,
     },
-    /// Fully framed object record.
     Framed(Box<ObjectDescriptor<I>>),
 }
 
@@ -449,12 +344,9 @@ impl ObjectRecord {
     }
 }
 
-/// A fully framed Rhino class wrapper used by table records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClassDescriptor {
-    /// Class UUID.
     pub(crate) class_uuid: Uuid,
-    /// Class-data payload range, excluding its chunk framing.
     pub(crate) class_data_range: Range<usize>,
 }
 
@@ -484,7 +376,6 @@ fn require_short_zero(chunk: &crate::chunks::Chunk, typecode: u32) -> Result<(),
     Ok(())
 }
 
-/// Parses a table-record Rhino class wrapper without decoding its payload.
 pub(crate) fn parse_class_wrapper(
     bytes: &[u8],
     body: Range<usize>,
@@ -494,7 +385,6 @@ pub(crate) fn parse_class_wrapper(
     scan_class_wrapper(bytes, body, archive, warnings, None)
 }
 
-/// Parses the class wrapper at the reader position and advances past it.
 pub(crate) fn next_class_wrapper(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -508,7 +398,6 @@ pub(crate) fn next_class_wrapper(
     Ok(class)
 }
 
-/// Parses a class wrapper and retains its ordered class-userdata descriptors.
 pub(crate) fn parse_class_wrapper_with_userdata(
     bytes: &[u8],
     body: Range<usize>,
@@ -545,13 +434,7 @@ fn scan_class_wrapper(
         );
     }
     let class_uuid = Uuid::from_wire(class_uuid_bytes);
-    if class_uuid == Uuid::nil() {
-        if uuid_chunk.next_offset() != wrapper.body().end {
-            return Err(FramingError::structural(
-                uuid_chunk.next_offset(),
-                "null class wrapper has trailing bytes",
-            ));
-        }
+    if class_uuid == Uuid::nil() && uuid_chunk.next_offset() == wrapper.body().end {
         return Ok(ClassDescriptor {
             class_uuid,
             class_data_range: uuid_chunk.next_offset()..uuid_chunk.next_offset(),
@@ -565,9 +448,6 @@ fn scan_class_wrapper(
         false,
     )?;
     require_long(&data_chunk, CLASS_DATA)?;
-    // CLASS_DATA checksum coverage is defined by the concrete class grammar.
-    // The wrapper scanner cannot distinguish direct bytes from embedded chunks,
-    // so it must not report a checksum result for this mixed payload.
     let mut offset = data_chunk.next_offset();
     let mut end_seen = false;
     while offset < wrapper.body().end {
@@ -599,7 +479,6 @@ fn scan_class_wrapper(
     })
 }
 
-/// Parses one class-userdata chunk shared by object and render-settings wrappers.
 pub(crate) fn parse_userdata(
     bytes: &[u8],
     wrapper: &crate::chunks::Chunk,
@@ -707,7 +586,6 @@ pub(crate) fn parse_userdata(
     }))
 }
 
-/// Reads the built-in `ON_UserStringList` payload from its outer userdata child.
 pub(crate) fn parse_user_string_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -1041,7 +919,7 @@ pub(crate) fn parse_attributes(
         } else {
             (0, Uuid::nil(), Vec::new())
         };
-        let rendering_range = if version.1 >= 7 {
+        let rendering = if version.1 >= 7 {
             Some(settings::parse_rendering_attributes(
                 bytes,
                 &mut reader,
@@ -1086,7 +964,7 @@ pub(crate) fn parse_attributes(
             wire_density,
             name,
             url,
-            rendering_range,
+            rendering,
             groups,
             display_materials: if explicit_display_materials.is_empty() {
                 display_materials
@@ -1161,7 +1039,7 @@ pub(crate) fn parse_attributes(
         wire_density: 1,
         name: String::new(),
         url: String::new(),
-        rendering_range: None,
+        rendering: None,
         groups: Vec::new(),
         display_materials: Vec::new(),
         active_space: 0,
@@ -1204,18 +1082,12 @@ pub(crate) fn parse_attributes(
             return Ok(attributes);
         }
         let Some(attribute_item) = AttributeItem::from_raw(item) else {
-            // Item values have no length prefix. The source reader consumes
-            // only an unknown ID and lets the enclosing chunk boundary
-            // discard the value bytes it cannot type.
             reader.skip_remaining()?;
             return Ok(attributes);
         };
         if last_item.is_some_and(|last| attribute_item <= last)
             || version.1 < attribute_item.minimum_minor()
         {
-            // This is the source reader's ordered cascade. The ID has been
-            // consumed, but its value has no generic width, so the rest stays
-            // at the containing attributes boundary.
             reader.skip_remaining()?;
             return Ok(attributes);
         }
@@ -1230,7 +1102,7 @@ pub(crate) fn parse_attributes(
             AttributeItem::LinetypeIndex => attributes.linetype_index = reader.i32()?,
             AttributeItem::MaterialIndex => attributes.material_index = reader.i32()?,
             AttributeItem::RenderingAttributes => {
-                attributes.rendering_range = Some(settings::parse_rendering_attributes(
+                attributes.rendering = Some(settings::parse_rendering_attributes(
                     bytes,
                     &mut reader,
                     archive,
@@ -1461,7 +1333,6 @@ pub(crate) fn parse_attribute_userdata(
     Ok(result)
 }
 
-/// Applies the recognized carriers owned by one object-attributes stream.
 pub(crate) fn apply_attribute_userdata(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -1605,7 +1476,7 @@ fn resolve_identity(
     descriptor: &ObjectDescriptor<()>,
     layers: &LayerLookup<'_>,
     warnings: &mut Diagnostics,
-    index: usize,
+    source_order: usize,
     seen_ids: &mut HashSet<Uuid>,
 ) -> Result<SourceIdentity, cadmpeg_core::CodecError> {
     let attributes = descriptor.attributes.parsed();
@@ -1665,24 +1536,13 @@ fn resolve_identity(
             None
         }
     };
-    let source_id = if object_id.is_nil() {
-        warnings.push(format_args!(
-            "object at {} has nil object UUID",
-            descriptor.range.start
-        ));
-        format!(
-            "rhino:object:record#record-{index:06}-offset-{}",
-            descriptor.range.start
-        )
-    } else if seen_ids.contains(&object_id) {
-        warnings.push(format_args!("duplicate object UUID {object_id}"));
-        format!(
-            "rhino:object:record#record-{index:06}-offset-{}",
-            descriptor.range.start
-        )
+    let key = if !object_id.is_nil() && seen_ids.insert(object_id) {
+        format!("{object_id}")
     } else {
-        seen_ids.insert(object_id);
-        format!("rhino:object:record#{object_id}")
+        if !object_id.is_nil() {
+            warnings.push(format_args!("duplicate object UUID {object_id}"));
+        }
+        format!("record-{source_order:06}-offset-{}", descriptor.range.start)
     };
     let layer = layer
         .map(|value| {
@@ -1693,7 +1553,8 @@ fn resolve_identity(
         })
         .transpose()?;
     Ok(SourceIdentity {
-        source_id,
+        source_order,
+        key,
         object_id,
         class_uuid: descriptor.class_uuid,
         name,
@@ -1775,7 +1636,6 @@ fn trailer_out_of_order(chunk: &Chunk) -> FramingError {
     )
 }
 
-/// Parses one bounded object record and returns identity plus child ranges.
 pub(crate) fn parse_object_record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -1803,47 +1663,17 @@ pub(crate) fn parse_object_record(
         .map_err(|_| FramingError::structural(type_chunk.header_start, "negative object type"))?;
     offset = type_chunk.next_offset();
     let class = chunk_at(bytes, offset, record.body().end, archive, false)?;
-    require_long(&class, OPENNURBS_CLASS)?;
-    offset = class.body().start;
-    let uuid_chunk = chunk_at(bytes, offset, class.body().end, archive, true)?;
-    require_long(&uuid_chunk, CLASS_UUID)?;
-    let class_uuid_bytes = class_uuid_wire(bytes, &uuid_chunk)?;
-    if let Some(note) = checksum_note(bytes, &uuid_chunk)? {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!("{note}"),
-        );
-    }
-    let class_uuid = Uuid::from_wire(class_uuid_bytes);
-    offset = uuid_chunk.next_offset();
-    let data_chunk = chunk_at(bytes, offset, class.body().end, archive, false)?;
-    require_long(&data_chunk, CLASS_DATA)?;
-    // CLASS_DATA is mixed by definition. Its concrete family reader owns
-    // checksum validation because only that grammar identifies direct bytes.
-    let class_data_range = data_chunk.body().clone();
-    offset = data_chunk.next_offset();
-    let mut userdata = Vec::new();
-    let mut class_end_seen = false;
-    while offset < class.body().end {
-        let item = chunk_at(bytes, offset, class.body().end, archive, false)?;
-        if item.typecode == CLASS_USERDATA {
-            require_long(&item, CLASS_USERDATA)?;
-
-            userdata.push(parse_userdata(bytes, &item, archive, &mut warnings)?);
-            offset = item.next_offset();
-        } else {
-            require_short_zero(&item, CLASS_END)?;
-            offset = item.next_offset();
-            class_end_seen = true;
-            break;
-        }
-    }
-    if !class_end_seen || offset != class.body().end {
-        return Err(FramingError::structural(
-            class.body().end,
-            "class wrapper has trailing bytes",
-        ));
-    }
+    let (descriptor, userdata) = parse_class_wrapper_with_userdata(
+        bytes,
+        offset..class.next_offset(),
+        archive,
+        &mut warnings,
+    )?;
+    let ClassDescriptor {
+        class_uuid,
+        class_data_range,
+    } = descriptor;
+    offset = class.next_offset();
     let mut attributes_chunk = None;
     let mut attributes_userdata_body_range = None;
     let mut history = None;
@@ -1938,7 +1768,8 @@ pub(crate) fn parse_object_record(
     if let Some(item) = attributes_chunk.as_ref() {
         let rendering_range = attributes
             .parsed()
-            .and_then(|value| value.rendering_range.clone());
+            .and_then(|value| value.rendering.as_ref())
+            .map(|value| value.range.clone());
         let children = rendering_range.as_slice();
         if let Some(note) = direct_checksum_note(bytes, item, children)? {
             warnings.push_coded(
@@ -1981,7 +1812,6 @@ pub(crate) fn parse_object_record(
     })))
 }
 
-/// Builds a range-preserving descriptor for a malformed bounded object record.
 pub(crate) fn degraded_object_record(record: &Record, error: &FramingError) -> ObjectRecord<()> {
     ObjectRecord::Degraded {
         range: record.range.clone(),
@@ -1992,7 +1822,6 @@ pub(crate) fn degraded_object_record(record: &Record, error: &FramingError) -> O
     }
 }
 
-/// Resolves per-object source identity after document layer metadata is known.
 pub(crate) fn resolve_identities(
     objects: Vec<ObjectRecord<()>>,
     metadata: &DocumentMetadata,

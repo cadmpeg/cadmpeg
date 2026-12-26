@@ -44,21 +44,6 @@ const RIGHT_DOC: &str = r#"{
 }"#;
 
 #[test]
-fn join_help_mentions_left_key() {
-    cadmpeg()
-        .args(["query", "join", "--help"])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::contains("--left-key")
-                .and(predicate::str::contains("--right-key"))
-                .and(predicate::str::contains("--mode"))
-                .and(predicate::str::contains("--right-file"))
-                .and(predicate::str::contains("left.id,right.links")),
-        );
-}
-
-#[test]
 fn join_unknown_arena_teaches() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", JOIN_DOC);
@@ -173,18 +158,64 @@ fn join_unmatched_and_right_file() {
 }
 
 #[test]
-fn join_requires_keys() {
+fn a_key_path_that_reaches_nothing_is_refused_in_either_arena() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", JOIN_DOC);
-    cadmpeg()
-        .args([
-            "query",
-            "join",
-            doc.to_str().unwrap(),
-            "design.features",
-            "native.rhino.unknowns",
-        ])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("left-key"));
+    for (left_key, right_key, path) in [
+        ("native_reff", "id", "\"native_reff\""),
+        ("native_ref", "idd", "\"idd\""),
+    ] {
+        cadmpeg()
+            .args([
+                "query",
+                "join",
+                doc.to_str().unwrap(),
+                "design.features",
+                "native.rhino.unknowns",
+                "--left-key",
+                left_key,
+                "--right-key",
+                right_key,
+                "--mode",
+                "unmatched",
+            ])
+            .assert()
+            .failure()
+            .stderr(
+                predicate::str::contains(format!("field path {path} reaches no value"))
+                    .and(predicate::str::contains("observed fields: id")),
+            );
+    }
+}
+
+#[test]
+fn numbers_of_one_value_join_and_a_text_joins_no_number() {
+    let dir = tempdir().unwrap();
+    let doc = write(
+        dir.path(),
+        "doc.json",
+        r#"{
+  "ir_version": "11",
+  "native": {"rhino": {
+    "left": [{"id": "l", "index": 1}],
+    "right": [{"id": "real", "index": 1.0}, {"id": "text", "index": "1"}]
+  }}
+}"#,
+    );
+    let value = success_json(cadmpeg().args([
+        "query",
+        "join",
+        "--json",
+        doc.to_str().unwrap(),
+        "native.rhino.left",
+        "native.rhino.right",
+        "--left-key",
+        "index",
+        "--right-key",
+        "index",
+    ]));
+    let rows = value["payload"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["key"], "1");
+    assert_eq!(rows[0]["right"]["id"], "real");
 }

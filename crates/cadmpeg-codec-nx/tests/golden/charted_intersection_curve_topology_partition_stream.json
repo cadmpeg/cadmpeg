@@ -528,7 +528,7 @@
               "namespace": "nx"
             }
           },
-          "message": "Geometric completion ended without a certified parameterization for 1 intersection pcurve lane(s): 1 on absent supports (no completion route applies). The lanes were not emitted as completed parameterizations.",
+          "message": "1 intersection pcurve lane(s) have no certified parameterization: 1 on absent supports (no completion route applies)",
           "severity": "warning"
         },
         {

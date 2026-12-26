@@ -17,13 +17,13 @@ use crate::document::CadIr;
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveAngle, PositiveLength};
 use crate::transform::Transform2;
+use crate::units::UnitVector2;
 use crate::validate::design::fixture::{design_findings, document, id, parameter};
 
-/// The tolerances in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
 const ANGULAR: f64 = 1.0 / 1024.0;
 
-const MISSES: &str = "misses the constraint by";
+const MISSES: &str = "design.solved-sketch-geometry-misses-constraint";
 
 fn entity(key: &str, curve: PlanarCurve, roles: Vec<EntityRole<Planar>>) -> SketchEntity<Planar> {
     SketchEntity {
@@ -44,8 +44,6 @@ fn on(key: &str) -> Operand<Planar> {
     Operand::Entity(id("sketch-entity", key))
 }
 
-/// The fixture with a sketch of the extrude holding `entities` and one
-/// constraint `relation`.
 fn sketched(
     entities: Vec<SketchEntity<Planar>>,
     relation: Option<SketchRelation<Planar>>,
@@ -85,12 +83,10 @@ fn sketched(
     ir
 }
 
-fn warnings(ir: &CadIr, fragment: &str) -> Vec<Option<String>> {
+fn warnings(ir: &CadIr, rule: &str) -> Vec<Option<String>> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| {
-            finding.severity == Severity::Warning && finding.message.contains(fragment)
-        })
+        .filter(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule)
         .map(|finding| finding.entity)
         .collect()
 }
@@ -208,12 +204,53 @@ fn a_point_lies_at_the_end_of_the_curve_it_bounds() {
             None,
         )
     };
-    let fragment = "from the End of entity";
-    assert!(warnings(&ended(LINEAR), fragment).is_empty());
+    let rule = "design.point-entity";
+    assert!(warnings(&ended(LINEAR), rule).is_empty());
     assert_eq!(
-        warnings(&ended(2.0 * LINEAR), fragment),
+        warnings(&ended(2.0 * LINEAR), rule),
         vec![Some("test:design:sketch-entity#end".to_owned())]
     );
+}
+
+#[test]
+fn a_point_lies_at_the_center_of_the_conic_it_centers() {
+    let center = point2(3.0, 4.0);
+    let major = UnitVector2::new([1.0, 0.0]).unwrap();
+    let radii = [2.0, 1.0].map(|radius| PositiveLength::new(radius).unwrap());
+    for conic in [
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii,
+            range: None,
+        },
+        PlanarCurve::Hyperbola {
+            center,
+            major,
+            radii,
+            range: None,
+        },
+    ] {
+        let centered = |v: f64| {
+            let role = EntityRole {
+                of: id("sketch-entity", "conic"),
+                role: DefiningRole::Center,
+            };
+            sketched(
+                vec![
+                    entity("conic", conic.clone(), Vec::new()),
+                    entity("center", PlanarCurve::Point(point2(3.0, v)), vec![role]),
+                ],
+                None,
+            )
+        };
+        let rule = "design.point-entity";
+        assert!(warnings(&centered(4.0 + LINEAR), rule).is_empty());
+        assert_eq!(
+            warnings(&centered(4.0 + 2.0 * LINEAR), rule),
+            vec![Some("test:design:sketch-entity#center".to_owned())]
+        );
+    }
 }
 
 #[test]
@@ -539,8 +576,10 @@ fn a_block_instance_placement_agrees_with_its_insertion_and_resolved_operands() 
         ],
         None,
     );
-    assert!(warnings(&ok, "Insertion").is_empty());
-    assert!(warnings(&ok, "angle and scale").is_empty());
+    let insertion_rule = "design.point-entity";
+    let placement_rule = "design.blockinstance-placement-not-angle-scale";
+    assert!(warnings(&ok, insertion_rule).is_empty());
+    assert!(warnings(&ok, placement_rule).is_empty());
 
     let bad_insertion = sketched(
         vec![
@@ -549,8 +588,8 @@ fn a_block_instance_placement_agrees_with_its_insertion_and_resolved_operands() 
         ],
         None,
     );
-    assert_eq!(warnings(&bad_insertion, "Insertion").len(), 1);
-    assert!(warnings(&bad_insertion, "angle and scale").is_empty());
+    assert_eq!(warnings(&bad_insertion, insertion_rule).len(), 1);
+    assert!(warnings(&bad_insertion, placement_rule).is_empty());
 
     let bad_linear = sketched(
         vec![
@@ -559,17 +598,17 @@ fn a_block_instance_placement_agrees_with_its_insertion_and_resolved_operands() 
         ],
         None,
     );
-    assert_eq!(warnings(&bad_linear, "angle and scale").len(), 1);
+    assert_eq!(warnings(&bad_linear, placement_rule).len(), 1);
 
     let non_uniform = Transform2::affine([[2.0, 0.5, 5.0], [0.0, -3.0, -3.0]]).unwrap();
     let absent_operands = sketched(
         vec![instance(None, None, non_uniform), insertion(5.0, -3.0)],
         None,
     );
-    assert!(warnings(&absent_operands, "Insertion").is_empty());
-    assert!(warnings(&absent_operands, "angle and scale").is_empty());
+    assert!(warnings(&absent_operands, insertion_rule).is_empty());
+    assert!(warnings(&absent_operands, placement_rule).is_empty());
 
     let mut stale = bad_linear;
     stale.design.sketches[0].solve.status = EvaluationStatus::Stale;
-    assert!(warnings(&stale, "angle and scale").is_empty());
+    assert!(warnings(&stale, placement_rule).is_empty());
 }

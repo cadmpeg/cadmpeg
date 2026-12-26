@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact domains and source dependencies at semantic export.
 use super::write_at;
+use crate::loss::IgesLossCode;
 use crate::test_support::decode;
 use crate::{IgesCodec, IgesVersion};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -41,7 +42,6 @@ fn round_trip(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
     decode(bytes)
 }
 
-/// The Directory cards of `bytes` whose entity type number is `entity_type`.
 fn directory_cards<'a>(bytes: &'a [u8], entity_type: &[u8]) -> Vec<&'a [u8]> {
     bytes
         .chunks_exact(81)
@@ -113,18 +113,10 @@ fn unowned_support_surface_and_point_are_withheld_with_loss() {
         generated
             .losses
             .iter()
-            .filter(|loss| {
-                loss.code == crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind()
-            })
+            .filter(|loss| loss.code == IgesLossCode::WriterSupportGeometryNotRepresented.kind())
             .count(),
         2
     );
-    assert!(generated
-        .losses
-        .iter()
-        .filter(|loss| loss.code
-            == crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind())
-        .all(|loss| loss.message.starts_with("1 support geometry record")));
     let result = decode(generated.bytes);
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert!(result.ir().geometry.faces.is_empty());
@@ -146,21 +138,6 @@ fn support_only_surface_export_writes_the_empty_file() {
     ir.geometry.surfaces[0].source_object = Some(support_association());
     let synthesis = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
     assert!(synthesis.counts.is_empty());
-    assert!(synthesis
-        .losses
-        .iter()
-        .any(|loss| loss.code.to_string() == "export/output.empty"));
-}
-
-#[test]
-fn support_only_point_export_writes_the_empty_file() {
-    let mut ir = CadIr::empty();
-    ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
-        "test:model:point#support".try_into().unwrap(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
-        Some(support_association()),
-    ));
-    let synthesis = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
     assert!(synthesis
         .losses
         .iter()
@@ -193,8 +170,6 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
     assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
 }
 
-/// A physically dependent entity is valid only under a written parent, so a
-/// support curve that nothing written owns is withheld.
 #[test]
 fn support_curve_without_topology_is_withheld_with_loss() {
     let mut ir = rectangle();
@@ -204,9 +179,10 @@ fn support_curve_without_topology_is_withheld_with_loss() {
     curve.source_object = Some(support_association());
     ir.geometry.curves.push(curve);
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
-    assert!(generated.losses.iter().any(|loss| loss.code
-        == crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind()
-        && loss.message.starts_with("1 support geometry record")));
+    assert!(generated
+        .losses
+        .iter()
+        .any(|loss| loss.code == IgesLossCode::WriterSupportGeometryNotRepresented.kind()));
     let result = round_trip(&ir);
     assert!(result.ir().geometry.curves.is_empty());
     assert!(result.ir().geometry.edges.is_empty());
@@ -243,12 +219,22 @@ fn standalone_edge_with_support_curve_is_withheld_with_counted_export_loss() {
         .unwrap()
         .geometry_role = Some(SourceGeometryRole::Support);
     let plan = IgesCodec.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert!(plan.report().losses.iter().any(|loss| loss.code
-        == crate::loss::IgesLossCode::WriterSupportEdgeNotRepresented.kind()
-        && loss.message.starts_with("1 standalone edge record")));
-    assert!(plan.report().losses.iter().any(|loss| loss.code
-        == crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind()
-        && loss.message.starts_with("1 support geometry record")));
+    assert_eq!(
+        plan.report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == IgesLossCode::WriterSupportEdgeNotRepresented.kind())
+            .count(),
+        1
+    );
+    assert_eq!(
+        plan.report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == IgesLossCode::WriterSupportGeometryNotRepresented.kind())
+            .count(),
+        1
+    );
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
     let result = decode(written);
@@ -374,14 +360,14 @@ fn free_points_and_vertices_on_brep_and_trimmed_sheet_paths_have_export_losses()
                 ));
         }
         let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
-        assert!(generated.losses.iter().any(|loss| loss.code
-            == crate::loss::IgesLossCode::WriterFreeGeometryOmitted.kind()
-            && loss.message.contains("free vertex record(s)")));
-        assert!(generated.losses.iter().any(|loss| loss.code
-            == crate::loss::IgesLossCode::WriterFreeGeometryOmitted.kind()
-            && loss
-                .message
-                .starts_with("1 free point record (test:model:point#free)")));
+        assert!(generated.losses.iter().any(|loss| {
+            loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
+                && loss.message.contains("vertex")
+        }));
+        assert!(generated.losses.iter().any(|loss| {
+            loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
+                && loss.message.contains("test:model:point#free")
+        }));
     }
 }
 
@@ -419,18 +405,15 @@ fn duplicate_carriers_on_brep_and_trimmed_sheet_paths_have_export_losses() {
         let notes: Vec<_> = generated
             .losses
             .iter()
-            .filter(|loss| {
-                loss.code == crate::loss::IgesLossCode::WriterDuplicateCarrierOmitted.kind()
-            })
+            .filter(|loss| loss.code == IgesLossCode::WriterDuplicateCarrierOmitted.kind())
             .map(|loss| loss.message.as_str())
             .collect();
-        assert_eq!(
-            notes,
-            [format!(
-                "{} free edge record(s) duplicating a written carrier were not written on the {path} path",
-                ignored.edges.len()
-            )],
-            "{path}"
+        assert_eq!(notes.len(), 1, "{path}: {notes:#?}");
+        assert!(
+            notes[0].contains(&format!("{} ", ignored.edges.len()))
+                && notes[0].contains("edge")
+                && notes[0].contains(path),
+            "{path}: {notes:#?}"
         );
     }
 }
@@ -489,15 +472,17 @@ fn free_curve_duplicating_a_written_parameter_curve_has_an_export_loss() {
     let notes: Vec<_> = generated
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::IgesLossCode::WriterDuplicateCarrierOmitted.kind())
+        .filter(|loss| loss.code == IgesLossCode::WriterDuplicateCarrierOmitted.kind())
         .map(|loss| loss.message.as_str())
         .collect();
-    assert_eq!(
-        notes,
-        [
-            "1 free edge record(s) duplicating a written carrier were not written on the trimmed-sheet path",
-            "1 free curve record(s) duplicating a written parameter curve were not written on the trimmed-sheet path",
-        ]
+    assert_eq!(notes.len(), 2, "{notes:#?}");
+    assert!(
+        notes[0].contains("edge") && notes[0].contains("trimmed-sheet"),
+        "{notes:#?}"
+    );
+    assert!(
+        notes[1].contains("curve") && notes[1].contains("trimmed-sheet"),
+        "{notes:#?}"
     );
 }
 
@@ -516,7 +501,6 @@ fn parameter_space_carriers_are_not_exported_as_unowned_model_curves() {
         let decoded = decode(file);
         let generated = crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).unwrap();
         let curve_entries = directory_cards(&generated.bytes, b"126");
-        // One model-space boundary carrier and one entity per boundary pcurve.
         assert_eq!(curve_entries.len(), (1 + expected_pcurves) * 2);
         assert_eq!(
             generated

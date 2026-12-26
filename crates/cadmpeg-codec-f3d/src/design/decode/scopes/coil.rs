@@ -6,12 +6,9 @@ use cadmpeg_core::decode::u64_from_index;
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use crate::bytes::f64s_at;
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
-use crate::ids::native_stream;
 use crate::layout::coil_compact_placement_identity_frame as coil_identity;
 use crate::layout::coil_compact_placement_matrix_frame as coil_matrix;
 use crate::layout::coil_compact_placement_owner_identity_frame as coil_owner_identity;
@@ -26,40 +23,35 @@ use crate::layout::coil_short_ten_reference_compact_scope as coil_short;
 use crate::layout::coil_ten_reference_compact_prologue as coil_ten;
 use crate::layout::coil_ten_reference_flagged_prologue_tail as coil_ten_flagged;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::coil;
-use crate::records::feature::coil::DesignCoilExtent;
-use crate::records::feature::coil::DesignCoilPlacement;
-use crate::records::feature::coil::DesignCoilSection;
-use crate::records::feature::coil::DesignCoilSectionPlacement;
-use crate::records::feature::coil::DesignCoilSelection;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameter;
-use crate::records::recipes::ConstructionRecipe;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::f64s_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::coil;
+use cadmpeg_f3d_native::records::feature::coil::DesignCoilExtent;
+use cadmpeg_f3d_native::records::feature::coil::DesignCoilPlacement;
+use cadmpeg_f3d_native::records::feature::coil::DesignCoilSection;
+use cadmpeg_f3d_native::records::feature::coil::DesignCoilSectionPlacement;
+use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
-/// Frame length of the ten-reference `CoilPrimitive` form with compact
-/// discriminator lanes.
+mod slotted;
+
 const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
 
-/// Ordered reference counts of the compact `CoilPrimitive` form.
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
-const EPS_SCOPES_VALID_RIGHT_HANDED_COIL_TRANSFORM_E10: f64 = 1.0e-10;
-
-/// Decode the fixed discriminator block of the closed Coil scope forms.
-///
-/// A scope whose envelope is valid but whose Coil dialect is not recognized
-/// still belongs in the native arena. Returning `None` here leaves its
-/// family-local fields unset without discarding the ordered references and
-/// byte span that preserve the unsupported form.
 pub(super) struct CoilDiscriminators {
     pub(super) operation: DesignExtrudeOperation,
     pub(super) operation_offset: u64,
-    pub(super) extent: Option<crate::records::identity::MaybeRecordedValue<DesignCoilExtent>>,
+    pub(super) extent:
+        Option<cadmpeg_f3d_native::records::identity::MaybeRecordedValue<DesignCoilExtent>>,
     pub(super) section: Option<DesignCoilSection>,
     pub(super) section_offset: Option<u64>,
     pub(super) section_placement: Option<DesignCoilSectionPlacement>,
@@ -161,7 +153,7 @@ pub(super) fn exact_coil_placement(
                         scope.record_index,
                     ) =>
             {
-                Some(crate::records::identity::Located {
+                Some(cadmpeg_f3d_native::records::identity::Located {
                     value: rigid_transform_at(
                         bytes,
                         transform_start.checked_add(coil_modern_matrix::MATRIX)?,
@@ -213,7 +205,7 @@ pub(super) fn exact_coil_placement(
                     && bytes.get(transform_start + coil_matrix::EXPLICIT_FORM_MARKER)
                         == Some(&0) =>
             {
-                Some(crate::records::identity::Located {
+                Some(cadmpeg_f3d_native::records::identity::Located {
                     value: rigid_transform_at(
                         bytes,
                         transform_start.checked_add(coil_matrix::MATRIX)?,
@@ -226,7 +218,7 @@ pub(super) fn exact_coil_placement(
         };
         if explicit_transform
             .as_ref()
-            .is_some_and(|matrix| !valid_right_handed_coil_transform(&matrix.value))
+            .is_some_and(|matrix| !matrix.value.is_right_handed())
         {
             return None;
         }
@@ -244,7 +236,7 @@ pub(super) fn exact_coil_placement(
                 identity_record_index: selection.identity_record_index,
                 primary_identity: selection.primary_identity,
                 secondary: selection.secondary.map(|identity| {
-                    crate::records::identity::DesignSecondaryIdentity {
+                    cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
                         identity: identity.identity.value,
                         curve_identity: identity.curve_identity.map(|identity| identity.value),
                     }
@@ -487,7 +479,7 @@ fn exact_coil_face_selection(
             recipe_id,
             recipe_kind: scope::DesignFaceRecipeKind::try_from(recipe.kind).ok()?,
             design: recipe.design.as_ref().map(|design| {
-                crate::records::recipes::ConstructionRecipeDesign {
+                cadmpeg_f3d_native::records::recipes::ConstructionRecipeDesign {
                     id: design.id.value.clone(),
                     selector: design.selector,
                 }
@@ -497,26 +489,20 @@ fn exact_coil_face_selection(
     .transpose()
 }
 
-fn valid_right_handed_coil_transform(
-    transform: &crate::records::sketch_placement::SketchPlacementMatrix,
-) -> bool {
-    let radial = [transform[0][0], transform[1][0], transform[2][0]];
-    let tangent = [transform[0][1], transform[1][1], transform[2][1]];
-    let axis = [transform[0][2], transform[1][2], transform[2][2]];
-    let cross = [
-        radial[1] * tangent[2] - radial[2] * tangent[1],
-        radial[2] * tangent[0] - radial[0] * tangent[2],
-        radial[0] * tangent[1] - radial[1] * tangent[0],
-    ];
-    cross
-        .into_iter()
-        .zip(axis)
-        .map(|(left, right)| left * right)
-        .sum::<f64>()
-        > 1.0 - EPS_SCOPES_VALID_RIGHT_HANDED_COIL_TRANSFORM_E10
+pub(super) fn exact_coil_discriminators(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    kind: &scope::DesignFeatureKind,
+    reference_members: &[u32],
+) -> Option<CoilDiscriminators> {
+    fixed_lane_discriminators(bytes, start, paired_at, kind, reference_members).or_else(|| {
+        slotted::read(bytes, start, paired_at, kind, reference_members)
+            .map(|coil| coil.discriminators)
+    })
 }
 
-pub(super) fn exact_coil_discriminators(
+fn fixed_lane_discriminators(
     bytes: &[u8],
     start: usize,
     paired_at: usize,
@@ -636,12 +622,14 @@ pub(super) fn exact_coil_discriminators(
     Some(CoilDiscriminators {
         operation,
         operation_offset: u64_from_index(operation_offset),
-        extent: Some(crate::records::identity::MaybeRecordedValue::Located(
-            crate::records::identity::RecordedValue {
-                value: extent,
-                offset: u64_from_index(extent_offset),
-            },
-        )),
+        extent: Some(
+            cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Located(
+                cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: extent,
+                    offset: u64_from_index(extent_offset),
+                },
+            ),
+        ),
         section: Some(section),
         section_offset: Some(u64_from_index(section_value_offset)),
         section_placement: Some(section_placement),
@@ -697,8 +685,6 @@ fn exact_ten_reference_compact_coil(
     .unwrap_or(false)
 }
 
-/// The distance of the fields of a long Coil prologue from those of the
-/// unprefixed form: zero for the unprefixed prologue, four for the prefixed one.
 fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
     let at = |offset: usize| start.checked_add(offset);
     let boolean = |offset: usize| {
@@ -718,8 +704,6 @@ fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
     .then_some(coil_prefixed_long::OPERATION - coil_long::OPERATION)
 }
 
-/// The frame length and prologue shift of a scope that has the ten-reference
-/// long Coil envelope.
 fn long_coil_frame(
     bytes: &[u8],
     start: usize,
@@ -739,8 +723,6 @@ fn long_coil_frame(
         marked_record_reference(bytes, at(coil_long::FIFTH_REFERENCE)?)?,
         marked_record_reference(bytes, at(coil_long::NINTH_REFERENCE)?)?,
     ];
-    // The body-target group and its member precede or follow the other eight
-    // ordered references, or the table holds no target group.
     let orders: &[[usize; 2]] = if reference_members.len() == 10 {
         &[[4, 8], [2, 6]]
     } else {
@@ -832,8 +814,6 @@ fn exact_long_coil_discriminators(
     Some(CoilDiscriminators {
         operation,
         operation_offset: u64::try_from(operation_at).ok()?,
-        // The long form has no extent selector. Its exact owned parameter set
-        // supplies the mode after the scope is parsed.
         extent: None,
         section,
         section_offset,
@@ -856,7 +836,18 @@ fn exact_long_coil_matrix(bytes: &[u8], start: usize) -> bool {
         && values[15] == 1.0
 }
 
-pub(super) fn exact_long_coil_transform(
+pub(super) fn exact_scope_coil_transform(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    kind: &scope::DesignFeatureKind,
+    reference_members: &[u32],
+) -> Option<coil::DesignCoilTransform> {
+    exact_long_coil_transform(bytes, start, paired_at, kind, reference_members)
+        .or_else(|| slotted::read(bytes, start, paired_at, kind, reference_members)?.transform)
+}
+
+fn exact_long_coil_transform(
     bytes: &[u8],
     start: usize,
     paired_at: usize,
@@ -882,16 +873,15 @@ pub(super) fn exact_long_coil_transform(
 fn exact_long_coil_transform_values(
     bytes: &[u8],
     start: usize,
-) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
+) -> Option<cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix> {
     let transform = rigid_transform_at(bytes, start.checked_add(77)?)?;
-    (exact_long_coil_matrix(bytes, start) && valid_right_handed_coil_transform(&transform))
-        .then_some(transform)
+    (exact_long_coil_matrix(bytes, start) && transform.is_right_handed()).then_some(transform)
 }
 
 pub(super) fn bind_coil_extent_from_parameters(
     scope: &mut DesignParameterScope,
     parameters: &[DesignParameter],
-    parameter_owners: &[crate::records::parameters::DesignParameterOwner],
+    parameter_owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) {
     if scope.kind() != scope::DesignFeatureKind::CoilPrimitive || scope.coil_extent().is_some() {
         return;
@@ -949,12 +939,8 @@ pub(super) fn bind_coil_extent_from_parameters(
         if let scope::DesignScopePayloadMut::SpirePrimitive(slot)
         | scope::DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut()
         {
-            slot.get_or_insert_with(Default::default).extent = Some(
-                crate::records::identity::MaybeRecordedValue::Unlocated(extent),
-            );
+            slot.get_or_insert_with(Default::default).extent =
+                Some(cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(extent));
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

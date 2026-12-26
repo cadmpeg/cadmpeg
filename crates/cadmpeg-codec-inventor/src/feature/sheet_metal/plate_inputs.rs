@@ -7,23 +7,21 @@
 //! The plate consumes the revision that is live in the state before the plate
 //! (section 13.10).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_asm::history::{
-    historical_record_archive, materialize_record_table, walk_entity_versions,
-};
+use cadmpeg_asm::history::materialize_record_table;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
-use super::{contour::attachment::selectors_by_token, operands};
+use super::open_history::{self, OpenHistory};
+use super::operands;
 use crate::feature::edge_selection::historical::{self, SelectedEdge};
-use crate::feature::{history_states, FeatureFamily, FeatureInventory};
-use crate::kernel::{ActiveCarrierState, KernelFamily};
+use crate::feature::history_states::{Cut, History, Walked};
+use crate::feature::{FeatureFamily, FeatureInventory};
 
 // resource-cap: MAX_PLATE_INPUT_WORK = 4
 const MAX_PLATE_INPUT_WORK: usize = 1 << 21;
 
-/// The plates whose selected sources lack a stored input revision.
 struct Wanted<'a> {
     plate: &'a crate::feature::PmDcFeature,
     sources: Vec<u32>,
@@ -78,8 +76,6 @@ fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
 
 type Key = (String, u32);
 
-/// Record the edge that a plate resolves for `key`. Two plates that resolve
-/// one source to different geometry leave it ambiguous.
 fn keep(
     resolved: &mut HashMap<Key, SelectedEdge>,
     ambiguous: &mut HashSet<Key>,
@@ -97,110 +93,63 @@ fn keep(
     }
 }
 
-/// Resolve the edge selections of attached plates in the state before each
-/// plate, for the sources whose whole-history resolution is ambiguous.
-///
-/// A source resolves when exactly one matched owner is live in that state.
-/// Two plates that resolve one source to different geometry leave it
-/// unresolved.
 pub(in crate::feature) fn read(
     ctx: &DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
+    history: &History<'_>,
     inventory: &mut FeatureInventory,
 ) -> Result<(), CodecError> {
     let plates = wanted(inventory);
     if plates.is_empty() {
         return Ok(());
     }
-    let ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
+    let Some(OpenHistory {
+        selectors,
+        schema,
+        chain,
+    }) = open_history::read(ctx, document, history)?
+    else {
         return Ok(());
     };
-    if carrier.family != KernelFamily::Asm || !historical::supported_schema(carrier.schema) {
-        return Ok(());
+    let mut before = BTreeMap::<u32, Vec<&Wanted<'_>>>::new();
+    for wanted in &plates {
+        let after = chain.index.first.get(&wanted.plate.header.source_index);
+        if let Some(ordinal) = after.and_then(|after| after.checked_sub(1)) {
+            before.entry(ordinal).or_default().push(wanted);
+        }
     }
-    let Ok(header) = carrier.header.as_ref() else {
+    let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(());
     };
-    let selectors = selectors_by_token(ctx, document)?;
-    if selectors.len() != 1 {
-        return Ok(());
-    }
-    let bytes = carrier.bytes.window();
-    let history_states::Framing::Framed(framed) =
-        history_states::frame_chain(ctx, bytes, header.width)?
-    else {
-        return Ok(());
-    };
-    let history_states::Prepared::Ready(chain) =
-        history_states::prepare(ctx, &framed, bytes, header.width, None)?
-    else {
-        return Ok(());
-    };
-    let history_states::Reading::Read(index) =
-        history_states::index_chain(&chain, carrier.schema, history_states::MAX_STATE_SCAN_WORK)
-    else {
-        return Ok(());
-    };
-    let history_states::Chain {
-        views,
-        frames,
-        archived_ids,
-        active_count,
-    } = *chain;
-    let Some(archive) = historical_record_archive(&views, frames) else {
+    let Some(stream) = chain.stream() else {
         return Ok(());
     };
     let work = WorkBudget::new(MAX_PLATE_INPUT_WORK);
-    let mut failure = None;
-    let mut bounded = false;
-    let mut visited = 0;
     let mut resolved = HashMap::<Key, SelectedEdge>::new();
     let mut ambiguous = HashSet::<Key>::new();
-    let closed = walk_entity_versions(&views, active_count, &archived_ids, |_, versions| {
-        let ordinal = views
-            .len()
-            .checked_sub(visited + 1)
-            .and_then(|ordinal| u32::try_from(ordinal).ok());
-        visited += 1;
-        let Some(ordinal) = ordinal else {
-            return;
+    let walked = chain.walk_back_to(oldest, |state| {
+        let Some(before) = before.get(&state.ordinal) else {
+            return Ok(());
         };
-        if failure.is_some() {
-            return;
+        if !work.charge_by(work_units(state.versions.len())) {
+            return Err(Cut::Bounded);
         }
-        let before = plates
-            .iter()
-            .filter(|wanted| {
-                index
-                    .first
-                    .get(&wanted.plate.header.source_index)
-                    .is_some_and(|after| after.checked_sub(1) == Some(ordinal))
-            })
-            .collect::<Vec<_>>();
-        if before.is_empty() {
-            return;
-        }
-        if !work.charge_by(work_units(versions.len())) {
-            bounded = true;
-            return;
-        }
-        let Some(table) = materialize_record_table(versions, |revision| archive.get(&revision))
+        let Some(table) =
+            materialize_record_table(state.versions, |revision| stream.archive.get(&revision))
         else {
-            return;
+            return Ok(());
         };
         for wanted in before {
             let token = wanted.plate.identity.segment_token.as_str();
             let Some(stored) = selectors.get(token) else {
                 continue;
             };
-            let mut selected = match historical::selected(ctx, &table, stored, carrier.schema) {
-                Ok(selected) => selected,
-                Err(error @ CodecError::ResourceLimit(_)) => {
-                    failure = Some(error);
-                    return;
-                }
-                Err(_) => continue,
-            };
+            let mut selected =
+                match historical::selected(ctx, &table, stream.subtypes, stored, schema) {
+                    Ok(selected) => selected,
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
+                    Err(_) => continue,
+                };
             for source in &wanted.sources {
                 let key = (token.to_owned(), *source);
                 let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {
@@ -209,11 +158,9 @@ pub(in crate::feature) fn read(
                 keep(&mut resolved, &mut ambiguous, key, edge);
             }
         }
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if bounded || !closed {
+        Ok(())
+    })?;
+    if walked == Walked::Bounded {
         return Ok(());
     }
     for (key, edge) in resolved {
@@ -235,38 +182,4 @@ pub(in crate::feature) fn read(
         inventory.edge_inputs.historical.insert(key, edge);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::feature::tests::straight_edge;
-
-    #[test]
-    fn plates_that_resolve_one_source_to_different_geometry_leave_it_ambiguous() {
-        let mut resolved = HashMap::new();
-        let mut ambiguous = HashSet::new();
-        let key = ("fixture".to_owned(), 61);
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 2.0),
-        );
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 2.0),
-        );
-        assert!(ambiguous.is_empty());
-        assert_eq!(resolved.len(), 1);
-        keep(
-            &mut resolved,
-            &mut ambiguous,
-            key.clone(),
-            straight_edge(3, 3.0),
-        );
-        assert!(ambiguous.contains(&key));
-    }
 }

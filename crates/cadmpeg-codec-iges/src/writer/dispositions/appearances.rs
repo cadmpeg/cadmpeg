@@ -4,14 +4,15 @@
 //! by id with its reason.
 //!
 //! A written Directory entry states the red, green, and blue of the colour of
-//! the body or the face that its entity carries, and no opacity. A binding of
-//! the whole of a body or a face is written when every entity that carries it
-//! states the red, green, and blue of its appearance; its source identity,
-//! object type, and channels are the source's names for the target that the
-//! written entity restates. An appearance is written when a written entity
-//! that carries a body or a face that one of its bindings names states its
-//! red, green, and blue, it states only an opaque colour and a name, and a
-//! written Type 314 states its name.
+//! the body or the face that its entity carries, and no opacity, and the blank
+//! status of the body. A binding of the whole of a body, a face, or a
+//! definition is written when every entity that carries it, or a body of the
+//! definition, states the red, green, and blue of its appearance; its source
+//! identity, object type, and channels are the source's names for the target
+//! that the written entity restates. An appearance is written when a written
+//! entity that carries a target of one of its bindings states its red, green,
+//! and blue, it states only an opaque colour and a name, and a written Type
+//! 314 states its name.
 //!
 //! An appearance that loses several facts is charged once with every reason.
 
@@ -25,12 +26,13 @@ use super::Presented;
 use crate::loss::IgesLossCode;
 use crate::writer::Synthesis;
 
-const BINDING_PATH: &str = "that bind through an occurrence path, which IGES does not state";
+const BINDING_PATH: &str =
+    "that bind through an occurrence path or in one state, which IGES does not state";
 const BINDING_UNRESOLVED: &str =
     "whose target is no record of the document, which the semantic writer does not apply";
 pub(super) const BINDING_TARGET: &str =
-    "that bind a record other than a body or a face, whose colour the semantic writer does \
-     not write";
+    "that bind a record other than a body, a face, or a definition, whose colour the semantic \
+     writer does not write";
 const BINDING_UNWRITTEN: &str = "whose body or face no written entity carries";
 const BINDING_FIELDS: &str = "that state a precedence or a visibility that IGES does not state";
 const BINDING_NO_COLOR: &str = "whose appearance states no colour";
@@ -45,11 +47,8 @@ const APPEARANCE_OPACITY: &str =
     "whose colour states an opacity, which a Directory colour does not state";
 const APPEARANCE_NAME: &str = "whose name no written colour definition states";
 
-/// The schema of the appearances the IGES decoder states.
 const IGES_SCHEMA: &str = "IGES color";
 
-/// The appearances and the appearance bindings the written file does not
-/// state, each with its reasons, by id.
 #[derive(Default)]
 pub(in crate::writer) struct AppearanceDrops {
     pub(in crate::writer) appearances: BTreeMap<String, String>,
@@ -77,6 +76,15 @@ impl AppearanceDrops {
                 faces.entry(face).or_default().push(presented);
             }
         }
+        let definitions = ir
+            .model
+            .product_definitions
+            .iter()
+            .map(|definition| {
+                let carrying = definition.bodies.iter().filter_map(|body| bodies.get(body));
+                (&definition.id, carrying.flatten().copied().collect())
+            })
+            .collect::<BTreeMap<_, Vec<_>>>();
         let mut stated = BTreeSet::new();
         let mut drops = Self::default();
         for binding in &ir.model.appearance_bindings {
@@ -84,12 +92,15 @@ impl AppearanceDrops {
             let carrying = match &binding.target.entity {
                 AppearanceTarget::Body(id) => Some(bodies.get(id).map_or(&[][..], Vec::as_slice)),
                 AppearanceTarget::Face(id) => Some(faces.get(id).map_or(&[][..], Vec::as_slice)),
+                AppearanceTarget::Definition(id) => {
+                    Some(definitions.get(id).map_or(&[][..], Vec::as_slice))
+                }
                 _ => None,
             };
             let color = appearance
                 .and_then(|a| a.base_color)
                 .and_then(super::opaque);
-            if binding.target.path.is_none()
+            if holds_everywhere(binding)
                 && color.is_some()
                 && carrying.is_some_and(|items| items.iter().any(|p| p.color == color))
             {
@@ -136,7 +147,6 @@ impl AppearanceDrops {
         drops
     }
 
-    /// One loss for each arena and reason, naming every record it charges.
     pub(in crate::writer) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for (arena, drops) in [
@@ -159,13 +169,16 @@ impl AppearanceDrops {
     }
 }
 
-/// Why the written file does not state `binding`, or `None` when it does.
+fn holds_everywhere(binding: &AppearanceBinding) -> bool {
+    binding.target.path.is_none() && binding.target.state.is_none()
+}
+
 fn binding_drop(
     binding: &AppearanceBinding,
     appearance: Option<&Appearance>,
     carrying: Option<&[&Presented]>,
 ) -> Option<&'static str> {
-    if binding.target.path.is_some() {
+    if !holds_everywhere(binding) {
         return Some(BINDING_PATH);
     }
     if binding.target.entity == AppearanceTarget::Unresolved {
@@ -177,7 +190,8 @@ fn binding_drop(
     if carrying.is_empty() {
         return Some(BINDING_UNWRITTEN);
     }
-    if binding.precedence.is_some() || binding.visible.is_some() {
+    let on_a_body = matches!(binding.target.entity, AppearanceTarget::Body(_));
+    if binding.precedence.is_some() || (binding.visible.is_some() && !on_a_body) {
         return Some(BINDING_FIELDS);
     }
     let Some(color) = appearance.and_then(|appearance| appearance.base_color) else {
@@ -192,7 +206,6 @@ fn binding_drop(
     None
 }
 
-/// Whether `appearance` states more than a colour and a name.
 fn states_more_than_a_colour(appearance: &Appearance) -> bool {
     appearance.asset_guid.is_some()
         || appearance.library_id.is_some()

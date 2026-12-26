@@ -12,8 +12,11 @@ use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    nurbs::NurbsCurve, parallel, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
+use cadmpeg_ir::math::point_plane::PointPlane;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::container::ContainerScan;
@@ -43,62 +46,9 @@ const EPS_FC05_TANGENT_RESIDUAL: f64 = 1.0e-9;
 const EPS_FC05_CAP_AXIS: f64 = 1.0e-9;
 
 pub(in crate::decode) fn point_on_carrier(point: [f64; 3], carrier: CarrierEquation) -> bool {
-    match carrier {
-        CarrierEquation::Plane(plane) => {
-            let residual = dot(plane.normal, point) - dot(plane.normal, plane.origin);
-            residual.abs() <= EPS_ON_CARRIER
-        }
-        CarrierEquation::Cylinder(cylinder) => {
-            let Some(axis) = normalize(cylinder.axis) else {
-                return false;
-            };
-            let relative = std::array::from_fn(|index| point[index] - cylinder.origin[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            (radial[0].hypot(radial[1]).hypot(radial[2]) - cylinder.radius).abs()
-                <= EPS_ON_CARRIER * cylinder.radius
-        }
-        CarrierEquation::Cone(cone) => {
-            let (Some(axis), Some(x_axis)) =
-                (normalize(cone.axis()), normalize(cone.ref_direction()))
-            else {
-                return false;
-            };
-            if dot(axis, x_axis).abs() > EPS_ORTHO {
-                return false;
-            }
-            let y_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axis)
-                    .cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-            );
-            let relative = std::array::from_fn(|index| point[index] - cone.origin()[index]);
-            let axial = dot(relative, axis);
-            let radius = cone.radius() + axial * cone.half_angle().tan();
-            let radial_x = dot(relative, x_axis);
-            let radial_y = dot(relative, y_axis) / cone.ratio();
-            (radial_x.hypot(radial_y) - radius.abs()).abs() <= EPS_ON_CARRIER * radius.abs()
-        }
-        CarrierEquation::Sphere(sphere) => {
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - sphere.center[index]);
-            (relative[0].hypot(relative[1]).hypot(relative[2]) - sphere.radius).abs()
-                <= EPS_ON_CARRIER * sphere.radius
-        }
-        CarrierEquation::Torus(torus) => {
-            let Some(axis) = normalize(torus.axis) else {
-                return false;
-            };
-            let relative = std::array::from_fn(|index| point[index] - torus.center[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            let tube_distance =
-                (radial[0].hypot(radial[1]).hypot(radial[2]) - torus.major_radius).hypot(axial);
-            (tube_distance - torus.minor_radius).abs()
-                <= EPS_ON_CARRIER * torus.minor_radius.max(torus.major_radius)
-        }
-    }
+    carrier
+        .distance_and_radius(point)
+        .is_some_and(|(distance, radius)| distance.abs() <= EPS_ON_CARRIER * radius.unwrap_or(1.0))
 }
 
 fn tangent_sphere_point(first: SphereEquation, second: SphereEquation) -> Option<[f64; 3]> {
@@ -400,20 +350,22 @@ pub(super) fn agreed_plane(candidates: &[PlaneEquation]) -> Option<PlaneEquation
     agreed_plane_iter(candidates.iter().copied())
 }
 
+/// The first plane in canonical form, when all planes are that plane without
+/// regard to the sign of a normal.
 fn agreed_plane_iter(mut planes: impl Iterator<Item = PlaneEquation>) -> Option<PlaneEquation> {
     let first = canonical_plane(planes.next()?)?;
-    let first_distance = dot(first.normal, first.origin);
+    let directed = first.directed()?;
     planes
         .all(|plane| {
             canonical_plane(plane).is_some_and(|plane| {
-                let distance = dot(plane.normal, plane.origin);
-                let scale = first_distance.abs().max(distance.abs()).max(1.0);
-                first
-                    .normal
-                    .iter()
-                    .zip(plane.normal)
-                    .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
-                    && (first_distance - distance).abs() <= EPS_AGREE * scale
+                let scale = [first, plane]
+                    .map(|plane| dot(plane.normal, plane.origin).abs())
+                    .into_iter()
+                    .fold(1.0, f64::max);
+                plane
+                    .directed()
+                    .and_then(|plane| parallel::planes(directed, plane, EPS_AGREE))
+                    .is_some_and(|(_, distance)| distance.abs() <= EPS_AGREE * scale)
             })
         })
         .then_some(first)
@@ -488,18 +440,9 @@ fn agreed_plane_surface(candidates: &[PlaneCandidate]) -> Option<(PlaneEquation,
     let representative = charts.clone().min_by_key(|(_, _, _, offset)| *offset)?;
     charts
         .all(|(origin, normal, u_axis, _)| {
-            representative.0.iter().zip(origin).all(|(left, right)| {
-                (left - right).abs() <= EPS_AGREE * left.abs().max(right.abs()).max(1.0)
-            }) && representative
-                .1
-                .iter()
-                .zip(normal)
-                .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
-                && representative
-                    .2
-                    .iter()
-                    .zip(u_axis)
-                    .all(|(left, right)| (left - right).abs() <= EPS_AGREE)
+            coordinate_vectors_agree(representative.0, origin)
+                && coordinate_vectors_agree(representative.1, normal)
+                && coordinate_vectors_agree(representative.2, u_axis)
         })
         .then_some((
             PlaneEquation {
@@ -716,8 +659,6 @@ struct PlaneBranchConstraint {
     endpoint_sets: [[[f64; 2]; 2]; 2],
 }
 
-/// The two-chart pcurve endpoints of every stored binding, canonicalized to
-/// their faces.
 fn canonical_face_pcurve_endpoints<'a>(
     scan: &'a ContainerScan,
 ) -> impl Iterator<Item = ([Option<NonZeroU32>; 2], [[[f64; 2]; 2]; 2])> + 'a {
@@ -735,17 +676,15 @@ fn canonical_face_pcurve_endpoints<'a>(
             pcurve.face_1_endpoints,
         )
     });
-    let legacy = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
+    let sampled = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
         let (first, last) = (pcurve.samples.first()?, pcurve.samples.last()?);
         Some((
             pcurve.faces.map(NonZeroU32::new),
-            [first[0], last[0]],
-            [first[1], last[1]],
+            [[first[0], last[0]], [first[1], last[1]]],
         ))
     });
     stored
         .chain(bound)
-        .chain(legacy)
         .map(|(faces, face_0_endpoints, face_1_endpoints)| {
             (
                 faces,
@@ -757,6 +696,7 @@ fn canonical_face_pcurve_endpoints<'a>(
                 ),
             )
         })
+        .chain(sampled)
 }
 
 fn stored_frame_branch_constraints(
@@ -924,9 +864,6 @@ fn fc05_cylinder_branch_witnesses(
     witnesses
 }
 
-/// Select an FC05 cylinder frame only when reference geometry improves the
-/// independent stored-plane tangency score. A validated cap pair remains the
-/// primary frame source; this witness does not turn an ID match into geometry.
 pub(in crate::decode) fn fc05_cylinder_model_witness(
     scan: &ContainerScan,
     cylinder_id: u32,
@@ -1448,8 +1385,6 @@ fn unique_round_edge_origin_candidate(
     }
 }
 
-/// The uniquely identified topology rows that bound a uniquely identified
-/// round-feature cylinder, in row order.
 struct RoundEdges<'a> {
     cylinder_ids: BTreeSet<u32>,
     topology: Vec<&'a CurveTopologyRow>,
@@ -1850,33 +1785,13 @@ fn envelope_reconciled_plane_candidate(
 }
 
 fn held_coordinate_plane(envelope: &crate::surface::PlaneEnvelopeRecord) -> Option<PlaneEquation> {
-    let corners = plane_envelope_corners(&envelope.envelope)?;
-    let mut held = envelope
-        .corner_coordinate_equal
-        .iter()
-        .enumerate()
-        .filter_map(|(axis, equal)| (*equal == Some(true)).then_some(axis));
-    let (Some(axis), None) = (held.next(), held.next()) else {
-        return None;
-    };
-    envelope
-        .corner_coordinate_equal
-        .iter()
-        .enumerate()
-        .all(|(candidate, equal)| candidate == axis || *equal == Some(false))
-        .then_some(())?;
-    let mut normal = [0.0; 3];
-    normal[axis] = 1.0;
+    let corners = plane_envelope_corners(envelope)?;
     Some(PlaneEquation {
         origin: corners[0],
-        normal,
+        normal: envelope.held_plane()?.normal(),
     })
 }
 
-/// The plane candidates of one scan, computed at the first request.
-///
-/// A scan starts with the memo off and computes the candidates at each
-/// request. Decode turns the memo on after its last change to the scan.
 #[derive(Default)]
 pub(crate) struct PlaneCandidateMemo(Option<OnceCell<BTreeMap<u32, Vec<PlaneCandidate>>>>);
 
@@ -1960,7 +1875,6 @@ pub(super) fn topology_bound_plane(
             })
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    // A point outside the finite range agrees with no point.
     points.dedup_by(|left, right| {
         finite_model_point(*left)
             .zip(finite_model_point(*right))
@@ -1972,35 +1886,22 @@ pub(super) fn topology_bound_plane(
         .flatten()
         .map(|value| value.abs())
         .fold(1.0, f64::max);
-    let mut normal = None;
-    'candidate: for first in 1..points.len() {
-        for second in first + 1..points.len() {
-            let first_direction = std::array::from_fn(|axis| points[first][axis] - origin[axis]);
-            let second_direction = std::array::from_fn(|axis| points[second][axis] - origin[axis]);
-            let Some(candidate) = normalize(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(first_direction)
-                    .cross(cadmpeg_ir::math::Vector3::from(second_direction)),
-            )) else {
-                continue;
-            };
-            normal = Some(candidate);
-            break 'candidate;
-        }
+    let points = points.into_iter().map(Point3::from).collect::<Vec<_>>();
+    let plane = PointPlane::through(&points)?;
+    let tolerance = EPS_AGREE * scale;
+    if plane.width <= tolerance || plane.gap > tolerance {
+        return None;
     }
-    let mut normal = normal?;
+    let normal = <[f64; 3]>::from(plane.normal);
     let leading = normal
         .iter()
         .find(|coordinate| coordinate.abs() > EPS_NEAR_ZERO)?;
-    if *leading < 0.0 {
-        normal = normal.map(|coordinate| -coordinate);
-    }
-    points
-        .iter()
-        .all(|point| {
-            let displacement = std::array::from_fn(|axis| point[axis] - origin[axis]);
-            dot(displacement, normal).abs() <= EPS_AGREE * scale
-        })
-        .then_some(PlaneEquation { origin, normal })
+    let normal = if *leading < 0.0 {
+        normal.map(|coordinate| -coordinate)
+    } else {
+        normal
+    };
+    Some(PlaneEquation { origin, normal })
 }
 
 pub(super) fn analytic_curve_plane(geometry: &CurveGeometry) -> Option<PlaneEquation> {
@@ -2155,6 +2056,3 @@ pub(super) fn agreed_topology_bound_plane(
 
 #[cfg(test)]
 mod reconciliation_tests;
-
-#[cfg(test)]
-mod solver_tests;

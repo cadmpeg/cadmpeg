@@ -6,14 +6,15 @@ use std::mem::discriminant;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::body::Pattern;
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{Boolean, SolidOutput};
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::scalar::Length;
 
 use super::super::read::objects::Objects;
 
-/// Which alternatives of a feature the base holds from a record.
 #[derive(Clone, Copy)]
 pub(super) struct Held {
     end: bool,
@@ -35,9 +36,6 @@ impl Held {
     }
 }
 
-/// `base` with the alternatives that `own` chooses. A place that both have
-/// keeps the dimensions and the picks of `base`, and an alternative that
-/// needs another pick is not taken.
 pub(super) fn restate(
     base: &FeatureDefinition,
     own: &FeatureDefinition,
@@ -60,9 +58,50 @@ pub(super) fn restate(
         (FeatureOperation::Revolve(base), FeatureOperation::Revolve(own)) if held.operation => {
             operation(&mut base.output, &own.output);
         }
+        (FeatureOperation::Pattern(base), FeatureOperation::Pattern(own))
+            if is_native_sldprt_pattern(base)
+                && is_native_sldprt_pattern(own)
+                && has_table_pattern_options(own) =>
+        {
+            restate_table_pattern_options(&mut base.native_options, &own.native_options);
+        }
         _ => {}
     }
     restated
+}
+
+pub(super) fn can_restate_table_pattern(base: &FeatureDefinition, own: &FeatureDefinition) -> bool {
+    matches!(
+        (&base.operation, &own.operation),
+        (FeatureOperation::Pattern(base), FeatureOperation::Pattern(own))
+            if is_native_sldprt_pattern(base)
+                && is_native_sldprt_pattern(own)
+                && has_table_pattern_options(own)
+    )
+}
+
+fn is_table_pattern_option(name: &CodecName) -> bool {
+    name.as_str().starts_with("sldprt:table_pattern_")
+}
+
+fn is_native_sldprt_pattern(pattern: &Pattern) -> bool {
+    matches!(
+        &pattern.layout,
+        PatternLayout::Native(kind) if kind.as_str() == "sldprt:pattern"
+    )
+}
+
+fn has_table_pattern_options(pattern: &Pattern) -> bool {
+    pattern.native_options.keys().any(is_table_pattern_option)
+}
+
+fn restate_table_pattern_options(base: &mut NativeOptions, own: &NativeOptions) {
+    base.retain(|name, _| !is_table_pattern_option(name));
+    for (name, value) in own {
+        if is_table_pattern_option(name) {
+            base.insert(name.clone(), value.clone());
+        }
+    }
 }
 
 fn span<Q: Clone>(base: &mut Span<Q>, own: &Span<Q>) {
@@ -99,12 +138,10 @@ fn limit<Q: Clone>(base: &mut Limit<Q>, own: &Limit<Q>) {
     }
 }
 
-/// Whether the decoder reads which alternative `limit` is.
 fn known<Q>(limit: &Limit<Q>) -> bool {
     !matches!(limit, Limit::Unread | Limit::Native(_))
 }
 
-/// Whether `limit` picks nothing.
 fn plain<Q>(limit: &Limit<Q>) -> bool {
     matches!(
         limit,
@@ -124,9 +161,6 @@ fn operation(base: &mut SolidOutput, own: &SolidOutput) {
     }
 }
 
-/// Whether `own` chooses the alternatives of `base`, whatever its parameters
-/// and its picks. A dimension of a lane alone is one of its alternatives, and
-/// so is the sense of a revolve whose turn is `partial`.
 pub(super) fn same(
     base: &FeatureDefinition,
     own: &FeatureDefinition,
@@ -160,7 +194,6 @@ pub(super) fn same(
     own == *base
 }
 
-/// Whether an extrude over `span` is the same in both directions.
 fn two_sided(span: &Span<Length>) -> bool {
     match span {
         Span::Between { start, end } => {
@@ -170,7 +203,6 @@ fn two_sided(span: &Span<Length>) -> bool {
     }
 }
 
-/// Whether the axes of two revolves have opposed directions.
 fn opposed(base: &Revolve, own: &Revolve) -> bool {
     let direction = |revolve: &Revolve| {
         let axis = revolve.axis.as_ref()?.resolved.as_ref()?;
@@ -182,8 +214,6 @@ fn opposed(base: &Revolve, own: &Revolve) -> bool {
     }
 }
 
-/// Takes the ends of `base` into `own` where they are of the same kinds and
-/// hold no value of a lane alone that differs.
 fn same_ends<Q: Clone + PartialEq>(base: &Span<Q>, own: &mut Span<Q>) {
     let alike = match (base, &*own) {
         (
@@ -213,8 +243,6 @@ fn same_end<Q: PartialEq>(base: &Limit<Q>, own: &Limit<Q>) -> bool {
     }
 }
 
-/// Whether two dimensions at one place are one, or have a parameter that can
-/// hold the difference.
 fn same_amount<Q: PartialEq>(base: &Dimension<Q>, own: &Dimension<Q>) -> bool {
     match (base, own) {
         (Dimension::Literal(base), Dimension::Literal(own)) => base == own,
@@ -222,7 +250,6 @@ fn same_amount<Q: PartialEq>(base: &Dimension<Q>, own: &Dimension<Q>) -> bool {
     }
 }
 
-/// Takes the bodies that `base` combines with into `own`.
 fn same_bodies(base: &SolidOutput, own: &mut SolidOutput) {
     if let (Some(Boolean::Apply { targets, .. }), Some(Boolean::Apply { targets: own, .. })) =
         (&base.boolean, &mut own.boolean)

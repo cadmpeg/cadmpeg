@@ -38,6 +38,10 @@
                       "value": "part.step"
                     }
                   },
+                  "solidcraft:step": {
+                    "kind": "blank",
+                    "value": ""
+                  },
                   "solidcraft:step_blob": {
                     "kind": "text",
                     "value": {
@@ -137,7 +141,6 @@
           "bom_properties": {},
           "id": "solidcraft:design:product#0",
           "instance_bodies": [],
-          "kind": "part",
           "label": "Imported",
           "occurrences": [],
           "source_name": "Imported",
@@ -292,10 +295,8 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_document_local_sha256": "156363964aa553f84d2ecfd39e9fcb5a6b3aba496e501c50f703a1286f93a635"
-    },
-    "content_digest": "8b58dfb17d9565d5be62bbbbd4d6a7ce49ca046e8d2004d8e3599447209c59ea",
+    "codec_digests": {},
+    "content_digest": "6058583fa2980402676ef08730ccd71677650b089d5d994bf88253daca639a1c",
     "decode_digest": "e8ef4d72a8fdbf86f68c765a1ac48c88798308c3721299277da6cc469ad64aad",
     "file_digests": {},
     "retained_records": {
@@ -306,7 +307,9 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": []
+        "untyped": [
+          "model"
+        ]
       },
       "solidcraft:native:entry#container.json": {
         "bytes": {
@@ -336,6 +339,8 @@
         "untyped": []
       }
     },
-    "unrepresented": []
+    "unrepresented": [
+      "model"
+    ]
   }
 }

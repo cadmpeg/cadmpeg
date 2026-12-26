@@ -3,21 +3,24 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+use cadmpeg_ir::geometry::legacy_cache::{CacheContract, LegacyCache};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId, ShellId,
-    SurfaceId, VertexId,
+    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
+    ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
@@ -27,15 +30,14 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::key;
-use crate::xt::emitted::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+use crate::xt::emitted::chart_refine::{REFINED_CHORD_LIMIT_MM, REFINED_CHORD_TOLERANCE_MM};
 use crate::xt::emitted::project::site::{refine_intersection_charts, restate_refined_chart_edges};
-use crate::xt::emitted::project::ProjectedBrep;
+use crate::xt::emitted::project::{BoundedChart, ProjectedBrep};
 
 const RADIUS: f64 = 10.0;
 /// The chordal error the chart states: above the sag of a chord over a
 /// sixteenth turn of the circle.
 const STATED_FIT_TOLERANCE: f64 = 0.2;
-/// The gap a refined edge end may keep from its vertex.
 const REFINED_END_GAP: f64 = 1.0e-4;
 /// The departure a refined polyline pcurve keeps from the circle: the sag of
 /// a chord over a 256th turn, 10 · (1 − cos(π/256)) ≈ 7.5e-4, with margin.
@@ -45,10 +47,12 @@ fn on_circle(angle: f64) -> Point3 {
     Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), 0.0)
 }
 
-/// A floor and a cylinder about the z axis meeting on a circle, charted by a
-/// polyline over a quarter turn at arc-length parameters, with one edge
-/// between two vertices on the circle whose tolerance the chart raised.
 fn charted_quarter_circle() -> ProjectedBrep {
+    quarter_circle_charted_at([RADIUS; 9])
+}
+
+/// [`charted_quarter_circle`] with the chart points at `radii` from the axis.
+fn quarter_circle_charted_at(radii: [f64; 9]) -> ProjectedBrep {
     let surface = |name: &str, geometry: SolvedSurfaceGeometry| Surface {
         id: SurfaceId::mint(key(name)).unwrap(),
         source_object: None,
@@ -87,7 +91,11 @@ fn charted_quarter_circle() -> ProjectedBrep {
     let chart = NurbsCurve::from_lanes(
         1,
         knots,
-        angles.iter().map(|angle| on_circle(*angle)).collect(),
+        angles
+            .iter()
+            .zip(radii)
+            .map(|(angle, radius)| Point3::new(radius * angle.cos(), radius * angle.sin(), 0.0))
+            .collect(),
         None,
         false,
     )
@@ -139,8 +147,6 @@ fn charted_quarter_circle() -> ProjectedBrep {
             tolerance: None,
         });
     }
-    // The ends lie a little off the arc-length parameters of the vertices,
-    // as an edge range read on the stored chart does.
     brep.edges.push(Edge {
         id: EdgeId::mint(key("edge")).unwrap(),
         carrier: EdgeCarrier::new(
@@ -192,6 +198,46 @@ fn an_edge_on_a_refined_chart_states_the_refined_tolerance() {
     }
 }
 
+/// The fit tolerance of each chart that refinement replaces when the chart
+/// point `index` is `distance` off the circle.
+fn refined_with_point_off(index: usize, distance: f64, with_edge: bool) -> Vec<f64> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut radii = [RADIUS; 9];
+    radii[index] += distance;
+    let mut brep = quarter_circle_charted_at(radii);
+    if !with_edge {
+        brep.edges.clear();
+    }
+    refine_intersection_charts(&ctx, None, &mut brep)
+        .unwrap()
+        .into_iter()
+        .map(|(_, tolerance)| tolerance)
+        .collect()
+}
+
+// The edge runs from 0.3 to 1.1 radians: over point 4 and not over point 7.
+
+#[test]
+fn a_chart_stays_when_its_refinement_leaves_a_stored_point_under_an_edge() {
+    let left = 2.0 * REFINED_CHORD_LIMIT_MM;
+    assert!(refined_with_point_off(4, left, true).is_empty());
+    assert_eq!(refined_with_point_off(7, left, true).len(), 1);
+    assert!(refined_with_point_off(7, left, false).is_empty());
+}
+
+#[test]
+fn a_refined_chart_states_its_distance_from_a_stored_point_under_an_edge() {
+    let left = 0.5 * REFINED_CHORD_LIMIT_MM;
+    let stated = refined_with_point_off(4, left, true);
+    assert_eq!(stated.len(), 1);
+    assert!(
+        (stated[0] - left).abs() < REFINED_CHORD_TOLERANCE_MM,
+        "{stated:?}"
+    );
+}
+
 #[test]
 fn an_edge_keeps_the_tolerance_its_record_states_above_the_refined_chart() {
     let arena = DecodeArena::new();
@@ -208,9 +254,6 @@ fn an_edge_keeps_the_tolerance_its_record_states_above_the_refined_chart() {
     assert_eq!(brep.edges[0].tolerance, record);
 }
 
-/// The charted quarter circle with a floor face whose loop uses the edge
-/// through the stored chart's polyline in the floor's parameters, stated to
-/// `STATED_FIT_TOLERANCE`.
 fn floor_face_on_quarter_circle() -> ProjectedBrep {
     let mut brep = charted_quarter_circle();
     let quarter = std::f64::consts::FRAC_PI_2;
@@ -276,9 +319,6 @@ fn floor_face_on_quarter_circle() -> ProjectedBrep {
     brep
 }
 
-/// Refinement refines the one chart of `brep` and restates its edge. The face
-/// pcurve becomes a B-spline that keeps to the quarter circle within its stated
-/// tolerance.
 #[track_caller]
 fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut ProjectedBrep) {
     let refined = refine_intersection_charts(ctx, None, brep).unwrap();
@@ -300,7 +340,6 @@ fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut Projecte
     );
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
-    // The refined pcurve passes the circle within its stated tolerance.
     let span = std::f64::consts::FRAC_PI_2 * RADIUS;
     for sample in 0..=100 {
         let t = span * f64::from(sample) / 100.0;
@@ -390,8 +429,6 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut brep = floor_face_on_quarter_circle();
     let span = std::f64::consts::FRAC_PI_2 * RADIUS;
-    // Chord LinePcurve from (RADIUS, 0) to (0, RADIUS) over [0, FRAC_PI_2 * RADIUS],
-    // stating REFINED_CHORD_TOLERANCE_MM even though its midpoint chord sag exceeds 2 mm.
     brep.pcurves[0].geometry = PcurveGeometry::Line(
         LinePcurve::try_new(
             Point2::new(RADIUS, 0.0),
@@ -406,4 +443,254 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     );
 
     assert_pcurve_refined_onto_chart(&ctx, &mut brep);
+}
+
+#[test]
+fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = charted_quarter_circle();
+    let past = std::f64::consts::FRAC_PI_2 + 0.1;
+    let angles: Vec<f64> = (0..=8)
+        .map(|index| std::f64::consts::FRAC_PI_2 * f64::from(index) / 8.0)
+        .chain([past])
+        .collect();
+    let mut knots = vec![0.0];
+    knots.extend(angles.iter().map(|angle| angle * RADIUS));
+    knots.push(past * RADIUS);
+    let chart = NurbsCurve::from_lanes(
+        1,
+        knots,
+        angles.iter().map(|angle| on_circle(*angle)).collect(),
+        None,
+        false,
+    )
+    .unwrap();
+    let stored = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart));
+    for name in ["copy", "unsupported", "plain"] {
+        brep.curves.push(Curve {
+            id: CurveId::mint(key(name)).unwrap(),
+            parameter_range: None,
+            source_object: None,
+            geometry: stored.clone(),
+        });
+    }
+    let bounded = |second: &str| BoundedChart {
+        supports: [
+            SurfaceId::mint(key("floor")).unwrap(),
+            SurfaceId::mint(key(second)).unwrap(),
+        ],
+        fit_tolerance: STATED_FIT_TOLERANCE,
+    };
+    brep.bounded_charts = [
+        (CurveId::mint(key("copy")).unwrap(), bounded("tube")),
+        (
+            CurveId::mint(key("unsupported")).unwrap(),
+            bounded("absent"),
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+
+    assert_eq!(refined.len(), 2);
+    assert_eq!(brep.curves[2].geometry, stored);
+    assert_eq!(brep.curves[3].geometry, stored);
+    let copy = &brep.curves[1].geometry;
+    for sample in 0..=64 {
+        let parameter = past * RADIUS * f64::from(sample) / 64.0;
+        let point = crate::xt::emitted::evaluate::curve_point(&ctx, copy, parameter)
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(point.z.abs() <= REFINED_CHORD_TOLERANCE_MM, "{point:?}");
+        assert!(
+            (point.x.hypot(point.y) - RADIUS).abs() <= 2.0 * REFINED_CHORD_TOLERANCE_MM,
+            "{point:?}"
+        );
+    }
+    let end = crate::xt::emitted::evaluate::curve_point(&ctx, copy, past * RADIUS)
+        .unwrap()
+        .unwrap()
+        .get();
+    assert!(end.distance(on_circle(past)) <= REFINED_CHORD_TOLERANCE_MM);
+}
+
+/// A unit ball between the floor `z = 0` and a cylinder of radius 4 about the
+/// z axis, and a ball of radius 1.5 between the floor and that ball's pipe,
+/// inside its bend. The two pipes are tangent along the outer ball's contact,
+/// a circle, which a polyline chart of three chords follows. Each spine is a
+/// polyline of its circle of centres.
+fn chart_on_two_tangent_blends(outer_first: bool) -> (ProjectedBrep, f64, f64) {
+    const SMALL: f64 = 1.0;
+    const LARGE: f64 = 1.5;
+    const WALL: f64 = 4.0;
+    // The inner centres lie at radius 5 and height 1. The outer centres touch
+    // them from the floor: the centre distance 2.5 has the height part 0.5.
+    let inner_ring = WALL + SMALL;
+    let outer_ring = inner_ring - 6.0_f64.sqrt();
+    let share = LARGE / (SMALL + LARGE);
+    let contact_ring = outer_ring + (inner_ring - outer_ring) * share;
+    let contact_height = LARGE + (SMALL - LARGE) * share;
+
+    let polyline = |radius: f64, height: f64, angles: &[f64]| {
+        let parameters: Vec<f64> = angles.iter().map(|angle| angle * radius).collect();
+        let mut knots = vec![parameters[0]];
+        knots.extend_from_slice(&parameters);
+        knots.push(parameters[parameters.len() - 1]);
+        NurbsCurve::from_lanes(
+            1,
+            knots,
+            angles
+                .iter()
+                .map(|angle| Point3::new(radius * angle.cos(), radius * angle.sin(), height))
+                .collect(),
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    let spine_angles: Vec<f64> = (0..=8).map(|index| f64::from(index) * 0.2).collect();
+    let solved = |name: &str, geometry: SolvedSurfaceGeometry| Surface {
+        id: SurfaceId::mint(key(name)).unwrap(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(geometry),
+    };
+    let floor = solved(
+        "floor",
+        SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ),
+    );
+    let wall = solved(
+        "wall",
+        SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                WALL,
+            )
+            .unwrap(),
+        ),
+    );
+    let (floor_id, wall_id) = (floor.id.clone(), wall.id.clone());
+    let mut brep = ProjectedBrep {
+        surfaces: vec![floor, wall],
+        ..ProjectedBrep::default()
+    };
+    let inner = SurfaceId::mint(key("inner")).unwrap();
+    let outer = SurfaceId::mint(key("outer")).unwrap();
+    for (name, supports, radius, spine) in [
+        (
+            "inner",
+            [&floor_id, &wall_id],
+            SMALL,
+            polyline(inner_ring, SMALL, &spine_angles),
+        ),
+        (
+            "outer",
+            [&floor_id, &inner],
+            LARGE,
+            polyline(outer_ring, LARGE, &spine_angles),
+        ),
+    ] {
+        let spine_id = CurveId::mint(key(&format!("{name}-spine"))).unwrap();
+        brep.curves.push(Curve {
+            id: spine_id.clone(),
+            parameter_range: None,
+            source_object: None,
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine)),
+        });
+        let construction = ProceduralSurfaceId::mint(key(&format!("{name}-blend"))).unwrap();
+        let blend = BlendSurfacePayload::try_new(
+            supports.map(|support| {
+                Some(BlendSupport {
+                    surface: support.clone(),
+                    reversed: false,
+                })
+            }),
+            Some(spine_id),
+            BlendRadiusLaw::Constant {
+                signed_radius: cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+            },
+            BlendCrossSection::Circular,
+            CacheContract::from_form(None),
+        )
+        .unwrap();
+        brep.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::Blend(blend),
+            None,
+        ));
+        brep.surfaces.push(Surface {
+            id: SurfaceId::mint(key(name)).unwrap(),
+            source_object: None,
+            geometry: SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            },
+        });
+    }
+    let chart = polyline(contact_ring, contact_height, &[0.3, 0.63, 0.96, 1.29]);
+    let range = [0.3 * contact_ring, 1.29 * contact_ring];
+    let side = |surface: &SurfaceId| IntcurveSupportSide {
+        surface: Some(surface.clone()),
+        pcurve: None,
+    };
+    let mut sides = [side(&inner), side(&outer)];
+    if outer_first {
+        sides.reverse();
+    }
+    let context =
+        IntcurveSupportContext::try_new(sides, range, [Vec::new(), Vec::new(), Vec::new()])
+            .unwrap();
+    let construction = ProceduralCurveId::mint(key("contact")).unwrap();
+    brep.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context,
+            asm: None,
+            cache: Some(LegacyCache::try_new(STATED_FIT_TOLERANCE).unwrap()),
+        },
+    ));
+    brep.curves.push(Curve {
+        id: CurveId::mint(key("contact-curve")).unwrap(),
+        parameter_range: None,
+        source_object: None,
+        geometry: CurveGeometry::Procedural {
+            construction,
+            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
+        },
+    });
+    (brep, contact_ring, contact_height)
+}
+
+#[test]
+fn a_chart_between_a_blend_and_the_blend_it_rolls_on_follows_the_contact() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for outer_first in [false, true] {
+        let (mut brep, ring, height) = chart_on_two_tangent_blends(outer_first);
+        let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+        assert_eq!(refined.len(), 1, "{outer_first}");
+        let geometry = &brep.curves[2].geometry;
+        for step in 0..=60 {
+            let parameter = ring * (0.3 + 0.99 * f64::from(step) / 60.0);
+            let point = crate::xt::emitted::evaluate::curve_point(&ctx, geometry, parameter)
+                .unwrap()
+                .unwrap()
+                .get();
+            let miss = (point.x.hypot(point.y) - ring).hypot(point.z - height);
+            assert!(miss <= REFINED_END_GAP, "{outer_first} {step}: {miss}");
+        }
+    }
 }

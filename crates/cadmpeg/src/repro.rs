@@ -71,7 +71,6 @@ pub(crate) struct ReproArgs {
     json: bool,
 }
 
-/// Accept a finite shrink budget greater than zero.
 fn parse_shrink_budget(text: &str) -> Result<f64, String> {
     let seconds: f64 = text
         .parse()

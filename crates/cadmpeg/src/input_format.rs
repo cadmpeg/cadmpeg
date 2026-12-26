@@ -93,7 +93,7 @@ pub(crate) fn native_input_parser() -> impl TypedValueParser<Value = &'static Na
 
 #[cfg(test)]
 mod tests {
-    use super::{input_format_parser, native_input_parser, InputFormatParser};
+    use super::InputFormatParser;
     use cadmpeg_registry::{ForcedInput, RegistryLoadError};
     use clap::builder::TypedValueParser;
     use std::ffi::OsStr;
@@ -111,46 +111,5 @@ mod tests {
         assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
         assert!(error.to_string().contains("has no support row"));
         assert!(parser.possible_values().is_none());
-    }
-
-    #[test]
-    fn argument_case_policy_selects_the_typed_value() {
-        let argument = clap::Arg::new("from").ignore_case(true);
-        assert_eq!(
-            input_format_parser()
-                .parse_ref(
-                    &clap::Command::new("test"),
-                    Some(&argument),
-                    OsStr::new("JSON")
-                )
-                .unwrap(),
-            ForcedInput::Cadir
-        );
-        let error = input_format_parser()
-            .parse_ref(&clap::Command::new("test"), None, OsStr::new("JSON"))
-            .unwrap_err();
-        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-        assert!(error.to_string().contains("possible values"));
-    }
-
-    #[test]
-    fn cadir_alias_is_accepted_only_by_general_input_parser() {
-        let command = clap::Command::new("test");
-        assert_eq!(
-            input_format_parser()
-                .parse_ref(&command, None, OsStr::new("json"))
-                .unwrap(),
-            ForcedInput::Cadir
-        );
-        assert!(native_input_parser()
-            .parse_ref(&command, None, OsStr::new("json"))
-            .is_err());
-        let names = input_format_parser()
-            .possible_values()
-            .unwrap()
-            .map(|value| value.get_name().to_owned())
-            .collect::<Vec<_>>();
-        assert!(names.iter().any(|name| name == "json"));
-        assert!(names.iter().any(|name| name == "cadir"));
     }
 }

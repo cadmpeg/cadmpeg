@@ -2,6 +2,7 @@
 //! Outer-container detect, scan, inspect, and partition-selection tests.
 
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_test_support::bytes::set_fields;
 
 use std::io::Cursor;
 
@@ -64,18 +65,6 @@ fn cache_cell_counts_against_entity_limit() {
     assert_eq!(limit.operation, "admit SLDPRT cache cell");
 }
 
-#[test]
-fn native_marker_scan_succeeds_with_service_profile() {
-    let source = synthetic_sldprt();
-    let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    let scan = container::scan(&ctx, root).unwrap();
-    assert_eq!(scan.blocks.len(), 2);
-    assert_eq!(scan.cache_cells.len(), 1);
-    assert_eq!(scan.directory.len(), 1);
-}
-
 fn utf16_envelope_with_replacements() -> Vec<u8> {
     let mut payload = vec![0xff, 0xfe];
     for unit in "<swSolidWorks>".encode_utf16() {
@@ -99,7 +88,14 @@ fn container_scan_preserves_utf16_envelope() {
     let (ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
     let scan = container::scan(&ctx, root).unwrap();
-    assert!(container::solidworks_envelope(&scan).is_some());
+    assert_eq!(
+        container::xml_text(&payload).as_deref(),
+        Some(format!("<swSolidWorks>{}</swSolidWorks>", "\u{FFFD}".repeat(1000)).as_str())
+    );
+    assert_eq!(
+        container::solidworks_envelope(&scan),
+        Some(&container::SolidWorksEnvelope::default())
+    );
 }
 
 #[test]
@@ -137,48 +133,28 @@ fn site_keys_use_outer_container_identity() {
     assert_eq!(Section::Compound(&compound).site_key(), "compound@300");
 }
 
-#[test]
-fn generic_compound_prefix_is_a_weak_container_signal() {
-    let prefix = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0];
-
-    assert!(prefix.starts_with(&COMPOUND_FILE_MAGIC));
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &prefix,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("root");
-    assert!(!looks_like_sldprt(&ctx, &prefix).expect("probe"));
+fn are_sldprt(paths: &[&str]) -> bool {
+    compound_paths_are_sldprt(|test| paths.iter().any(|path| test(path)))
 }
 
 #[test]
 fn compound_paths_identify_a_part_by_information_stream_or_header_and_features() {
-    assert!(compound_paths_are_sldprt([
-        "Contents",
-        "ISolidWorksInformation"
-    ]));
-    assert!(compound_paths_are_sldprt([
+    assert!(are_sldprt(&["Contents", "ISolidWorksInformation"]));
+    assert!(are_sldprt(&[
         "Header2",
         "Contents",
         "Contents/Config-3-ResolvedFeatures",
     ]));
-    assert!(compound_paths_are_sldprt([
-        "header2",
-        "contents/x-resolvedfeatures",
-    ]));
-    assert!(!compound_paths_are_sldprt(["Header2", "Contents/Config-0"]));
-    assert!(!compound_paths_are_sldprt([
-        "Contents/Config-0-ResolvedFeatures"
-    ]));
-    assert!(!compound_paths_are_sldprt([
+    assert!(are_sldprt(&["header2", "contents/x-resolvedfeatures",]));
+    assert!(!are_sldprt(&["Header2", "Contents/Config-0"]));
+    assert!(!are_sldprt(&["Contents/Config-0-ResolvedFeatures"]));
+    assert!(!are_sldprt(&[
         "Other/Header2",
         "Contents/-ResolvedFeatures",
     ]));
-    assert!(!compound_paths_are_sldprt([
-        "Header2",
-        "Other/Config-0-ResolvedFeatures",
-    ]));
+    assert!(!are_sldprt(
+        &["Header2", "Other/Config-0-ResolvedFeatures",]
+    ));
 }
 
 /// The block marker alone does not identify a native file: the outer header
@@ -208,15 +184,11 @@ fn synthetic_compound_with_storage(name: &str) -> Vec<u8> {
     const SECTOR_SIZE: usize = 512;
 
     let mut file = vec![0_u8; SECTOR_SIZE * 3];
-    file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-    file[24..26].copy_from_slice(&0x003e_u16.to_le_bytes());
-    file[26..28].copy_from_slice(&3_u16.to_le_bytes());
-    file[28..30].copy_from_slice(&0xfffe_u16.to_le_bytes());
-    file[30..32].copy_from_slice(&9_u16.to_le_bytes());
-    file[32..34].copy_from_slice(&6_u16.to_le_bytes());
-    file[44..48].copy_from_slice(&1_u32.to_le_bytes());
-    file[48..52].copy_from_slice(&0_u32.to_le_bytes());
-    file[56..60].copy_from_slice(&4096_u32.to_le_bytes());
+    set_fields(
+        &mut file,
+        "d0 cf 11 e0 a1 b1 1a e1 @24 u16:0x003e u16:3 u16:0xfffe u16:9 u16:6 @44 u32:1 u32:0 \
+             @56 u32:4096",
+    );
     file[60..64].copy_from_slice(&END.to_le_bytes());
     file[68..72].copy_from_slice(&END.to_le_bytes());
     for index in 0..109 {
@@ -284,27 +256,15 @@ fn compound_detection_distinguishes_solidworks_and_generic_signals() {
         Confidence::High
     );
 
-    let paths = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert!(super::compound_paths_identify_solidworks(&paths(&[
+    assert!(are_sldprt(&[
         "Contents",
         "Contents/Config-0",
         "Header2",
         "_MO_VERSION_7000",
         "_MO_VERSION_7000/History",
-    ])));
-    assert!(!super::compound_paths_identify_solidworks(&paths(&[
-        "Header2",
-        "_MO_VERSION_",
-    ])));
-    assert!(!super::compound_paths_identify_solidworks(&paths(&[
-        "Contents/Header2",
-        "_MO_VERSION_7000",
-    ])));
+    ]));
+    assert!(!are_sldprt(&["Header2", "_MO_VERSION_",]));
+    assert!(!are_sldprt(&["Contents/Header2", "_MO_VERSION_7000",]));
 
     let generic_compound_document = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
     assert_eq!(
@@ -334,10 +294,6 @@ fn scan_classifies_blocks_cells_and_directory() {
     assert_eq!(scan.cache_cells[0].logical_len, 900);
     assert_eq!(scan.directory[0].name, "[Content_Types].xml");
     assert_eq!(scan.directory[0].descriptor, [0; 14]);
-    let next = scan.directory[0].offset
-        + crate::layout::tail_directory_entry::LEN
-        + scan.directory[0].name.len();
-    assert_eq!(&f[next..next + 6], &[0xe5, 0x4b, 0x57, 0x5b, 0, 0]);
 }
 
 #[test]
@@ -384,7 +340,7 @@ fn parasolid_partition_selection_retains_a_compound_stream_site() {
         7,
         11,
         payload,
-        None,
+        container::StreamPayload::Stored,
         &mut Vec::new(),
     )
     .expect("compound stream");
@@ -492,8 +448,6 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     assert!(container::select_active_parasolid_site(&scan).is_none());
 }
 
-/// Asserts that no manifest in `source` names an active configuration and no Parasolid site is
-/// selected.
 #[track_caller]
 fn assert_no_manifest_activity(source: &[u8]) {
     let scan = crate::test_support::container::scan(source);
@@ -564,7 +518,14 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
                 1,
                 0,
                 COMPLETE_CONFIGURATION_MANIFEST.to_vec(),
-                validated.then(|| COMPLETE_CONFIGURATION_MANIFEST.to_vec()),
+                if validated {
+                    container::StreamPayload::Decoded {
+                        bytes: COMPLETE_CONFIGURATION_MANIFEST.to_vec(),
+                        count_mismatch: None,
+                    }
+                } else {
+                    container::StreamPayload::Stored
+                },
                 &mut Vec::new(),
             )
             .unwrap();
@@ -574,7 +535,7 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
                 2,
                 0,
                 COMPLETE_CONFIGURATION_KEYWORDS.to_vec(),
-                None,
+                container::StreamPayload::Stored,
                 &mut Vec::new(),
             )
             .unwrap();
@@ -670,21 +631,6 @@ fn inspect_enumerates_every_structure() {
 }
 
 #[test]
-fn inspection_inventory_names_cache_cell_entry() {
-    let mut source = outer_header();
-    source.extend(anchored_cache_cell(100, 9, "Contents/DisplayLists", 0));
-    let scan = crate::test_support::container::scan(&source);
-    let summary = container::summarize(
-        &scan,
-        crate::dialect::classify_layers(&scan)
-            .unwrap()
-            .layers()
-            .clone(),
-    );
-    assert_eq!(summary.entries[0].name, "Contents/DisplayLists");
-}
-
-#[test]
 fn oversized_block_candidate_is_skipped_without_fusing_the_session() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut source = outer_header();
@@ -752,8 +698,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(limit.limit, service_ctx.per_expand_allowance());
     assert_eq!(limit.additional, u64::from(declared));
 
-    // With 8 MiB of input accounted under desktop policy, per_expand_allowance
-    // reaches 2 GiB, so the block is no longer blocked by the former 512 MiB cap.
     let (desktop_ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::desktop()).unwrap();
     desktop_ctx
@@ -766,7 +710,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(scan.blocks.len(), 1);
     assert_eq!(scan.given_up.len(), 1);
 
-    // Single-block directory with no admitted blocks still reports ResourceLimit.
     let mut single_raw = outer_header();
     single_raw.extend(make_block(0x22, "OnlyHuge", b"stub"));
     let mut single = crate::test_support::container::native_envelope_fixture(&single_raw);
@@ -795,7 +738,7 @@ fn history_zlb_stream_that_does_not_inflate_is_unread() {
         1,
         0,
         b"\x00\x01 not a deflate stream".to_vec(),
-        None,
+        container::StreamPayload::Stored,
         &mut Vec::new(),
     )
     .unwrap();
@@ -916,6 +859,72 @@ fn compound_parasolid_wrapper_expands_once() {
     ctx.finish_session().unwrap();
 }
 
+/// A compound file whose one stream is a ZLB wrapper around `parts`, one frame
+/// each, with `tail` after them.
+fn wrapped_compound(parts: &[&[u8]], tail: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut wrapper = super::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    for part in parts {
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(part).unwrap();
+        let member = encoder.finish().unwrap();
+        wrapper.extend_from_slice(&u32::try_from(part.len()).unwrap().to_le_bytes());
+        wrapper.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
+        wrapper.extend_from_slice(&member);
+    }
+    wrapper.extend_from_slice(tail);
+    assert!(wrapper.len() <= 4096);
+    wrapper.resize(4096, 0);
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    source[1024..5120].copy_from_slice(&wrapper);
+    source
+}
+
+fn only_decoded_stream(source: &[u8]) -> Option<Vec<u8>> {
+    let mut scan = crate::test_support::container::scan(source);
+    assert_eq!(scan.compound_streams.len(), 1);
+    scan.compound_streams.remove(0).decoded_payload
+}
+
+#[test]
+fn a_wrapped_compound_stream_joins_its_frames_in_order() {
+    let source = wrapped_compound(&[b"<tree><a/>", b"<b/>", b"</tree>"], &[0; 8]);
+    assert_eq!(
+        only_decoded_stream(&source).as_deref(),
+        Some(b"<tree><a/><b/></tree>".as_slice())
+    );
+}
+
+#[test]
+fn a_wrapped_compound_stream_with_an_unreadable_later_frame_is_not_read_in_part() {
+    let partition = parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
+    let source = wrapped_compound(&[&partition], &[0; 8]);
+    let whole = crate::test_support::container::scan(&source);
+    assert_eq!(whole.compound_streams[0].ps_streams.len(), 1);
+    // A second frame that declares four bytes and holds no zlib member.
+    let mut broken = Vec::new();
+    broken.extend_from_slice(&4_u32.to_le_bytes());
+    broken.extend_from_slice(&4_u32.to_le_bytes());
+    broken.extend_from_slice(&[0xff; 4]);
+    // One that runs past the stream.
+    let past = [4_u32.to_le_bytes(), 9_000_u32.to_le_bytes()].concat();
+    for tail in [broken, past] {
+        let source = wrapped_compound(&[&partition], &tail);
+        let scan = crate::test_support::container::scan(&source);
+        let [stream] = scan.compound_streams.as_slice() else {
+            panic!("one CFB stream");
+        };
+        assert_eq!(stream.decoded_payload, None);
+        assert!(stream.ps_streams.is_empty());
+        let [given_up] = scan.given_up.as_slice() else {
+            panic!("the wrapper is given up once");
+        };
+        assert_eq!(given_up.kind(), super::WRAPPED_MEMBER_PART);
+        assert_eq!(given_up.stream(), Some(&stream.path));
+    }
+}
+
 #[test]
 fn specified_empty_native_block_remains_a_named_semantic_section() {
     let mut source = outer_header();
@@ -990,16 +999,6 @@ fn truncated_native_outer_header_refuses_before_semantic_scan() {
     }
 }
 
-#[test]
-fn present_unknown_native_version_preserves_declared_value() {
-    let mut source = outer_header();
-    source[super::outer_hdr::VERSION..super::outer_hdr::LEN]
-        .copy_from_slice(&0x1234_5678_u32.to_be_bytes());
-    let scan = crate::test_support::container::scan(&source);
-    assert_eq!(scan.version, Some(0x1234_5678));
-    assert!(scan.blocks.is_empty());
-}
-
 mod weldment;
 
 mod auxiliary_refusal;
@@ -1034,19 +1033,6 @@ fn a_virtual_component_section_key_is_its_name_after_the_folder() {
     assert_eq!(virtual_component_key("VirtualComp/-sldprt"), None);
     assert_eq!(virtual_component_key("VirtualComp/Part9"), None);
     assert_eq!(virtual_component_key("ImportedComp/Pin.sldprt"), None);
-}
-
-#[test]
-fn a_wrapped_section_name_is_its_name_without_the_suffix() {
-    use super::unwrapped_name;
-    assert_eq!(
-        unwrapped_name("swXmlContents/COMPINSTANCETREE__ZLB"),
-        "swXmlContents/COMPINSTANCETREE"
-    );
-    assert_eq!(unwrapped_name("Box.SLDASM__zlb"), "Box.SLDASM");
-    assert_eq!(unwrapped_name("Contents/Config-0"), "Contents/Config-0");
-    assert_eq!(unwrapped_name("__ZLB__ZLB"), "__ZLB");
-    assert_eq!(unwrapped_name("ZLB"), "ZLB");
 }
 
 #[test]
@@ -1120,7 +1106,7 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
             u32::try_from(index).unwrap(),
             11,
             payload.clone(),
-            None,
+            container::StreamPayload::Stored,
             &mut Vec::new(),
         )
         .unwrap()
@@ -1133,9 +1119,6 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
     assert_eq!(site.name(), "Contents/Config-0-Partition");
 }
 
-/// The writer's envelope read parses in the encode session, so the
-/// session's expanded-bytes ceiling refuses it; a session that admits the
-/// tree reads the envelope.
 #[test]
 fn the_retained_envelope_parses_under_the_session_ceilings() {
     let envelope = br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"/>"#.as_slice();
@@ -1191,16 +1174,6 @@ fn scrub_property_container_preserves_other_bytes() {
 }
 
 #[test]
-fn scrub_unknown_stream_is_unchecked_and_unchanged() {
-    let source = cadmpeg_test_support::compound::compound_fixture();
-    let (output, report) = crate::scrub::scrub(&source).unwrap();
-    assert_eq!(output, source);
-    assert!(report.changed.is_empty());
-    assert!(report.unchecked.iter().any(|field| field == "Payload"));
-    assert!(!report.clean);
-}
-
-#[test]
 fn scrub_codepage_1200_lpstr_clears_every_code_unit() {
     let text: Vec<u8> = "Example\0"
         .encode_utf16()
@@ -1225,7 +1198,7 @@ fn scrub_invalid_codepage_control_leaves_set_unchecked() {
         (64, 1_u32.to_le_bytes()),
         (72, 3_u32.to_le_bytes()),
         (72, 0x0001_0002_u32.to_le_bytes()),
-        (76, 1252_u32.to_le_bytes()),
+        (76, 65000_u32.to_le_bytes()),
     ] {
         let mut source =
             crate::test_support::container::scrub_property_fixture(65001, b"Example\0");

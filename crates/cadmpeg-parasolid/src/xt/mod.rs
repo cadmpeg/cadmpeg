@@ -41,6 +41,7 @@ pub mod driver;
 pub mod emitted;
 pub mod encode;
 pub mod file;
+pub(crate) mod flight;
 pub(crate) mod framing;
 pub mod give_up;
 pub mod graph;
@@ -123,9 +124,7 @@ pub struct XtStream<'a> {
 /// A stream byte range that a bounded read did not consume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XtRemainder {
-    /// Ordinal of the stream in the caller's stream list.
     pub(crate) stream: usize,
-    /// Unconsumed range in that stream.
     pub(crate) range: Range<usize>,
 }
 
@@ -144,12 +143,6 @@ pub struct XtDecode {
     pub annotations: cadmpeg_ir::Annotations,
     /// Retained unknown records of every stream.
     pub unknowns: Vec<UnknownRecord>,
-    /// The retained records of [`Self::unknowns`] kept without decoding, with
-    /// the arena classes their bytes can hold, as the host states them.
-    pub untyped: Vec<(
-        cadmpeg_ir::ids::UnknownId,
-        std::collections::BTreeSet<cadmpeg_core::decode::ArenaClass>,
-    )>,
     /// Stream regions the decode left unconsumed.
     pub remainder: Vec<XtRemainder>,
     /// Topology projection decisions in observation order.
@@ -169,6 +162,10 @@ pub struct XtDecode {
         cadmpeg_ir::ids::EdgeId,
         Option<cadmpeg_ir::scalar::PositiveLength>,
     >,
+    /// The curves that copy an intersection chart onto a trim that leaves its
+    /// knot domain.
+    pub bounded_charts:
+        std::collections::BTreeMap<cadmpeg_ir::ids::CurveId, emitted::project::BoundedChart>,
     /// The rail orders in which pcurve completion stated its lanes on
     /// blends, which the host passes to
     /// [`carrier::blend::state_blend_supports_in_rail_order`].

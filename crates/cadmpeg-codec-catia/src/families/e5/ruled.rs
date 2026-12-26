@@ -34,8 +34,6 @@ pub(super) fn e5_ruled_surfaces(data: &[u8], refusal: &mut LaneRefusals) -> Vec<
         .collect()
 }
 
-/// The surface of degree five along the limit curves and of degree one from
-/// the first limit curve to the second.
 fn ruled(payload: &[u8], refusal: &mut LaneRefusals) -> Option<SurfaceGeometry> {
     use crate::layout::e5_ruled_surface_tail as tail;
     let mut view = View::over_retained(payload);
@@ -121,8 +119,6 @@ mod tests {
     use crate::test_support::test_e5::append_e5_record;
     use cadmpeg_ir::math::Point3;
 
-    /// The ruled surface from `(t, 0, 0)` to `(t, 3 + t², 0)` over `[0, 2]`,
-    /// with the current width 5 and the maximal width `widest`.
     fn payload(widest: f64) -> Vec<u8> {
         let mut payload = vec![0x80];
         for word in [2_u32, 5, 0, 0, 2, 0] {

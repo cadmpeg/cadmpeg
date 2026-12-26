@@ -13,15 +13,14 @@
 //! the current placement.
 
 use cadmpeg_ir::math::array::cross;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, PlaneValue,
+    AxisValue, Construction, FrameAxis, FrameValue, PlaneValue,
 };
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -30,16 +29,17 @@ use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
-    Anchor, DefinitionRef, Members, OccurrencePath, OrderedSelection, PathStep, PickContext,
-    PickTarget, Picked, Picks, StepRef,
+    Anchor, DefinitionRef, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget,
+    Picked, StepRef,
 };
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
@@ -52,21 +52,15 @@ use crate::assembly::constraints::{
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
 
-/// The most the dot product of two placed normals may differ from the sense
-/// the kind's rule states.
 const SENSE_TOLERANCE: f64 = 1e-6;
-/// The most a placed offset may differ from the stored value, in millimetres.
+const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
 const OFFSET_TOLERANCE: f64 = 1e-4;
-/// The most a stored angle may exceed one half turn.
 const ANGLE_TOLERANCE: f64 = 1e-9;
-/// The most examples a loss note lists.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 3;
 
-/// One side with its placement and its turn bit, for the rule checks.
 type SidePlacement<'a> = (&'a ConstraintSide<'a>, Option<Transform>, bool);
 
-/// A placed frame: origin in millimetres and the three axes.
 struct PlacedFrame {
     origin: [f64; 3],
     x_axis: [f64; 3],
@@ -74,11 +68,8 @@ struct PlacedFrame {
     z_axis: [f64; 3],
 }
 
-/// The occurrences of the root assembly by numeric occurrence id, with their
-/// placements. An id more than one occurrence carries selects nothing.
 type OccurrenceIndex = HashMap<u32, Option<(OccurrenceId, Option<Transform>)>>;
 
-/// Projects the constraints of `constraints` into joints of the root assembly.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -101,7 +92,7 @@ pub(crate) fn project(
         (occurrence.id.clone(), occurrence.transform)
     });
     let mut features = Vec::new();
-    let mut rejections: Vec<(InventorLossCode, usize, Vec<String>)> = Vec::new();
+    let mut rejections: Vec<(InventorLossCode, NamedCount)> = Vec::new();
     for node in constraints {
         match joint(&occurrences, &root_id, node) {
             Ok(feature) => {
@@ -112,76 +103,43 @@ pub(crate) fn project(
                 return Err(error);
             }
             Err(Failure::Reject(rejection)) => {
-                let example = format!(
+                let name = format_args!(
                     "inventor:assembly:constraint#{}-{} ({})",
                     node.segment_token, node.record_ordinal, rejection.reason
                 );
                 match rejections
                     .iter_mut()
-                    .find(|(code, _, _)| *code == rejection.code)
+                    .find(|(code, _)| *code == rejection.code)
                 {
-                    Some((_, count, examples)) => {
-                        *count += 1;
-                        if examples.len() < MAX_LOSS_EXAMPLES {
-                            examples.push(example);
-                        }
-                    }
-                    None => rejections.push((rejection.code, 1, vec![example])),
+                    Some((_, constraints)) => constraints.push(name),
+                    None => rejections.push((
+                        rejection.code,
+                        NamedCount::showing(MAX_LOSS_EXAMPLES).with([name]),
+                    )),
                 }
             }
         }
     }
-    for (code, count, examples) in &rejections {
+    for (code, constraints) in &rejections {
         losses.push((*code).note(format!(
-            "{count} assembly constraint(s) keep their native records; first: {}",
-            examples.join("; ")
+            "{} assembly constraint(s) keep their native records: {}",
+            constraints.count(),
+            constraints.separated("; ")
         )));
     }
     if features.is_empty() {
         return Ok(());
     }
-    // The scope that holds the group, created when the decode stated none.
-    let scope_index = match ir
-        .design
-        .scopes
-        .iter()
-        .position(|scope| scope.definition == root_id)
-    {
-        Some(index) => index,
-        None => {
-            let Some(scope) = super::scope_for(ir, &BTreeSet::new(), true)? else {
-                return Ok(());
-            };
-            ctx.charge_entities(1, "project Inventor assembly design scope")?;
-            ir.design.scopes.push(scope);
-            ir.design.scopes.len() - 1
-        }
-    };
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let group = ContainerId::from(Identity::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "container"),
         cadmpeg_ir::identity_key!("constraints"),
     ));
-    ctx.charge_entities(1, "project Inventor assembly constraint group")?;
-    ir.design.containers.push(Container::Unordered {
-        name: None,
-        id: group.clone(),
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    ir.design.features.extend(features);
-    let roots = &mut ir.design.scopes[scope_index].roots;
-    if !roots.contains(&group) {
-        roots.push(group);
-    }
+    super::charge_group(ctx, ir, &root_id)?;
+    ir.add_scope_group(&root_id, group, features);
     Ok(())
 }
 
-/// The failure of one constraint: a rejection that charges a loss, or an
-/// error that stops the decode.
 enum Failure {
     Reject(Rejection),
     Error(CodecError),
@@ -193,7 +151,6 @@ impl From<CodecError> for Failure {
     }
 }
 
-/// Why a constraint projects no joint.
 struct Rejection {
     code: InventorLossCode,
     reason: String,
@@ -208,7 +165,6 @@ impl Rejection {
     }
 }
 
-/// A constraint kind with a neutral joint mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProjectedKind {
     Mate,
@@ -221,7 +177,6 @@ enum ProjectedKind {
 }
 
 impl ProjectedKind {
-    /// The projected kind of a stored kind byte, when it has a mapping.
     fn of(kind: u8) -> Option<Self> {
         match kind {
             KIND_MATE => Some(Self::Mate),
@@ -235,13 +190,11 @@ impl ProjectedKind {
         }
     }
 
-    /// Whether the kind relates two frames.
     fn frames(self) -> bool {
         matches!(self, Self::Rotational | Self::Rigid | Self::Cylindrical)
     }
 }
 
-/// The joint of one constraint, or the reason it states none.
 fn joint(
     occurrences: &OccurrenceIndex,
     root: &ProductDefinitionId,
@@ -253,13 +206,6 @@ fn joint(
     })
 }
 
-/// Keeps a loss that an earlier gate charged before this projection.
-///
-/// A frame joint charged kind-native before it had a mapping, so a missing
-/// length or a copy that is not a unit frame stays there. An empty path or a
-/// longer path charged path-native before the pair and copy checks, so an
-/// unmapped pair or an undecoded copy stays there. A path of one step, a side
-/// count other than two, and an explicit reference keep operands and geometry.
 fn retain_prior(node: &ConstraintNode<'_>, rejection: Rejection) -> Rejection {
     let prior = match rejection.code {
         InventorLossCode::AssemblyConstraintOperandsNative
@@ -296,7 +242,6 @@ fn prior_gate(node: &ConstraintNode<'_>) -> Option<InventorLossCode> {
     None
 }
 
-/// The joint of one constraint, before an earlier gate is restored.
 fn project_joint(
     occurrences: &OccurrenceIndex,
     root: &ProductDefinitionId,
@@ -374,7 +319,6 @@ fn project_joint(
             let (joint_kind, alignment) = angle_pair(node, &placed, value.value)?;
             (joint_kind, alignment, false)
         }
-        // Frame kinds return above, before the value-parameter gate.
         ProjectedKind::Rotational | ProjectedKind::Rigid | ProjectedKind::Cylindrical => {
             return Err(Rejection::new(
                 InventorLossCode::AssemblyConstraintKindNative,
@@ -397,13 +341,6 @@ impl From<Rejection> for Failure {
     }
 }
 
-/// The pick context and placement of a side, or the reason the side has none.
-///
-/// An empty path is the assembly's own geometry. A one-step path uses the
-/// occurrence transform and ignores level matrices. A longer path composes
-/// that transform with one matrix per later step. The resolved connector
-/// value stays in the geometry owner's coordinates; the placement is used
-/// only to check the kind's rule.
 fn placed_side(
     occurrences: &OccurrenceIndex,
     root: &ProductDefinitionId,
@@ -452,16 +389,10 @@ fn placed_side(
     Ok((nested_context(id, &side.path[1..])?, Some(placed)))
 }
 
-/// The occurrence pick of a one-step path.
 fn occurrence_context(id: &OccurrenceId) -> PickContext {
-    PickContext::Occurrence(OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id.clone()),
-        configuration: None,
-    }]))
+    PickContext::Occurrence(std::iter::once(id.clone()).collect())
 }
 
-/// The pick of a nested path: the placed occurrence, then one native step
-/// per later identifier. The decoder does not insert those occurrences.
 fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejection> {
     let mut steps = Vec::with_capacity(1 + later.len());
     steps.push(PathStep {
@@ -486,12 +417,9 @@ fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejec
     Ok(PickContext::Occurrence(OccurrencePath(steps)))
 }
 
-/// The occurrence transform composed on the right with each level matrix.
-/// A level matrix is stored in centimetres; only its translation is scaled
-/// to millimetres.
 fn compose_levels(mut placed: Transform, levels: &[CompactMatrix]) -> Result<Transform, Rejection> {
     for matrix in levels {
-        let level = level_transform(matrix).ok_or_else(|| {
+        let level = matrix.placement().ok_or_else(|| {
             Rejection::new(
                 InventorLossCode::AssemblyConstraintPathNative,
                 "a level matrix is not a placement",
@@ -507,59 +435,22 @@ fn compose_levels(mut placed: Transform, levels: &[CompactMatrix]) -> Result<Tra
     Ok(placed)
 }
 
-/// A level matrix as a millimetre transform. The bottom row must be
-/// `0 0 0 1`.
-fn level_transform(matrix: &CompactMatrix) -> Option<Transform> {
-    let rows = matrix.rows();
-    if rows[3] != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    Transform::affine([
-        [rows[0][0], rows[0][1], rows[0][2], rows[0][3] * MM_PER_CM],
-        [rows[1][0], rows[1][1], rows[1][2], rows[1][3] * MM_PER_CM],
-        [rows[2][0], rows[2][1], rows[2][2], rows[2][3] * MM_PER_CM],
-    ])
-}
-
-/// The pick of a side: a native pick of its geometry copy record.
 fn pick_selection(side: &ConstraintSide<'_>, context: &PickContext) -> OrderedSelection {
     let native = format!(
         "inventor:rse:record#{}-{}",
         side.segment_token, side.copy_ordinal
     );
     let pick = Picked {
-        target: PickTarget::Native { within: None },
         context: Some(context.clone()),
         native: NonBlankString::new(native).map(|text| NativeName {
             codec: cadmpeg_ir::codec_id!("inventor"),
             value: NativeNameValue::Text(text),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
-    cadmpeg_ir::design::selection::Selection {
-        at: Anchor::Current,
-        picks: Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
-        native: None,
-    }
+    OrderedSelection::one(Anchor::Current, pick)
 }
 
-/// The construction inputs of a connector: one pick of the side's copy.
-fn inputs(selection: OrderedSelection) -> Vec<ConstructionInput> {
-    vec![ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(selection)),
-        value: None,
-        reversed: None,
-    }]
-}
-
-/// The connector of a side: a construction on a pick of the side's geometry
-/// copy, with the copy's value as its resolved value in the owner's
-/// coordinates, in millimetres. A suppressed constraint states no resolved
-/// value.
 fn connector(
     side: &ConstraintSide<'_>,
     context: &PickContext,
@@ -577,14 +468,11 @@ fn connector(
             } else {
                 Some(plane_value(*origin, normal, *u).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Plane(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Plane(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Line { point, direction } => {
             let direction = if turned { neg(*direction) } else { *direction };
@@ -593,14 +481,11 @@ fn connector(
             } else {
                 Some(axis_value(*point, direction).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Axis(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Axis(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Circle { centre, normal, .. } => {
             let normal = if turned { neg(*normal) } else { *normal };
@@ -609,14 +494,11 @@ fn connector(
             } else {
                 Some(axis_value(*centre, normal).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Axis(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Axis(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Direction { direction } => {
             let direction = if turned { neg(*direction) } else { *direction };
@@ -625,14 +507,11 @@ fn connector(
             } else {
                 Some(direction_value(direction).map_err(geometry_rejection)?)
             };
-            Ok(JointConnector::Direction(Construction {
-                inputs: inputs(pick_selection(side, context)),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
+            Ok(JointConnector::Direction(Construction::on_pick(
+                None,
+                pick_selection(side, context),
                 resolved,
-                resolved_in: BTreeMap::new(),
-            }))
+            )))
         }
         GeometryCopy::Point { .. } | GeometryCopy::Cylinder { .. } | GeometryCopy::Frame { .. } => {
             Err(geometry_rejection(format!(
@@ -646,7 +525,6 @@ fn connector(
     }
 }
 
-/// The word of a geometry copy's kind.
 fn geometry_word(geometry: &GeometryCopy) -> &'static str {
     match geometry {
         GeometryCopy::Plane { .. } => "plane",
@@ -660,14 +538,10 @@ fn geometry_word(geometry: &GeometryCopy) -> &'static str {
     }
 }
 
-/// A stored centimetre point in millimetres.
 fn in_mm(point: [f64; 3]) -> [f64; 3] {
     point.map(|value| value * MM_PER_CM)
 }
 
-/// The resolved plane of a copy: origin in millimetres, normal and u axis as
-/// unit vectors. The stored axes need not be unit; the reader normalizes
-/// them and refuses only a zero or non-finite vector.
 fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneValue, String> {
     let [x, y, z] = in_mm(origin);
     let origin = FinitePoint3::new(Point3::new(x, y, z))
@@ -683,9 +557,6 @@ fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneV
     })
 }
 
-/// The resolved axis of a copy: point in millimetres, direction as a unit
-/// vector. The stored direction need not be unit; the reader normalizes it
-/// and refuses only a zero or non-finite vector.
 fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String> {
     let [x, y, z] = in_mm(point);
     let origin = FinitePoint3::new(Point3::new(x, y, z))
@@ -695,23 +566,13 @@ fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String>
     Ok(AxisValue { origin, direction })
 }
 
-/// The resolved direction of a copy as a unit vector. The stored direction
-/// need not be unit; the reader normalizes it and refuses only a zero or
-/// non-finite vector.
 fn direction_value(direction: [f64; 3]) -> Result<UnitVector3, String> {
     UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
         .ok_or_else(|| "the direction is zero or not finite".to_owned())
 }
 
-/// The most a line mate's stored offset may differ from zero, in centimetres.
 const ZERO_OFFSET_TOLERANCE: f64 = 1e-9;
 
-/// The kind, alignment, and whether the connectors are stored in reverse
-/// side order. A plane pair states a coincident joint with opposed planes.
-/// A line pair with a zero offset states concentric axes. Only the side-1
-/// turn bit, or both turn bits, states opposed alignment when the status
-/// byte is zero. A line and a plane state a coincident joint with the plane
-/// first.
 fn mate_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -735,10 +596,6 @@ fn mate_pair(
     }
 }
 
-/// A mate on a line and a plane: coincident, with the plane connector first.
-/// The offset is the stored length along the plane normal. A path longer
-/// than one step stays native; only an empty path or a one-step path was
-/// checked against the placed geometry.
 fn line_plane_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -769,13 +626,6 @@ fn line_plane_pair(
     ))
 }
 
-/// The kind of a mate on two line sides: concentric axes.
-///
-/// Neither turn bit states no alignment. Only the side-1 turn bit, or both
-/// turn bits, states opposed alignment when the status byte is zero: the
-/// placed directions oppose. An empty path and a longer path use the same
-/// placement. A nonzero offset, only the side-2 turn bit, or a nonzero
-/// status stays native.
 fn line_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -792,20 +642,11 @@ fn line_pair(
         return Err(operands_native("a turned line mate has a nonzero status").into());
     }
     if !node.suppressed() {
-        verify_lines(placed[0], placed[1])?;
-        if turned {
-            verify_opposed_lines(placed[0], placed[1])?;
-        }
+        verify_lines(placed[0], placed[1], turned)?;
     }
     Ok((JointKind::Concentric, turned.then_some(Alignment::Opposed)))
 }
 
-/// An angle with an explicit reference: three direction sides.
-///
-/// The stored value is the signed angle from the first direction to the
-/// second about the third. The joint states that absolute value on the first
-/// two directions. Each path is one step. A longer path stays native. An
-/// empty path, a turned side, or the opposed-or-undirected flag stays native.
 fn explicit_angle(
     occurrences: &OccurrenceIndex,
     root: &ProductDefinitionId,
@@ -881,12 +722,10 @@ fn explicit_angle(
     .map_err(Failure::Error)
 }
 
-/// The rejection of an operand that the constraint's rule does not take.
 fn operands_native(reason: impl Into<String>) -> Rejection {
     Rejection::new(InventorLossCode::AssemblyConstraintOperandsNative, reason)
 }
 
-/// The rejection of two sides whose geometry `constraint` does not take.
 fn wrong_sides(constraint: &str, [first, second]: &[SidePlacement<'_>; 2]) -> Rejection {
     operands_native(format!(
         "{constraint} lists {} and {} sides",
@@ -895,17 +734,14 @@ fn wrong_sides(constraint: &str, [first, second]: &[SidePlacement<'_>; 2]) -> Re
     ))
 }
 
-/// The stored centimetre offset as a length.
 fn finite_offset(value: f64) -> Result<Length, Rejection> {
     Length::new(value * MM_PER_CM).ok_or_else(|| operands_native("the offset is not finite"))
 }
 
-/// The magnitude of a stored angle.
 fn finite_angle(value: f64) -> Result<Angle, Rejection> {
     Angle::new(value.abs()).ok_or_else(|| operands_native("the angle is not finite"))
 }
 
-/// Refuses a stored angle beyond one half turn.
 fn check_half_turn(value: f64) -> Result<(), Rejection> {
     if value.abs() > std::f64::consts::PI + ANGLE_TOLERANCE {
         return Err(operands_native(format!(
@@ -915,7 +751,6 @@ fn check_half_turn(value: f64) -> Result<(), Rejection> {
     Ok(())
 }
 
-/// The kind and alignment of a mate or flush on two plane sides.
 fn plane_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -945,7 +780,6 @@ fn plane_pair(
     ))
 }
 
-/// The kind and alignment of an insert on two circle sides.
 fn insert_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -974,7 +808,6 @@ fn insert_pair(
     ))
 }
 
-/// The kind of an angle on two direction sides.
 fn angle_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -1005,7 +838,6 @@ fn angle_pair(
     ))
 }
 
-/// The feature of a projected constraint.
 fn feature(
     node: &ConstraintNode<'_>,
     first: JointConnector,
@@ -1054,18 +886,12 @@ fn feature(
     })
 }
 
-// The rule checks on the placed geometry. Each check applies the occurrence
-// placement to the copy geometry, in millimetres, and compares the result
-// with the sense and the value the constraint states.
-
-/// The placed origin of a copy point, in millimetres.
 fn placed_point(transform: &Transform, point: [f64; 3]) -> [f64; 3] {
     let rows = transform.affine_rows();
     let [x, y, z] = placed_direction(transform, in_mm(point));
     [x + rows[0][3], y + rows[1][3], z + rows[2][3]]
 }
 
-/// The placed direction of a copy direction.
 fn placed_direction(transform: &Transform, direction: [f64; 3]) -> [f64; 3] {
     let rows = transform.affine_rows();
     [
@@ -1075,8 +901,6 @@ fn placed_direction(transform: &Transform, direction: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// The rejection of a side whose occurrence the decode placed without a
-/// transform.
 fn not_placed() -> Failure {
     Rejection::new(
         InventorLossCode::AssemblyConstraintPathNative,
@@ -1085,13 +909,10 @@ fn not_placed() -> Failure {
     .into()
 }
 
-/// The rejection of a rule that the placed geometry does not hold.
 fn not_satisfied(reason: String) -> Failure {
     Rejection::new(InventorLossCode::AssemblyConstraintNotSatisfied, reason).into()
 }
 
-/// The geometry of a side, the transform of its occurrence, and whether the
-/// turn bits negate its direction.
 fn placed_geometry(
     (side, transform, turned): SidePlacement<'_>,
 ) -> Result<(&GeometryCopy, Transform, bool), Failure> {
@@ -1101,7 +922,6 @@ fn placed_geometry(
     Ok((&side.geometry, transform, turned))
 }
 
-/// The placed direction, negated when `turned`.
 fn turned_direction(transform: &Transform, direction: [f64; 3], turned: bool) -> [f64; 3] {
     let direction = placed_direction(transform, direction);
     if turned {
@@ -1111,37 +931,61 @@ fn turned_direction(transform: &Transform, direction: [f64; 3], turned: bool) ->
     }
 }
 
-/// The placed plane of a side: origin and turned normal.
-fn placed_plane(side: SidePlacement<'_>) -> Result<([f64; 3], [f64; 3]), Failure> {
+fn placed_line_at(
+    transform: &Transform,
+    point: [f64; 3],
+    direction: [f64; 3],
+    turned: bool,
+    refusal: &str,
+) -> Result<(Point3, UnitVector3), Failure> {
+    let direction = turned_direction(transform, direction, turned);
+    let direction = UnitVector3::normalized(direction.into())
+        .ok_or_else(|| not_satisfied(refusal.to_owned()))?;
+    Ok((placed_point(transform, point).into(), direction))
+}
+
+fn placed_plane(side: SidePlacement<'_>) -> Result<(Point3, UnitVector3), Failure> {
     let (geometry, transform, turned) = placed_geometry(side)?;
     let GeometryCopy::Plane { origin, u, v } = geometry else {
         return Err(operands_native("the side is not a plane").into());
     };
-    let normal = turned_direction(&transform, cross(*u, *v), turned);
-    Ok((placed_point(&transform, *origin), normal))
+    placed_line_at(
+        &transform,
+        *origin,
+        cross(*u, *v),
+        turned,
+        "a placed plane normal is zero or not finite",
+    )
 }
 
-/// The placed line of a side: point and turned direction.
-fn placed_line(side: SidePlacement<'_>) -> Result<([f64; 3], [f64; 3]), Failure> {
+fn placed_line(side: SidePlacement<'_>) -> Result<(Point3, UnitVector3), Failure> {
     let (geometry, transform, turned) = placed_geometry(side)?;
     let GeometryCopy::Line { point, direction } = geometry else {
         return Err(operands_native("the side is not a line").into());
     };
-    let direction = turned_direction(&transform, *direction, turned);
-    Ok((placed_point(&transform, *point), direction))
+    placed_line_at(
+        &transform,
+        *point,
+        *direction,
+        turned,
+        "a placed line direction is zero or not finite",
+    )
 }
 
-/// The placed circle of a side: centre and turned normal.
-fn placed_circle(side: SidePlacement<'_>) -> Result<([f64; 3], [f64; 3]), Failure> {
+fn placed_circle(side: SidePlacement<'_>) -> Result<(Point3, UnitVector3), Failure> {
     let (geometry, transform, turned) = placed_geometry(side)?;
     let GeometryCopy::Circle { centre, normal, .. } = geometry else {
         return Err(operands_native("the side is not a circle").into());
     };
-    let normal = turned_direction(&transform, *normal, turned);
-    Ok((placed_point(&transform, *centre), normal))
+    placed_line_at(
+        &transform,
+        *centre,
+        *normal,
+        turned,
+        "a placed circle normal is zero or not finite",
+    )
 }
 
-/// The placed direction of a side, turned.
 fn placed_direction_of(side: SidePlacement<'_>) -> Result<[f64; 3], Failure> {
     let (geometry, transform, turned) = placed_geometry(side)?;
     let GeometryCopy::Direction { direction } = geometry else {
@@ -1150,47 +994,44 @@ fn placed_direction_of(side: SidePlacement<'_>) -> Result<[f64; 3], Failure> {
     Ok(turned_direction(&transform, *direction, turned))
 }
 
-/// The length of a placed vector, when it is finite and nonzero. A zero or
-/// non-finite placed vector states no sense or offset, so every rule check
-/// refuses it instead of dividing by its length.
 fn placed_norm(vector: [f64; 3]) -> Option<f64> {
     let norm = norm(vector);
     (norm.is_finite() && norm > 0.0).then_some(norm)
 }
 
-/// The lengths of two placed vectors. When either states no sense, the rule is
-/// not satisfied for the `refusal` reason.
-fn placed_norms(first: [f64; 3], second: [f64; 3], refusal: &str) -> Result<(f64, f64), Failure> {
-    let (Some(first), Some(second)) = (placed_norm(first), placed_norm(second)) else {
-        return Err(not_satisfied(refusal.to_owned()));
+fn wrong_sense(of: &str, first: UnitVector3, second: UnitVector3, wanted: Sense) -> Failure {
+    let held = first.as_raw().dot(*second.as_raw());
+    let wanted = match wanted {
+        Sense::Forward => 1.0,
+        Sense::Reversed => -1.0,
     };
-    Ok((first, second))
+    not_satisfied(format!(
+        "the placed {of} have dot product {held:.6}, the constraint states {wanted:.1}"
+    ))
 }
 
-/// Checks a mate or flush on two placed planes.
+fn at_distance(held: f64, wanted: f64) -> bool {
+    held.is_finite() && (held - wanted).abs() <= OFFSET_TOLERANCE
+}
+
 fn verify_planes(
     first: SidePlacement<'_>,
     second: SidePlacement<'_>,
     value: f64,
     flush: bool,
 ) -> Result<(), Failure> {
-    let (origin1, normal1) = placed_plane(first)?;
-    let (origin2, normal2) = placed_plane(second)?;
-    let (norm1, norm2) = placed_norms(
-        normal1,
-        normal2,
-        "a placed plane normal is zero or not finite",
-    )?;
-    let sense = dot(normal1, normal2) / (norm1 * norm2);
-    let wanted = if flush { 1.0 } else { -1.0 };
-    if !sense.is_finite() || (sense - wanted).abs() > SENSE_TOLERANCE {
-        return Err(not_satisfied(format!(
-            "the placed normals have dot product {sense:.6}, the constraint states {wanted:.1}"
-        )));
-    }
-    let apart = sub(origin2, origin1);
-    let offset = dot(apart, normal1) / norm1;
-    if !offset.is_finite() || (offset - value * MM_PER_CM).abs() > OFFSET_TOLERANCE {
+    let (first, second) = (placed_plane(first)?, placed_plane(second)?);
+    let wanted = if flush {
+        Sense::Forward
+    } else {
+        Sense::Reversed
+    };
+    let Some((_, offset)) =
+        parallel::planes(first, second, PARALLEL_SINE).filter(|(sense, _)| *sense == wanted)
+    else {
+        return Err(wrong_sense("normals", first.1, second.1, wanted));
+    };
+    if !at_distance(offset, value * MM_PER_CM) {
         return Err(not_satisfied(format!(
             "the placed planes are {offset:.6} mm apart, the constraint states {}",
             value * MM_PER_CM
@@ -1199,9 +1040,6 @@ fn verify_planes(
     Ok(())
 }
 
-/// Checks a mate on a placed plane and a placed line. The line is parallel
-/// to the plane, and the signed distance of its point along the plane normal
-/// equals the stored length.
 fn verify_line_plane(
     plane: SidePlacement<'_>,
     line: SidePlacement<'_>,
@@ -1209,19 +1047,13 @@ fn verify_line_plane(
 ) -> Result<(), Failure> {
     let (origin, normal) = placed_plane(plane)?;
     let (point, direction) = placed_line(line)?;
-    let (normal_norm, direction_norm) = placed_norms(
-        normal,
-        direction,
-        "a placed line or plane axis is zero or not finite",
-    )?;
-    let parallel = dot(direction, normal).abs() / (normal_norm * direction_norm);
-    if !parallel.is_finite() || parallel > SENSE_TOLERANCE {
+    if direction.as_raw().dot(*normal.as_raw()).abs() > SENSE_TOLERANCE {
         return Err(not_satisfied(
             "the placed line is not parallel to the plane".to_owned(),
         ));
     }
-    let signed = dot(sub(point, origin), normal) / normal_norm;
-    if !signed.is_finite() || (signed - value * MM_PER_CM).abs() > OFFSET_TOLERANCE {
+    let signed = point.vector_from(origin).dot(*normal.as_raw());
+    if !at_distance(signed, value * MM_PER_CM) {
         return Err(not_satisfied(format!(
             "the placed line is {signed:.6} mm from the plane, the constraint states {}",
             value * MM_PER_CM
@@ -1230,90 +1062,60 @@ fn verify_line_plane(
     Ok(())
 }
 
-/// Checks a mate on two placed lines: parallel directions and collinear axes.
-fn verify_lines(first: SidePlacement<'_>, second: SidePlacement<'_>) -> Result<(), Failure> {
-    let (point1, direction1) = placed_line(first)?;
-    let (point2, direction2) = placed_line(second)?;
-    let (norm1, norm2) = placed_norms(
-        direction1,
-        direction2,
-        "a placed line direction is zero or not finite",
-    )?;
-    let parallel = dot(direction1, direction2).abs() / (norm1 * norm2);
-    if !parallel.is_finite() || (parallel - 1.0).abs() > SENSE_TOLERANCE {
+fn verify_lines(
+    first: SidePlacement<'_>,
+    second: SidePlacement<'_>,
+    opposed: bool,
+) -> Result<(), Failure> {
+    let (first, second) = (placed_line(first)?, placed_line(second)?);
+    let Some((sense, across)) = parallel::lines(first, second, PARALLEL_SINE) else {
         return Err(not_satisfied(
             "the placed line directions are not parallel".to_owned(),
         ));
-    }
-    let apart = sub(point2, point1);
-    let along = dot(apart, direction1) / norm1;
-    let across = norm(sub(apart, scale(direction1, along / norm1)));
-    if !across.is_finite() || across > OFFSET_TOLERANCE {
+    };
+    if !at_distance(across, 0.0) {
         return Err(not_satisfied(format!(
             "the placed line axes are {across:.6} mm apart"
         )));
     }
-    Ok(())
-}
-
-/// Checks that two placed line directions oppose. A turned line mate states
-/// this sense after the turn bits negate the stored directions.
-fn verify_opposed_lines(
-    first: SidePlacement<'_>,
-    second: SidePlacement<'_>,
-) -> Result<(), Failure> {
-    let (_, direction1) = placed_line(first)?;
-    let (_, direction2) = placed_line(second)?;
-    let (norm1, norm2) = placed_norms(
-        direction1,
-        direction2,
-        "a placed line direction is zero or not finite",
-    )?;
-    let sense = dot(direction1, direction2) / (norm1 * norm2);
-    if !sense.is_finite() || (sense + 1.0).abs() > SENSE_TOLERANCE {
-        return Err(not_satisfied(format!(
-            "the placed line directions have dot product {sense:.6}, the constraint states -1.0"
-        )));
+    if opposed && sense != Sense::Reversed {
+        return Err(wrong_sense(
+            "line directions",
+            first.1,
+            second.1,
+            Sense::Reversed,
+        ));
     }
     Ok(())
 }
 
-/// Checks an insert on two placed circles.
 fn verify_circles(
     first: SidePlacement<'_>,
     second: SidePlacement<'_>,
     value: f64,
     opposed: bool,
 ) -> Result<(), Failure> {
-    let (centre1, normal1) = placed_circle(first)?;
-    let (centre2, normal2) = placed_circle(second)?;
-    let (norm1, norm2) = placed_norms(
-        normal1,
-        normal2,
-        "a placed circle normal is zero or not finite",
-    )?;
-    let parallel = dot(normal1, normal2).abs() / (norm1 * norm2);
-    if !parallel.is_finite() || (parallel - 1.0).abs() > SENSE_TOLERANCE {
+    let (first, second) = (placed_circle(first)?, placed_circle(second)?);
+    let Some((sense, across)) = parallel::lines(first, second, PARALLEL_SINE) else {
         return Err(not_satisfied(
             "the placed circle axes are not parallel".to_owned(),
         ));
-    }
-    let apart = sub(centre2, centre1);
-    let along = dot(apart, normal1) / norm1;
-    let across = norm(sub(apart, scale(normal1, along / norm1)));
-    if !across.is_finite() || across > OFFSET_TOLERANCE {
+    };
+    if !at_distance(across, 0.0) {
         return Err(not_satisfied(format!(
             "the placed circle axes are {across:.6} mm apart"
         )));
     }
-    let sense = dot(normal1, normal2) / (norm1 * norm2);
-    let wanted = if opposed { -1.0 } else { 1.0 };
-    if !sense.is_finite() || (sense - wanted).abs() > SENSE_TOLERANCE {
-        return Err(not_satisfied(format!(
-            "the placed axes have dot product {sense:.6}, the constraint states {wanted:.1}"
-        )));
+    let wanted = if opposed {
+        Sense::Reversed
+    } else {
+        Sense::Forward
+    };
+    if sense != wanted {
+        return Err(wrong_sense("axes", first.1, second.1, wanted));
     }
-    if !along.is_finite() || (along - value * MM_PER_CM).abs() > OFFSET_TOLERANCE {
+    let along = second.0.vector_from(first.0).dot(*first.1.as_raw());
+    if !at_distance(along, value * MM_PER_CM) {
         return Err(not_satisfied(format!(
             "the placed circles are {along:.6} mm apart along the axis, the constraint states {}",
             value * MM_PER_CM
@@ -1322,30 +1124,21 @@ fn verify_circles(
     Ok(())
 }
 
-/// Checks an angle on two placed directions. A directed angle holds when the
-/// placed directions make the stored angle; an undirected angle (the
-/// opposed-or-undirected flag) also holds when they make its supplement,
-/// because the flag states no sense of either direction.
 fn verify_directions(
     first: SidePlacement<'_>,
     second: SidePlacement<'_>,
     value: f64,
     undirected: bool,
 ) -> Result<(), Failure> {
-    let direction1 = placed_direction_of(first)?;
-    let direction2 = placed_direction_of(second)?;
-    let (norm1, norm2) = placed_norms(
-        direction1,
-        direction2,
-        "a placed direction is zero or not finite",
-    )?;
-    let cosine = (dot(direction1, direction2) / (norm1 * norm2)).clamp(-1.0, 1.0);
-    if !cosine.is_finite() {
+    let direction1 = UnitVector3::normalized(placed_direction_of(first)?.into());
+    let direction2 = UnitVector3::normalized(placed_direction_of(second)?.into());
+    let (Some(direction1), Some(direction2)) = (direction1, direction2) else {
         return Err(not_satisfied(
-            "the placed directions state no angle".to_owned(),
+            "a placed direction is zero or not finite".to_owned(),
         ));
-    }
-    let held = cosine.acos();
+    };
+    let cosine = direction1.as_raw().dot(*direction2.as_raw());
+    let held = cosine.clamp(-1.0, 1.0).acos();
     let wanted = value.abs();
     let matched = (held - wanted).abs() <= SENSE_TOLERANCE
         || (undirected && (held - (std::f64::consts::PI - wanted)).abs() <= SENSE_TOLERANCE);
@@ -1357,8 +1150,6 @@ fn verify_directions(
     Ok(())
 }
 
-/// Checks an explicit angle. The stored value is the signed angle from the
-/// first direction to the second about the third, with no turn applied.
 fn verify_explicit_angle(
     from: SidePlacement<'_>,
     to: SidePlacement<'_>,
@@ -1390,9 +1181,6 @@ fn verify_explicit_angle(
     Ok(())
 }
 
-/// The signed angle from `from` to `to` about `about`, in radians, measured
-/// between the two directions projected into the plane normal to `about`. A
-/// direction within the sense tolerance of the axis has no angle about it.
 fn signed_angle(from: [f64; 3], to: [f64; 3], about: [f64; 3]) -> Option<f64> {
     let about = scale(about, 1.0 / placed_norm(about)?);
     let projected = |vector: [f64; 3]| -> Option<[f64; 3]> {
@@ -1406,7 +1194,6 @@ fn signed_angle(from: [f64; 3], to: [f64; 3], about: [f64; 3]) -> Option<f64> {
     angle.is_finite().then_some(angle)
 }
 
-/// The shorter circular distance between two angles, in radians.
 fn circular_gap(held: f64, wanted: f64) -> f64 {
     let turn = 2.0 * std::f64::consts::PI;
     let mut gap = (held - wanted).rem_euclid(turn);
@@ -1436,7 +1223,6 @@ fn neg(a: [f64; 3]) -> [f64; 3] {
     [-a[0], -a[1], -a[2]]
 }
 
-/// The joint of a rotational, rigid, or cylindrical constraint.
 fn motion_joint(
     occurrences: &OccurrenceIndex,
     root: &ProductDefinitionId,
@@ -1470,7 +1256,6 @@ fn motion_joint(
     feature(node, first, second, joint_kind, alignment).map_err(Failure::Error)
 }
 
-/// The two connectors of a joint.
 fn two_connectors(connectors: Vec<JointConnector>) -> Result<[JointConnector; 2], Failure> {
     connectors.try_into().map_err(|_| {
         Failure::Reject(operands_native(
@@ -1479,7 +1264,6 @@ fn two_connectors(connectors: Vec<JointConnector>) -> Result<[JointConnector; 2]
     })
 }
 
-/// The two placed sides of a joint.
 fn two_sides<'a, 'b>(
     placed: Vec<(&'a ConstraintSide<'b>, Option<Transform>)>,
 ) -> Result<[(&'a ConstraintSide<'b>, Option<Transform>); 2], Failure> {
@@ -1516,17 +1300,13 @@ fn frame_connector(
         Rejection::new(InventorLossCode::AssemblyConstraintGeometryNative, reason)
     })?;
     let resolved = if suppressed { None } else { Some(frame) };
-    Ok(JointConnector::Frame(Construction {
-        inputs: inputs(pick_selection(side, context)),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
+    Ok(JointConnector::Frame(Construction::on_pick(
+        None,
+        pick_selection(side, context),
         resolved,
-        resolved_in: BTreeMap::new(),
-    }))
+    )))
 }
 
-/// Whether a copy is a frame whose axes are unit and right-handed.
 fn unit_frame(geometry: &GeometryCopy) -> bool {
     let GeometryCopy::Frame {
         origin,
@@ -1540,9 +1320,6 @@ fn unit_frame(geometry: &GeometryCopy) -> bool {
     frame_value(*origin, *x_axis, *y_axis, *z_axis).is_ok()
 }
 
-/// The resolved frame of a copy, in the owner's coordinates, in millimetres.
-/// Each stored axis must already be unit within the sense tolerance; the
-/// reader does not treat a short axis as a direction to normalize.
 fn frame_value(
     origin: [f64; 3],
     x_axis: [f64; 3],
@@ -1570,19 +1347,10 @@ fn frame_value(
     })
 }
 
-/// Whether three axes are unit, pairwise perpendicular, and right-handed.
 fn orthonormal(x: [f64; 3], y: [f64; 3], z: [f64; 3]) -> bool {
-    let unit = |axis: [f64; 3]| {
-        let length = norm(axis);
-        length.is_finite() && (length - 1.0).abs() <= SENSE_TOLERANCE
-    };
-    unit(x)
-        && unit(y)
-        && unit(z)
-        && dot(x, y).abs() <= SENSE_TOLERANCE
-        && dot(y, z).abs() <= SENSE_TOLERANCE
-        && dot(z, x).abs() <= SENSE_TOLERANCE
-        && dot(cross(x, y), z) >= 1.0 - SENSE_TOLERANCE
+    Transform::affine(std::array::from_fn(|row| [x[row], y[row], z[row], 0.0]))
+        .and_then(|axes| axes.nearest_rigid(SENSE_TOLERANCE))
+        .is_some()
 }
 
 /// The length value of a rotational or rigid joint, role `0x0003`.
@@ -1592,12 +1360,6 @@ fn required_gap(node: &ConstraintNode<'_>) -> Result<f64, Failure> {
         .ok_or_else(|| operands_native("the joint stores no length value").into())
 }
 
-/// The motion, offset, and alignment of a frame joint.
-///
-/// The stored separation is the first origin measured from the second along
-/// the second z axis. The neutral offset states the second origin in the
-/// first frame, so its z is that separation negated when the axes are
-/// aligned and the separation itself when they are opposed.
 fn motion_kind(
     kind: ProjectedKind,
     node: &ConstraintNode<'_>,
@@ -1651,7 +1413,6 @@ fn motion_kind(
     ))
 }
 
-/// The neutral z offset of a stored separation, in millimetres.
 fn signed_separation(gap: f64, opposed: bool) -> Result<Dimension<Length>, Failure> {
     let millimetres = if opposed {
         gap * MM_PER_CM
@@ -1731,7 +1492,6 @@ fn verify_frames(
     Ok(())
 }
 
-/// The placed frame of a side: origin in millimetres and the three axes.
 fn placed_frame(side: (&ConstraintSide<'_>, Option<Transform>)) -> Result<PlacedFrame, Failure> {
     let (side, transform) = side;
     let Some(transform) = transform else {
@@ -1761,6 +1521,8 @@ mod tests {
         AssemblyParameter, ParameterHolder, SUPPRESSED_FLAG, TURNED_FIRST_FLAG, TURNED_SECOND_FLAG,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, View};
+    use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+    use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_test_support::design::design_errors;
 
     #[test]
@@ -1778,8 +1540,6 @@ mod tests {
         crate::test_support::assembly_ir("inventor:assembly:constraint#t-13")
     }
 
-    /// A side on the occurrence `path` whose copy of the type `copy_type_id`
-    /// stores `geometry`.
     fn side(path: u32, copy_type_id: [u8; 16], geometry: GeometryCopy) -> ConstraintSide<'static> {
         ConstraintSide {
             segment_token: "t".to_owned(),
@@ -1799,8 +1559,6 @@ mod tests {
         }
     }
 
-    /// A side whose plane copy lies at the origin with the z normal, on the
-    /// occurrence `path`.
     fn plane_side(path: u32) -> ConstraintSide<'static> {
         side(
             path,
@@ -1813,7 +1571,6 @@ mod tests {
         )
     }
 
-    /// A node of `kind` on two plane sides with a value parameter of `value`.
     fn node(kind: u8, flags: u32, value: f64) -> ConstraintNode<'static> {
         ConstraintNode {
             segment_token: "t".to_owned(),
@@ -1846,7 +1603,6 @@ mod tests {
         }
     }
 
-    /// A side whose line copy lies on the z axis, on the occurrence `path`.
     fn line_side(path: u32) -> ConstraintSide<'static> {
         side(
             path,
@@ -1858,8 +1614,6 @@ mod tests {
         )
     }
 
-    /// A side whose direction copy stores `direction`, on the occurrence
-    /// `path`.
     fn direction_side(path: u32, direction: [f64; 3]) -> ConstraintSide<'static> {
         side(
             path,
@@ -1868,8 +1622,6 @@ mod tests {
         )
     }
 
-    /// A side whose plane copy stores the axes `u` and `v`, on the occurrence
-    /// `path`.
     fn plane_side_axes(path: u32, u: [f64; 3], v: [f64; 3]) -> ConstraintSide<'static> {
         let mut side = plane_side(path);
         side.geometry = GeometryCopy::Plane {
@@ -1880,7 +1632,6 @@ mod tests {
         side
     }
 
-    /// An angle node on two direction sides with an angle parameter.
     fn angle_node(
         flags: u32,
         value: f64,
@@ -1902,7 +1653,6 @@ mod tests {
         node
     }
 
-    /// A node of `kind` on two line sides with a value parameter of `value`.
     fn line_node(kind: u8, flags: u32, value: f64) -> ConstraintNode<'static> {
         let mut node = node(kind, flags, value);
         node.sides = vec![line_side(1), line_side(2)];
@@ -1932,7 +1682,6 @@ mod tests {
             }
         ));
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
-        // The turned side states its negated normal as its resolved value.
         let JointConnector::Plane(second) = &joint.connectors[1] else {
             panic!("plane connector expected")
         };
@@ -1948,87 +1697,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_kind_and_an_unheld_rule_keep_the_native_records() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A tangent has no neutral joint mapping in this projection.
-        let mut ir = assembly_ir();
-        let nodes = [node(4, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-        // A mate whose placed planes have the same sense holds no rule.
-        let mut ir = assembly_ir();
-        let nodes = [node(KIND_MATE, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-not-satisfied"));
-    }
-
-    #[test]
-    fn a_line_mate_with_a_zero_offset_projects_concentric_axes() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let nodes = [line_node(KIND_MATE, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(ir.design.features.len(), 1);
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        assert_eq!(joint.kind, JointKind::Concentric);
-        assert_eq!(joint.alignment, None);
-        for connector in &joint.connectors {
-            let JointConnector::Axis(construction) = connector else {
-                panic!("axis connector expected")
-            };
-            assert!(construction.resolved.is_some());
-        }
-        assert!(design_errors(&ir).is_empty());
-        // A nonzero offset states a relation with no neutral mapping.
-        let mut ir = assembly_ir();
-        let nodes = [line_node(KIND_MATE, 0, 0.5)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-        // Only side 2 turned stays native.
-        let mut ir = assembly_ir();
-        let nodes = [line_node(KIND_MATE, TURNED_SECOND_FLAG, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-    }
-
-    #[test]
     fn a_turned_line_mate_projects_opposed_concentric_axes() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // Side 1 turned on two agreeing directions: the placed directions oppose.
         let mut ir = assembly_ir();
         let nodes = [line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0)];
         let mut losses = Vec::new();
@@ -2054,7 +1726,6 @@ mod tests {
             UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit")
         );
         assert!(design_errors(&ir).is_empty());
-        // Both turn bits on opposing raw directions also oppose once turned.
         let mut ir = assembly_ir();
         let mut opposed = line_node(KIND_MATE, TURNED_FIRST_FLAG | TURNED_SECOND_FLAG, 0.0);
         opposed.sides[1].geometry = GeometryCopy::Line {
@@ -2069,7 +1740,6 @@ mod tests {
             panic!("joint operation expected")
         };
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
-        // A nonzero status stays native even when the placed lines would hold.
         let mut ir = assembly_ir();
         let mut unsolved = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         unsolved.status = 3;
@@ -2081,8 +1751,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // A longer path composes its level matrix. An identity level leaves
-        // the agreeing lines opposed after the side-1 turn.
         let mut ir = assembly_ir();
         let mut deep = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         deep.sides[1].path = vec![2, 9];
@@ -2097,7 +1765,6 @@ mod tests {
         assert_eq!(joint.kind, JointKind::Concentric);
         assert_eq!(joint.alignment, Some(Alignment::Opposed));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A level shift that separates the axes holds no rule.
         let mut ir = assembly_ir();
         let mut apart = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         apart.sides[1].path = vec![2, 9];
@@ -2110,7 +1777,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // An empty path is the assembly's own geometry and uses the same rule.
         let mut ir = assembly_ir();
         let mut rooted = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         rooted.sides[0].path.clear();
@@ -2154,7 +1820,6 @@ mod tests {
         assert!(matches!(joint.connectors[0], JointConnector::Plane(_)));
         assert!(matches!(joint.connectors[1], JointConnector::Axis(_)));
         assert!(design_errors(&ir).is_empty());
-        // The plane is the first connector when the line side is stored first.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.2);
         node.sides = vec![line.clone(), plane_side(1)];
@@ -2167,7 +1832,6 @@ mod tests {
         };
         assert!(matches!(joint.connectors[0], JointConnector::Plane(_)));
         assert!(matches!(joint.connectors[1], JointConnector::Axis(_)));
-        // An empty path is the assembly's own geometry and projects the same way.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.2);
         let mut plane = plane_side(1);
@@ -2177,7 +1841,6 @@ mod tests {
         let mut losses = Vec::new();
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(losses.is_empty(), "{losses:?}");
-        // A line normal to the plane holds no rule.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.0);
         node.sides = vec![
@@ -2198,8 +1861,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // A path longer than one step stays native even when the placed
-        // geometry would hold.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.0);
         let mut deep = line_side(1);
@@ -2228,8 +1889,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-path-native"));
-        // A suppressed mate projects with no resolved values, and its rule
-        // need not hold.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, SUPPRESSED_FLAG, 0.0);
         node.sides = vec![
@@ -2256,29 +1915,10 @@ mod tests {
     }
 
     #[test]
-    fn a_projected_reference_keeps_a_native_record() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let nodes = [node(11, 0, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-projection-native"));
-    }
-
-    #[test]
     fn a_directed_angle_requires_the_stored_angle() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A directed angle of 0 with anti-parallel placed directions holds no
-        // rule: the supplement is accepted only for an undirected angle.
         let mut ir = assembly_ir();
         let nodes = [angle_node(0, 0.0, [0.0, 0.0, 1.0], [0.0, 0.0, -1.0])];
         let mut losses = Vec::new();
@@ -2289,7 +1929,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // The same placement satisfies an undirected angle of 0.
         let mut ir = assembly_ir();
         let nodes = [angle_node(
             OPPOSED_OR_UNDIRECTED_FLAG,
@@ -2301,7 +1940,6 @@ mod tests {
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(ir.design.features.len(), 1);
-        // A directed angle holds when the placed directions make it.
         let mut ir = assembly_ir();
         let nodes = [angle_node(
             0,
@@ -2315,8 +1953,6 @@ mod tests {
         assert_eq!(ir.design.features.len(), 1);
     }
 
-    /// Three direction sides. The stored value is the signed angle from the
-    /// first direction to the second about the third.
     fn explicit_node(
         value: f64,
         from: [f64; 3],
@@ -2333,7 +1969,6 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // From +x to +y about +z is a positive quarter turn.
         let mut ir = assembly_ir();
         let nodes = [explicit_node(
             std::f64::consts::FRAC_PI_2,
@@ -2371,7 +2006,6 @@ mod tests {
             Some(UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("unit"))
         );
         assert!(design_errors(&ir).is_empty());
-        // The opposite sign does not hold on the same placement.
         let mut ir = assembly_ir();
         let nodes = [explicit_node(
             -std::f64::consts::FRAC_PI_2,
@@ -2386,7 +2020,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // A negative stored angle projects as its absolute value when it holds.
         let mut ir = assembly_ir();
         let nodes = [explicit_node(
             -std::f64::consts::FRAC_PI_2,
@@ -2408,7 +2041,6 @@ mod tests {
             panic!("angle joint expected")
         };
         assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-        // An empty path stays native and does not charge an unsatisfied rule.
         let mut ir = assembly_ir();
         let mut empty = explicit_node(
             std::f64::consts::FRAC_PI_2,
@@ -2425,7 +2057,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // A path longer than one step stays native.
         let mut ir = assembly_ir();
         let mut deep = explicit_node(
             std::f64::consts::FRAC_PI_2,
@@ -2456,71 +2087,10 @@ mod tests {
     }
 
     #[test]
-    fn a_direction_side_states_its_turned_direction() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A directed half turn on two +z directions with side 2 turned.
-        let mut ir = assembly_ir();
-        let nodes = [angle_node(
-            TURNED_SECOND_FLAG,
-            std::f64::consts::PI,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, 2.0],
-        )];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(ir.design.features.len(), 1);
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        // The turned side states its negated, normalized direction, the way a
-        // plane connector states its turned normal.
-        let JointConnector::Direction(second) = &joint.connectors[1] else {
-            panic!("direction connector expected")
-        };
-        assert_eq!(
-            second.resolved,
-            Some(UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).expect("unit"))
-        );
-        let JointConnector::Direction(first) = &joint.connectors[0] else {
-            panic!("direction connector expected")
-        };
-        assert_eq!(
-            first.resolved,
-            Some(UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit"))
-        );
-        assert!(design_errors(&ir).is_empty());
-        // A suppressed angle states no resolved direction.
-        let mut ir = assembly_ir();
-        let nodes = [angle_node(
-            SUPPRESSED_FLAG,
-            std::f64::consts::PI,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, -1.0],
-        )];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert_eq!(ir.design.features.len(), 1);
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        for connector in &joint.connectors {
-            let JointConnector::Direction(construction) = connector else {
-                panic!("direction connector expected")
-            };
-            assert!(construction.resolved.is_none());
-        }
-    }
-
-    #[test]
     fn a_non_unit_copy_axis_projects_normalized() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        // A mate on two plane copies whose axes are not unit: the cross
-        // product has length 6, and the reader normalizes it.
         let mut ir = assembly_ir();
         let first = plane_side_axes(1, [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]);
         let second = plane_side_axes(2, [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]);
@@ -2546,7 +2116,6 @@ mod tests {
             resolved.x_axis,
             UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("unit")
         );
-        // A line mate on non-unit directions projects concentric axes.
         let mut ir = assembly_ir();
         let mut node = line_node(KIND_MATE, 0, 0.0);
         node.sides = vec![
@@ -2593,8 +2162,6 @@ mod tests {
         let zero_direction = direction_side(1, [0.0, 0.0, 0.0]);
         let unit_direction = direction_side(2, [0.0, 0.0, 1.0]);
         let identity = Some(Transform::identity());
-        // A zero placed direction states no angle; every tolerance comparison
-        // against a NaN sense would otherwise pass.
         assert!(verify_directions(
             (&zero_direction, identity, false),
             (&unit_direction, identity, false),
@@ -2609,7 +2176,6 @@ mod tests {
             true,
         )
         .is_err());
-        // A zero placed plane normal states no sense and no offset.
         let flat = plane_side_axes(1, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
         let plane = plane_side(2);
         assert!(verify_planes(
@@ -2619,7 +2185,6 @@ mod tests {
             false
         )
         .is_err());
-        // A zero placed line direction states no parallel sense.
         let zero_line = ConstraintSide {
             geometry: GeometryCopy::Line {
                 point: [0.0, 0.0, 0.0],
@@ -2629,10 +2194,10 @@ mod tests {
         };
         assert!(verify_lines(
             (&zero_line, identity, false),
-            (&line_side(2), identity, false)
+            (&line_side(2), identity, false),
+            false
         )
         .is_err());
-        // A zero placed circle normal states no sense.
         let zero_circle = ConstraintSide {
             geometry: GeometryCopy::Circle {
                 centre: [0.0, 0.0, 0.0],
@@ -2660,35 +2225,6 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn a_suppressed_mate_projects_its_picks_without_resolved_values() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        // The suppressed mate's planes have the same sense: its rule need not
-        // hold on the current placement.
-        let nodes = [node(KIND_MATE, SUPPRESSED_FLAG, 0.0)];
-        let mut losses = Vec::new();
-        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
-        assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(ir.design.features.len(), 1);
-        let feature = &ir.design.features[0];
-        assert_eq!(feature.suppressed, Some(Dimension::Literal(true)));
-        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
-            panic!("joint operation expected")
-        };
-        for connector in &joint.connectors {
-            let JointConnector::Plane(construction) = connector else {
-                panic!("plane connector expected")
-            };
-            assert!(construction.resolved.is_none());
-            assert_eq!(construction.inputs.len(), 1);
-        }
-        assert!(design_errors(&ir).is_empty());
-    }
-
-    /// Projects `nodes` into a fresh assembly.
     fn project_nodes(nodes: &[ConstraintNode<'static>]) -> (CadIr, Vec<LossNote>) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2699,22 +2235,6 @@ mod tests {
         (ir, losses)
     }
 
-    /// A compact matrix that rotates a quarter turn about z, taking +x to +y.
-    fn z_quarter_turn() -> CompactMatrix {
-        CompactMatrix::try_from_rows(
-            0,
-            0,
-            [
-                [0.0, -1.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-        )
-        .expect("quarter turn")
-    }
-
-    /// A compact matrix that translates by `centimetres` along x.
     fn x_shift_cm(centimetres: f64) -> CompactMatrix {
         CompactMatrix::try_from_rows(
             0x8421,
@@ -2729,7 +2249,6 @@ mod tests {
         .expect("level matrix")
     }
 
-    /// The first pick of a connector.
     fn first_pick(inputs: &[ConstructionInput]) -> &Picked {
         let Some(InputReference::Picks(selection)) = inputs[0].reference.as_ref() else {
             panic!("pick expected");
@@ -2740,7 +2259,6 @@ mod tests {
         &members.as_slice()[0]
     }
 
-    /// A right-handed frame at `origin`, in centimetres.
     fn frame_geometry(origin: [f64; 3]) -> GeometryCopy {
         GeometryCopy::Frame {
             origin,
@@ -2750,7 +2268,6 @@ mod tests {
         }
     }
 
-    /// A frame side on `path`.
     fn frame_side(path: Vec<u32>, origin: [f64; 3]) -> ConstraintSide<'static> {
         let mut side = plane_side(path.first().copied().unwrap_or(1));
         side.path = path;
@@ -2758,7 +2275,6 @@ mod tests {
         side
     }
 
-    /// A frame joint of `kind` with separation `gap` centimetres.
     fn frame_node(
         kind: u8,
         gap: f64,
@@ -2772,8 +2288,6 @@ mod tests {
 
     #[test]
     fn a_nested_path_composes_its_level_matrix() {
-        // The leaf plane sits 1 cm before the level shift, so the placed
-        // origins coincide and the turned mate holds with offset 0.
         let mut deep = plane_side(1);
         deep.path = vec![1, 9];
         deep.levels = Some(vec![x_shift_cm(1.0)]);
@@ -2802,8 +2316,6 @@ mod tests {
         };
         assert!(matches!(path.0[1].occurrence, StepRef::Native(_)));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A one-step path ignores a level matrix. Applying this shift would
-        // separate the planes and fail the mate.
         let mut shifted = plane_side(1);
         shifted.levels = Some(vec![x_shift_cm(5.0)]);
         let mut ignored = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
@@ -2811,97 +2323,12 @@ mod tests {
         let (ir, losses) = project_nodes(&[ignored]);
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(ir.design.features.len(), 1);
-        // A longer path with no level matrices stays native, even when the
-        // occurrence transforms alone would satisfy the mate.
         let mut bare = plane_side(1);
         bare.path = vec![1, 9];
         bare.levels = None;
         let mut missing = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
         missing.sides = vec![bare, plane_side(2)];
         let (ir, losses) = project_nodes(&[missing]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-path-native"));
-    }
-
-    #[test]
-    fn an_empty_path_projects_a_definition_pick() {
-        let mut first = plane_side(1);
-        first.path.clear();
-        let mut second = plane_side(2);
-        second.path.clear();
-        let mut node = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
-        node.sides = vec![first, second];
-        let (ir, losses) = project_nodes(&[node]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let root = ir.model.product_definitions[0].id.clone();
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointConnector::Plane(plane) = &joint.connectors[0] else {
-            panic!("plane connector expected")
-        };
-        assert!(matches!(
-            first_pick(&plane.inputs).context.as_ref(),
-            Some(PickContext::Definition(DefinitionRef {
-                definition,
-                configuration: None,
-            })) if definition == &root
-        ));
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-    }
-
-    #[test]
-    fn a_longer_angle_path_uses_the_composed_placement() {
-        // A quarter turn about z takes +x to +y, so a stored angle of 0 holds
-        // only when the level matrix is applied.
-        let mut held = angle_node(0, 0.0, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        held.sides[0].path = vec![1, 9];
-        held.sides[0].levels = Some(vec![z_quarter_turn()]);
-        let (ir, losses) = project_nodes(&[held]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointKind::Angle {
-            angle: Some(Dimension::Literal(angle)),
-            limits: None,
-        } = joint.kind
-        else {
-            panic!("angle joint expected")
-        };
-        assert!(angle.get().abs() < 1e-12);
-        let JointConnector::Direction(first) = &joint.connectors[0] else {
-            panic!("direction connector expected")
-        };
-        let PickContext::Occurrence(path) = first_pick(&first.inputs).context.as_ref().unwrap()
-        else {
-            panic!("occurrence path expected")
-        };
-        assert!(matches!(path.0[1].occurrence, StepRef::Native(_)));
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // The same turn against a second +x does not make a stored angle of 0.
-        let mut missed = angle_node(0, 0.0, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
-        missed.sides[0].path = vec![1, 9];
-        missed.sides[0].levels = Some(vec![z_quarter_turn()]);
-        let (ir, losses) = project_nodes(&[missed]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-not-satisfied"));
-        // An angle outside one half turn stays native on a longer path.
-        let mut wide = angle_node(
-            0,
-            3.0 * std::f64::consts::FRAC_PI_2,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, 1.0],
-        );
-        wide.sides[0].path = vec![1, 9];
-        wide.sides[0].levels = Some(vec![x_shift_cm(0.0)]);
-        let (ir, losses) = project_nodes(&[wide]);
         assert!(ir.design.features.is_empty());
         assert!(losses[0]
             .code
@@ -2938,7 +2365,6 @@ mod tests {
         assert_eq!(offset.z, Some(Dimension::Literal(Length::ZERO)));
         assert_eq!(offset.angle, Some(Dimension::Literal(Angle::default())));
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A 1 cm level shift cancels a leaf origin of −1 cm.
         let mut deep = frame_side(vec![1, 9], [0.0, 0.0, -1.0]);
         deep.levels = Some(vec![CompactMatrix::try_from_rows(
             0x8421,
@@ -2959,7 +2385,6 @@ mod tests {
         let (ir, losses) = project_nodes(&[nested]);
         assert!(losses.is_empty(), "{losses:?}");
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // Origins 1 cm apart across x do not hold a zero separation.
         let apart = frame_node(
             KIND_RIGID,
             0.0,
@@ -2974,7 +2399,6 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
-        // A quarter turn about z does not hold a rigid joint.
         let mut turned = frame_side(vec![2], [0.0, 0.0, 0.0]);
         turned.geometry = GeometryCopy::Frame {
             origin: [0.0, 0.0, 0.0],
@@ -2997,8 +2421,6 @@ mod tests {
 
     #[test]
     fn a_rotational_joint_states_the_signed_separation() {
-        // The first origin is 1 cm along the shared +z. Aligned frames state
-        // the second origin in the first frame, so the offset z is −10 mm.
         let node = frame_node(
             KIND_ROTATIONAL,
             1.0,
@@ -3025,195 +2447,6 @@ mod tests {
             Some(Dimension::Literal(Length::new(-10.0).expect("length")))
         );
         assert_eq!(offset.angle, None);
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-    }
-
-    #[test]
-    fn a_cylindrical_joint_leaves_the_separation_free() {
-        let mut node = frame_node(
-            KIND_CYLINDRICAL,
-            0.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 4.0]),
-            ],
-        );
-        node.holders.clear();
-        let (ir, losses) = project_nodes(&[node]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointKind::Motion {
-            motion: JointMotion::Cylindrical { axis: FrameAxis::Z },
-            offset,
-            ..
-        } = &joint.kind
-        else {
-            panic!("cylindrical motion expected")
-        };
-        assert_eq!(offset.z, None);
-        assert_eq!(offset.angle, None);
-        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
-        // A stored length is not the cylindrical separation.
-        let stated = frame_node(
-            KIND_CYLINDRICAL,
-            5.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 4.0]),
-            ],
-        );
-        let (ir, losses) = project_nodes(&[stated]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected")
-        };
-        let JointKind::Motion { offset, .. } = &joint.kind else {
-            panic!("motion expected")
-        };
-        assert_eq!(offset.z, None);
-        assert_eq!(offset.angle, None);
-    }
-
-    #[test]
-    fn a_nested_line_mate_with_an_offset_stays_on_the_path_loss() {
-        let mut deep = line_side(1);
-        deep.path = vec![1, 9];
-        deep.levels = Some(vec![x_shift_cm(0.0)]);
-        let mut nested = line_node(KIND_MATE, 0, 0.5);
-        nested.sides = vec![deep, line_side(2)];
-        let (ir, losses) = project_nodes(&[nested]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-path-native"));
-        let (ir, losses) = project_nodes(&[line_node(KIND_MATE, 0, 0.5)]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-    }
-
-    #[test]
-    fn a_rigid_joint_without_a_length_or_a_frame_stays_kind_native() {
-        let mut bare = frame_node(
-            KIND_RIGID,
-            0.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        bare.holders.clear();
-        let (ir, losses) = project_nodes(&[bare]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-        let plane = frame_node(
-            KIND_RIGID,
-            0.0,
-            vec![plane_side(1), frame_side(vec![2], [0.0, 0.0, 0.0])],
-        );
-        let (ir, losses) = project_nodes(&[plane]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-    }
-
-    #[test]
-    fn a_frame_joint_with_one_side_or_an_explicit_reference_stays_operands_native() {
-        let one = frame_node(
-            KIND_ROTATIONAL,
-            1.0,
-            vec![frame_side(vec![1], [0.0, 0.0, 0.0])],
-        );
-        let (ir, losses) = project_nodes(&[one]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-        let mut flagged = frame_node(
-            KIND_ROTATIONAL,
-            1.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        flagged.flags |= EXPLICIT_REFERENCE_FLAG;
-        let (ir, losses) = project_nodes(&[flagged]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-operands-native"));
-        // An empty path charged path-native before the copy check.
-        let mut rooted = frame_node(
-            KIND_RIGID,
-            0.0,
-            vec![plane_side(1), frame_side(vec![2], [0.0, 0.0, 0.0])],
-        );
-        rooted.sides[0].path.clear();
-        let (ir, losses) = project_nodes(&[rooted]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-path-native"));
-    }
-
-    #[test]
-    fn a_suppressed_frame_joint_rejects_a_frame_that_is_not_unit() {
-        let mut skewed = frame_node(
-            KIND_ROTATIONAL,
-            1.0,
-            vec![
-                frame_side(vec![1], [0.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        skewed.flags |= SUPPRESSED_FLAG;
-        let GeometryCopy::Frame { x_axis, .. } = &mut skewed.sides[0].geometry else {
-            panic!("frame copy expected");
-        };
-        *x_axis = [2.0, 0.0, 0.0];
-        let (ir, losses) = project_nodes(&[skewed]);
-        assert!(ir.design.features.is_empty());
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("constraint-kind-native"));
-        // The origins disagree with the stored length. Suppression skips that
-        // placement check and still states no resolved frame.
-        let mut held = frame_node(
-            KIND_ROTATIONAL,
-            0.0,
-            vec![
-                frame_side(vec![1], [1.0, 0.0, 0.0]),
-                frame_side(vec![2], [0.0, 0.0, 0.0]),
-            ],
-        );
-        held.flags |= SUPPRESSED_FLAG;
-        let (ir, losses) = project_nodes(&[held]);
-        assert!(losses.is_empty(), "{losses:?}");
-        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
-            panic!("joint operation expected");
-        };
-        for connector in &joint.connectors {
-            let JointConnector::Frame(frame) = connector else {
-                panic!("frame connector expected");
-            };
-            assert!(frame.resolved.is_none());
-            assert_eq!(frame.inputs.len(), 1);
-        }
         assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
     }
 }

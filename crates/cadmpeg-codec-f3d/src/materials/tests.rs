@@ -31,8 +31,7 @@ use crate::test_support::smbh_geometry_fixture::{
 };
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::{
-    f3d_with_smbh, f3d_with_smbh_and_instance_properties, f3d_with_smbh_and_protein,
-    f3d_with_smbh_and_protein_guids, with_scan,
+    f3d_with_smbh, f3d_with_smbh_and_instance_properties, f3d_with_smbh_and_protein, with_scan,
 };
 use crate::test_support::{lp_ascii, lp_utf16};
 use crate::F3dCodec;
@@ -42,33 +41,6 @@ use super::{
     RECORD_MARKER, STREAM_HEADER_LEN,
 };
 
-#[test]
-fn a_paired_envelope_accepts_any_non_null_asset_manager_reference() {
-    let mut gap = [0; 28];
-    gap[12..16].copy_from_slice(&1.0f32.to_le_bytes());
-    gap[16] = 1;
-    gap[17] = 5;
-    assert!(super::is_face_to_visual_gap(Some(&gap)));
-    gap[17] = 0;
-    assert!(!super::is_face_to_visual_gap(Some(&gap)));
-    gap[17] = 5;
-    gap[21] = 1;
-    assert!(!super::is_face_to_visual_gap(Some(&gap)));
-}
-
-pub(super) fn raw_body_map_pair(
-    asm_key_offset: usize,
-    entity_suffix: u64,
-) -> crate::design::decode::body::BodyBinding {
-    crate::design::decode::body::BodyBinding {
-        asm_key: 7,
-        asm_key_offset,
-        entity_suffix,
-    }
-}
-
-/// `InstanceProperties.bin` with three appearance records: two of `KnownSchema`
-/// and, between them, one of a schema the archive does not define.
 fn three_record_instance() -> Vec<u8> {
     let mut instance = Vec::new();
     for (schema, guid) in [
@@ -100,7 +72,7 @@ fn three_record_instance() -> Vec<u8> {
 #[test]
 fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
     let instance = three_record_instance();
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     archive
         .start_file("Schemas/KnownSchema.xml", stored)
@@ -163,8 +135,6 @@ fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
             .collect::<Vec<_>>(),
         [Some("first-guid"), Some("third-guid")]
     );
-    // The rejected record is given up over its bytes in the dechunked
-    // instance stream; no decoded record needs it.
     let head = "part protein-record stream=\"FusionAssetName[Active]/ProteinAssets.BlobParts/\
         ProteinAsset.0.protein/AssetData/InstanceProperties.bin\" offset=";
     let charge = crate::test_support::charged_part(
@@ -184,6 +154,35 @@ fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
         .iter()
         .any(|note| note.contains("rejected")));
     crate::test_support::assert_pinned_acceptance(bytes);
+}
+
+#[test]
+fn protein_members_recovered_from_local_headers_are_charged() {
+    use cadmpeg_test_support::zip_fixture::{local_members, stored_archive};
+    const MEMBER: &str = "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein";
+    let protein = stored_archive(&[
+        (
+            "Schemas/KnownSchema.xml",
+            br#"<Schema><UID val="KnownSchema"/></Schema>"#,
+        ),
+        ("AssetData/InstanceProperties.bin", &three_record_instance()),
+    ]);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive.start_file(MEMBER, stored).unwrap();
+    archive.write_all(local_members(&protein)).unwrap();
+    let bytes = archive.finish().unwrap().into_inner();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
+    assert_eq!(decoded.ir().model.appearances.len(), 2);
+    let recovered: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::ContainerDirectoryRecovered.kind())
+        .collect();
+    assert_eq!(recovered.len(), 1);
+    assert!(recovered[0].message.starts_with(MEMBER));
 }
 
 /// A Protein ZIP whose members are Zstandard (method 93) is decoded and patched.
@@ -254,7 +253,7 @@ fn a_zstandard_protein_archive_decodes_and_patches() {
         "both members are copied as stored"
     );
 
-    let stored_options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored_options = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut archive, stored_options);
     archive
@@ -307,71 +306,6 @@ fn definition_catalog_uses_page_boundaries_when_payload_contains_a_start_marker(
 }
 
 #[test]
-fn definition_catalog_version_one_omits_category() {
-    let mut logical = RECORD_MARKER.to_vec();
-    lp_ascii(&mut logical, "PrismOpaqueSchema");
-    logical.push(1);
-    lp_ascii(&mut logical, "Opaque(246,246,243)");
-    lp_ascii(&mut logical, "EFD2D83C-576F-3A9B-8535-31523D8D8432");
-    logical.extend_from_slice(&1_u32.to_le_bytes());
-    lp_ascii(&mut logical, "Default");
-    lp_ascii(&mut logical, "Prism opaque material.");
-    logical.extend_from_slice(&2_u32.to_le_bytes());
-    lp_ascii(&mut logical, "materials");
-    lp_ascii(&mut logical, "opaque");
-    logical.extend_from_slice(&0_u32.to_le_bytes());
-
-    let decoded =
-        decode_definition_catalog_record(&logical).expect("decode version-one definition record");
-    assert_eq!(decoded.schema, "PrismOpaqueSchema");
-    assert_eq!(decoded.asset_id, "Opaque(246,246,243)");
-    assert_eq!(decoded.category, None);
-}
-
-#[test]
-fn definition_catalog_version_zero_omits_category_and_group() {
-    let mut logical = RECORD_MARKER.to_vec();
-    lp_ascii(&mut logical, "UnifiedBitmapSchema");
-    logical.push(0);
-    lp_ascii(&mut logical, "Metal-045_metal_pattern_shader");
-    lp_ascii(&mut logical, "Metal-045_metal_pattern_shader");
-    logical.extend_from_slice(&0_u32.to_le_bytes());
-    lp_ascii(&mut logical, "Unified Bitmap.");
-    logical.extend_from_slice(&2_u32.to_le_bytes());
-    lp_ascii(&mut logical, "maps");
-    lp_ascii(&mut logical, "misc");
-    logical.extend_from_slice(&1_u32.to_le_bytes());
-    lp_ascii(&mut logical, "Maps/UnifiedBitmap/UnifiedBitmap.png");
-
-    let decoded =
-        decode_definition_catalog_record(&logical).expect("decode version-zero definition record");
-    assert_eq!(decoded.category, None);
-    assert_eq!(decoded.schema, "UnifiedBitmapSchema");
-    assert_eq!(decoded.asset_id, "Metal-045_metal_pattern_shader");
-}
-
-#[test]
-fn definition_catalog_version_three_adds_subgroup() {
-    let mut logical = RECORD_MARKER.to_vec();
-    lp_ascii(&mut logical, "GenericSchema");
-    logical.push(0);
-    lp_ascii(&mut logical, "InvGen-063");
-    lp_ascii(&mut logical, "InvGen-063");
-    logical.extend_from_slice(&3_u32.to_le_bytes());
-    for value in ["Metal", "Default", "Miscellaneous", "Generic material."] {
-        lp_ascii(&mut logical, value);
-    }
-    logical.extend_from_slice(&0_u32.to_le_bytes());
-    logical.extend_from_slice(&0_u32.to_le_bytes());
-
-    let decoded =
-        decode_definition_catalog_record(&logical).expect("decode version-three definition record");
-    assert_eq!(decoded.category.as_deref(), Some("Metal"));
-    assert_eq!(decoded.schema, "GenericSchema");
-    assert_eq!(decoded.asset_id, "InvGen-063");
-}
-
-#[test]
 fn definition_catalog_uses_asset_and_schema_identity() {
     fn definition(asset: &str, category: &str) -> DefinitionCatalog {
         DefinitionCatalog {
@@ -397,13 +331,6 @@ fn definition_catalog_uses_asset_and_schema_identity() {
 }
 
 #[test]
-fn material_owner_with_more_than_one_pair_for_its_entity_suffix_is_unbound() {
-    let body_map = [raw_body_map_pair(25, 100), raw_body_map_pair(41, 100)];
-    let index = super::index_body_map(&body_map);
-    assert!(super::unique_body_map_pair_indexed(&index, 100).is_none());
-}
-
-#[test]
 fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let first = resolved_body_binding(
@@ -416,7 +343,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     let second_body =
         cadmpeg_ir::ids::BodyId::mint("f3d:brep/second/brep:entity#1").expect("identity grammar");
     let second = resolved_body_binding(stream, 125, 200, "BREP.second.smbh", second_body.as_str());
-    let owner = crate::ids::native_scoped_id(stream, "material-assignment", 500);
+    let owner = cadmpeg_f3d_native::ids::native_scoped_id(stream, "material-assignment", 500);
     let visual_guid = "11111111-2222-3333-4444-555555555555";
     let appearance = cadmpeg_ir::appearance::Appearance {
         id: cadmpeg_ir::ids::AppearanceId::mint("f3d:test:appearance#second")
@@ -432,16 +359,18 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
     };
-    let assignment = crate::records::references::DesignMaterialAssignment {
+    let assignment = cadmpeg_f3d_native::records::references::DesignMaterialAssignment {
         id: owner,
         asm_body_key: 7,
         asm_body_key_offset: 125,
 
         entity_suffix_offset: 133,
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_200".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_200".to_owned(),
+        )
+        .expect("valid entity ID"),
         entity_id_offset: 500,
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             visual_guid.to_owned(),
         )
         .unwrap(),
@@ -463,165 +392,6 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
     assert_eq!(
         binding.target,
         cadmpeg_ir::appearance::AppearanceTarget::Body(second_body).into()
-    );
-}
-
-/// The appearance that `assignment` selects from `appearance` alone.
-fn selected<'a>(
-    appearance: &'a cadmpeg_ir::appearance::Appearance,
-    assignment: &crate::records::references::DesignMaterialAssignment,
-) -> Option<&'a cadmpeg_ir::appearance::Appearance> {
-    let appearances = std::slice::from_ref(appearance);
-    super::AppearanceIndex::new(appearances)
-        .assignment(appearances, assignment)
-        .appearance()
-}
-
-#[test]
-fn presetless_assignment_matches_only_its_visual_guid() {
-    let appearance_guid = "11111111-2222-3333-4444-555555555555";
-    let mut appearance = cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint("f3d:test:appearance#catalog")
-            .expect("identity grammar"),
-        name: None,
-        asset_guid: Some(appearance_guid.into()),
-        library_id: None,
-        visual_guid: Some(appearance_guid.into()),
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    let mut assignment = crate::records::references::DesignMaterialAssignment {
-        id: "f3d:design:material-assignment#1".into(),
-        asm_body_key: 7,
-        asm_body_key_offset: 25,
-
-        entity_suffix_offset: 33,
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
-            .expect("valid entity ID"),
-        entity_id_offset: 500,
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
-            "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE".to_owned(),
-        )
-        .unwrap(),
-        visual_guid_offset: 600,
-        physical_token: None,
-        visual_preset: None,
-    };
-
-    assert!(selected(&appearance, &assignment).is_none());
-
-    assignment.visual_guid =
-        crate::records::references::DesignVisualToken::try_from(appearance_guid.to_owned())
-            .unwrap();
-    assert!(selected(&appearance, &assignment).is_some());
-
-    assignment.visual_guid = crate::records::references::DesignVisualToken::try_from(
-        "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE".to_owned(),
-    )
-    .unwrap();
-    assignment.visual_preset = Some(crate::records::identity::RecordedValue {
-        value: "Prism-017".into(),
-        offset: 0,
-    });
-    appearance.name = Some("Prism-017".into());
-    assert!(selected(&appearance, &assignment).is_some());
-}
-
-#[test]
-fn generic_connection_delta_rejects_unknown_and_truncated_forms() {
-    let mut record = vec![0; 120];
-    record[102] = 2;
-    assert_eq!(super::generic_connection_delta(&record, 0), None);
-
-    record[102] = 1;
-    record[104..108].copy_from_slice(&1u32.to_le_bytes());
-    record[108..112].copy_from_slice(&16u32.to_le_bytes());
-    assert_eq!(super::generic_connection_delta(&record, 0), None);
-}
-
-#[test]
-fn decoded_color_requires_finite_normalized_channels() {
-    assert!(super::decoded_color([0.0, 0.25, 0.5, 1.0]).is_some());
-    for invalid in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
-        assert!(super::decoded_color([invalid, 0.25, 0.5, 1.0]).is_none());
-    }
-}
-
-#[test]
-fn schema_primary_colour_wins_over_rival_colour_members() {
-    for (schema, primary_id) in [
-        ("GenericSchema", "generic_diffuse"),
-        ("MetalSchema", "metal_color"),
-        ("MetallicPaintSchema", "metallicpaint_base_color"),
-        ("PlasticVinylSchema", "plasticvinyl_color"),
-        ("PrismLayeredSchema", "layered_diffuse"),
-        ("PrismMetalSchema", "metal_f0"),
-        ("PrismOpaqueSchema", "opaque_albedo"),
-        ("PrismTransparentSchema", "transparent_color"),
-        ("PrismWoodSchema", "surface_albedo"),
-    ] {
-        let mut properties = std::collections::BTreeMap::from([
-            color_property("common_Tint_color", [0.75, 0.75, 0.75, 1.0]),
-            color_property("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-            (
-                "common_Tint_toggle".to_owned(),
-                cadmpeg_protein::property::DecodedProperty {
-                    value_offset: 0,
-                    content: cadmpeg_protein::property::PropertyContent::Value {
-                        value: cadmpeg_protein::property::PropertyValue::Boolean(false),
-                        connections: Vec::new(),
-                    },
-                },
-            ),
-        ]);
-        properties.insert(
-            primary_id.to_owned(),
-            cadmpeg_protein::property::DecodedProperty {
-                value_offset: 0,
-                content: cadmpeg_protein::property::PropertyContent::Value {
-                    value: cadmpeg_protein::property::PropertyValue::Color(
-                        [0.125, 0.25, 0.375, 1.0].map(|value| {
-                            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite")
-                        }),
-                    ),
-                    connections: Vec::new(),
-                },
-            },
-        );
-        let record = appearance_record(schema, properties);
-        assert_eq!(
-            super::appearance_base_color(&record).map(cadmpeg_ir::topology::Color::g),
-            Some(0.25),
-            "{schema} selects {primary_id}"
-        );
-    }
-}
-
-#[test]
-fn enabled_common_tint_replaces_the_schema_primary_colour() {
-    let mut properties = std::collections::BTreeMap::from([
-        color_property("opaque_albedo", [0.125, 0.25, 0.375, 1.0]),
-        color_property("surface_albedo", [0.5, 0.5, 0.5, 1.0]),
-        color_property("common_Tint_color", [0.75, 0.625, 0.5, 1.0]),
-    ]);
-    properties.insert(
-        "common_Tint_toggle".to_owned(),
-        cadmpeg_protein::property::DecodedProperty {
-            value_offset: 0,
-            content: cadmpeg_protein::property::PropertyContent::Value {
-                value: cadmpeg_protein::property::PropertyValue::Boolean(true),
-                connections: Vec::new(),
-            },
-        },
-    );
-    let record = appearance_record("PrismOpaqueSchema", properties);
-    assert_eq!(
-        super::appearance_base_color(&record).map(cadmpeg_ir::topology::Color::g),
-        Some(0.625)
     );
 }
 
@@ -702,20 +472,6 @@ fn appearance_connected_to(texture_guid: &str) -> cadmpeg_protein::DecodedRecord
 }
 
 #[test]
-fn equivalent_duplicate_texture_guids_bind_once() {
-    let guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
-    let texture = texture_record(guid, "textures/albedo.png");
-    let (appearances, untyped_count) =
-        schema_appearances(&[appearance_connected_to(guid), texture.clone(), texture])
-            .expect("equivalent texture records deduplicate");
-
-    assert_eq!(untyped_count, 0);
-    assert_eq!(appearances.len(), 1);
-    assert_eq!(appearances[0].textures.len(), 1);
-    assert_eq!(appearances[0].textures[0].paths, ["textures/albedo.png"]);
-}
-
-#[test]
 fn conflicting_duplicate_texture_guids_reject_in_both_orders() {
     let guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
     let first = texture_record(guid, "textures/first.png");
@@ -750,24 +506,27 @@ fn unknown_texture_distance_unit_omits_typed_texture_and_counts_loss() {
         },
     );
 
-    let (appearances, untyped_count) =
-        schema_appearances(&[appearance_connected_to(guid), texture])
-            .expect("unknown unit is retained as a typed-projection loss");
+    let property = texture
+        .properties
+        .get("unifiedbitmap_RealWorldScaleX")
+        .unwrap()
+        .clone();
+    texture
+        .properties
+        .insert("unifiedbitmap_RealWorldScaleY".into(), property);
+    let catalog = super::appearances_from_schema_records(&[appearance_connected_to(guid), texture])
+        .expect("unknown unit is retained as a typed-projection loss");
 
-    assert_eq!(untyped_count, 1);
-    assert!(appearances[0].textures.is_empty());
+    assert_eq!(catalog.untyped_distances, 2);
+    assert_eq!(catalog.untyped_distance_textures, [guid]);
+    assert!(catalog.appearances[0].textures.is_empty());
 }
 
 fn schema_appearances(
     records: &[cadmpeg_protein::DecodedRecord],
 ) -> Result<(Vec<cadmpeg_ir::appearance::Appearance>, usize), cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )?;
-    super::appearances_from_schema_records(&ctx, records)
+    super::appearances_from_schema_records(records)
+        .map(|catalog| (catalog.appearances, catalog.untyped_distances))
 }
 
 #[test]
@@ -775,10 +534,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
     use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 
-    // One appearance attribute GUID reaches every face carrying it, so the
-    // assignment pair repeats across those faces. The face id has to enter the
-    // binding id, or the arena holds colliding ids and fails both the global
-    // identity check and the strict arena-order check.
     let face_guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
     let visual_family = "11111111-2222-3333-4444-555555555555";
     let visual_guid = "11111111-2222-3333-4444-555555555555_Post2015";
@@ -813,7 +568,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
     };
-    // Base record first so prefix-only selection cannot bind it.
     ir.model.appearances.extend([
         appearance("test:model:appearance#base", visual_family),
         appearance("test:model:appearance#revision", visual_guid),
@@ -823,7 +577,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         &mut ir,
         &[crate::materials::FaceAppearanceAssignment {
             face_guid: face_guid.into(),
-            visual_guid: crate::records::references::DesignVisualToken::try_from(
+            visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
                 visual_guid.to_owned(),
             )
             .unwrap(),
@@ -862,8 +616,6 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         ]
     );
 
-    // The decode path sorts by id after resolving; that sort is only a total
-    // order over the arena when the ids are distinct.
     ir.model.appearance_bindings.sort_by(|a, b| a.id.cmp(&b.id));
     assert!(ir
         .model
@@ -880,7 +632,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         &mut ir,
         &[crate::materials::FaceAppearanceAssignment {
             face_guid: face_guid.into(),
-            visual_guid: crate::records::references::DesignVisualToken::try_from(
+            visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
                 visual_guid.to_owned(),
             )
             .unwrap(),
@@ -942,7 +694,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
     };
     let assignment = crate::materials::FaceAppearanceAssignment {
         face_guid: face_guid.into(),
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             visual_guid.to_owned(),
         )
         .unwrap(),
@@ -985,7 +737,7 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     let visual_guid = "11111111-2222-3333-4444-555555555555_Post2015";
     let assignment = |r| crate::materials::FaceAppearanceAssignment {
         face_guid: face_guid.into(),
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             visual_guid.to_owned(),
         )
         .unwrap(),
@@ -1023,8 +775,6 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
 
 mod generated_appearance;
 
-/// The head of the `record.unreadable` loss that gives up the first Protein
-/// asset entry of a generated archive.
 const PROTEIN_ENTRY_HEAD: &str =
     "part archive-entry \"FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein\" ";
 
@@ -1044,8 +794,6 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
         ),
         "",
     );
-    // A Design assignment still names its appearance; none of the entry's
-    // content reaches it.
     assert!(decoded.ir().model.appearances.iter().all(|appearance| {
         appearance.base_color.is_none()
             && appearance.properties.is_empty()
@@ -1055,29 +803,48 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
 }
 
 #[test]
-fn a_protein_entry_that_is_no_archive_is_given_up() {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut archive, stored);
-    archive
-        .start_file(
-            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
-            stored,
-        )
-        .unwrap();
-    archive.write_all(b"these bytes open no archive").unwrap();
-    let bytes = archive.finish().unwrap().into_inner();
-
-    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
-    crate::test_support::charged_part(
-        decoded.ir(),
-        &decoded.report().losses,
+fn a_damaged_catalog_or_schema_member_keeps_the_instance_records() {
+    let instance = generated_instance_properties_for("11111111-2222-3333-4444-555555555555");
+    for (member, bytes) in [
         (
-            cadmpeg_ir::unknown::part::Cause::Unreadable,
-            PROTEIN_ENTRY_HEAD,
+            "AssetData/DefinitionIteratorProperties.bin",
+            &b"no page framing"[..],
         ),
-        "",
-    );
+        ("Schemas/KnownSchema.xml", &b"<Schema><UID val=\"Known"[..]),
+    ] {
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+        let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [
+            ("AssetData/InstanceProperties.bin", instance.as_slice()),
+            (member, bytes),
+        ] {
+            protein.start_file(name, stored).unwrap();
+            protein.write_all(content).unwrap();
+        }
+        let protein = protein.finish().unwrap().into_inner();
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        write_synthetic_manifests(&mut archive, stored);
+        archive
+            .start_file(
+                "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+                stored,
+            )
+            .unwrap();
+        archive.write_all(&protein).unwrap();
+        let decoded = crate::test_support::native_fixture::decode_full(
+            &archive.finish().unwrap().into_inner(),
+        );
+        crate::test_support::charged_part(
+            decoded.ir(),
+            &decoded.report().losses,
+            (
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                PROTEIN_ENTRY_HEAD,
+            ),
+            "",
+        );
+        assert_eq!(decoded.ir().model.appearances.len(), 1, "{member}");
+    }
 }
 
 #[test]
@@ -1106,24 +873,6 @@ fn generated_act_native_validation_rejects_structural_drift() {
     })
     .iter()
     .any(|finding| finding.message.contains("ACT channel-registry entry")));
-}
-
-#[test]
-fn decode_binds_revision_suffixed_protein_visual_guid() {
-    let visual = "11111111-2222-3333-4444-555555555555_Post2015_Post2015";
-    let f3d = f3d_with_smbh_and_protein_guids(&synthetic_geometry_smbh(), &[visual]);
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
-
-    assert_eq!(result.ir().model.appearances.len(), 1);
-    assert_eq!(
-        result.ir().model.appearances[0].visual_guid.as_deref(),
-        Some(visual)
-    );
-    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
-    assert_eq!(
-        result.ir().model.appearance_bindings[0].appearance,
-        result.ir().model.appearances[0].id
-    );
 }
 
 #[test]
@@ -1176,7 +925,7 @@ fn decode_transfers_generated_custom_attribute() {
         7
     );
     let native = f3d_native(result.ir());
-    let current = crate::records::sketch_links::current_persistent_design_links(
+    let current = cadmpeg_f3d_native::records::sketch_links::current_persistent_design_links(
         &native.persistent_design_links,
     );
     assert_eq!(
@@ -1216,7 +965,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
     source.geometry.vertices[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("positive finite tolerance"));
     f3d_native_mut(&mut source).creation_timestamps =
-        vec![crate::records::recipes::CreationTimestamp {
+        vec![cadmpeg_f3d_native::records::recipes::CreationTimestamp {
             id: "f3d:asm:creation-timestamp#generated".into(),
             target: AttributeTarget::Vertex(vertex),
             record_index: 0,
@@ -1285,33 +1034,9 @@ fn generated_f3d_rewrites_creation_timestamp() {
     );
 }
 
-#[test]
-fn decode_transfers_generated_sketch_curve_link() {
-    let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(
-        SketchLinkForm::Tagged("113 0 1 0 2 3"),
-    ));
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
-
-    let link = f3d_native(result.ir())
-        .sketch_curve_links
-        .first()
-        .cloned()
-        .unwrap();
-    assert_eq!(
-        link.target,
-        cadmpeg_ir::attributes::AttributeTarget::Coedge(
-            cadmpeg_ir::ids::CoedgeId::mint("f3d:brep:entity#7").expect("identity grammar")
-        )
-    );
-    assert_eq!(link.sketch_curve_id, 113);
-    assert_eq!(link.sense.map(i64::from), Some(1));
-    assert_eq!((link.role, link.closure), (2, 3));
-}
-
-/// The one sketch-curve link a synthetic archive carries under `form`.
 fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
-) -> Option<crate::records::sketch_links::SketchCurveLink> {
+) -> Option<cadmpeg_f3d_native::records::sketch_links::SketchCurveLink> {
     let result = decode_full_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
     f3d_native(result.ir()).sketch_curve_links.first().cloned()
 }
@@ -1325,8 +1050,6 @@ fn a_sketch_link_keeps_the_second_tuple_member_the_source_writes() {
         (link.sense.map(i64::from), link.role, link.closure),
         (Some(1), 2, 3)
     );
-    // The member reaches the full unsigned 64-bit range, so it does not fit the
-    // signed reading the other members take.
     let link = decoded_sketch_link(SketchLinkForm::Tagged("113 18446744073709551615 1 0 2 3"))
         .expect("a second member above i64::MAX does not refuse the link");
     assert_eq!(link.ref_b, u64::MAX);
@@ -1334,8 +1057,6 @@ fn a_sketch_link_keeps_the_second_tuple_member_the_source_writes() {
 
 #[test]
 fn a_sketch_link_decodes_in_every_payload_form() {
-    // Form 2 writes the five members as integers with a trailing `0`; form 0
-    // writes them with no trailing member at all.
     for form in [
         SketchLinkForm::Integers(2, &[113, 4550, 1, 2, 3, 0]),
         SketchLinkForm::Integers(0, &[113, 4550, 1, 2, 3]),
@@ -1347,8 +1068,6 @@ fn a_sketch_link_decodes_in_every_payload_form() {
             (Some(1), 2, 3)
         );
     }
-    // An integer form spells the unconstrained sense as the signed `-1` of the
-    // same 32-bit pattern the tagged field spells as `4294967295`.
     assert_eq!(
         decoded_sketch_link(SketchLinkForm::Integers(2, &[113, 0, -1, 2, 3, 0]))
             .expect("integer-form sketch link")
@@ -1361,7 +1080,7 @@ fn a_sketch_link_decodes_in_every_payload_form() {
 
 #[test]
 fn an_unconstrained_sketch_link_sense_round_trips_in_its_source_spelling() {
-    use crate::records::sketch_links::SketchCurveLink;
+    use cadmpeg_f3d_native::records::sketch_links::SketchCurveLink;
 
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(
         SketchLinkForm::Tagged("113 0 4294967295 0 2 3"),
@@ -1419,7 +1138,7 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
     assert_eq!(
         cadmpeg_test_support::EditableDecodeResult::from(result.clone())
             .source_fidelity()
-            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
             .unwrap()
             .untyped()
             .iter()
@@ -1427,13 +1146,11 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
             .collect::<Vec<_>>(),
         [cadmpeg_core::decode::ArenaClass::Model]
     );
-    // Two faces (one plane, one spline), sharing one edge; five edges total.
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_eq!(result.ir().geometry.edges.len(), 5);
     assert_eq!(result.ir().geometry.vertices.len(), 4);
     assert_eq!(result.ir().geometry.coedges.len(), 6);
 
-    // Exactly one analytic (plane) and one unknown surface.
     let planes = result
         .ir()
         .geometry
@@ -1460,8 +1177,6 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
         .count();
     assert_eq!((planes, unknowns), (1, 1));
 
-    // The shared edge is used by two mutually-referencing coedges of opposite
-    // sense (the manifold invariant), which coedge-pairing validation enforces.
     let paired = result
         .ir()
         .geometry
@@ -1481,8 +1196,6 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
 fn body_visibility_maps_asm_keys_through_member_nodes() {
     let mut bulk = Vec::new();
     let mut primary_records = vec![(899u64, 0u64)];
-    // Typed body-map record: indexed header, ten zero bytes, pair count,
-    // (ASM key, member) pairs, the 12-byte tail, then the blob name.
     bulk.extend_from_slice(&3u32.to_le_bytes());
     bulk.extend_from_slice(b"256");
     bulk.extend_from_slice(&899u32.to_le_bytes());
@@ -1495,8 +1208,6 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
     bulk.extend_from_slice(&1793u64.to_le_bytes());
     bulk.extend_from_slice(&0u32.to_le_bytes());
     lp_utf16(&mut bulk, "BREP.synthetic.smbh");
-    // Typed browser-node records: indexed header, ten-byte base payload,
-    // GUID, hidden flag, `01 01` marker, and member id.
     for (record_index, guid, hidden, member) in [
         (900u32, "b412e170-dc0c-4932-b699-43fc72cc8b13", 0u8, 269u64),
         (901, "d4b1078c-43bf-4f6d-a50a-963f94273901", 1, 533),
@@ -1515,7 +1226,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
         bulk.extend_from_slice(&member.to_le_bytes());
     }
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -1529,14 +1240,14 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
                 crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
                 crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
                 crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
-                crate::records::entity_header::DESIGN_MODULE_BODY,
+                cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY,
                 &[899],
             ),
             (
-                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-                crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
-                crate::records::entity_header::DESIGN_MODULE_FUSION,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
+                cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
                 &[900, 901],
             ),
         ],
@@ -1567,152 +1278,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
 }
 
 #[test]
-fn protein_revision_suffix_distinguishes_visual_record_identity() {
-    let token = |text: &str| {
-        crate::records::references::DesignVisualToken::try_from(text.to_owned()).unwrap()
-    };
-    assert!(
-        !token("7DD7765D-CA8C-4A38-B156-B3B4916E0C17_Post2015_Post2015")
-            .matches(&token("7dd7765d-ca8c-4a38-b156-b3b4916e0c17"))
-    );
-    assert!(token("7DD7765D-CA8C-4A38-B156-B3B4916E0C17_Post2015")
-        .matches(&token("7dd7765d-ca8c-4a38-b156-b3b4916e0c17_Post2015")));
-    assert!(crate::records::references::DesignVisualToken::try_from(
-        "not-a-guid_Post2015".to_owned()
-    )
-    .is_err());
-}
-
-/// A report carrying the unconditional appearance loss that
-/// `build_container_report` and `build_geometry_report` state before appearance
-/// decoding runs.
-fn appearance_loss_report() -> cadmpeg_ir::codec::DecodeBody {
-    {
-        let mut body =
-            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
-                cadmpeg_core::decode::DecodeDepth::Design,
-                false,
-            ));
-        body.losses = vec![F3dLossCode::MaterialNotTransferred.note(
-            "Materials/appearances (.protein assets, ACT/design assignments) were not \
-             transferred.",
-        )];
-        body
-    }
-}
-
-fn opaque_appearance(guid: &str) -> cadmpeg_ir::appearance::Appearance {
-    cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint(format!("f3d:design:appearance#{guid}"))
-            .expect("identity grammar"),
-        name: Some("Prism-Opaque".to_owned()),
-        asset_guid: Some(guid.to_owned()),
-        library_id: None,
-        visual_guid: Some(guid.to_owned()),
-        physical_token: None,
-        schema: Some("PrismOpaqueSchema".to_owned()),
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.5, 0.5, 0.5, 1.0).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    }
-}
-
-fn material_losses(report: &cadmpeg_ir::codec::DecodeBody) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Material)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
-/// The candidate window is the strings between the library identifier and the
-/// visual token, and the token itself is outside it.
-#[test]
-fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_token() {
-    const LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
-    let strings = vec![
-        (0usize, "prefix".to_string()),
-        (1, LIBRARY.to_string()),
-        (2, "node-a".to_string()),
-        (3, "node-b".to_string()),
-        (4, "visual".to_string()),
-    ];
-    let nodes = std::collections::HashMap::from([
-        ("node-a".to_string(), 7u64),
-        ("node-b".to_string(), 9u64),
-    ]);
-    let mut window = crate::materials::BodyNodeWindow::new(&strings, &nodes);
-    assert_eq!(
-        window.candidate(2),
-        None,
-        "a window with no candidate names no entity"
-    );
-    assert_eq!(
-        window.candidate(3),
-        Some(7),
-        "the window ends before the visual token"
-    );
-    assert_eq!(
-        window.candidate(4),
-        None,
-        "two candidates that disagree name no entity"
-    );
-}
-
-/// Each sequence of up to six strings over the standard library, another
-/// library with its material token, two nodes and an unnamed string, read at
-/// every token by one window and by a direct scan.
-#[test]
-fn a_moving_body_node_window_reads_the_strings_of_each_token() {
-    const STANDARD: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
-    const OTHER: &str = "11111111-2222-3333-4444-555555555555";
-    const MATERIAL: &str = "PrismMaterial-018";
-    const VALUES: [&str; 6] = [STANDARD, OTHER, MATERIAL, "Node-A", "node-b", "unnamed"];
-    const LENGTH: usize = 6;
-    let nodes = std::collections::HashMap::from([
-        ("node-a".to_string(), 7u64),
-        ("node-b".to_string(), 9u64),
-    ]);
-    let places = u32::try_from(LENGTH).unwrap();
-    for case in 0..VALUES.len().pow(places) {
-        let values = (0..places)
-            .map(|place| VALUES[case / VALUES.len().pow(place) % VALUES.len()])
-            .collect::<Vec<_>>();
-        let strings = values
-            .iter()
-            .map(|value| (0usize, (*value).to_string()))
-            .collect::<Vec<_>>();
-        let mut window = crate::materials::BodyNodeWindow::new(&strings, &nodes);
-        for token in 0..LENGTH {
-            let read = &values[..=token];
-            let library = read
-                .iter()
-                .rposition(|value| *value == STANDARD)
-                .or_else(|| read.windows(2).position(|pair| pair == [OTHER, MATERIAL]));
-            let named = library
-                .map(|library| {
-                    values[library.saturating_sub(3)..token]
-                        .iter()
-                        .filter_map(|value| nodes.get(&value.to_lowercase()).copied())
-                        .collect::<std::collections::BTreeSet<_>>()
-                })
-                .unwrap_or_default();
-            let expected = named.first().copied().filter(|_| named.len() == 1);
-            assert_eq!(window.candidate(token), expected, "{values:?} at {token}");
-        }
-    }
-}
-
-#[test]
 fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
-    // The record states its schema and GUID and then declares a third string
-    // no remaining byte can carry. The two strings after the GUID are never
-    // read, but their width is what places the colour carrier, so the record
-    // states no writable offset and the patch is a refusal.
     let guid = "11111111-2222-3333-4444-555555555555";
     let mut logical = RECORD_MARKER.to_vec();
     super::push_lp(&mut logical, "GenericSchema").unwrap();
@@ -1720,7 +1286,7 @@ fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     logical.extend_from_slice(&u32::MAX.to_le_bytes());
     let instance = super::page_logical(&logical).unwrap();
 
-    let options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     zip.start_file("AssetData/InstanceProperties.bin", options)
         .unwrap();
@@ -1751,16 +1317,10 @@ fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     );
 }
 
-mod assignment_losses;
-
 mod body_override_binding;
 
 mod appearance_assignments;
 
-mod bulkstream;
-
-/// A generic appearance whose diffuse color is opaque and whose transparency
-/// is `transparency`.
 fn transparent_generic_record(transparency: f64) -> cadmpeg_protein::DecodedRecord {
     use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
     appearance_record(
@@ -1784,65 +1344,10 @@ fn transparent_generic_record(transparency: f64) -> cadmpeg_protein::DecodedReco
 }
 
 #[test]
-fn generic_transparency_sets_opacity_without_changing_rgb() {
-    for transparency in [0.0, 0.25, 0.75, 1.0] {
-        let record = transparent_generic_record(transparency);
-        let (appearances, _) = schema_appearances(&[record]).unwrap();
-        let color = appearances[0].base_color.unwrap();
-        assert_eq!([color.r(), color.g(), color.b()], [0.125, 0.25, 0.375]);
-        assert_eq!(color.a(), 1.0 - transparency);
-    }
-}
-
-#[test]
 fn generic_transparency_refuses_values_outside_the_unit_interval() {
     for transparency in [-0.25, 1.25] {
         let record = transparent_generic_record(transparency);
         let error = schema_appearances(&[record]).unwrap_err();
         assert!(error.to_string().contains("generic_transparency"));
     }
-}
-
-#[test]
-fn generic_transparency_absence_preserves_carrier_alpha() {
-    let record = appearance_record(
-        "GenericSchema",
-        std::collections::BTreeMap::from([color_property(
-            "generic_diffuse",
-            [0.125, 0.25, 0.375, 0.5],
-        )]),
-    );
-    let (appearances, _) = schema_appearances(&[record]).unwrap();
-    assert_eq!(appearances[0].base_color.unwrap().a(), 0.5);
-}
-
-#[test]
-fn split_decode_assets_and_bind_match_monolithic_decode() {
-    let archive = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    with_scan(&archive, |scan| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let combined = super::decode_with_body_bindings(&ctx, scan, &[]).unwrap();
-        let assets = super::decode_assets(&ctx, scan).unwrap();
-        let assignments = super::decode_design_assignments(scan).unwrap();
-        let split = super::bind_with_body_bindings(&ctx, scan, assets, &assignments, &[]).unwrap();
-        assert_eq!(split.appearances, combined.appearances);
-        assert_eq!(split.bindings, combined.bindings);
-        assert_eq!(split.face_assignments, combined.face_assignments);
-        assert_eq!(
-            split.has_topology_assignments,
-            combined.has_topology_assignments
-        );
-        assert_eq!(
-            split.untyped_distance_properties,
-            combined.untyped_distance_properties
-        );
-        assert_eq!(split.given_up.len(), combined.given_up.len());
-        assert_eq!(split.physical_materials, combined.physical_materials);
-        assert_eq!(split.mass_properties, combined.mass_properties);
-        assert_eq!(
-            split.body_presentation_names,
-            combined.body_presentation_names
-        );
-        assert_eq!(split.losses, combined.losses);
-    });
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Files that a decoded input names by path.
 
-use std::fmt::Debug;
+use std::fmt::{self, Debug, Display};
+use std::io;
 
 use crate::CodecError;
 
@@ -13,26 +14,63 @@ use super::view::{u64_from_index, View};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Companion {
     /// The identity of the file: equal for every path that names it, and
-    /// the anchor of the paths that it names in turn.
+    /// the anchor of the paths that it names in turn. It can hold a path of
+    /// the local machine, so no message states it.
     pub id: String,
     /// The content of the file.
     pub bytes: Vec<u8>,
+}
+
+/// Why a companion file is not available. It names no file: the caller names
+/// the file as the document does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompanionError {
+    /// No file has the name.
+    NotFound,
+    /// The file is not looked for or not read, for the reason given.
+    Unread(String),
+}
+
+impl Display for CompanionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotFound => "not found",
+            Self::Unread(reason) => reason,
+        })
+    }
+}
+
+impl std::error::Error for CompanionError {}
+
+impl From<io::Error> for CompanionError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::NotFound,
+            _ => Self::Unread(error.to_string()),
+        }
+    }
 }
 
 /// A source of the files that a decoded input names by path.
 pub trait Companions: Debug {
     /// Opens the file that `path` names, read relative to the file that
     /// `anchor` identifies, or to the decoded input when `anchor` is
-    /// `None`. A file longer than `max_bytes` is refused. The error is the
-    /// reason that the file is not available.
-    fn open(&self, anchor: Option<&str>, path: &str, max_bytes: u64) -> Result<Companion, String>;
+    /// `None`. A file longer than `max_bytes` is refused.
+    fn open(
+        &self,
+        anchor: Option<&str>,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<Companion, CompanionError>;
 
     /// The identity of the file that `path` names, read relative to
     /// `anchor` as [`Companions::open`] reads it, without reading the file.
     /// The identity is the one `open` gives. The default refuses: the
     /// source opens files only.
-    fn locate(&self, _anchor: Option<&str>, _path: &str) -> Result<String, String> {
-        Err("the companion file source does not locate files".to_owned())
+    fn locate(&self, _anchor: Option<&str>, _path: &str) -> Result<String, CompanionError> {
+        Err(CompanionError::Unread(
+            "the companion file source does not locate files".to_owned(),
+        ))
     }
 }
 
@@ -46,8 +84,12 @@ pub enum CompanionLoad<'a> {
         /// The content of the file.
         view: View<'a>,
     },
-    /// The file is not available, for the reason given.
-    Unavailable(String),
+    /// The file is not available.
+    Unavailable(CompanionError),
+}
+
+fn no_source() -> CompanionError {
+    CompanionError::Unread("the decode has no companion file source".to_owned())
 }
 
 impl<'a> DecodeContext<'a> {
@@ -73,9 +115,7 @@ impl<'a> DecodeContext<'a> {
             {
                 return Err(refusal.into());
             }
-            return Ok(CompanionLoad::Unavailable(
-                "the decode has no companion file source".to_owned(),
-            ));
+            return Ok(CompanionLoad::Unavailable(no_source()));
         };
         let max = self
             .policy()
@@ -99,15 +139,18 @@ impl<'a> DecodeContext<'a> {
     }
 
     /// The identity of the file that `path` names, relative to the file that
-    /// `anchor` identifies, without reading the file. The error is the
-    /// reason that the file is not located.
-    pub fn locate_companion(&self, anchor: Option<&str>, path: &str) -> Result<String, String> {
+    /// `anchor` identifies, without reading the file.
+    pub fn locate_companion(
+        &self,
+        anchor: Option<&str>,
+        path: &str,
+    ) -> Result<String, CompanionError> {
         match self.companions {
             Some(companions) => companions.locate(anchor, path),
             None => {
                 self.budget
                     .abandon_fork_if(ForkAccount::companions, "locate companion file");
-                Err("the decode has no companion file source".to_owned())
+                Err(no_source())
             }
         }
     }

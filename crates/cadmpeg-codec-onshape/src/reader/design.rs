@@ -11,14 +11,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -42,7 +44,6 @@ mod options;
 pub(super) mod parameters;
 mod sketches;
 
-/// What the reader reads of a feature record.
 #[derive(Debug)]
 pub(super) enum Read {
     Refused,
@@ -53,7 +54,6 @@ pub(super) enum Read {
     Stated,
 }
 
-/// The loss of a feature whose history form is refused.
 #[derive(Debug)]
 pub(super) struct Legacy {
     pub(super) note: LossNote,
@@ -62,7 +62,6 @@ pub(super) struct Legacy {
 }
 
 impl Legacy {
-    /// Whether the loss names the cause `cause`.
     fn covers(&self, cause: &Cause) -> bool {
         self.cause == *cause && !matches!(cause, Cause::Other | Cause::Form)
     }
@@ -80,17 +79,13 @@ impl DependencyIdentities {
     }
 }
 
-/// One feature record, with its quantities evaluated in the preceding
-/// variable environment.
 #[derive(Debug)]
 pub(super) struct Source<'a> {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) record: &'a Value,
     ordinal: usize,
-    /// The suppression the record states.
     pub(super) suppressed: Option<bool>,
-    /// The final bodies the record of the feature makes.
     pub(super) outputs: Vec<BodyId>,
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
@@ -102,17 +97,12 @@ pub(super) struct Source<'a> {
     pub(super) derived: Option<super::derived::Captured>,
 }
 
-/// The feature records of a Part Studio, in history order.
 #[derive(Debug, Default)]
 pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
-    /// The variable assignments without an id, by their position.
     pub(super) unidentified: Vec<(usize, &'a Value)>,
-    /// Variable names that became ambiguous at a given timeline slot.
-    pub(super) ambiguous_variables: BTreeMap<String, Option<usize>>,
-    /// The row of each variable the captured local variable table names once.
+    pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
     pub(super) variable_rows: BTreeMap<String, usize>,
-    /// External Variable Studios registered for `RefTarget::External`.
     pub(super) external_variable_studios: Vec<super::variables::ExternalVariableStudio>,
 }
 
@@ -211,13 +201,11 @@ impl<'a> Source<'a> {
             )
     }
 
-    /// Whether `operation` states the control that its history form refuses.
     fn states(&self, operation: &FeatureOperation, control: Control) -> bool {
         use cadmpeg_ir::design::ops::shared::{Limit, Span};
         match (control, operation) {
             (Control::PeerCombine, FeatureOperation::Combine(combine)) => combine.target.is_none(),
-            (Control::HollowShell | Control::OutwardShell, FeatureOperation::Shell(_))
-            | (Control::SweepBoolean, FeatureOperation::Sweep(_)) => true,
+            (Control::SweepBoolean, FeatureOperation::Sweep(_)) => true,
             (Control::LimitOffset, FeatureOperation::Extrude(extrude)) => {
                 matches!(extrude.span.as_ref(), Some(Span::Between { end, .. })
                     if matches!(end.as_ref(), Limit::ToGeometry { offset: Some(_), .. }))
@@ -244,7 +232,6 @@ impl<'a> Source<'a> {
         }
     }
 
-    /// The stored parameters that no design field states.
     fn unread(&self) -> NativeOptions {
         options::stored(
             super::rows(self.record, "parameters")
@@ -258,40 +245,12 @@ impl<'a> Source<'a> {
         )
     }
 
-    /// The stored parameters.
     fn stored(&self) -> NativeOptions {
         options::stored(super::rows(self.record, "parameters").unwrap_or_default())
     }
 
     fn hole_key(&self, key: &'static str) -> &'static str {
-        if self.kind() != Some("hole")
-            || !(features::enabled(self.record, "isV2") == Ok(true)
-                || features::value(self.record, "holeVersion") == Some("V3"))
-        {
-            return key;
-        }
-        let versioned = match key {
-            "style" => "styleV2",
-            "endStyle" => "endStyleV2",
-            "holeDiameter" => "holeDiameterV2",
-            "tapDrillDiameter" => "tapDrillDiameterV2",
-            "majorDiameter" => "majorDiameterV2",
-            "cBoreDiameter" => "cBoreDiameterV2",
-            "cBoreDepth" => "cBoreDepthV2",
-            "cSinkDiameter" => "cSinkDiameterV2",
-            "cSinkAngle" => "cSinkAngleV2",
-            "holeDepth" => "holeDepthV2",
-            "tipAngle" => "tipAngleV2",
-            "depthToTip" => "depthToTipV2",
-            "tappedDepth" => "tappedDepthV2",
-            "isTappedThrough" => "isTappedThroughV2",
-            _ => return key,
-        };
-        if features::parameter(self.record, versioned).is_ok() {
-            versioned
-        } else {
-            key
-        }
+        features::hole_key(self.record, key)
     }
 
     fn peek_tag(&self, key: &'static str) -> Option<&str> {
@@ -456,6 +415,29 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
 }
 
 impl Source<'_> {
+    fn hole_standard(&self) -> Option<(&str, &Value)> {
+        features::standard_row(self.record).or_else(|| {
+            let row = features::parameter(self.record, "isoHoleTableEx").ok()?;
+            let value = row.get("value").filter(|value| !value.is_null())?;
+            Some(("isoHoleTableEx", value))
+        })
+    }
+
+    fn tapped_hole(&self) -> bool {
+        self.hole_standard()
+            .is_some_and(|(_, standard)| standard["type"] == "Tapped")
+    }
+
+    fn hole_diameter_key(&self) -> &'static str {
+        if self.tapped_hole()
+            && features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_ok()
+        {
+            "tapDrillDiameter"
+        } else {
+            "holeDiameter"
+        }
+    }
+
     fn quantity_active(&self, key: &str) -> bool {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
@@ -510,21 +492,10 @@ impl Source<'_> {
                 tag("endStyle") == Some("BLIND")
                     && features::tip_angle_preset(self.record).is_none()
             }
-            (Some("hole"), "majorDiameter" | "tapDrillDiameter") => {
-                features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped")
-            }
-            (Some("hole"), "holeDiameter") => {
-                !(features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
-                    || features::parameter(self.record, self.hole_key("tapDrillDiameter")).is_err()
-            }
+            (Some("hole"), "majorDiameter") => self.tapped_hole(),
+            (Some("hole"), "tapDrillDiameter" | "holeDiameter") => key == self.hole_diameter_key(),
             (Some("hole"), "tappedDepth") => {
-                (features::tapped_standard(self.record)
-                    || features::parameter(self.record, "isoHoleTableEx")
-                        .is_ok_and(|row| row["value"]["type"] == "Tapped"))
+                self.tapped_hole()
                     && !(matches!(tag("endStyle"), Some("THROUGH" | "THROUGH_ALL"))
                         && flag("isTappedThrough"))
             }
@@ -549,14 +520,58 @@ impl Source<'_> {
         }
     }
 
+    pub(super) fn report_evaluated_variables(
+        &self,
+        history: &History,
+        report: &mut super::Report,
+    ) -> Reading<()> {
+        let native = super::text(self.record, "featureId")?;
+        for row in super::rows(self.record, "parameters").unwrap_or_default() {
+            let Some(key) = row.get("parameterId").and_then(Value::as_str) else {
+                continue;
+            };
+            let reads_variable = row
+                .get("expression")
+                .and_then(Value::as_str)
+                .is_some_and(|expression| expression.contains('#'));
+            if !reads_variable
+                || !features::stated_parameter(self.record, key)
+                    .is_some_and(|parameter| self.quantity_active(parameter))
+            {
+                continue;
+            }
+            let id = super::id("parameter", &format!("{native}/{key}"));
+            let driven = history
+                .parameters
+                .iter()
+                .chain(&self.parameters)
+                .any(|parameter| {
+                    parameter
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.as_str() == self.id)
+                        && parameter.id.as_str() == id
+                });
+            if !driven {
+                report.push_coded(
+                    &self.name,
+                    OnshapeLossCode::VariableEvaluated,
+                    format!("{key} uses Part Studio variables; kept as its evaluated value, since driving this value from a parameter is not supported yet"),
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare_quantities(&mut self, history: &History) -> Reading<()> {
         let native = super::text(self.record, "featureId")?;
         parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
-            if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
+            let row = self.hole_key(key);
+            if features::parameter(self.record, row).is_err() || !self.quantity_active(key) {
                 continue;
             }
-            let id = parameter::mint(&format!("{native}/{key}"))?;
+            let id = parameter::mint(&format!("{native}/{row}"))?;
             if history.parameters.iter().any(|known| known.id == id) {
                 continue;
             }
@@ -567,7 +582,7 @@ impl Source<'_> {
                     role
                 };
             if let Some(parameter) =
-                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+                features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {
                 self.parameters.push(parameter);
             }
@@ -580,14 +595,6 @@ fn note(notes: &mut Vec<LossNote>, code: OnshapeLossCode, subject: &str, detail:
     notes.push(code.note(format!("{detail}; subject: {subject}")));
 }
 
-/// Project the design layer of the Part Studio `ir` from its feature records
-/// `sources` and their `history`, with `bar` its rollback bar. The
-/// result names the thin extrudes whose design feature fell back to their
-/// family, with the reason.
-///
-/// # Errors
-///
-/// A resource refusal, or a design record the IR refuses.
 pub(super) fn project<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -617,7 +624,18 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    let definition = owner(ctx, ir)?;
+    let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("part-studio"),
+    );
+    let definition = ir
+        .root_definition(
+            ctx,
+            part_studio,
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?
+        .id
+        .clone();
     for source in &sources.features {
         if source.kind() == Some("sheetMetalStart") {
             ir.design.sheet_metal_rules.push(
@@ -753,6 +771,11 @@ pub(super) fn project<'a>(
                 operation
             }
             Err(Fallback { operation, refusal }) => {
+                // A refusal of one parameter already reports it.
+                let causes = [
+                    legacy.map(|legacy| legacy.cause.clone()),
+                    refusal.as_ref().map(|refusal| refusal.0.cause.clone()),
+                ];
                 match refusal.map(|refusal| *refusal) {
                     Some((refusal, _)) if matches!(source.read, Read::Thin(_)) => {
                         thin_refused.push((source.id.clone(), refusal.reason));
@@ -771,6 +794,24 @@ pub(super) fn project<'a>(
                         );
                     }
                     _ => {}
+                }
+                let rows = super::rows(source.record, "parameters").unwrap_or_default();
+                let mut unstated = options::unstated(rows);
+                unstated.retain(|key| {
+                    !causes.iter().any(
+                        |cause| matches!(cause, Some(Cause::Parameter(refused)) if refused == key),
+                    )
+                });
+                if !unstated.is_empty() && !matches!(source.read, Read::Variable) {
+                    note(
+                        notes,
+                        OnshapeLossCode::DesignParameterUnprojected,
+                        name,
+                        &format!(
+                            "the stored options do not state the value of: {}",
+                            unstated.join(", ")
+                        ),
+                    );
                 }
                 operation
             }
@@ -909,6 +950,7 @@ pub(super) fn project<'a>(
         ));
     }
     let current = install_scope(ir, bar, &definition).map_err(malformed)?;
+    ir.separate_unproduced_bodies();
     inputs.evaluations(ctx, ir, &definition)?;
     assign_feature_components(ir, sources, &definition);
     name_bodies(ir, sources, current);
@@ -1041,24 +1083,18 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
     ir.design.names = entries.into();
 }
 
-/// State the Part Studio's timeline and scope over its design features, and
-/// give the number of members before the rollback bar.
 fn install_scope(
     ir: &mut CadIr,
     bar: &RollbackBar,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> Result<usize, String> {
-    let container = id("container", "Part Studio");
-    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let timeline = ContainerId::mint(id("container", "Part Studio")).map_err(|e| e.to_string())?;
     let members: Vec<_> = ir
         .design
         .features
         .iter()
-        .map(|feature| json!({"kind":"feature","value":feature.id}))
+        .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    let count = members.len();
-    // The bar stands before the first kept member at or after the stored
-    // rollback feature. The current state is the state before the bar.
     let barred = bar.0.iter().find_map(|native| {
         let member = id("feature", native);
         ir.design
@@ -1066,253 +1102,33 @@ fn install_scope(
             .iter()
             .position(|feature| feature.id.as_str() == member)
     });
-    let (rollback, at) = match barred {
-        Some(0) => (
-            json!({"kind":"before","value":members[0]}),
-            json!({"kind":"start","value":container}),
-        ),
-        Some(index) => (
-            json!({"kind":"before","value":members[index]}),
-            json!({"kind":"after","value":members[index - 1]}),
-        ),
-        None => (
-            json!({"kind":"end"}),
-            json!({"kind":"after","value":members[members.len() - 1]}),
-        ),
+    let built = barred.unwrap_or(members.len());
+    let (rollback, at) = Rollback::built_through(&timeline, &members, Some(built));
+    let current = CurrentState {
+        at,
+        bodies: ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
     };
-    push(
-        &mut ir.design.containers,
-        json!({"kind":"ordered","value":{"id":container,"kind":"timeline","members":members,"folders":[],"rollback":rollback}}),
-    )?;
-    push(
-        &mut ir.design.scopes,
-        json!({"definition":definition,"roots":[container],"active_arrangements":[],"occurrences":{},"unproduced":[],
-        "current":[{"at":at,"bodies":bodies,"poses":[],"status":"current"}]}),
-    )?;
-    Ok(barred.unwrap_or(count))
-}
-
-/// Adds the record that `row` states.
-fn push<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, row: Value) -> Result<(), String> {
-    arena.push(
-        json::from_value(row)
-            .map_err(|e| format!("the resolved construction is not supported yet ({e})"))?,
-    );
-    Ok(())
-}
-
-/// The Part Studio's root definition, stated where the STEP export states
-/// none.
-fn owner(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
-    let placed: BTreeSet<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| occurrence.prototype.clone())
-        .collect();
-    if let Some(root) = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root() && !placed.contains(&definition.id))
-    {
-        return Ok(root.id.clone());
-    }
-    let stated = cadmpeg_ir::ids::ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("part-studio"),
-    );
-    ir.state_root_definition(
-        ctx,
-        stated.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
-    Ok(stated)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
-    use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-    use cadmpeg_ir::design::feature::{
-        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
-    };
-    use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-    use cadmpeg_ir::design::refs::{Member, Position};
-    use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{
-        ExternalDocument, ProductDefinition, ProductDefinitionKind, Storage,
-    };
-    use cadmpeg_ir::report::Severity;
-
-    fn feature_source(native: &str, outputs: Vec<BodyId>) -> Source<'static> {
-        let record = Box::leak(Box::new(cadmpeg_core::json!({
-            "featureId": native,
-            "featureType": "extrude",
-            "parameters": []
-        })));
-        let mut source = Source::read(
-            id("feature", native),
-            native,
-            record,
-            0,
-            ParameterUsage::new(record),
-            &History::default(),
-        );
-        source.outputs = outputs;
-        source
-    }
-
-    fn unresolved_feature(native: &str) -> Feature {
-        Feature {
-            id: FeatureId::mint(id("feature", native)).unwrap(),
-            name: Some(native.to_owned()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Unresolved {
-                    family: OperationFamily::Extrude,
-                    native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                    source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-                },
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        }
-    }
-
-    #[test]
-    fn feature_component_assigns_owning_definitions_only_when_scope_spans_several() {
-        let mut single_ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let root_id: ProductDefinitionId = id("definition", "root").try_into().unwrap();
-        let body_a = single_ir.geometry.bodies[0].id.clone();
-        single_ir.model.product_definitions = vec![ProductDefinition {
-            bodies: vec![body_a.clone()],
-            ..ProductDefinition::root(root_id.clone(), ExternalDocument::default())
-        }];
-        let single_sources = Sources {
-            features: vec![feature_source("single", vec![body_a.clone()])],
-            ..Sources::default()
-        };
-        single_ir.design.features = vec![unresolved_feature("single")];
-        let container_id: ContainerId = id("container", "timeline").try_into().unwrap();
-        single_ir.design.containers.push(Container::Ordered {
-            id: container_id.clone(),
-            name: None,
-            kind: OrderedKind::Timeline,
-            members: vec![Member::Feature(single_ir.design.features[0].id.clone())],
-            folders: Vec::new(),
-            rollback: Some(Rollback::End),
-            placement: None,
-        });
-        single_ir.design.scopes.push(DesignScope {
-            definition: root_id.clone(),
-            roots: vec![container_id.clone()],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: vec![CurrentState {
-                at: Position::After(Member::Feature(single_ir.design.features[0].id.clone())),
-                bodies: vec![body_a.clone()],
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
-            }],
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        });
-
-        assign_feature_components(&mut single_ir, &single_sources, &root_id);
-        assert_eq!(single_ir.design.features[0].component, None);
-        single_ir.finalize();
-        let single_report = cadmpeg_ir::validate::validate_neutral(&single_ir).unwrap();
-        assert!(
-            !single_report
-                .findings
-                .iter()
-                .any(|f| f.severity == Severity::Error),
-            "{:#?}",
-            single_report.findings
-        );
-
-        let mut multi_ir = single_ir.clone();
-        let mut second_body = multi_ir.geometry.bodies[0].clone();
-        second_body.id = id("body", "second").try_into().unwrap();
-        let body_b = second_body.id.clone();
-        multi_ir.geometry.bodies.push(second_body);
-        let part_a: ProductDefinitionId = id("definition", "part-a").try_into().unwrap();
-        let part_b: ProductDefinitionId = id("definition", "part-b").try_into().unwrap();
-        multi_ir.model.product_definitions = vec![
-            ProductDefinition::root(root_id.clone(), ExternalDocument::default()),
-            ProductDefinition {
-                kind: Some(ProductDefinitionKind::Part),
-                bodies: vec![body_a.clone()],
-                ..ProductDefinition::new(part_a.clone(), Storage::Embedded)
-            },
-            ProductDefinition {
-                kind: Some(ProductDefinitionKind::Part),
-                bodies: vec![body_b.clone()],
-                ..ProductDefinition::new(part_b.clone(), Storage::Embedded)
-            },
-        ];
-        multi_ir.design.features = vec![
-            unresolved_feature("sketch"),
-            unresolved_feature("extrude-a"),
-            unresolved_feature("extrude-b"),
-        ];
-        multi_ir.design.containers[0] = Container::Ordered {
-            id: container_id,
-            name: None,
-            kind: OrderedKind::Timeline,
-            members: multi_ir
-                .design
-                .features
-                .iter()
-                .map(|f| Member::Feature(f.id.clone()))
-                .collect(),
-            folders: Vec::new(),
-            rollback: Some(Rollback::End),
-            placement: None,
-        };
-        multi_ir.design.scopes[0].current[0] = CurrentState {
-            at: Position::After(Member::Feature(multi_ir.design.features[2].id.clone())),
-            bodies: vec![body_a.clone(), body_b.clone()],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
-        };
-        let multi_sources = Sources {
-            features: vec![
-                feature_source("sketch", Vec::new()),
-                feature_source("extrude-a", vec![body_a]),
-                feature_source("extrude-b", vec![body_b]),
-            ],
-            ..Sources::default()
-        };
-
-        assign_feature_components(&mut multi_ir, &multi_sources, &root_id);
-        assert_eq!(multi_ir.design.features[0].component, Some(root_id));
-        assert_eq!(multi_ir.design.features[1].component, Some(part_a));
-        assert_eq!(multi_ir.design.features[2].component, Some(part_b));
-        multi_ir.finalize();
-        let multi_report = cadmpeg_ir::validate::validate_neutral(&multi_ir).unwrap();
-        assert!(
-            !multi_report
-                .findings
-                .iter()
-                .any(|f| f.severity == Severity::Error),
-            "{:#?}",
-            multi_report.findings
-        );
-    }
+    ir.design.containers.push(Container::Ordered {
+        id: timeline.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    });
+    ir.design.scopes.push(DesignScope {
+        roots: vec![timeline],
+        current: vec![current],
+        ..DesignScope::new(definition.clone())
+    });
+    Ok(built)
 }

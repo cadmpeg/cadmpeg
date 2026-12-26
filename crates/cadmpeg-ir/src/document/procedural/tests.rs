@@ -178,32 +178,49 @@ fn procedural_round_trip_and_snapshot_keep_thousands_of_owner_rows() {
 }
 
 #[test]
-fn procedural_batches_link_every_carrier_to_its_construction() {
-    let (mut geometry, rows) = curves(4096);
-    geometry.add_procedural_curves(rows).unwrap().unwrap();
-    assert_eq!(geometry.procedural_curves.len(), 4096);
-    for (curve, procedural) in geometry.curves.iter().zip(&geometry.procedural_curves) {
+fn an_attached_construction_caches_only_what_its_carrier_states() {
+    use crate::geometry::legacy_cache::{FitTolerance, LegacyCache};
+    let unknown = |record| SolvedCurveGeometry::Unknown { record };
+    let placed = |basis| {
+        SolvedCurveGeometry::Transformed(
+            crate::geometry::PlacedCurve::try_new(
+                Box::new(basis),
+                crate::transform::Transform::identity(),
+            )
+            .unwrap(),
+        )
+    };
+    let linked = || {
+        unknown(Some(
+            crate::ids::UnknownId::mint("test:source:part#a").unwrap(),
+        ))
+    };
+    let fit = || Some(LegacyCache::new(FitTolerance::try_new(0.5).unwrap()));
+    for (geometry, fit, cached) in [
+        (unknown(None), None, false),
+        (placed(placed(unknown(None))), None, false),
+        (linked(), None, true),
+        (placed(linked()), None, true),
+        (unknown(None), fit(), true),
+    ] {
+        let (mut model, mut rows) = curves(1);
+        let (_, mut procedural) = rows.remove(0);
+        procedural.replace_definition(ProceduralCurveDefinition::Exact { cache: fit });
+        let mut carrier = model.curves.remove(0);
+        carrier.geometry = CurveGeometry::Solved(geometry.clone());
+        let mut attached = carrier.clone();
+        attached.attach(&procedural).unwrap();
         assert_eq!(
-            curve.geometry.procedural_construction(),
-            Some(&procedural.id)
+            attached.geometry,
+            CurveGeometry::Procedural {
+                construction: procedural.id.clone(),
+                cache: cached.then_some(geometry),
+            }
         );
-        assert!(matches!(
-            curve.geometry.solved_cache(),
-            Some(SolvedCurveGeometry::Unknown { record: None })
-        ));
-    }
-    let (mut geometry, rows) = surfaces(4096);
-    geometry.add_procedural_surfaces(rows).unwrap().unwrap();
-    assert_eq!(geometry.procedural_surfaces.len(), 4096);
-    for (surface, procedural) in geometry.surfaces.iter().zip(&geometry.procedural_surfaces) {
-        assert_eq!(
-            surface.geometry.procedural_construction(),
-            Some(&procedural.id)
-        );
-        assert!(matches!(
-            surface.geometry.solved_cache(),
-            Some(SolvedSurfaceGeometry::Unknown { record: None })
-        ));
+        model.add_constructed_curve(carrier, procedural).unwrap();
+        assert_eq!(model.curves, [attached]);
+        let written = json::to_value(&model).unwrap();
+        assert_eq!(json::from_value::<Topology>(written).unwrap(), model);
     }
 }
 

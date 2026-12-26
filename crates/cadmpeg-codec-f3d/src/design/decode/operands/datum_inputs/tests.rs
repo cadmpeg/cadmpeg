@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{read, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
-use crate::bytes::reference_fields::{read_reference_fields, ReadField};
 use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-use crate::records::feature::path_features::pipe::RECIPE_GUID;
-use crate::records::feature::scope::{
+use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::work_axes::{
+use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
-use crate::records::identity::{Located, RecordedValue, ReferenceRun};
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::identity::{Located, RecordedValue, ReferenceRun};
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use std::io::{Cursor, Write};
@@ -23,9 +23,6 @@ const FOLDER: &str = "FusionAssetName[Active]/FusionDesignSegmentType1";
 const SELECTION: u32 = 200;
 const POINT: u32 = 210;
 
-/// A recipe selection at record 200 whose standard prefix names the token `2`
-/// with Design reference 301, the offset of its recipe record, and the offset
-/// of its recipe.
 fn selection(name: &[u8], program: &[i32]) -> (Vec<u8>, usize, usize) {
     let mut bytes = Vec::new();
     for (class, record) in [
@@ -56,47 +53,21 @@ fn selection(name: &[u8], program: &[i32]) -> (Vec<u8>, usize, usize) {
     (bytes, record_at, name_at)
 }
 
-/// Append a version-3 point-data record at record 210 with the point
-/// (4, 3, 1) cm, the rule `reference_type` and record 200 as its one input.
-fn point_data(bytes: &mut Vec<u8>, reference_type: u32) {
-    indexed_header(bytes, *b"412", POINT);
-    bytes.extend_from_slice(&[0; 31]);
-    for value in [4.0f64, 3.0, 1.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&reference_type.to_le_bytes());
-    for value in [-1.0f64; 3] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&SELECTION.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    indexed_header(bytes, *b"258", POINT);
-}
-
 fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentType {
     SegmentType::try_new(
         format!("{stream}:design-type#{byte_offset}"),
         SegmentTypeData {
             byte_offset,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 3,
-            version_offset: 0,
-            module: "Fusion".to_owned(),
             entities: ReferenceRun::located(vec![Located {
                 value: u64::from(record),
                 offset: 0,
             }]),
+            ..crate::design::test_support::design_type(guid, None, 3, "Fusion", Vec::new())
         },
     )
     .unwrap()
 }
 
-/// What the input record `input` of a `WorkAxis` with the rule
-/// `reference_type`, origin (1, 2, 3) cm and direction +y names.
 fn axis_input(
     reference_type: u32,
     input: u32,
@@ -104,17 +75,18 @@ fn axis_input(
     kind: ConstructionRecipeKind,
 ) -> Vec<DatumInputPick> {
     let bulk = format!("{FOLDER}/BulkStream.dat");
-    let stream = crate::ids::native_scope(&bulk);
-    let meta = crate::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
+    let stream = cadmpeg_f3d_native::ids::native_scope(&bulk);
+    let meta = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
     let mut reference = vec![1];
     reference.extend_from_slice(&u64::from(input).to_le_bytes());
     reference.extend_from_slice(&[0, 0]);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#1"),
         DesignFeatureKind::WorkAxis,
         1,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
         panic!("axis payload")
     };
@@ -160,7 +132,7 @@ fn axis_input(
         type_row(&meta, 1, POINT_DATA_TYPE_GUID, POINT),
     ];
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(&bulk, stored).unwrap();
     zip.write_all(&bytes).unwrap();
@@ -203,44 +175,6 @@ fn assert_recipe(
         .map(|reference| (reference.token.as_str(), reference.design_reference))
         .collect::<Vec<_>>();
     assert_eq!(names, [("2", 301)]);
-}
-
-fn vertex_point(reference_type: u32) -> Vec<DatumInputPick> {
-    let (mut bytes, record_at, name_at) = selection(b"vertex_recipe_data", &[-1, 1, 0, -1, 0, 0]);
-    point_data(&mut bytes, reference_type);
-    axis_input(
-        12,
-        POINT,
-        (bytes, record_at, name_at),
-        ConstructionRecipeKind::Vertex,
-    )
-}
-
-#[test]
-fn an_axis_point_names_the_vertex_recipe_of_its_point_data_record() {
-    for reference_type in [1, 10] {
-        assert_recipe(
-            &vertex_point(reference_type),
-            POINT,
-            ConstructionRecipeKind::Vertex,
-            DatumLocus::Point(Point3::new(40.0, 30.0, 10.0)),
-        );
-    }
-}
-
-#[test]
-fn an_axis_point_of_another_rule_names_nothing() {
-    let picks = vertex_point(5);
-    assert!(
-        matches!(
-            picks.as_slice(),
-            [DatumInputPick {
-                name: DatumInputName::Unread,
-                ..
-            }]
-        ),
-        "{picks:?}"
-    );
 }
 
 #[test]

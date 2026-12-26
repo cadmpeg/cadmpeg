@@ -15,19 +15,16 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{FaceId, Identity, SurfaceId};
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::xt::topology;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Offset links followed from a surface to the spun surface it offsets.
 // resource-cap: MAX_OFFSET_LINKS = 2
 const MAX_OFFSET_LINKS: usize = 8;
-/// The two radii of a constant-radius blend differ by at most this, in metres.
 const EPS_EQUAL_RADII: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
@@ -36,10 +33,6 @@ pub(super) struct CarrierSource<'a, 'b> {
     pub stream: u32,
 }
 
-/// Drops the surface of each face of `dropped`, and each solved surface of
-/// `supports`, that nothing uses, and what then falls out of use. A procedural
-/// support stays, because its own construction carries it. An intersection
-/// curve that is stated without its construction names no support.
 pub(super) fn drop_unused_surfaces(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -113,9 +106,6 @@ pub(super) fn construction_surface(
     result
 }
 
-/// The spine parameters at which a construction is evaluated for admission:
-/// the middle stored point, then the middle of the domain. A spine stored as a
-/// coarse chart departs from the exact spine between its points.
 fn spine_stations(spine: &Curve) -> Option<[f64; 2]> {
     let Some(SolvedCurveGeometry::Nurbs(nurbs)) = spine.geometry.solved() else {
         return spine.parameter_range.map(|range| {
@@ -275,12 +265,16 @@ fn construction_surface_inner(
             ) else {
                 return Ok(false);
             };
-            if node.char("blend_type") == Some(b'E') {
-                losses.push(
-                    SolidEdgeLossCode::SurfaceBlendSubtypeAssumed.note(
-                        "BLEND_SURF subtype E uses the shared constant circular canal reading",
-                    ),
-                );
+            let rolls_on_edge = supports.iter().any(|support| {
+                nodes.get(support).is_some_and(|node| {
+                    node.kind() == kind::BLEND_SURF
+                        && node.real_array::<2>("range") == Some([0.0; 2])
+                })
+            });
+            if subtype != Some(b'R') && !rolls_on_edge {
+                losses.push(SolidEdgeLossCode::SurfaceBlendSubtypeAssumed.note(
+                    "no support of a BLEND_SURF of subtype E is the zero-radius canal of an edge; the surface uses the shared constant circular canal reading",
+                ));
             }
             ProceduralSurfaceDefinition::Blend(payload)
         }
@@ -382,15 +376,10 @@ fn construction_surface_inner(
     Ok(evaluated)
 }
 
-/// Whether `surface` is a spun surface or a chain of offsets over one. Its
-/// model parameters transpose the serialized parameters, which reverses the
-/// model normal.
 pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
     offset_terminal(nodes, surface).is_some_and(|terminal| terminal.kind() == kind::SPUN_SURF)
 }
 
-/// The first surface along the `OFFSET_SURF` support chain from `surface`
-/// that is not an `OFFSET_SURF`.
 fn offset_terminal<'a>(nodes: &Nodes<'a>, surface: Node<'a>) -> Option<Node<'a>> {
     let mut node = surface;
     for _ in 0..=MAX_OFFSET_LINKS {
@@ -417,16 +406,8 @@ pub(super) fn spun_surface(
         let profile = ptr(node, "profile")?;
         let base = node.vector("base")?;
         let axis = node.vector("axis")?;
-        let origin = FinitePoint3::new(Point3::new(
-            base[0] * MM_PER_METRE,
-            base[1] * MM_PER_METRE,
-            base[2] * MM_PER_METRE,
-        ))?;
-        let axis = cadmpeg_ir::units::SumSquaresUnitVector3::new(cadmpeg_ir::math::Vector3::new(
-            axis[0], axis[1], axis[2],
-        ))?;
-        let direction = cadmpeg_ir::units::UnitVector3::new(*axis.as_raw())?;
         let id = curve_id(stream, profile);
+        let definition = topology::spun_construction(id.clone(), base, axis)?;
         let pending = if let Some(curve) = emitted.curve(ir, &id) {
             if matches!(
                 curve.geometry.solved(),
@@ -443,10 +424,10 @@ pub(super) fn spun_surface(
                 source_object: None,
             })
         };
-        Some((id, pending, origin, direction))
+        Some((id, pending, definition))
     };
     let owner = surface_id(stream, index);
-    let Some((profile, pending, origin, direction)) = read() else {
+    let Some((profile, pending, definition)) = read() else {
         losses.push(
             SolidEdgeLossCode::SurfaceSpunUnsupported
                 .note("SPUN_SURF profile or axis does not read; its carrier is unknown"),
@@ -474,12 +455,6 @@ pub(super) fn spun_surface(
         },
         source_object: None,
     });
-    let definition =
-        cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::from_parts(
-            profile.clone(),
-            origin,
-            direction,
-        );
     let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
@@ -509,7 +484,7 @@ pub(super) fn spun_surface(
         losses.push(SolidEdgeLossCode::SurfaceSpunDirectionAssumed.note(
             "SPUN_SURF uses the profile curve parameter direction and positive right-hand rotation about the stated axis; the bytes do not settle these parameter directions",
         ));
-        if !spun_full_revolution(node) {
+        if !states_full_revolution(node) {
             losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
                 "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
             ));
@@ -518,17 +493,17 @@ pub(super) fn spun_surface(
     Ok(())
 }
 
-/// Whether the `start`, `end`, `start_param` and `end_param` limits of a
-/// `SPUN_SURF` are null, which selects a full revolution. A vector limit is
-/// null when its first component holds the null real.
-fn spun_full_revolution(node: Node<'_>) -> bool {
-    let null = cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_bits();
-    ["start", "end"].iter().all(|name| {
-        node.vector(name)
-            .is_some_and(|limit| limit[0].to_bits() == null)
-    }) && ["start_param", "end_param"]
-        .iter()
-        .all(|name| node.is_null(name) == Some(true))
+/// Whether the limits of a `SPUN_SURF` node select a full revolution.
+fn states_full_revolution(node: Node<'_>) -> bool {
+    let limits = || {
+        Some([
+            node.vector("start")?[0],
+            node.vector("end")?[0],
+            node.real("start_param")?,
+            node.real("end_param")?,
+        ])
+    };
+    limits().is_some_and(topology::is_full_revolution)
 }
 
 #[cfg(test)]

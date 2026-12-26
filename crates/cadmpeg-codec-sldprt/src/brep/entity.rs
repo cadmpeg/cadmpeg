@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Host adapters for emitted stream-scope entity records.
-//!
-//! The byte parsing lives in [`cadmpeg_parasolid::xt::emitted::entity`]; this
-//! module keeps the `SolidWorks` metadata semantics: face-colour binding, body
-//! membership, body modifiers, face keys, and the `Facts` fields.
+//! The `SolidWorks` facts that the attribute records of one stream state:
+//! face colours, face and body identities, body modifiers, and face keys.
+
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::topology::Color;
-use cadmpeg_parasolid::records::PrimaryRecords;
-use cadmpeg_parasolid::xt::emitted::entity as shared;
+use cadmpeg_parasolid::xt::attribute::{real_values_at, AttributeFacts, Entity51Record};
 
-use shared::{color_record, current_linked_color, linked_colors, FramedColor};
-
-/// Named ATTRIBUTE family whose inline `REAL_VALUES` child carries face color.
 const FACE_COLOR_FAMILY: &str = "SDL/TYSA_COLOUR";
 
 #[derive(Debug, Clone)]
@@ -34,114 +29,152 @@ pub(crate) struct FaceColorVersion {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Facts {
-    /// Number of framed top-level model entity records in the stream.
-    pub(super) entity_count: usize,
-    /// Face-color links whose current framed records conflict.
     pub(super) unresolved_face_colors: usize,
-    /// Version of every face record that can carry a color.
     pub(super) face_color_versions: Vec<FaceColorVersion>,
     pub(super) face_colors: Vec<FaceColor>,
-    /// Per-face producing-feature identities carried by Parasolid attributes.
     pub(super) face_atoms: Vec<super::attrib::RawFaceAtom>,
     pub(super) face_payloads: Vec<(u32, Vec<u32>)>,
     pub(super) body_payloads: Vec<(u32, Vec<u32>)>,
-    /// Per-face `DisplayLists` table keys carried by Parasolid attributes.
     pub(super) face_keys: Vec<(u32, Vec<u32>)>,
-    /// Body-to-history ordinals carried by Parasolid attributes.
     pub(super) body_modifiers: Vec<super::attrib::BodyModifier>,
 }
 
-/// The attribute entity records of a node sequence whose body starts at
-/// `body_offset`, read from its `ATTRIBUTE` nodes.
-pub(crate) struct NodeEntities(shared::NodeEntities);
+/// The `00 53` record of three unit-interval components at `offset`: its
+/// identity, its colour, and the first byte after it.
+fn color_record(bytes: &[u8], offset: usize) -> Option<(u32, Color, usize)> {
+    let (xmt, rgb, end) = real_values_at::<3>(bytes, offset)?;
+    rgb.iter()
+        .all(|value| (0.0..=1.0).contains(value))
+        .then_some(())?;
+    let [red, green, blue] = rgb;
+    Some((u32::from(xmt), Color::new(red, green, blue, 1.0)?, end))
+}
 
-impl NodeEntities {
-    /// `None` when a base field of an `ATTRIBUTE` node does not read. Offsets
-    /// are body-relative.
-    pub(crate) fn from_nodes(records: &PrimaryRecords<'_>, body_offset: usize) -> Option<Self> {
-        shared::NodeEntities::from_nodes(records, body_offset).map(Self)
+fn record_end(record: &Entity51Record) -> usize {
+    record.offset + record.byte_len
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LinkedColor {
+    color: Color,
+    offset: usize,
+    parent_seq: u32,
+}
+
+fn linked_colors(
+    bytes: &[u8],
+    records: &[Entity51Record],
+) -> HashMap<(u32, u32), Vec<LinkedColor>> {
+    let mut colors = HashMap::<(u32, u32), Vec<LinkedColor>>::new();
+    for parent in records {
+        let mut at = record_end(parent);
+        let Some(mut next) = color_record(bytes, at) else {
+            continue;
+        };
+        let linked = parent
+            .references()
+            .filter(|xmt| *xmt > 1)
+            .chain([u32::from(parent.xmt)])
+            .collect::<HashSet<_>>();
+        loop {
+            let (color_attr, color, end) = next;
+            for face_attr in &linked {
+                colors
+                    .entry((*face_attr, color_attr))
+                    .or_default()
+                    .push(LinkedColor {
+                        color,
+                        offset: at,
+                        parent_seq: parent.sequence.get(),
+                    });
+            }
+            at = end;
+            let Some(following) = color_record(bytes, at) else {
+                break;
+            };
+            next = following;
+        }
     }
+    colors
 }
 
-/// Scan non-topology entity metadata without interpreting attribute chains as
-/// body membership. Typed Parasolid BODY/SHELL/REGION nodes own that relation.
-pub(crate) fn scan_metadata(body: &[u8], prefixed: bool) -> Facts {
-    metadata(body, prefixed, &super::attrib::Records::scan(body), None)
+fn current_linked_color(candidates: &[LinkedColor]) -> Option<LinkedColor> {
+    let latest = candidates
+        .iter()
+        .map(|candidate| candidate.parent_seq)
+        .max()?;
+    let mut current = candidates
+        .iter()
+        .copied()
+        .filter(|candidate| candidate.parent_seq == latest);
+    let first = current.next()?;
+    current
+        .all(|candidate| candidate.color == first.color)
+        .then_some(first)
 }
 
-/// The entity metadata of a stream body whose attribute records are
-/// `attributes`. Face colours start from `entities` when present, else from
-/// the entity records scanned from `body`.
 pub(crate) fn metadata(
-    body: &[u8],
-    prefixed: bool,
-    attributes: &super::attrib::Records,
-    entities: Option<NodeEntities>,
+    bytes: &[u8],
+    records: &[Entity51Record],
+    attributes: &AttributeFacts,
 ) -> Facts {
-    let entities = entities.map_or_else(
-        || shared::scan_entities(body, prefixed),
-        |entities| entities.0.into_entities(),
-    );
     let definitions = super::attrib::definition_table(attributes);
-    let linked_colors = linked_colors(body, &entities);
+    let linked_colors = linked_colors(bytes, records);
     let mut face_colors = Vec::new();
     let mut face_color_versions = Vec::new();
     let mut unresolved_face_colors = 0;
-    for face in &entities {
-        let named_face_color =
-            definitions.get(&face.disc).and_then(Option::as_deref) == Some(FACE_COLOR_FAMILY);
-        let unnamed_definition = !definitions.contains_key(&face.disc);
-        let linked_attr = face.refs.get(5).copied().filter(|attr| *attr > 1);
-        let unnamed_face_color = unnamed_definition
-            && (linked_attr
-                .is_some_and(|color_attr| linked_colors.contains_key(&(face.attr, color_attr)))
-                || color_record(body, face.end).is_some());
-        if !named_face_color && !unnamed_face_color {
+    for face in records {
+        let face_attr = u32::from(face.xmt);
+        let linked_attr = face
+            .trailing_references
+            .values()
+            .first()
+            .copied()
+            .filter(|attr| *attr > 1);
+        let colors_face = match definitions.get(&face.definition_xmt) {
+            Some(name) => *name == Some(FACE_COLOR_FAMILY),
+            None => {
+                linked_attr
+                    .is_some_and(|color_attr| linked_colors.contains_key(&(face_attr, color_attr)))
+                    || color_record(bytes, record_end(face)).is_some()
+            }
+        };
+        if !colors_face {
             continue;
         }
+        let face_seq = face.sequence.get();
         face_color_versions.push(FaceColorVersion {
-            face_attr: face.attr,
-            seq: face.seq,
+            face_attr,
+            seq: face_seq,
             stream_order: 0,
         });
-        let framed = if let Some(color_attr) = linked_attr {
-            match linked_colors.get(&(face.attr, color_attr)) {
-                Some(candidates) => match current_linked_color(candidates) {
-                    Some(color) => Some((color_attr, color)),
-                    None => {
-                        unresolved_face_colors += 1;
-                        None
-                    }
-                },
-                None => None,
-            }
+        let stated = if let Some(color_attr) = linked_attr {
+            let Some(candidates) = linked_colors.get(&(face_attr, color_attr)) else {
+                continue;
+            };
+            let Some(linked) = current_linked_color(candidates) else {
+                unresolved_face_colors += 1;
+                continue;
+            };
+            Some((color_attr, linked.color, linked.offset))
         } else {
-            color_record(body, face.end).map(|(color_attr, color, _end)| {
-                (
-                    color_attr,
-                    FramedColor {
-                        color,
-                        offset: face.end,
-                        parent_seq: face.seq,
-                    },
-                )
-            })
+            let offset = record_end(face);
+            color_record(bytes, offset).map(|(color_attr, color, _)| (color_attr, color, offset))
         };
-        let Some((color_attr, framed)) = framed else {
+        let Some((color_attr, color, offset)) = stated else {
             continue;
         };
         face_colors.push(FaceColor {
-            face_attr: face.attr,
+            face_attr,
             color_attr,
-            face_seq: face.seq,
+            face_seq,
             stream_order: 0,
-            color: framed.color,
-            offset: framed.offset,
+            color,
+            offset,
             target: None,
         });
     }
     Facts {
-        entity_count: entities.len(),
         unresolved_face_colors,
         face_color_versions,
         face_colors,
@@ -152,21 +185,6 @@ pub(crate) fn metadata(
         body_modifiers: super::attrib::body_modifiers(attributes),
     }
 }
-
-/// The generated entity layouts must match the shared parser constants.
-const _: () = {
-    assert!(crate::layout::entity_common_header::LEN == shared::entity_common_header::LEN);
-    assert!(crate::layout::entity_common_header::FLAGS == shared::entity_common_header::FLAGS);
-    assert!(crate::layout::entity_common_header::ATTR == shared::entity_common_header::ATTR);
-    assert!(crate::layout::entity_common_header::SEQ == shared::entity_common_header::SEQ);
-    assert!(crate::layout::entity_common_header::DISC == shared::entity_common_header::DISC);
-    assert!(crate::layout::integer_values_header::LEN == shared::integer_values_header::LEN);
-    assert!(crate::layout::integer_values_header::COUNT == shared::integer_values_header::COUNT);
-    assert!(
-        crate::layout::integer_values_header::NODE_INDEX
-            == shared::integer_values_header::NODE_INDEX
-    );
-};
 
 #[cfg(test)]
 mod tests;

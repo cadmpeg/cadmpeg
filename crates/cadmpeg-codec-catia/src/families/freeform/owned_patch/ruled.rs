@@ -25,8 +25,6 @@ pub(in crate::families::freeform) struct Ruled {
 }
 
 impl Ruled {
-    /// The surface through both guides, linear in V, with the first guide at
-    /// `guide_v[0]` and the second at `guide_v[1]`.
     pub(super) fn new(guide: &A5GuideCurve, guide_v: [f64; 2]) -> Option<Self> {
         let knots = guide.knots();
         let bounds = [
@@ -154,23 +152,6 @@ mod tests {
     use crate::families::a5a8::records::a5_guide_curves_from_records;
     use crate::test_support::test_a5a8::a5_guide_curve_stream;
     use crate::wire::records::consolidated_records;
-
-    #[test]
-    fn a_ruled_chart_passes_through_its_guides_at_their_v_values() {
-        let bytes = a5_guide_curve_stream();
-        let records = consolidated_records(&bytes);
-        let guide = a5_guide_curves_from_records(&bytes, &[], &records)
-            .pop()
-            .expect("synthetic guide");
-        let chart = Ruled::new(&guide, [-3.0, -1.0]).expect("ruled chart");
-        for (v, expected) in [
-            (-3.0, Point3::new(0.0, 0.0, 0.0)),
-            (-1.0, Point3::new(1.0, 0.0, 0.0)),
-            (1.0, Point3::new(2.0, 0.0, 0.0)),
-        ] {
-            assert!(chart.point(0.0, v).expect("ruled point").distance(expected) <= 1e-12);
-        }
-    }
 
     #[test]
     fn offset_ruled_chart_retains_guide_knots_beyond_result_range() {

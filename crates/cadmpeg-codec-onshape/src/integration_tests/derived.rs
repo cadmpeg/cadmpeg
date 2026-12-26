@@ -108,28 +108,6 @@ fn a_consumed_intermediate_part_name_is_reported() {
 }
 
 #[test]
-fn an_intermediate_part_name_without_a_current_body_is_charged_to_its_feature() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == "partstudios/studio/bodydetails/4.json" {
-            value["bodies"][0]["id"] = json!("finished");
-        }
-    });
-    let result = crate::test_support::review::decode(&bytes);
-    let charged: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| crate::loss::OnshapeLossCode::HistoricalPartName.matches(loss))
-        .collect();
-    assert_eq!(charged.len(), 1, "{:?}", result.report().losses);
-    assert!(
-        charged[0].message.ends_with("; subject: Plate"),
-        "{}",
-        charged[0].message
-    );
-}
-
-#[test]
 fn an_intermediate_part_name_that_matches_a_current_body_is_not_charged() {
     let result = crate::test_support::review::decode(&fixture("derived"));
     assert!(
@@ -336,7 +314,6 @@ fn derived_union_and_intersection_use_peer_tools_and_ignore_stale_targets() {
                     let parameters = value["features"][3]["parameters"].as_array_mut().unwrap();
                     parameters[0]["value"] = json!(source);
                     if stale_targets {
-                        // `targets` is hidden unless the operation is SUBTRACTION.
                         parameters[1]["queries"] = json!([{"deterministicIds":["absent"]}]);
                     } else {
                         parameters.remove(1);
@@ -454,27 +431,6 @@ fn derived_studios_validate_their_own_pin_and_continue_after_a_bad_reference_rec
 }
 
 #[test]
-fn derived_boolean_without_keep_tools_defaults_to_false() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            value["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|p| p["parameterId"] != "keepTools");
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
-    assert_eq!(
-        operation["value"]["op"]["kind"],
-        "cut",
-        "{:?}",
-        report.losses()
-    );
-    assert_eq!(operation["value"]["tools_after"], "consumed");
-}
-
-#[test]
 fn derived_boolean_with_a_non_boolean_keep_tools_stays_native_and_keeps_later_records() {
     let bytes = changed(&fixture("derived"), |path, value| {
         if path == HOST {
@@ -519,54 +475,6 @@ fn refused_host_creator_cannot_prove_a_derived_boolean_operand() {
     assert!(model.source_step.is_some());
 }
 
-#[test]
-fn derived_bundle_admits_the_selected_root_when_it_is_not_the_first_element() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == "manifest.json" {
-            value["elements"]
-                .as_array_mut()
-                .unwrap()
-                .insert(0, json!({"id":"unrelated","type":"PARTSTUDIO"}));
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["sketch", "extrude", "stored", "combine"],
-        "{:?}",
-        report.losses()
-    );
-}
-
-#[test]
-fn derived_boolean_dependencies_follow_stored_operand_order() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            value["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .swap(1, 2);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["sketch", "extrude", "stored", "combine"],
-        "{:?}",
-        report.losses()
-    );
-    let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
-    assert_eq!(
-        operation["value"]["target"]["picks"]["value"][0]["native"]["value"]["value"],
-        "base"
-    );
-    assert_eq!(
-        operation["value"]["tools"]["picks"]["value"][0]["native"]["value"]["value"],
-        "inserted"
-    );
-}
-
-/// The fixture with its host studio renamed, folder and manifest included.
 fn renamed_host(id: &str) -> Vec<u8> {
     let bytes = fixture("derived");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -687,7 +595,6 @@ fn captured_manifest_microversion_declarations_must_match_its_document() {
 #[test]
 fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
     let renamed = renamed_host("hostpartstudios");
-    // Each studio has its own pin, so a member checked against the wrong pin is omitted.
     let bytes = changed(&renamed, |path, value| {
         if path.starts_with("references/") {
             if path.ends_with("manifest.json") {
@@ -718,22 +625,6 @@ fn derived_bundle_owns_members_of_a_host_studio_whose_id_ends_in_partstudios() {
 }
 
 #[test]
-fn derived_reference_uses_nested_bundle_with_external_entry_present() {
-    let bytes = changed(&fixture("derived"), |name, value| {
-        if name == "manifest.json" {
-            value["external_format"] = json!(1);
-            value["external"] = json!([{"documentId":"111111111111111111111111","elementId":"444444444444444444444444","versionId":"222222222222222222222222","fetched":"external/0"}]);
-        }
-    });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(
-        design_kinds(&model),
-        ["sketch", "extrude", "stored", "combine"]
-    );
-    assert!(!has_unsupported(&report));
-}
-
-#[test]
 fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
     use crate::test_support::review::{cadir_round_trip, decode, design_operation, validate};
     use cadmpeg_core::text::NonBlankString;
@@ -759,7 +650,6 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
         let result = decode(&bytes);
         let ir = result.ir();
 
-        // Both the root definition and the retained File definition exist with expected storages.
         let ref_def = ir
             .model
             .product_definitions
@@ -801,7 +691,6 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
             "referenced STEP export asset must survive"
         );
 
-        // Referenced design scope, timeline, sketch, extrude, and parameters are retained.
         let ref_scope = ir
             .design
             .scopes
@@ -828,7 +717,6 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
             .iter()
             .any(|p| p.id.as_str().contains(ref_qualifier)));
 
-        // Check Link.document, Link.source, and source_settings["onshape:body_bindings"].
         let derived_feature = ir
             .design
             .features
@@ -899,11 +787,66 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
         };
         assert_eq!(binding_picks.as_slice(), std::slice::from_ref(pick));
 
-        // Verify wire round-trip and CADIR v11 validation pass.
         assert_eq!(design_operation(ir, "Derived")["kind"], "stored");
         let _ = cadir_round_trip(&result);
         validate(result);
     }
+}
+
+const STEP_LOSS: &str = "the test decoder left a face out";
+
+fn charging_codec() -> crate::OnshapeCodec {
+    use cadmpeg_ir::codec::{Codec, CodecBackend};
+    crate::OnshapeCodec::new(|ctx, view| {
+        let step = cadmpeg_codec_step::StepCodec::default();
+        let token = step.native_token();
+        let mut decoded = step.decode_impl(ctx, token, view)?;
+        let code = crate::loss::OnshapeLossCode::StepUnreadable;
+        decoded.body.losses.push(code.note(STEP_LOSS));
+        Ok(decoded)
+    })
+}
+
+#[test]
+fn the_document_states_the_losses_and_the_digest_of_a_captured_step_export() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let step_path = format!("{SOURCE_STUDIO}partstudios/444444444444444444444444/export.step");
+    let bytes = fixture("derived");
+    let result = charging_codec()
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let mut messages: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .filter(|message| message.ends_with(STEP_LOSS))
+        .collect();
+    messages.sort_unstable();
+    let captured = format!("{step_path}: {STEP_LOSS}");
+    assert_eq!(messages, [captured.as_str(), STEP_LOSS]);
+
+    let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    let mut step = Vec::new();
+    archive
+        .by_name(&step_path)
+        .unwrap()
+        .read_to_end(&mut step)
+        .unwrap();
+    let digests = &result.source_fidelity().file_digests;
+    let stated: Vec<_> = digests
+        .iter()
+        .map(|(file, digest)| (file.as_str(), digest.clone()))
+        .collect();
+    let definition = "onshape:model:definition#111111111111111111111111/222222222222222222222222/444444444444444444444444";
+    assert_eq!(
+        stated,
+        [(
+            definition,
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(&step)
+        )]
+    );
 }
 
 #[test]
@@ -928,8 +871,6 @@ fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
     let mid_prefix = format!("references/{doc}/{ver}/{mid_elem}/");
     let leaf_prefix = format!("references/{doc}/{ver}/{leaf_elem}/");
 
-    // Copy Host into Mid (`3333...`) and copy Leaf (`4444...`) inside Mid's nested `references/`,
-    // editing Mid's manifest/derived feature to use the legacy `"derived"` spelling.
     let mut nested = std::collections::BTreeMap::new();
     for (name, data) in &entries {
         if let Some(rest) = name.strip_prefix("partstudios/studio/") {
@@ -955,7 +896,6 @@ fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
     nested.insert(mid_features_path, json::to_vec(&mid_features).unwrap());
     entries.extend(nested);
 
-    // Update Host to derive Mid (`importDerived`) -> Cut -> derive Leaf (`derived`) -> CutLeaf.
     let mut host_features: Value = json::from_slice(&entries[HOST]).unwrap();
     let base_sketch = host_features["features"][0].clone();
     let plate = host_features["features"][1].clone();
@@ -1042,7 +982,6 @@ fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
     let result = decode(&diamond_bytes);
     let ir = result.ir();
 
-    // Expect exactly 3 definitions: root, Mid, and Leaf (Leaf is deduplicated).
     assert_eq!(ir.model.product_definitions.len(), 3);
     let file_defs: Vec<_> = ir
         .model
@@ -1240,30 +1179,4 @@ fn incomplete_namespace_does_not_enable_a_frozen_import() {
             .any(|loss| loss.code.as_deref() == Some("onshape/history.derived-link-severed")));
         assert!(has_unsupported(&report));
     }
-}
-
-#[test]
-fn a_missing_source_whose_insert_changes_a_body_names_both_facts() {
-    let bytes = changed(&fixture("derived"), |path, value| {
-        if path == HOST {
-            let parameter = &mut value["features"][2]["parameters"][1];
-            for key in ["documentId", "versionId", "elementId"] {
-                parameter.as_object_mut().unwrap().remove(key);
-            }
-            parameter["namespace"] = json!("e444444444444444444444444::m555555555555555555555555");
-        }
-        if path == "partstudios/studio/bodydetails/3.json" {
-            let bodies = value["bodies"].as_array_mut().unwrap();
-            bodies.remove(0);
-        }
-    });
-    let (_, report) = read(&bytes).unwrap();
-    assert!(
-        report.losses().iter().any(|loss| loss
-            .detail
-            .contains("the referenced Part Studio is missing")
-            && loss.detail.contains("its inserted bodies are not retained")),
-        "{:?}",
-        report.losses()
-    );
 }

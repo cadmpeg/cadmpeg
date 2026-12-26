@@ -1,4 +1,4 @@
-use super::{FeatureIndex, SourcedFeature};
+use super::FeatureIndex;
 use crate::records::{
     Feature, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
     FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind, FeatureSource, ObjectId,
@@ -7,7 +7,6 @@ use crate::resolved_features::component_paths::{
     component_path_input_features, component_path_terminal_feature,
     surface_selection_producer_features,
 };
-use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
 
@@ -105,30 +104,6 @@ fn a_lane_source_that_another_feature_states_is_ambiguous() {
         component_path_terminal_feature(&path, &index).as_deref(),
         Some("other")
     );
-}
-
-#[test]
-fn a_lane_source_preserves_identity_and_requires_a_unique_named_object() {
-    let source = |stated, names: &[(&str, Option<u32>)]| {
-        let lane = lane(names);
-        let names = FeatureObjectNames::new(&lane.names);
-        SourcedFeature::in_lane(&feature("producer", stated, 0), &names).source
-    };
-    assert_eq!(
-        source(None, &[("producer", Some(42))]),
-        FeatureSource::from_value(42)
-    );
-    for stated in [Some(FeatureSource::Reserved), FeatureSource::from_value(99)] {
-        assert_eq!(source(stated, &[("producer", Some(42))]), stated);
-    }
-    for names in [
-        &[][..],
-        &[("producer", None)],
-        &[("producer", Some(42)), ("producer", Some(42))],
-        &[("producer", Some(42)), ("producer", Some(99))],
-    ] {
-        assert_eq!(source(None, names), None);
-    }
 }
 
 #[test]

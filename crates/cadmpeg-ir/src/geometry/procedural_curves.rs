@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural curve carriers, compound curves, and curve definitions.
 
+use super::curve_offsets::{CurveOffsetRange, OffsetSide, PlaneOffset};
 use super::helix::HelixCurveConstruction;
 use super::intersection_curves::{
     IntcurveSupportContext, IntcurveSupportSide, LawCurveVersionForm,
@@ -25,8 +26,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One component and its native construction scalar.
-// A source states a raw scalar; a compound construction holds the admitted
-// component, whose scalar is a `FiniteReal`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CompoundComponent_{T}"))]
@@ -117,6 +116,29 @@ impl CompoundCurveConstruction {
 }
 
 impl ProceduralCurveDefinition {
+    /// The offset to the side of a normal by a constant distance that this
+    /// construction states, if it states one.
+    #[must_use]
+    pub fn plane_offset(&self) -> Option<PlaneOffset<'_>> {
+        match self {
+            Self::Offset(payload) => match (payload.side(), payload.range()) {
+                (_, Some(CurveOffsetRange::Variable { .. }))
+                | (OffsetSide::Direction { .. }, _) => None,
+                (OffsetSide::PlaneNormal { normal }, _) => Some(PlaneOffset {
+                    source: payload.source(),
+                    normal: normal.get(),
+                    distance: payload.distance().get(),
+                }),
+            },
+            Self::SpatialOffset(payload) => Some(PlaneOffset {
+                source: payload.source(),
+                normal: *payload.reference_direction().as_raw(),
+                distance: payload.distance().get(),
+            }),
+            _ => None,
+        }
+    }
+
     /// Solved-cache fit contract this construction states outside a
     /// revision-gated cache form.
     #[must_use]
@@ -127,6 +149,10 @@ impl ProceduralCurveDefinition {
             Self::Subset(payload) => payload.legacy_cache(),
             Self::VectorOffset(payload) => payload.legacy_cache(),
             Self::TwoSidedOffset(payload) => payload.legacy_cache(),
+            Self::ThreeSurfaceIntersection(payload) => payload.legacy_cache(),
+            Self::Silhouette(payload) => payload.legacy_cache(),
+            Self::Projection(payload) => payload.legacy_cache(),
+            Self::SpatialOffset(payload) => payload.legacy_cache(),
             Self::Spring(payload) => payload.legacy_cache(),
             Self::SurfaceOffset(payload) => payload.legacy_cache(),
             Self::Exact { cache }
@@ -135,24 +161,13 @@ impl ProceduralCurveDefinition {
             | Self::TolerantIntersection { cache, .. }
             | Self::Unknown { cache, .. } => *cache,
             Self::SurfaceCurve { fit_tolerance, .. } => fit_tolerance.map(LegacyCache::new),
-            Self::ThreeSurfaceIntersection(_)
-            | Self::Silhouette(_)
-            | Self::Deformable(_)
-            | Self::Projection(_)
+            Self::Deformable(_)
             | Self::Offset(_)
-            | Self::SpatialOffset(_)
             | Self::Replica { .. }
             | Self::BlendSpine { .. } => None,
         }
     }
 
-    /// Mutable legacy solved-cache slot of this construction, absent when the
-    /// layout states none.
-    ///
-    /// The write route to a legacy cache slot. A surface curve's fit tolerance
-    /// is a scalar, so it has no slot; the setter, the clear and the raise
-    /// write that scalar themselves. No other curve construction holds a cache
-    /// it cannot lose, so the slot is a plain [`LegacyCacheHome`].
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
         match self {
             Self::Compound(construction) => Some(construction.legacy_cache_slot_mut()),
@@ -160,6 +175,10 @@ impl ProceduralCurveDefinition {
             Self::Subset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::VectorOffset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::TwoSidedOffset(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::ThreeSurfaceIntersection(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::Silhouette(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::Projection(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::SpatialOffset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::Spring(payload) => payload.legacy_cache_slot_mut(),
             Self::SurfaceOffset(payload) => payload.legacy_cache_slot_mut(),
             Self::Exact { cache }
@@ -167,13 +186,9 @@ impl ProceduralCurveDefinition {
             | Self::Intersection { cache, .. }
             | Self::TolerantIntersection { cache, .. }
             | Self::Unknown { cache, .. } => Some(cache),
-            Self::ThreeSurfaceIntersection(_)
-            | Self::SurfaceCurve { .. }
-            | Self::Silhouette(_)
+            Self::SurfaceCurve { .. }
             | Self::Deformable(_)
-            | Self::Projection(_)
             | Self::Offset(_)
-            | Self::SpatialOffset(_)
             | Self::Replica { .. }
             | Self::BlendSpine { .. } => None,
         }
@@ -273,7 +288,6 @@ impl ProceduralCurveDefinition {
         }
     }
 
-    /// Scale only the fit tolerance already carried by this construction.
     pub(super) fn scale_cache_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
@@ -457,8 +471,6 @@ impl<'de> Deserialize<'de> for DirectedParameterRange {
     }
 }
 
-/// Refuse a zero-width interval under a support side with an explicit pcurve
-/// mapping.
 pub(super) fn require_mapped_interval(
     sides: &[IntcurveSupportSide; 2],
     parameter_range: crate::topology::ParameterInterval,
@@ -857,10 +869,6 @@ impl ProceduralCurveDefinition {
         }
     }
 
-    /// Write the fit tolerance of the revision-gated solved cache.
-    ///
-    /// The narrow write route: the borrow of the cache form stays inside this
-    /// method, so no construction lends its admitted interior for writing.
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
@@ -891,7 +899,6 @@ impl CompoundCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -916,8 +923,6 @@ cadmpeg_core::named_optional_field!(deserialize_blend_surface, SurfaceId, "blend
 cadmpeg_core::named_optional_field!(deserialize_fit_tolerance, FitTolerance, "fit_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_asm, IntersectionAsm, "asm");
 
-/// A surface curve states its fit tolerance once: the scalar, or the
-/// cache-first tail, not both.
 const SURFACE_CURVE_ONE_FIT_HOME: &str =
     "a surface curve states a fit tolerance and a cache-first tail";
 cadmpeg_core::named_optional_field!(deserialize_native_kind, String, "native_kind");

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DefiningRole, EntityDefinition, PlanarCurve, SketchSpace, SpatialCurve,
+    BoundedCurve, EntityDefinition, PlanarCurve, SketchSpace, SpatialCurve,
 };
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::portable::Portable;
@@ -22,7 +22,6 @@ use crate::design_read::spatial_sketches::{
 use crate::resolved_features::sketch_write::patch_line_profile;
 use crate::resolved_features::write_prepare::patch_spatial_sketch;
 
-/// Replaces the solved curve of an entity.
 fn set_curve<S: SketchSpace>(definition: &mut EntityDefinition<S>, value: S::Curve) {
     match definition {
         EntityDefinition::Free(curve) => *curve = value,
@@ -31,8 +30,6 @@ fn set_curve<S: SketchSpace>(definition: &mut EntityDefinition<S>, value: S::Cur
 }
 
 impl Patcher<'_> {
-    /// The curves that differ, sketch by sketch: a sketch's records carry
-    /// all of its edited curves or none.
     pub(super) fn sketches(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (&self.read.design, &self.stored.design);
         let planar_read = read
@@ -107,7 +104,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::EntityGeometry(id.clone()),
-                    format!("design.sketch_entities[{id}].definition"),
+                    ("sketch_entities", id.as_str(), ".definition"),
                     written.clone(),
                 )?;
             }
@@ -129,7 +126,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::SpatialEntityGeometry(id.clone()),
-                    format!("design.spatial_sketch_entities[{id}].definition"),
+                    ("spatial_sketch_entities", id.as_str(), ".definition"),
                     written.clone(),
                 )?;
             }
@@ -137,7 +134,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `curves` to the records of the planar sketch `sketch`.
     fn write_planar(
         &mut self,
         sketch: &SketchId,
@@ -174,9 +170,6 @@ impl Patcher<'_> {
         Ok(result?)
     }
 
-    /// Whether `point`, the edited point `id`, is where the document has the
-    /// end or the center of each curve it defines. A record that only curves
-    /// name holds no entity, and moves with them.
     fn ends_curve(
         &self,
         id: &SketchEntityId,
@@ -195,12 +188,11 @@ impl Patcher<'_> {
                 index
                     .get(&role.of)
                     .map(|&i| &entities[i])
-                    .and_then(|entity| locus(entity.definition.solved_curve()?, &role.role))
-                    .is_some_and(|at| near(at, position.get()))
+                    .and_then(|entity| entity.definition.solved_curve()?.role_point(&role.role))
+                    .is_some_and(|at| near(at.get(), position.get()))
             })
     }
 
-    /// Writes `curves` to the records of the spatial sketch `sketch`.
     fn write_spatial(
         &mut self,
         sketch: &SpatialSketchId,
@@ -223,7 +215,6 @@ impl Patcher<'_> {
                 geometry,
             );
         }
-        // The patcher validates all lanes before applying any writes.
         let result = patch_spatial_sketch(&self.source, sketch, &mut self.native);
         for (at, geometry) in changes.into_iter().rev() {
             self.source.spatial_sketch_entities[at].geometry = geometry;
@@ -232,7 +223,6 @@ impl Patcher<'_> {
     }
 }
 
-/// The relative distance up to which two points are one.
 const COINCIDENT: f64 = 1.0e-9;
 
 fn near(left: Point2, right: Point2) -> bool {
@@ -242,41 +232,6 @@ fn near(left: Point2, right: Point2) -> bool {
     (left.u - right.u).abs() <= COINCIDENT * scale && (left.v - right.v).abs() <= COINCIDENT * scale
 }
 
-/// The point of `curve` that `role` names.
-fn locus(curve: &PlanarCurve, role: &DefiningRole) -> Option<Point2> {
-    match (curve, role) {
-        (PlanarCurve::Line { start, .. }, DefiningRole::Start) => Some(start.get()),
-        (PlanarCurve::Line { end, .. }, DefiningRole::End) => Some(end.get()),
-        (
-            PlanarCurve::Circle { center, .. }
-            | PlanarCurve::Arc { center, .. }
-            | PlanarCurve::Ellipse { center, .. },
-            DefiningRole::Center,
-        ) => Some(center.get()),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            },
-            DefiningRole::Start | DefiningRole::End,
-        ) => {
-            let angle = match role {
-                DefiningRole::Start => start.get(),
-                _ => end.get(),
-            };
-            let center = center.get();
-            Some(Point2 {
-                u: center.u + radius.get() * angle.portable_cos(),
-                v: center.v + radius.get() * angle.portable_sin(),
-            })
-        }
-        _ => None,
-    }
-}
-
-/// The decoder's form of a planar curve the stored records hold.
 fn planar_geometry(curve: &PlanarCurve) -> Option<SketchGeometry> {
     use SketchGeometryDefinition as Definition;
     let definition = match curve {
@@ -327,7 +282,6 @@ fn planar_geometry(curve: &PlanarCurve) -> Option<SketchGeometry> {
     SketchGeometry::from_parts(definition).ok()
 }
 
-/// The decoder's form of a spatial curve the stored records hold.
 fn spatial_geometry(curve: &SpatialCurve) -> Option<SpatialSketchGeometry> {
     match curve {
         SpatialCurve::Point(position) => {

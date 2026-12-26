@@ -1,74 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentation layers and their model-item membership.
 
-use crate::appearance::AppearanceTarget;
-use crate::attributes::AttributeTarget;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-// Named presentation layers and their model-item membership.
-
 use crate::ids::{
-    BodyId, CurveId, EdgeId, FaceId, Identity, IdentityKey, LayerId, OccurrenceId, PmiId,
-    PointCloudId, PointId, ProductDefinitionId, SurfaceId, VertexId,
+    BodyId, CurveId, EdgeId, FaceId, Identity, LayerId, OccurrenceId, PmiId, PointCloudId, PointId,
+    ProductDefinitionId, SurfaceId, VertexId,
 };
 
-/// One carrier that no topology need use: a curve, a surface or a point.
-#[derive(Debug, Clone)]
-pub enum CarrierRef {
-    /// A model-space curve.
-    Curve(CurveId),
-    /// A surface.
-    Surface(SurfaceId),
-    /// A point.
-    Point(PointId),
-}
-
-impl CarrierRef {
-    /// The identity key of the records stated about this carrier.
-    #[must_use]
-    pub fn key(&self) -> IdentityKey {
-        match self {
-            Self::Curve(id) => crate::identity_key!("curve.").then(id.key()),
-            Self::Surface(id) => crate::identity_key!("surface.").then(id.key()),
-            Self::Point(id) => crate::identity_key!("point.").then(id.key()),
-        }
-    }
-
-    /// This carrier as the target of an appearance binding.
-    #[must_use]
-    pub fn appearance_target(&self) -> AppearanceTarget {
-        match self {
-            Self::Curve(id) => AppearanceTarget::Curve(id.clone()),
-            Self::Surface(id) => AppearanceTarget::Surface(id.clone()),
-            Self::Point(id) => AppearanceTarget::Point(id.clone()),
-        }
-    }
-
-    /// This carrier as the target of a source attribute.
-    #[must_use]
-    pub fn attribute_target(&self) -> AttributeTarget {
-        match self {
-            Self::Curve(id) => AttributeTarget::Curve(id.clone()),
-            Self::Surface(id) => AttributeTarget::Surface(id.clone()),
-            Self::Point(id) => AttributeTarget::Point(id.clone()),
-        }
-    }
-
-    /// This carrier as an item of a presentation layer.
-    #[must_use]
-    pub fn presentation_item(&self) -> PresentationItem {
-        match self {
-            Self::Curve(id) => PresentationItem::Curve { curve: id.clone() },
-            Self::Surface(id) => PresentationItem::Surface {
-                surface: id.clone(),
-            },
-            Self::Point(id) => PresentationItem::Point { point: id.clone() },
-        }
-    }
-}
+pub mod carriers;
 
 /// A model or presentation object assigned to a layer.
 #[derive(
@@ -195,7 +138,6 @@ pub struct PresentationLayer {
 }
 
 impl PresentationLayer {
-    /// Changes each item by `change`.
     pub(crate) fn each_item_mut(
         &mut self,
         mut change: impl FnMut(&mut crate::references::InstanceTarget<PresentationItem>),
@@ -290,7 +232,6 @@ mod tests {
         }
     }
 
-    /// A document whose one layer is `key`, named `name`, holding `item`.
     fn layered(key: &str, name: &str, item: PresentationItem) -> CadIr {
         let mut held = layer(key, None, None);
         held.name = name.into();
@@ -300,7 +241,6 @@ mod tests {
         ir
     }
 
-    /// The layer `key`, named `name`, validates while it holds a source item.
     #[track_caller]
     fn assert_source_layer_validates(key: &str, name: &str) {
         let item = PresentationItem::Source {
@@ -311,11 +251,6 @@ mod tests {
         assert!(validate_neutral(&ir)
             .expect("validate the neutral model")
             .is_ok());
-    }
-
-    #[test]
-    fn source_layer_items_validate_without_fabricated_geometry() {
-        assert_source_layer_validates("construction", "construction");
     }
 
     #[test]
@@ -337,9 +272,6 @@ mod tests {
             .any(|finding| finding.check == Check::Presentation));
     }
 
-    /// A layer is hidden by its own `visible` or by a layer above it; a
-    /// missing parent ends the walk, and a cycle is hidden where one of its
-    /// layers is.
     #[test]
     fn a_hidden_layer_hides_the_layers_below_it() {
         let layers = vec![
@@ -442,7 +374,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");

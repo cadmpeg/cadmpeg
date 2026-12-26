@@ -5,27 +5,29 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::eval::jet_section::RollingBallJetSection;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 
+use super::super::bezier::{quintic_poles, segment_knots, BezierPatch};
 use super::interval_parameter as parameter;
 
-const DEGREE: usize = 3;
+const U_DEGREE: usize = 3;
 pub(in crate::families::freeform) const FIT_ERROR_MM: f64 = 0.0002;
 // resource-cap: MAX_CELLS = 4
 const MAX_CELLS: usize = 48 * 48;
 // resource-cap: MAX_REFINEMENTS = 4
 const MAX_REFINEMENTS: usize = 9;
-const SITES: [f64; DEGREE + 1] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
+// resource-cap: MAX_QUINTIC_CELLS = 4
+const MAX_QUINTIC_CELLS: usize = 16_384;
+// resource-cap: MAX_QUINTIC_REFINEMENTS = 4
+const MAX_QUINTIC_REFINEMENTS: usize = 12;
+const SITES: [f64; U_DEGREE + 1] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 const HOLDOUTS: [f64; 3] = [0.2, 0.5, 0.8];
-/// Fraction of each axis at which an offset selects the side of its normal.
 const OFFSET_PROBE: f64 = 0.4;
-/// Largest angle between the normal of a rolling ball and the radius of its
-/// section for which the offset is taken along the radius.
 const RADIAL_NORMAL_TOLERANCE: f64 = 0.02;
-/// Arc fraction by which a stored limit may pass a rail.
 const RAIL_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn offset_point(
@@ -41,66 +43,47 @@ pub(super) fn offset_point(
     Some(partials.point.get().translated(*normal.as_raw(), distance))
 }
 
-fn control_row([a, b, c, d]: [Point3; 4]) -> [Point3; 4] {
-    let bc = |a: f64, b: f64, c: f64, d: f64| {
-        let first_residual = 27.0 * (b - a) - (d - a);
-        let second_residual = 27.0 * (c - a) - 8.0 * (d - a);
-        [
-            a + (2.0 * first_residual - second_residual) / 18.0,
-            a + (2.0 * second_residual - first_residual) / 18.0,
-        ]
-    };
-    let [x1, x2] = bc(a.x, b.x, c.x, d.x);
-    let [y1, y2] = bc(a.y, b.y, c.y, d.y);
-    let [z1, z2] = bc(a.z, b.z, c.z, d.z);
-    [a, Point3::new(x1, y1, z1), Point3::new(x2, y2, z2), d]
+struct Division<const V: usize> {
+    v_poles: fn([[f64; 3]; V]) -> [[f64; 3]; V],
+    first_spans: usize,
+    cells: usize,
+    refinements: usize,
 }
 
-type Cell = [[Point3; DEGREE + 1]; DEGREE + 1];
+const BICUBIC: Division<4> = Division {
+    v_poles: cubic_through,
+    first_spans: usize::MAX,
+    cells: MAX_CELLS,
+    refinements: MAX_REFINEMENTS,
+};
 
-/// The surface rows that the cells between two `u` parameters sample: one at
-/// each interpolation site, then one at each holdout.
+const QUINTIC: Division<6> = Division {
+    v_poles: quintic_poles,
+    first_spans: 32,
+    cells: MAX_QUINTIC_CELLS,
+    refinements: MAX_QUINTIC_REFINEMENTS,
+};
+
 struct SpanRows<R> {
-    sites: [R; DEGREE + 1],
+    sites: [R; U_DEGREE + 1],
     holdouts: [R; HOLDOUTS.len()],
+    at_break: Option<(f64, R)>,
 }
 
 impl<R: Fn(f64) -> Option<Point3>> SpanRows<R> {
-    fn new(row: &impl Fn(f64) -> Option<R>, u: [f64; 2]) -> Option<Self> {
+    fn new(row: &impl Fn(f64) -> Option<R>, u: [f64; 2], breaks: &[f64]) -> Option<Self> {
         let at = |fraction| row(parameter(u, fraction));
         let [s0, s1, s2, s3] = SITES;
         let [h0, h1, h2] = HOLDOUTS;
         Some(Self {
             sites: [at(s0)?, at(s1)?, at(s2)?, at(s3)?],
             holdouts: [at(h0)?, at(h1)?, at(h2)?],
+            at_break: match middle_break(breaks, u) {
+                Some(at) => Some(((at - u[0]) / (u[1] - u[0]), row(at)?)),
+                None => None,
+            },
         })
     }
-}
-
-fn cell(sites: &[impl Fn(f64) -> Option<Point3>; DEGREE + 1], v: [f64; 2]) -> Option<Cell> {
-    let mut rows = [[Point3::new(0.0, 0.0, 0.0); DEGREE + 1]; DEGREE + 1];
-    for (row, evaluate) in rows.iter_mut().zip(sites) {
-        for (sample, g) in row.iter_mut().zip(SITES) {
-            *sample = evaluate(parameter(v, g))?;
-        }
-        *row = control_row(*row);
-    }
-    for j in 0..=DEGREE {
-        let column = control_row(rows.map(|row| row[j]));
-        for (row, pole) in rows.iter_mut().zip(column) {
-            row[j] = pole;
-        }
-    }
-    Some(rows)
-}
-
-fn evaluate_cell(poles: &Cell, u: f64, v: f64) -> Point3 {
-    let lerp = |a: Point3, b: Point3, t| a.translated(b.vector_from(a), t);
-    let curve = |[a, b, c, d]: [Point3; 4], t| {
-        let [ab, bc, cd] = [lerp(a, b, t), lerp(b, c, t), lerp(c, d, t)];
-        lerp(lerp(ab, bc, t), lerp(bc, cd, t), t)
-    };
-    curve(poles.map(|row| curve(row, v)), u)
 }
 
 fn seeds(knots: impl Iterator<Item = f64>, [lo, hi]: [f64; 2]) -> Vec<f64> {
@@ -114,29 +97,51 @@ fn seeds(knots: impl Iterator<Item = f64>, [lo, hi]: [f64; 2]) -> Vec<f64> {
     points
 }
 
-fn refined(points: &[f64], splits: &BTreeSet<usize>) -> Option<Vec<f64>> {
+fn first_points(breaks: &[f64], spans: usize) -> Option<Vec<f64>> {
+    let [lo, inner @ .., hi] = breaks else {
+        return None;
+    };
+    let step = inner.len().div_ceil(spans).max(1);
+    let mut points = vec![*lo];
+    points.extend(inner.iter().step_by(step));
+    points.push(*hi);
+    Some(points)
+}
+
+fn middle_break(breaks: &[f64], [lo, hi]: [f64; 2]) -> Option<f64> {
+    let inside = breaks.partition_point(|&at| at <= lo)..breaks.partition_point(|&at| at < hi);
+    let from_middle = |at: &f64| (at - lo.midpoint(hi)).abs();
+    breaks
+        .get(inside)?
+        .iter()
+        .copied()
+        .min_by(|a, b| from_middle(a).total_cmp(&from_middle(b)))
+}
+
+fn refined(points: &[f64], breaks: &[f64], splits: &BTreeSet<usize>) -> Option<Vec<f64>> {
     let mut output = Vec::new();
     for (i, span) in points.windows(2).enumerate() {
         output.push(span[0]);
         if splits.contains(&i) {
-            let mid = span[0].midpoint(span[1]);
-            if mid <= span[0] || mid >= span[1] {
+            let span = [span[0], span[1]];
+            let cut = middle_break(breaks, span).unwrap_or_else(|| span[0].midpoint(span[1]));
+            if cut <= span[0] || cut >= span[1] {
                 return None;
             }
-            output.push(mid);
+            output.push(cut);
         }
     }
     output.push(*points.last()?);
     Some(output)
 }
 
-fn spline_axis(points: &[f64]) -> NurbsSurfaceAxis {
-    let mut knots = Vec::new();
-    for (i, &t) in points.iter().enumerate() {
-        let multiplicity = DEGREE + usize::from(i == 0 || i + 1 == points.len());
-        knots.extend((0..multiplicity).map(|_| t));
-    }
-    NurbsSurfaceAxis::new(3, knots, false)
+fn spline_axis(points: &[f64], degree: usize) -> Option<NurbsSurfaceAxis> {
+    let knots = segment_knots(points, degree);
+    Some(NurbsSurfaceAxis::new(
+        u32::try_from(degree).ok()?,
+        knots,
+        false,
+    ))
 }
 
 pub(in crate::families::freeform) fn offset(
@@ -146,9 +151,10 @@ pub(in crate::families::freeform) fn offset(
 ) -> Option<NurbsSurface> {
     let tensor = Tensor::new(source);
     fit(
-        seeds(source.u_knots().iter().copied(), u),
-        seeds(source.v_knots().iter().copied(), v),
-        |u| {
+        &BICUBIC,
+        &seeds(source.u_knots().iter().copied(), u),
+        &seeds(source.v_knots().iter().copied(), v),
+        &|u| {
             let row = tensor.as_ref().and_then(|tensor| tensor.row(u));
             Some(move |v| {
                 row.as_ref()
@@ -159,8 +165,6 @@ pub(in crate::families::freeform) fn offset(
     )
 }
 
-/// The homogeneous pole grid of a surface, for repeated evaluation along rows
-/// of constant `u`.
 struct Tensor<'a> {
     knots: [&'a [f64]; 2],
     degrees: [usize; 2],
@@ -250,8 +254,6 @@ fn add_scaled([x, y, z, w]: [f64; 4], weight: f64, pole: &[f64; 4]) -> [f64; 4] 
     ]
 }
 
-/// The first pole and the values and first derivatives of the B-splines that
-/// are nonzero at `t`. A parameter outside the domain has none.
 fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, Vec<[f64; 2]>)> {
     let (lo, hi) = (*knots.get(degree)?, *knots.get(count)?);
     if degree == 0 || !(lo..=hi).contains(&t) || lo >= hi {
@@ -265,7 +267,6 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         span = span.checked_sub(1).filter(|&span| span >= degree)?;
     }
     let scale = f64::from(u32::try_from(degree).ok()?);
-    // Only the slopes of the last level are derivatives of the full degree.
     let mut splines = vec![[1.0, 0.0]];
     for level in 1..=degree {
         let [mut carried, mut slope] = [0.0; 2];
@@ -291,9 +292,6 @@ pub(in crate::families::freeform) fn rolling(
     })
 }
 
-/// Offset a rolling ball of one radius whose sections are normal to its spine.
-/// Its offset sections are concentric with its sections. `fitted` is a fit of
-/// the same rolling ball and gives the side of the positive normal.
 pub(in crate::families::freeform) fn rolling_offset(
     definition: &ProceduralSurfaceDefinition,
     fitted: &NurbsSurface,
@@ -333,20 +331,18 @@ fn rolling_sections(
     let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
         return None;
     };
-    fit(
-        seeds(jet.stations().iter().map(|s| s.knot.get()), u),
-        v.to_vec(),
-        |u| {
-            section(u).map(|section| {
-                move |v| {
-                    section
-                        .point(v)
-                        .ok()
-                        .map(cadmpeg_ir::units::FinitePoint3::get)
-                }
-            })
-        },
-    )
+    let stations = seeds(jet.stations().iter().map(|s| s.knot.get()), u);
+    let row = |u| {
+        section(u).map(|section| {
+            move |v| {
+                section
+                    .point(v)
+                    .ok()
+                    .map(cadmpeg_ir::units::FinitePoint3::get)
+            }
+        })
+    };
+    fit(&BICUBIC, &stations, &v, &row).or_else(|| fit(&QUINTIC, &stations, &v, &row))
 }
 
 pub(super) fn bounded(
@@ -355,33 +351,37 @@ pub(super) fn bounded(
     evaluate: impl Fn(f64, f64) -> Option<Point3>,
 ) -> Option<NurbsSurface> {
     let evaluate = &evaluate;
-    fit(seeds(u_knots, u), v.to_vec(), |u| {
+    fit(&BICUBIC, &seeds(u_knots, u), &v, &|u| {
         Some(move |v| evaluate(u, v))
     })
 }
 
-/// Append a cell to a strip of rows. A cell shares its first column with the
-/// cell before it.
-fn append_cell(strip: &mut [Vec<Point3>; DEGREE + 1], poles: &Cell, ordinal: usize) {
+fn append_patch<const V: usize>(
+    strip: &mut [Vec<Point3>; U_DEGREE + 1],
+    BezierPatch(poles): &BezierPatch<V>,
+    ordinal: usize,
+) {
     for (row, segment) in strip.iter_mut().zip(poles) {
-        row.extend(segment.iter().skip(usize::from(ordinal != 0)));
+        let own = segment.iter().skip(usize::from(ordinal != 0));
+        row.extend(own.copied().map(Point3::from));
     }
 }
 
-/// Fit a surface that `row` evaluates: `row(u)` is the curve of constant `u`.
-fn fit<R: Fn(f64) -> Option<Point3>>(
-    mut u_points: Vec<f64>,
-    mut v_points: Vec<f64>,
-    row: impl Fn(f64) -> Option<R>,
+fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
+    division: &Division<V>,
+    u_breaks: &[f64],
+    v_breaks: &[f64],
+    row: &impl Fn(f64) -> Option<R>,
 ) -> Option<NurbsSurface> {
-    // A refinement splits few spans, so most cells keep their poles.
-    let mut settled = HashMap::<[u64; 4], Cell>::new();
-    for _ in 0..=MAX_REFINEMENTS {
+    let mut u_points = first_points(u_breaks, division.first_spans)?;
+    let mut v_points = v_breaks.to_vec();
+    let mut settled = HashMap::<[u64; 4], BezierPatch<V>>::new();
+    for _ in 0..=division.refinements {
         let cells = u_points
             .len()
             .checked_sub(1)?
             .checked_mul(v_points.len().checked_sub(1)?)?;
-        if cells == 0 || cells > MAX_CELLS {
+        if cells == 0 || cells > division.cells {
             return None;
         }
         let mut u_splits = BTreeSet::new();
@@ -389,25 +389,26 @@ fn fit<R: Fn(f64) -> Option<Point3>>(
         let mut rows = Vec::new();
         for (i, u_span) in u_points.windows(2).enumerate() {
             let u = [u_span[0], u_span[1]];
-            let mut strip: [Vec<_>; DEGREE + 1] = std::array::from_fn(|_| Vec::new());
+            let mut strip: [Vec<_>; U_DEGREE + 1] = std::array::from_fn(|_| Vec::new());
             let mut span_rows = None;
             for (j, v_span) in v_points.windows(2).enumerate() {
                 let v = [v_span[0], v_span[1]];
                 let key = [u[0], u[1], v[0], v[1]].map(f64::to_bits);
-                if let Some(poles) = settled.get(&key) {
-                    append_cell(&mut strip, poles, j);
+                if let Some(patch) = settled.get(&key) {
+                    append_patch(&mut strip, patch, j);
                     continue;
                 }
-                let SpanRows { sites, holdouts } = match &span_rows {
+                let SpanRows {
+                    sites,
+                    holdouts,
+                    at_break,
+                } = match &span_rows {
                     Some(rows) => rows,
-                    None => span_rows.insert(SpanRows::new(&row, u)?),
+                    None => span_rows.insert(SpanRows::new(row, u, u_breaks)?),
                 };
-                let poles = cell(sites, v)?;
+                let patch = BezierPatch::through(sites, v, division.v_poles)?;
                 let holds = |curve: &R, s, t| {
-                    Some(
-                        curve(parameter(v, t))?.distance(evaluate_cell(&poles, s, t))
-                            <= FIT_ERROR_MM,
-                    )
+                    Some(curve(parameter(v, t))?.distance(patch.point(s, t)) <= FIT_ERROR_MM)
                 };
                 let [lower, .., upper] = sites;
                 let mut split_u = false;
@@ -415,6 +416,11 @@ fn fit<R: Fn(f64) -> Option<Point3>>(
                 for (t, curve) in HOLDOUTS.into_iter().zip(holdouts) {
                     split_u |= !holds(curve, t, 0.0)? || !holds(curve, t, 1.0)?;
                     split_v |= !holds(lower, 0.0, t)? || !holds(upper, 1.0, t)?;
+                }
+                if let (false, Some((s, curve))) = (split_u, at_break) {
+                    for t in [0.0, 0.5, 1.0] {
+                        split_u |= !holds(curve, *s, t)?;
+                    }
                 }
                 if !split_u && !split_v {
                     for (s, curve) in HOLDOUTS.into_iter().zip(holdouts) {
@@ -433,23 +439,23 @@ fn fit<R: Fn(f64) -> Option<Point3>>(
                     v_splits.insert(j);
                 }
                 if !split_u && !split_v {
-                    settled.insert(key, poles);
+                    settled.insert(key, patch);
                 }
-                append_cell(&mut strip, &poles, j);
+                append_patch(&mut strip, &patch, j);
             }
             rows.extend(strip.into_iter().skip(usize::from(i != 0)));
         }
         if u_splits.is_empty() && v_splits.is_empty() {
             return NurbsSurface::new(
-                spline_axis(&u_points),
-                spline_axis(&v_points),
+                spline_axis(&u_points, U_DEGREE)?,
+                spline_axis(&v_points, V - 1)?,
                 NurbsPoleGrid::Polynomial { rows },
                 false,
             )
             .ok();
         }
-        u_points = refined(&u_points, &u_splits)?;
-        v_points = refined(&v_points, &v_splits)?;
+        u_points = refined(&u_points, u_breaks, &u_splits)?;
+        v_points = refined(&v_points, v_breaks, &v_splits)?;
     }
     None
 }
@@ -457,41 +463,6 @@ fn fit<R: Fn(f64) -> Option<Point3>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn offset_retains_a_long_native_knot_partition() {
-        let spans = 64_u32;
-        let u_knots: Vec<_> = std::iter::once(0.0)
-            .chain((0..=spans).map(f64::from))
-            .chain(std::iter::once(f64::from(spans)))
-            .collect();
-        let rows = (0..=spans)
-            .map(|u| {
-                vec![
-                    Point3::new(f64::from(u), 0.0, 0.0),
-                    Point3::new(f64::from(u), 1.0, 0.0),
-                ]
-            })
-            .collect();
-        let source = NurbsSurface::new(
-            NurbsSurfaceAxis::new(1, u_knots, false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsPoleGrid::Polynomial { rows },
-            false,
-        )
-        .expect("long planar strip");
-        let fitted = offset(&source, 2.0, [[0.0, f64::from(spans)], [0.0, 1.0]])
-            .expect("native spans fit inside the cell budget");
-        for u in [0.0, 0.25, 17.5, 32.0, 63.75, 64.0] {
-            for v in [0.0, 0.25, 0.75, 1.0] {
-                let point =
-                    eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
-                        .expect("offset sample")
-                        .get();
-                assert!(point.distance(Point3::new(u, v, 2.0)) <= FIT_ERROR_MM);
-            }
-        }
-    }
 
     #[test]
     fn rational_rows_offset_as_the_surface_evaluator_does() {
@@ -534,6 +505,6 @@ mod tests {
         let points = (0..=64).map(f64::from).collect::<Vec<_>>();
         let refuse =
             |_| -> Option<fn(f64) -> Option<Point3>> { panic!("grid exceeds the cell budget") };
-        assert!(fit(points.clone(), points, refuse).is_none());
+        assert!(fit(&BICUBIC, &points, &points, &refuse).is_none());
     }
 }

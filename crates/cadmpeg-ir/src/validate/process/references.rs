@@ -2,20 +2,20 @@
 //! References between process records (§7.3 to §7.8): tooling, machines,
 //! machining features, groups, parameter owners, and units.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::discriminant;
+
+use cadmpeg_core::graph::keyed_cycles;
 
 use super::records::{OwnerKey, ProcessRecords};
 use crate::design::ids::{MachineId, MachiningFeatureId};
 use crate::design::units::UnitSymbol;
-use crate::ids::Identity;
 use crate::index::ModelIndex;
+use crate::native_refs;
 use crate::process::feature::MachiningFeatureClass;
 use crate::process::groups::GroupKind;
 use crate::process::operation::{ProcessGeometry, Tooling};
-use crate::process::setup::{FunctionStep, ProgramStep, Step};
 use crate::report::check::Finding;
-use crate::validate::cycles::on_cycles;
 
 pub(super) fn check_references(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     check_tooling(records, findings);
@@ -25,9 +25,6 @@ pub(super) fn check_references(records: &ProcessRecords<'_>, findings: &mut Vec<
     check_units(records, findings);
 }
 
-/// `Tooling`, `Preset.tool` where it is stated, `ToolPocket.tool`,
-/// `Setup.machine`, and `Program.machine` resolve; no machine has two pockets
-/// holding one tool.
 fn check_tooling(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &records.ir.process;
     for operation in &process.operations {
@@ -140,7 +137,11 @@ fn check_machining_features(records: &ProcessRecords<'_>, findings: &mut Vec<Fin
             }
         }
     }
-    let mut listed: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut listed: HashMap<
+        &str,
+        HashSet<&str, crate::index::FastBuildHasher>,
+        crate::index::FastBuildHasher,
+    > = HashMap::default();
     for toolpath in &process.toolpaths {
         let id = toolpath.id.as_str();
         let operation = records.operations.get(toolpath.operation.as_str());
@@ -191,7 +192,7 @@ fn check_machining_features(records: &ProcessRecords<'_>, findings: &mut Vec<Fin
             );
         }
     }
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut graph = Vec::new();
     for feature in &process.features {
         let id = feature.id.as_str();
         let named: Vec<&str> = match &feature.class {
@@ -213,9 +214,9 @@ fn check_machining_features(records: &ProcessRecords<'_>, findings: &mut Vec<Fin
                 );
             }
         }
-        graph.insert(id, named.into_iter().collect());
+        graph.push((id, named));
     }
-    for id in on_cycles(&graph) {
+    for id in keyed_cycles(graph).members() {
         super::error(
             findings,
             id,
@@ -276,7 +277,7 @@ fn check_groups(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             );
         }
     }
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut graph = Vec::new();
     for group in &process.groups {
         let id = group.id.as_str();
         if let GroupKind::Geometry { geometry } = &group.kind {
@@ -313,9 +314,9 @@ fn check_groups(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             }
             Some(_) => {}
         }
-        graph.insert(id, BTreeSet::from([parent]));
+        graph.push((id, [parent]));
     }
-    for id in on_cycles(&graph) {
+    for id in keyed_cycles(graph).members() {
         super::error(
             findings,
             id,
@@ -380,17 +381,12 @@ fn check_owners(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every `native_ref` of a process record names a native record of the
-/// document (part 10, Scope and linkage), that of a setup's or a program's
-/// function step included.
 pub(super) fn check_native_refs(
     records: &ProcessRecords<'_>,
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    let ir = records.ir;
-    let mut check = |owner: &str, native_ref: Option<&Identity>| {
-        let Some(target) = native_ref else { return };
+    native_refs::of_process(&records.ir.process, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {
             super::error(
                 findings,
@@ -401,63 +397,9 @@ pub(super) fn check_native_refs(
                 ),
             );
         }
-    };
-    let process = &ir.process;
-    for setup in &process.setups {
-        check(setup.id.as_str(), setup.native_ref.as_ref());
-        for step in setup_functions(&setup.steps) {
-            check(setup.id.as_str(), step.native_ref.as_ref());
-        }
-    }
-    for operation in &process.operations {
-        check(operation.id.as_str(), operation.native_ref.as_ref());
-    }
-    for tool in &process.tools {
-        check(tool.id.as_str(), tool.native_ref.as_ref());
-    }
-    for preset in &process.presets {
-        check(preset.id.as_str(), preset.native_ref.as_ref());
-    }
-    for program in &process.programs {
-        check(program.id.as_str(), program.native_ref.as_ref());
-        for step in program_functions(&program.steps) {
-            check(program.id.as_str(), step.native_ref.as_ref());
-        }
-    }
+    });
 }
 
-/// The function steps of a setup's steps, folders included, walked without
-/// recursion.
-fn setup_functions(steps: &[Step]) -> Vec<&FunctionStep> {
-    let mut found = Vec::new();
-    let mut pending: Vec<&Step> = steps.iter().collect();
-    while let Some(step) = pending.pop() {
-        match step {
-            Step::Function(function) => found.push(function),
-            Step::Folder { steps, .. } => pending.extend(steps),
-            Step::Operation(_) => {}
-        }
-    }
-    found
-}
-
-/// The function steps of a program's steps, groups included, walked without
-/// recursion.
-fn program_functions(steps: &[ProgramStep]) -> Vec<&FunctionStep> {
-    let mut found = Vec::new();
-    let mut pending: Vec<&ProgramStep> = steps.iter().collect();
-    while let Some(step) = pending.pop() {
-        match step {
-            ProgramStep::Function(function) => found.push(function),
-            ProgramStep::Group { steps, .. } => pending.extend(steps),
-            ProgramStep::Setup(_) | ProgramStep::Operation(_) => {}
-        }
-    }
-    found
-}
-
-/// A unit named outside an expression is a length symbol where it states a
-/// length unit.
 fn check_units(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &records.ir.process;
     for tool in &process.tools {

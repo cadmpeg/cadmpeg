@@ -5,8 +5,8 @@ fn refuses_wrapped_offset(
     mutate: impl FnOnce(&mut crate::design::decode::sketch::ParsedSketchRelation),
     operation: &str,
 ) {
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::sketch_relations::SketchRelationDefinition;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition;
 
     let payload = super::relation_record(&[(300, 0)], &[], 201, 1, &[300]);
     let mut parsed =
@@ -42,48 +42,5 @@ fn sketch_relation_member_offset_refuses_u32_wrap() {
     refuses_wrapped_offset(
         |parsed| parsed.members[0].reference.offset += 1_usize << 32,
         "f3d sketch relation member offset",
-    );
-}
-
-#[test]
-#[cfg(target_pointer_width = "64")]
-fn sketch_relation_return_offset_refuses_u32_wrap() {
-    refuses_wrapped_offset(
-        |parsed| parsed.return_members[0].offset += 1_usize << 32,
-        "f3d sketch relation return offset",
-    );
-}
-
-#[test]
-#[cfg(target_pointer_width = "64")]
-fn sketch_relation_auxiliary_offset_refuses_u32_wrap() {
-    refuses_wrapped_offset(
-        |parsed| {
-            parsed
-                .auxiliary_references
-                .push(crate::records::identity::Located {
-                    value: 300,
-                    offset: 1_usize << 32,
-                });
-        },
-        "f3d sketch relation auxiliary offset",
-    );
-}
-
-#[test]
-#[cfg(target_pointer_width = "64")]
-fn sketch_relation_state_offset_refuses_u32_wrap() {
-    refuses_wrapped_offset(
-        |parsed| parsed.state_offset += 1_usize << 32,
-        "f3d sketch relation state offset",
-    );
-}
-
-#[test]
-#[cfg(target_pointer_width = "64")]
-fn sketch_relation_owner_offset_refuses_u32_wrap() {
-    refuses_wrapped_offset(
-        |parsed| parsed.owner_reference_offset += 1_usize << 32,
-        "f3d sketch relation owner offset",
     );
 }

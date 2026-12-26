@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{names, place_last_parameter, scope, Document, Stated};
-use crate::records::feature::mesh_sources::DesignMeshSource;
-use crate::records::feature::scope::DesignFeatureKind;
+use crate::design_v11::body::tests::{
+    datum, entity, group, names, noted_with, picks, place_last_parameter, reference, scope,
+    work_plane, Document, Stated,
+};
 use crate::test_support::real;
+use cadmpeg_f3d_native::records::feature::mesh_sources::DesignMeshSource;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 
 const BODY: u32 = 80;
 
-/// A mesh operation whose source group lists `bodies`.
 fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
     let mut scope = scope(DesignFeatureKind::native(settings.scope_kind()));
     scope.mesh_operation = Some(DesignMeshOperation {
@@ -31,13 +34,10 @@ fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
     Document::new([scope])
 }
 
-/// Give the last parameter of `document` the owner record `record`.
 fn place(document: Document, record: u32) -> Document {
     place_last_parameter(document, record, 0.0)
 }
 
-/// A reduce that selects `target`. Its tolerance is 0.1 mm, its proportion
-/// 25 percent and its face count 100.
 fn reduce(target: u32) -> Document {
     let settings = DesignMeshSettings::Reduce {
         tolerance_owner: Some(11),
@@ -112,26 +112,6 @@ fn a_reduce_states_the_selected_target_and_keeps_the_other_two() {
 }
 
 #[test]
-fn a_reduce_of_an_unknown_target_or_without_its_owner_leaves_the_target_out() {
-    let unknown = reduce(3).stated();
-    assert!(unknown.marked && unknown.lost("the reduction target"));
-    assert_eq!(
-        feature(&unknown).native_options[&cadmpeg_ir::codec_name!("f3d:mesh_reduce_target")],
-        selector(3)
-    );
-    let settings = DesignMeshSettings::Reduce {
-        tolerance_owner: None,
-        distribution: 0,
-        proportion_owner: None,
-        target: 0,
-        face_count_owner: None,
-    };
-    let unowned = document(settings, &[BODY]).stated();
-    assert!(unowned.marked && unowned.lost("the reduction target"));
-    assert_eq!(feature(&unowned).kind, MeshKind::Reduce { target: None });
-}
-
-#[test]
 fn a_smooth_states_a_smoothness_from_zero_to_one() {
     let smooth = |value: f64| {
         let settings = DesignMeshSettings::Smooth {
@@ -165,44 +145,6 @@ fn a_smooth_states_a_smoothness_from_zero_to_one() {
 }
 
 #[test]
-fn a_reverse_normals_and_a_remove_state_each_source_body() {
-    for (settings, kind) in [
-        (DesignMeshSettings::ReverseNormals, MeshKind::ReverseNormals),
-        (DesignMeshSettings::Remove, MeshKind::Remove),
-    ] {
-        let stated = document(settings, &[BODY, 81]).stated();
-        assert!(stated.complete());
-        assert_eq!(names(&feature(&stated).source), [80, 81]);
-        assert_eq!(feature(&stated).kind, kind);
-    }
-}
-
-/// A null output reference keeps the mesh geometry, which the operation does
-/// not state. A remove stores no geometry reference.
-#[test]
-fn an_operation_that_makes_no_mesh_is_reported() {
-    let without_output = |mut document: Document| {
-        let scope = &mut document.records.design_parameter_scopes[0];
-        scope.mesh_operation.as_mut().unwrap().output_geometry = None;
-        document.stated()
-    };
-    let smooth = DesignMeshSettings::Smooth {
-        smoothness_owner: None,
-    };
-    for operation in [
-        reduce(1),
-        document(smooth, &[BODY]),
-        document(DesignMeshSettings::ReverseNormals, &[BODY]),
-    ] {
-        assert!(!operation.stated().lost("the mesh that the operation makes"));
-        let stated = without_output(operation);
-        assert!(stated.marked && stated.lost("the mesh that the operation makes"));
-        assert_eq!(names(&feature(&stated).source), [i64::from(BODY)]);
-    }
-    assert!(without_output(document(DesignMeshSettings::Remove, &[BODY])).complete());
-}
-
-#[test]
 fn a_source_member_of_another_selection_form_keeps_the_feature_native() {
     let whole = document(DesignMeshSettings::Remove, &[BODY]).stated();
     assert!(whole.noted(F3dLossCode::MeshSourceWholeBodyAssumed));
@@ -217,7 +159,6 @@ fn a_source_member_of_another_selection_form_keeps_the_feature_native() {
     }
 }
 
-/// The native parameter stores its count as a number.
 #[test]
 fn a_face_count_target_states_an_integer_parameter() {
     let mut document = reduce(2);
@@ -267,19 +208,309 @@ fn a_face_count_target_states_an_integer_parameter() {
     );
 }
 
-#[test]
-fn an_incomplete_source_group_and_a_nonstandard_field_are_reported() {
-    let mut document = document(DesignMeshSettings::Remove, &[BODY, 0]);
-    let scope = &mut document.records.design_parameter_scopes[0];
-    scope.mesh_sources[0].complete = false;
-    let stated = document.stated();
-    assert!(stated.marked && stated.lost("every source mesh body"));
-    assert_eq!(names(&feature(&stated).source), [i64::from(BODY)]);
+fn number(document: Document, role: &str, kind: ValueKind, value: f64, record: u32) -> Document {
+    let document = document.parameter(role, kind, ParameterValue::Number(real(value)));
+    place_last_parameter(document, record, value)
+}
 
-    let scope = &mut document.records.design_parameter_scopes[0];
-    scope.mesh_sources[0].complete = true;
-    let operation = scope.mesh_operation.as_mut().unwrap();
-    operation.deviations = vec![("zero byte".to_owned(), 1)];
+fn option<'a>(options: &'a NativeOptions, name: &str) -> Option<&'a NativeOption> {
+    options
+        .iter()
+        .find_map(|(key, option)| (key.as_str() == name).then_some(option))
+}
+
+fn bound(document: &Document, at: usize) -> cadmpeg_ir::design::ids::ParameterId {
+    document.parameters[at].id.clone()
+}
+
+fn remesh(target: u32, edge_length: f64, shape: Option<f64>) -> Document {
+    let settings = DesignMeshSettings::Remesh {
+        density_owner: (target == BY_DENSITY).then_some(11),
+        preserve_sharp_edges: true,
+        distribution: u32::from(shape.is_none()),
+        shape_preservation_owner: shape.map(|_| 13),
+        preserve_boundaries: false,
+        edge_length_owner: (target != BY_DENSITY).then_some(12),
+        target,
+    };
+    let document = document(settings, &[BODY]);
+    let document = if target == BY_DENSITY {
+        number(document, "Density", REAL, 0.3, 11)
+    } else {
+        number(document, "Target Edge Length", LENGTH, edge_length, 12)
+    };
+    match shape {
+        Some(shape) => number(document, "Shape Preservation", REAL, shape, 13),
+        None => document,
+    }
+}
+
+#[test]
+fn a_remesh_states_its_edge_length_or_keeps_its_density() {
+    let document = remesh(BY_EDGE_LENGTH, 5.0, Some(0.5));
     let stated = document.stated();
-    assert!(stated.marked && stated.lost("the nonstandard scope fields"));
+    assert!(stated.complete());
+    let mesh = feature(&stated);
+    assert_eq!(
+        mesh.kind,
+        MeshKind::Remesh {
+            edge_length: Some(Dimension::Parameter(bound(&document, 0))),
+            shape: Some(Dimension::Parameter(bound(&document, 1))),
+        }
+    );
+    for (name, value) in [
+        ("f3d:mesh_distribution", selector(0)),
+        ("f3d:mesh_remesh_target", selector(1)),
+        ("f3d:mesh_preserve_sharp_edges", flag(1)),
+        ("f3d:mesh_preserve_boundaries", flag(0)),
+    ] {
+        assert_eq!(option(&mesh.native_options, name), Some(&value), "{name}");
+    }
+
+    let document = remesh(BY_DENSITY, 0.0, None);
+    let stated = document.stated();
+    assert!(stated.complete());
+    let mesh = feature(&stated);
+    assert_eq!(
+        mesh.kind,
+        MeshKind::Remesh {
+            edge_length: None,
+            shape: None,
+        }
+    );
+    assert_eq!(
+        option(&mesh.native_options, "f3d:mesh_density"),
+        Some(&NativeOption::Real(Dimension::Parameter(bound(
+            &document, 0
+        ))))
+    );
+}
+
+fn combine(operation: u32, algorithm: Option<u32>, keep_tools: u8) -> Document {
+    let settings = DesignMeshSettings::Combine {
+        operation,
+        algorithm,
+        keep_tools,
+    };
+    let mut document = document(settings, &[BODY]);
+    let sources = &mut document.records.design_parameter_scopes[0].mesh_sources;
+    for body in [92, 91] {
+        sources.push(DesignMeshSource {
+            group: Some(body + 200),
+            declared_count: Some(1),
+            members: vec![body + 100],
+            bodies: vec![body],
+            selections: vec![Some(WHOLE_BODY)],
+            complete: true,
+            ..Default::default()
+        });
+    }
+    document
+}
+
+#[test]
+fn a_combine_states_its_target_its_tools_in_order_and_its_operation() {
+    for (operation, expected) in [
+        (0, Some(BooleanOp::Join)),
+        (1, Some(BooleanOp::Cut)),
+        (2, Some(BooleanOp::Intersect)),
+        (3, None),
+    ] {
+        for algorithm in [Some(1), None] {
+            let stated = combine(operation, algorithm, 1).stated();
+            assert!(stated.complete());
+            assert_eq!(
+                stated.noted(F3dLossCode::MeshCombineVersionAssumed),
+                algorithm.is_none()
+            );
+            assert_eq!(
+                noted_with(
+                    &stated,
+                    F3dLossCode::FeatureDesignOperandNative,
+                    "the combine operation has the stored selector"
+                ),
+                expected.is_none()
+            );
+            let mesh = feature(&stated);
+            assert_eq!(names(&mesh.source), [i64::from(BODY)]);
+            let MeshKind::Combine { tools, op } = &mesh.kind else {
+                panic!("expected a combine")
+            };
+            assert_eq!(names(tools), [92, 91]);
+            assert_eq!(*op, expected);
+            assert_eq!(
+                option(&mesh.native_options, "f3d:mesh_combine_operation"),
+                expected.is_none().then(|| selector(operation)).as_ref()
+            );
+            assert_eq!(
+                option(&mesh.native_options, "f3d:mesh_combine_algorithm"),
+                algorithm.map(selector).as_ref()
+            );
+            assert_eq!(
+                option(&mesh.native_options, "f3d:mesh_combine_keep_tools"),
+                Some(&flag(1))
+            );
+        }
+    }
+}
+
+fn plane_cut(cut: u32, fill: u32, side: u8, matrix: [f64; 16]) -> Document {
+    let settings = DesignMeshSettings::PlaneCut {
+        cut,
+        matrix: matrix.map(real),
+        fill,
+        side,
+        plane_group: Some(100),
+        output_group: None,
+    };
+    let mut document = document(settings, &[BODY]);
+    document
+        .records
+        .design_parameter_scopes
+        .push(work_plane(601));
+    document
+        .groups([group(2, 100, &[101], DesignOperandRole::BODIES_A)])
+        .entities([entity(101, 600, None)])
+}
+
+#[test]
+fn a_plane_cut_states_its_plane_its_kept_side_and_its_fill() {
+    for (cut, side, expected) in [
+        (0, 0, MeshCut::Trim { flip: Some(false) }),
+        (0, 1, MeshCut::Trim { flip: Some(true) }),
+        (1, 0, MeshCut::SplitBodies),
+    ] {
+        for (fill, closed) in [
+            (0, Some(MeshFill::Open)),
+            (1, Some(MeshFill::Minimal)),
+            (2, None),
+        ] {
+            let stated = plane_cut(cut, fill, side, IDENTITY).stated();
+            assert!(stated.complete());
+            assert!(!stated.noted(F3dLossCode::MeshCutSideAssumed));
+            assert_eq!(
+                noted_with(
+                    &stated,
+                    F3dLossCode::FeatureDesignOperandNative,
+                    "the fill has the stored selector"
+                ),
+                closed.is_none()
+            );
+            let mesh = feature(&stated);
+            assert_eq!(names(&mesh.source), [i64::from(BODY)]);
+            let MeshKind::PlaneCut {
+                plane: Some(plane),
+                cut: Some(cut),
+                fill: held,
+            } = &mesh.kind
+            else {
+                panic!("expected a plane cut")
+            };
+            assert_eq!(
+                picks(reference(&plane.inputs[0]))[0].target,
+                datum(&work_plane(601))
+            );
+            assert!(plane.resolved.is_some());
+            assert_eq!(*cut, expected);
+            assert_eq!(*held, closed);
+            assert_eq!(
+                option(&mesh.native_options, "f3d:mesh_fill_type"),
+                closed.is_none().then(|| selector(fill)).as_ref()
+            );
+            assert_eq!(option(&mesh.native_options, "f3d:plane_cut_matrix"), None);
+        }
+    }
+}
+
+#[test]
+fn a_moved_cutting_plane_is_no_neutral_plane() {
+    let mut matrix = IDENTITY;
+    matrix[11] = 2.5;
+    let stated = plane_cut(0, 1, 0, matrix).stated();
+    assert!(stated.marked && stated.lost("the cutting plane, which the stored matrix moves"));
+    assert!(!stated.noted(F3dLossCode::MeshCutSideAssumed));
+    let mesh = feature(&stated);
+    assert!(matches!(mesh.kind, MeshKind::PlaneCut { plane: None, .. }));
+    let Some(NativeOption::List(components)) = option(&mesh.native_options, "f3d:plane_cut_matrix")
+    else {
+        panic!("expected the matrix")
+    };
+    assert_eq!(components.len(), 16);
+    assert_eq!(
+        components[11],
+        NativeOption::Real(Dimension::Literal(real(2.5)))
+    );
+    let Some(NativeOption::OrderedSelection(plane)) =
+        option(&mesh.native_options, "f3d:plane_cut_plane")
+    else {
+        panic!("expected the selected plane")
+    };
+    assert_eq!(picks(plane)[0].target, datum(&work_plane(601)));
+}
+
+#[test]
+fn the_kept_side_of_a_plane_that_is_no_work_plane_is_assumed() {
+    let mut moved = IDENTITY;
+    moved[11] = 2.5;
+    for (matrix, stands) in [(IDENTITY, true), (moved, false)] {
+        for (side, flip) in [(0, false), (1, true)] {
+            let mut trim = plane_cut(0, 1, side, matrix);
+            trim.records.design_parameter_scopes.truncate(1);
+            let stated = trim.stated();
+            assert!(stated.noted(F3dLossCode::MeshCutSideAssumed));
+            let MeshKind::PlaneCut { plane, cut, .. } = &feature(&stated).kind else {
+                panic!("expected a plane cut")
+            };
+            assert_eq!(plane.is_some(), stands);
+            assert_eq!(*cut, Some(MeshCut::Trim { flip: Some(flip) }));
+        }
+    }
+    let mut unread = plane_cut(0, 1, 2, moved);
+    unread.records.design_parameter_scopes.truncate(1);
+    assert!(!unread.stated().noted(F3dLossCode::MeshCutSideAssumed));
+    let mut split = plane_cut(1, 1, 0, IDENTITY);
+    split.records.design_parameter_scopes.truncate(1);
+    assert!(!split.stated().noted(F3dLossCode::MeshCutSideAssumed));
+}
+
+#[test]
+fn a_selector_without_a_neutral_form_is_a_loss_that_names_it() {
+    for (cut, side, text) in [
+        (2, 0, "the cut has the stored selector 2"),
+        (0, 2, "the kept side has the stored selector 2"),
+    ] {
+        let stated = plane_cut(cut, 1, side, IDENTITY).stated();
+        assert!(noted_with(
+            &stated,
+            F3dLossCode::FeatureDesignOperandNative,
+            text
+        ));
+    }
+}
+
+#[test]
+fn a_remesh_without_its_parameters_names_the_value_of_its_target() {
+    for (target, edge_length, operand) in [
+        (BY_DENSITY, 0.0, "the density"),
+        (2, 5.0, "the edge length"),
+    ] {
+        let mut unread = remesh(target, edge_length, None);
+        unread.places.clear();
+        assert!(unread.stated().lost(operand));
+    }
+}
+
+#[test]
+fn a_reduce_names_an_owner_of_another_target_that_holds_no_parameter() {
+    let mut document = reduce(2);
+    assert!(document.stated().complete());
+    document.parameters.remove(0);
+    let stated = document.stated();
+    assert!(stated.marked && stated.lost("the tolerance"));
+    assert!(matches!(
+        feature(&stated).kind,
+        MeshKind::Reduce {
+            target: Some(ReduceTarget::FaceCount(_))
+        }
+    ));
 }

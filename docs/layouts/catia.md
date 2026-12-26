@@ -46,6 +46,33 @@ Parsed by:
 | 24 | 32 | `fill_00` | `bytes[32]` | little | spec | 0x18..0x37 fill_00 = 00 * 32 |
 | 56 | 8 | `hdr_flags` | `bytes[8]` | little | spec | 0x38..0x3F hdr_flags = 8 raw bytes (not constant) |
 
+## `preview_stream_prefix`
+
+Spec §3.3 · layout: byte offsets · size: 4 B
+
+Four-byte prefix preceding a JPEG preview in the outer `CATPreview` stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reserved` | `bytes[4]` | little | spec | four-byte zero prefix (`00 00 00 00`) · value `[0, 0, 0, 0]` |
+
+## `property_sets_header`
+
+Spec §3.3 · layout: byte offsets · size: 7 B
+
+Header of an outer `CATPropertySets` stream. `byte_order` selects little-endian (`01 01 00`) or big-endian (`00 00 01`) encoding for `set_count` and every multi-byte integer in the stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container/property_sets.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `byte_order` | `bytes[3]` | little | spec | a three-byte byte-order marker (`01 01 00` for little-endian or `00 00 01` for big-endian) |
+| 3 | 4 | `set_count` | `u32` | unstated | spec | Byte order is selected by `byte_order`: `01 01 00` is little-endian and `00 00 01` is big-endian. |
+
 ## `container_declaration_header`
 
 Spec §3.1 · layout: byte offsets · size: 40 B
@@ -332,7 +359,7 @@ Parsed by:
 
 Spec §6.6 · layout: byte offsets · size: 11 B
 
-`frame_flag` is `03`, `13`, or `83`. References inside the payload are compact tokens selecting an id width (`18` selects u16, `38` selects u24).
+`frame_flag` is `03`, `13`, `83`, or `93`. References inside the payload are compact tokens selecting an id width (`18` selects u16, `38` selects u24).
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1271,7 +1298,7 @@ Offsets are relative to the payload after the 4+w-byte B-family frame header. He
 Spec §6.3 · layout: byte offsets · size: 66 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1288,7 +1315,7 @@ Spec §6.3 · layout: byte offsets · size: 43 B
 Offsets are relative to the B27 payload after its B-family frame header. Controls 0x1968 and 0x1c38 select the implicit positive unit U component.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1304,7 +1331,7 @@ Spec §6.3 · layout: byte offsets · size: 51 B
 Offsets are relative to the B27 payload after its B-family frame header. Controls 0x1960 and 0x1c30 select one stored U component.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/consolidated/packed_plane.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2027,7 +2054,7 @@ Parsed by:
 Spec §6.3 · layout: byte offsets · size: 67 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2042,7 +2069,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 35 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2055,7 +2082,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 74 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2070,7 +2097,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 82 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2086,7 +2113,7 @@ Parsed by:
 Spec §6.4 · layout: byte offsets · size: 82 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2257,6 +2284,21 @@ Parsed by:
 | 0 | 2 | `marker` | `bytes[2]` | little | spec | definition := 7C 06 <definition_len:u32le> · value `[124, 6]` |
 | 2 | 4 | `definition_len` | `u32` | little | spec | definition := 7C 06 <definition_len:u32le> |
 
+## `compact_definition_prefix_header`
+
+Spec §7.3.2 · layout: byte offsets · size: 2 B
+
+First two bytes of a compact `7C06` definition prefix before the class and second field tokens.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/tokens.rs`
+- `crates/cadmpeg-codec-catia/src/native/entity_record.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | \| `lead` \| 0 \| a value below `20` \| |
+| 1 | 1 | `flags` | `u8` | little | spec | bit `04` marks a record that waits for an update |
+
 ## `entity_value_7c07_header`
 
 Spec §7.3 · layout: byte offsets · size: 6 B
@@ -2278,7 +2320,7 @@ Spec §6.5 · layout: byte offsets · size: 3 B
 Three-byte header of an unbounded `b2 03 27` bitmask plane payload.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2293,7 +2335,7 @@ Spec §6.5 · layout: byte offsets · size: 73 B
 Full 73-byte unbounded `b2 03 27` axis-mask plane payload with `zero_mask == 0`.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2309,7 +2351,7 @@ Spec §6.5 · layout: byte offsets · size: 105 B
 Full 105-byte bounded `b2 03 27` axis-mask plane payload with `zero_mask == 0`.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2423,60 +2465,43 @@ Parsed by:
 
 Spec §6.3 · layout: ordered slots (no stated byte offsets) · size: not stated
 
-Variable-length compact `A_21`/`B_21` 2D B-spline pcurve payload (`0x1a`/`0x3a` store `span_count`; single-span `0x1e`/`0x3e` omit `span_count`).
+Compact `A_21`/`B_21` pcurve payload. The bits of `form` select the optional slots.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/spline_record.rs`
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `support_ref` | `token_stream` | little | spec | `<support_ref> <form:0x1a\|0x3a\|0x1e\|0x3e> |
-| 1 | `form` | `u8` | little | spec | Forms `0x1e` and `0x3e` are single-span encodings |
-| 2 | `span_count` | `token_stream` | little | spec | forms `0x1a` and `0x3a` store `<span_count:compact>` |
-| 3 | `chord_len` | `f64` | little | spec | <chord_len:f64le> |
-| 4 | `degree_and_nknots` | `token_stream` | little | spec | <degree:compact(1..=5)> <nknots:compact(2..=4096)> |
-| 5 | `marker` | `token_stream` | little | spec | accept marker `0x0c` (implicit multiplicities) or `0x04` (explicit `compact` multiplicities) |
-| 6 | `knots` | `array` | little | spec | <knots:f64le[nknots]> |
-| 7 | `multiplicities` | `token_stream` | little | spec | [mults:compact[nknots]] |
-| 8 | `poles` | `array` | little | spec | <poles:f64le[2*pole_count]> |
-| 9 | `trailing` | `token_stream` | little | spec | and one trailing `4n+1` byte |
+| 0 | `support_ref` | `token_stream` | little | spec | `<support_ref> <form:u8> [span_count:compact] |
+| 1 | `form` | `u8` | little | spec | The bits of the form select the optional fields |
+| 2 | `span_count` | `token_stream` | little | spec | have one active span and store no span count |
+| 3 | `scalar` | `f64` | little | spec | Form `16` stores one positive scalar before the span length |
+| 4 | `last_span` | `f64` | little | spec | `last_span` is the length of the last active span |
+| 5 | `axis` | `subrecord` | little | spec | store a spline axis in one form: `<degree> <K> <marker> <knots:f64le[K]> [multiplicities]` |
+| 6 | `poles` | `array` | little | spec | <poles:f64le[2*pole_count]> [trailing:compact] [terminal:compact]` |
+| 7 | `trailing` | `token_stream` | little | spec | store the count of trailing spans after the poles |
+| 8 | `terminal` | `token_stream` | little | spec | store a terminal control after that count |
 
 ## `compact_nurbs_curve_payload`
 
 Spec §6.4 · layout: ordered slots (no stated byte offsets) · size: not stated
 
-Variable-length compact `A_16`/`B_16` polynomial 3D NURBS curve payload preceding the fixed 34-byte `compact_nurbs_curve_domain_tail`.
+Compact `A_16`/`B_16` curve payload.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/spline_record.rs`
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `degree_and_knot_count` | `token_stream` | little | spec | `<degree:compact(1..=64)> <K:compact> |
-| 1 | `marker` | `u8` | little | spec | <marker:0x0c\|0x04> |
-| 2 | `knots` | `array` | little | spec | <knots:f64le[K]> |
-| 3 | `multiplicities` | `token_stream` | little | spec | [mults:compact[K]] |
-| 4 | `mode` | `u8` | little | spec | Consolidated polynomial (`0x01`) · value `1` |
-| 5 | `control_points` | `array` | little | spec | <control_points:[f64le;3]^control_count> |
-| 6 | `span_bounds` | `token_stream` | little | spec | <start_span=1:compact> <end_span=K-1:compact> |
-| 7 | `domain_tail` | `subrecord` | little | spec | followed by a fixed 34-byte domain tail |
-
-## `compact_nurbs_curve_domain_tail`
-
-Spec §6.4 · layout: byte offsets · size: 34 B
-
-Fixed 34-byte domain and affine-map tail of a compact `A_16`/`B_16` polynomial NURBS curve.
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `dom0` | `f64` | little | spec | `dom0:f64le` at `+0` |
-| 8 | 8 | `dom1` | `f64` | little | spec | `dom1:f64le` at `+8` |
-| 16 | 8 | `scale` | `f64` | little | spec | `scale:f64le=1.0` at `+16` |
-| 24 | 8 | `offset` | `f64` | little | spec | `offset:f64le=0.0` at `+24` |
-| 32 | 2 | `terminal` | `bytes[2]` | little | spec | terminal `00 07` at `+32` · value `[0, 7]` |
+| 0 | `axis` | `subrecord` | little | spec | with the spline axis of §6.3 |
+| 1 | `rational` | `token_stream` | little | spec | `rational` is `1` when positive weights follow the control points |
+| 2 | `control_points` | `array` | little | spec | <control_points:[f64le;3]^pole_count> |
+| 3 | `weights` | `array` | little | spec | [weights:f64le[pole_count]] |
+| 4 | `ordinals` | `token_stream` | little | spec | `first` and `last` are knot ordinals |
+| 5 | `limits` | `f64[2]` | little | spec | <lower:f64le> <upper:f64le> <scale:f64le=1> |
+| 6 | `scale` | `f64` | little | spec | <scale:f64le=1> <offset:f64le=0> |
+| 7 | `offset` | `f64` | little | spec | <offset:f64le=0> <terminal>` |
+| 8 | `terminal` | `bytes[2]` | little | spec | In a compact record, `rational`, `first`, and `last` are compact integers and the terminal is `00 07` · value `[0, 7]` |
 
 ## `sheet_plane_a4_00_payload`
 
@@ -2485,7 +2510,7 @@ Spec §6.4 · layout: byte offsets · size: 98 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2502,7 +2527,7 @@ Spec §6.4 · layout: byte offsets · size: 74 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2519,7 +2544,7 @@ Spec §6.4 · layout: byte offsets · size: 66 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2535,7 +2560,7 @@ Spec §6.4 · layout: byte offsets · size: 42 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2550,7 +2575,7 @@ Spec §6.4 · layout: byte offsets · size: 58 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2565,7 +2590,7 @@ Spec §6.4 · layout: byte offsets · size: 66 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2581,7 +2606,7 @@ Spec §6.4 · layout: byte offsets · size: 67 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2597,7 +2622,7 @@ Spec §6.4 · layout: byte offsets · size: 51 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2613,7 +2638,7 @@ Spec §6.4 · layout: byte offsets · size: 43 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2629,7 +2654,7 @@ Spec §6.4 · layout: byte offsets · size: 35 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2644,7 +2669,7 @@ Spec §6.4 · layout: byte offsets · size: 35 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2659,7 +2684,7 @@ Spec §6.4 · layout: byte offsets · size: 27 B
 Selector bytes followed by the stated binary64 fields; size is their summed width.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2673,7 +2698,7 @@ Spec §6.4 · layout: byte offsets · size: 75 B
 Selector bytes followed by the stated binary64 fields; no bounds are stored.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2689,26 +2714,12 @@ Spec §6.4 · layout: byte offsets · size: 27 B
 Selector bytes followed by the stated binary64 fields; no bounds are stored.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/owned_patch/sheet_carrier.rs`
+- `crates/cadmpeg-codec-catia/src/families/consolidated/plane_record.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 e8 1d` stores origin XYZ · value `[8, 232, 29]` |
 | 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
-
-## `constraint_type_name`
-
-Spec §3.7.7 · layout: byte offsets · size: 18 B
-
-The record is the name of a stored identity (section 7.3.4).
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/product/constraints.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 16 | `prefix` | `bytes[16]` | little | spec | \| `+0` \| `02 10 80 94 19 D2 00 00 42 8A 37 80 BB 56 00 04` \| type prefix \| · value `[2, 16, 128, 148, 25, 210, 0, 0, 66, 138, 55, 128, 187, 86, 0, 4]` |
-| 16 | 2 | `type` | `bytes[2]` | little | spec | \| `+16` \| 2 bytes \| constraint type \| |
 
 ## `connector_proxy_point`
 
@@ -2790,6 +2801,21 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 12 | `opening` | `bytes[12]` | little | spec | \| `+0` \| `0C`, ten zero bytes, and `04` \| opening \| · value `[12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]` |
 | 12 | 4 | `time` | `u32` | little | spec | \| `+12` \| `u32le` \| time of the document, in seconds since 1970-01-01 \| |
+
+## `stored_identity_prefixed_name`
+
+Spec §7.3.4 · layout: byte offsets · size: 18 B
+
+The record is the name of a stored identity (section 7.3.4).
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/stored_identity.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `opening` | `bytes[2]` | big | spec | \| `+0` \| `02 10` \| opening \| · value `[2, 16]` |
+| 2 | 12 | `prefix` | `bytes[12]` | big | spec | \| `+2` \| 12 bytes \| prefix of the number sequence \| |
+| 14 | 4 | `number` | `u32` | big | spec | \| `+14` \| `u32be` \| number \| |
 
 ## `naming_report_row`
 

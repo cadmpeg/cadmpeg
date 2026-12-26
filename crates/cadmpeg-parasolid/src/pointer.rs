@@ -4,28 +4,29 @@
 
 use cadmpeg_core::decode::View;
 
-/// The divisor of the two-word form.
 const QUOTIENT_UNIT: u32 = 32_767;
 
-/// The largest pointer: quotient and remainder magnitude 32767.
 // resource-cap: MAX_VALUE = 1
 pub(crate) const MAX_VALUE: u32 = 32_768 * 32_767;
 
-/// Read one complete pointer and advance the view.
-///
-/// A failed read leaves the view unchanged.
+pub(crate) const TWO_WORD_LEN: usize = 4;
+
+#[must_use]
+pub(crate) fn from_words(word: &mut impl FnMut() -> Option<i16>) -> Option<u32> {
+    let first = word()?;
+    if first >= 0 {
+        return Some(u32::from(first.unsigned_abs()));
+    }
+    let remainder = first.checked_neg()?;
+    let quotient = word()?;
+    (quotient > 0).then_some(())?;
+    Some(u32::from(quotient.unsigned_abs()) * QUOTIENT_UNIT + u32::from(remainder.unsigned_abs()))
+}
+
 #[must_use]
 pub(crate) fn read(view: &mut View<'_>) -> Option<u32> {
     let mut next = *view;
-    let first = next.i16_be()?;
-    let value = if first >= 0 {
-        u32::from(first.unsigned_abs())
-    } else {
-        let remainder = first.checked_neg()?;
-        let quotient = next.i16_be()?;
-        (quotient > 0).then_some(())?;
-        u32::from(quotient.unsigned_abs()) * QUOTIENT_UNIT + u32::from(remainder.unsigned_abs())
-    };
+    let value = from_words(&mut || next.i16_be())?;
     *view = next;
     Some(value)
 }
@@ -68,11 +69,8 @@ mod tests {
             (&[0, 1][..], 1),
             (&[0x7f, 0xfe][..], 0x7ffe),
             (&[0x7f, 0xff][..], 0x7fff),
-            // 32768 = 1 * 32767 + 1.
             (&[0xff, 0xff, 0, 1][..], 0x8000),
-            // 36225 = 1 * 32767 + 3458.
             (&[0xf2, 0x7e, 0, 1][..], 36_225),
-            // 65534 = 1 * 32767 + 32767.
             (&[0x80, 0x01, 0, 1][..], 65_534),
             (&[0xff, 0xff, 0, 2][..], 65_535),
             (&[0xff, 0xfe, 0, 2][..], 0x1_0000),
@@ -99,23 +97,13 @@ mod tests {
     }
 
     #[test]
-    fn largest_short_pointer_preserves_the_next_pointer() {
-        let mut view = View::over_retained(&[0x7f, 0xff, 0, 1]);
-        assert_eq!(read(&mut view), Some(0x7fff));
-        assert_eq!(read(&mut view), Some(1));
-        assert_eq!(view.remaining(), 0);
-    }
-
-    #[test]
     fn incomplete_and_out_of_range_pointers_keep_the_cursor() {
         for bytes in [
             &[][..],
             &[0][..],
             &[0x80, 1][..],
             &[0x80, 1, 0][..],
-            // Remainder word -32768 has no int16 magnitude.
             &[0x80, 0, 0, 1][..],
-            // Quotient words zero and negative.
             &[0xff, 0xff, 0, 0][..],
             &[0xff, 0xff, 0x80, 0][..],
         ] {

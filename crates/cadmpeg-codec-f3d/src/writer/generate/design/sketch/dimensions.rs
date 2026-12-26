@@ -18,24 +18,18 @@ use super::{orientation, CurveGeometry, Entity, Frame, PlannedCurve, RelationKin
 use crate::writer::generate::design::expression;
 use crate::writer::generate::design::parameters::{OwnedParameter, ParameterPlan};
 
-/// The smallest distance of a linear dimension line from its anchors, in
-/// cm.
 const MIN_OFFSET: f64 = 0.1;
-/// The distance of a linear dimension line from its anchors, as a share of
-/// the measured value.
 const OFFSET_SHARE: f64 = 0.2;
-/// The distance of a radial text position from the centre, in radii.
 const RADIAL_TEXT: f64 = 1.5;
-/// The direction of a circle's attach point, from its u axis.
 const CIRCLE_ATTACH: f64 = std::f64::consts::FRAC_PI_4;
+const REFLEX_ANGLE: &str =
+    "Fusion's angular dimension holds the angle between two lines of at most a half turn";
 const HALF_TURN: f64 = std::f64::consts::PI;
-/// Millimetres per Fusion length unit (cm).
 const MM_PER_CM: f64 = 10.0;
 /// The decimals of a driven dimension's display text (f3d-open-items.md
 /// DR-917).
 pub(in crate::writer::generate::design) const DRIVEN_DECIMALS: usize = 2;
 
-/// The kind of a written dimension: its frame type and kind mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::writer::generate::design) enum DimensionKind {
     Aligned,
@@ -59,7 +53,6 @@ impl DimensionKind {
         }
     }
 
-    /// The parameter's source-kind stem.
     pub(in crate::writer::generate::design) const fn stem(self) -> &'static str {
         match self {
             Self::Aligned | Self::Horizontal | Self::Vertical => "Linear Dimension",
@@ -69,7 +62,6 @@ impl DimensionKind {
         }
     }
 
-    /// The prefix after `fx: `: `Ø` for a diameter, `R` for a radius.
     pub(in crate::writer::generate::design) const fn symbol(self) -> &'static str {
         match self {
             Self::Radius => "R",
@@ -97,12 +89,8 @@ impl DimensionKind {
     }
 }
 
-/// The measurement of a written dimension in Fusion sketch coordinates (cm,
-/// rad).
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::writer::generate::design) enum Measure {
-    /// The dimension-line ends `P0` and `P1`, the anchors `A1` and `A2`,
-    /// the value `|P0 P1|` and the text position.
     Linear {
         p0: [f64; 2],
         p1: [f64; 2],
@@ -111,8 +99,6 @@ pub(in crate::writer::generate::design) enum Measure {
         value: f64,
         text: [f64; 2],
     },
-    /// The measured curve, its centre, the attach point on it, its radius
-    /// and the text position.
     Radial {
         curve: usize,
         centre: [f64; 2],
@@ -120,9 +106,6 @@ pub(in crate::writer::generate::design) enum Measure {
         radius: f64,
         text: [f64; 2],
     },
-    /// Each line's end and start point positions, the intersection of the
-    /// two carriers, the arc radius, the angle `θ` between `P0 - P1` and
-    /// `P2 - P3`, and the quadrant: `0` measures `θ`, `1` its supplement.
     Angle {
         points: [[f64; 2]; 4],
         vertex: [f64; 2],
@@ -133,8 +116,6 @@ pub(in crate::writer::generate::design) enum Measure {
 }
 
 impl Measure {
-    /// The measured value: a length, a radius, or the angle of the
-    /// quadrant.
     pub(in crate::writer::generate::design) fn value(&self) -> f64 {
         match *self {
             Self::Linear { value, .. } => value,
@@ -151,8 +132,9 @@ impl Measure {
         }
     }
 
-    /// The arc point of an angle: on the circle about the vertex, inside the
-    /// sector whose angle is the value.
+    /// The arc point of an angle: on the circle about the vertex, between the
+    /// two rays that the quadrant names: `D1` and `D2` for `0`, `-D1` and
+    /// `D2` for `1` (f3d.md §3.1, "Sketch dimensions").
     pub(in crate::writer::generate::design) fn arc(&self) -> Option<[f64; 2]> {
         let Self::Angle {
             points: [p0, p1, p2, p3],
@@ -168,14 +150,12 @@ impl Measure {
         let bisector = if quadrant == 0 {
             add(u1, u2)
         } else {
-            sub(u1, u2)
+            sub(u2, u1)
         };
         Some(add(vertex, scale(unit(bisector)?, radius)))
     }
 }
 
-/// A written dimension of a sketch: its kind, its members in semantic order,
-/// its measurement and the parameter it owns.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::writer::generate::design) struct PlannedDimension {
     pub(in crate::writer::generate::design) constraint: SketchConstraintId,
@@ -183,7 +163,6 @@ pub(in crate::writer::generate::design) struct PlannedDimension {
     pub(in crate::writer::generate::design) members: Vec<Entity>,
     pub(in crate::writer::generate::design) measure: Measure,
     pub(in crate::writer::generate::design) parameter: OwnedParameter,
-    /// Whether it is a driven (reference) dimension.
     pub(in crate::writer::generate::design) driven: bool,
 }
 
@@ -210,26 +189,23 @@ impl PlannedDimension {
     }
 }
 
-/// What a dimension's value binds.
 #[derive(Clone, Debug, PartialEq)]
 enum Binding<'a> {
     Parameter(&'a ParameterId),
-    /// A literal in canonical units: mm or rad.
     Literal(f64),
 }
 
-/// A dimension measured on the written geometry, before its parameter is
-/// planned.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::writer::generate::design) struct Candidate<'a> {
     pub(in crate::writer::generate::design) constraint: &'a SketchConstraintId,
     kind: DimensionKind,
     members: Vec<Entity>,
     measure: Measure,
+    /// Whether the source states which angle between the lines it measures.
+    sector_stated: bool,
     binding: Binding<'a>,
 }
 
-/// The tolerances a measured value is checked with: cm and rad.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::writer::generate::design) struct Tolerances {
     pub(in crate::writer::generate::design) linear: f64,
@@ -237,11 +213,6 @@ pub(in crate::writer::generate::design) struct Tolerances {
 }
 
 impl Candidate<'_> {
-    /// The written dimension with source ordinal `ordinal`: a driven
-    /// parameter it binds, owned with the literal its source record stores,
-    /// else a literal of its value; the parameter
-    /// it binds when the dimension can own it, else a new `d<ordinal>`
-    /// naming it; or the reason it is not written.
     pub(in crate::writer::generate::design) fn plan(
         self,
         parameters: &mut ParameterPlan,
@@ -253,6 +224,7 @@ impl Candidate<'_> {
             kind,
             members,
             mut measure,
+            sector_stated,
             binding,
         } = self;
         let quantity = kind.quantity();
@@ -260,8 +232,6 @@ impl Candidate<'_> {
             Binding::Parameter(id) => parameters.driven(id, quantity)?,
             Binding::Literal(_) => None,
         };
-        // The stated value in Fusion's database units; a driven parameter
-        // without a cached value is its measurement.
         let value = match (&binding, &driven) {
             (_, Some(driven)) => driven.evaluated,
             (Binding::Parameter(parameter), None) => {
@@ -281,7 +251,8 @@ impl Candidate<'_> {
                 theta, quadrant, ..
             },
             Some(value),
-        ) = (&mut measure, value)
+            false,
+        ) = (&mut measure, value, sector_stated)
         {
             *quadrant = u32::from((*theta - value).abs() > (HALF_TURN - *theta - value).abs());
         }
@@ -296,8 +267,6 @@ impl Candidate<'_> {
         let value = value.unwrap_or(measured);
         let is_driven = driven.is_some();
         let parameter = match (binding, driven) {
-            // The record keeps the literal its source record stores, which
-            // can differ from the measured value.
             (_, Some(driven)) => match driven.literal.clone() {
                 Some(literal) => {
                     parameters.take_driven(&driven, literal.text, literal.value, ordinal)
@@ -340,24 +309,20 @@ impl Candidate<'_> {
     }
 }
 
-/// The written geometry a dimension is measured on.
 pub(super) struct Geometry<'p> {
     pub(super) points: &'p [[f64; 2]],
     pub(super) curves: &'p [PlannedCurve],
     pub(super) frame: Frame,
     pub(super) angular: f64,
-    /// Whether the source sketch origin is the origin point of Fusion's
-    /// sketch.
     pub(super) origin: bool,
 }
 
-/// The dimension `constraint` states, measured on `geometry`, with each
-/// operand written as `member` gives it; or the reason it is not written.
 pub(super) fn candidate<'a>(
     constraint: &'a SketchConstraint<Planar>,
     member: &dyn Fn(&Operand<Planar>) -> Result<Entity, &'static str>,
     geometry: &Geometry<'_>,
 ) -> Result<Candidate<'a>, &'static str> {
+    let mut sector_stated = false;
     let (kind, members, measure, binding) = match &constraint.relation {
         SketchRelation::Distance {
             a,
@@ -404,22 +369,21 @@ pub(super) fn candidate<'a>(
             let AngleOperands::Between([a, b]) = between else {
                 return Err("the writer writes the angle between two lines");
             };
-            if matches!(
-                sector,
-                Some(AngleSector::Major | AngleSector::Directed { .. } | AngleSector::Native(_))
-            ) {
-                return Err(
-                    "Fusion's angular dimension holds the angle between two lines of at most a half turn",
-                );
-            }
             let binding = binding(value, Angle::get)?;
             let (a, b) = (member(a)?, member(b)?);
-            (
-                DimensionKind::Angle,
-                vec![a, b],
-                geometry.angle(a, b)?,
-                binding,
-            )
+            let mut measure = geometry.angle(a, b)?;
+            match sector {
+                None | Some(AngleSector::Minor) => {}
+                Some(AngleSector::Directed {
+                    second_reversed,
+                    clockwise,
+                }) => {
+                    geometry.set_sector(&mut measure, *second_reversed, *clockwise)?;
+                    sector_stated = true;
+                }
+                Some(AngleSector::Major | AngleSector::Native(_)) => return Err(REFLEX_ANGLE),
+            }
+            (DimensionKind::Angle, vec![a, b], measure, binding)
         }
         SketchRelation::Length { .. } => return Err("Fusion stores no arc-length dimension"),
         _ => return Err("it is no dimension"),
@@ -429,6 +393,7 @@ pub(super) fn candidate<'a>(
         kind,
         members,
         measure,
+        sector_stated,
         binding,
     })
 }
@@ -444,7 +409,6 @@ fn binding<T: Copy>(
     }
 }
 
-/// The written members of a linear dimension, in semantic order.
 type Linear = (DimensionKind, Vec<Entity>, Measure);
 
 impl Geometry<'_> {
@@ -456,7 +420,6 @@ impl Geometry<'_> {
         }
     }
 
-    /// The start and end of a written line.
     fn line(&self, entity: Entity) -> Option<([f64; 2], [f64; 2])> {
         let Entity::Curve(curve) = entity else {
             return None;
@@ -473,8 +436,6 @@ impl Geometry<'_> {
         matches!(entity, Entity::Curve(curve) if self.curves.get(curve).is_some_and(|curve| !matches!(curve.geometry, CurveGeometry::Line { .. })))
     }
 
-    /// An aligned distance: between two points, a point and a line, or two
-    /// parallel lines.
     fn aligned(&self, a: Entity, b: Entity) -> Result<Linear, &'static str> {
         if self.round(a) || self.round(b) {
             return Err(
@@ -512,8 +473,6 @@ impl Geometry<'_> {
         Ok((DimensionKind::Aligned, measured.0, measured.1))
     }
 
-    /// A horizontal or vertical distance between two points, along the
-    /// source sketch axis `axis` in Fusion's sketch coordinates.
     fn axial(&self, a: Entity, b: Entity, axis: [f64; 2]) -> Result<Linear, &'static str> {
         let (Some(pa), Some(pb)) = (self.point(a), self.point(b)) else {
             return Err("the writer writes a horizontal or vertical dimension between two points");
@@ -525,7 +484,6 @@ impl Geometry<'_> {
         Ok((kind, vec![a, b], linear(direction, pa, pb)))
     }
 
-    /// The radius of a written arc or circle.
     fn radial(&self, entity: Entity) -> Result<Measure, &'static str> {
         let unmeasured = "the writer writes the radius or diameter of an arc or circle";
         let Entity::Curve(curve) = entity else {
@@ -555,7 +513,6 @@ impl Geometry<'_> {
         })
     }
 
-    /// The angle between two written lines.
     fn angle(&self, a: Entity, b: Entity) -> Result<Measure, &'static str> {
         let (Some((s1, e1)), Some((s2, e2))) = (self.line(a), self.line(b)) else {
             return Err("the writer writes the angle between two lines");
@@ -568,7 +525,6 @@ impl Geometry<'_> {
         if sine.abs() <= self.angular {
             return Err("the lines are parallel");
         }
-        // The carriers meet at `s1 + t d1` with `(s1 + t d1 - s2) × d2 = 0`.
         let t = cross(sub(s2, s1), d2) / cross(d1, d2);
         Ok(Measure::Angle {
             points: [e1, s1, e2, s2],
@@ -578,11 +534,34 @@ impl Geometry<'_> {
             quadrant: 0,
         })
     }
+
+    /// Select the quadrant of an angle swept from the first line's direction
+    /// to the second's, which is reversed where `second_reversed`. The sense
+    /// is that of the source sketch, whose normal can be opposite the written
+    /// one.
+    fn set_sector(
+        &self,
+        measure: &mut Measure,
+        second_reversed: bool,
+        clockwise: bool,
+    ) -> Result<(), &'static str> {
+        let Measure::Angle {
+            points: [e1, s1, e2, s2],
+            quadrant,
+            ..
+        } = measure
+        else {
+            return Ok(());
+        };
+        let turn = cross(sub(*e1, *s1), sub(*e2, *s2)) * self.frame.sense;
+        if ((turn < 0.0) != second_reversed) != clockwise {
+            return Err(REFLEX_ANGLE);
+        }
+        *quadrant = u32::from(second_reversed);
+        Ok(())
+    }
 }
 
-/// The measurement of a linear dimension along `direction` from anchor `a1`
-/// to anchor `a2`: the dimension line lies beside both anchors at a
-/// distance in proportion to the value.
 fn linear(direction: [f64; 2], a1: [f64; 2], a2: [f64; 2]) -> Measure {
     let side = [-direction[1], direction[0]];
     let value = dot(sub(a1, a2), direction).abs();
@@ -600,12 +579,10 @@ fn linear(direction: [f64; 2], a1: [f64; 2], a2: [f64; 2]) -> Measure {
     }
 }
 
-/// The unit normal of a line, its direction turned a quarter turn.
 fn normal((start, end): ([f64; 2], [f64; 2])) -> Option<[f64; 2]> {
     unit(sub(end, start)).map(|direction| [-direction[1], direction[0]])
 }
 
-/// The point of the bounded line nearest the foot of `point` on its carrier.
 fn foot(point: [f64; 2], (start, end): ([f64; 2], [f64; 2])) -> [f64; 2] {
     let span = sub(end, start);
     let length = dot(span, span);

@@ -8,17 +8,26 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use serde_json::Value;
 
+use super::configuration_wire::replaced;
+use crate::loss::F3dLossCode;
+use crate::test_support::assembly_fixture::f3z_archive;
 use crate::test_support::design_facts::{operation, picks, rows, scalar, wire};
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::zip_fixture::with_scan;
 use crate::F3dCodec;
 
-fn decoded(bytes: &[u8]) -> Value {
-    let result = F3dCodec
+fn decode(bytes: &[u8]) -> DecodeResult {
+    F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
-    validated_wire(result.ir())
+        .expect("decode the corpus file")
+}
+
+fn decoded(bytes: &[u8]) -> Value {
+    validated_wire(decode(bytes).ir())
 }
 
 fn validated_wire(ir: &cadmpeg_ir::CadIr) -> Value {
@@ -27,7 +36,6 @@ fn validated_wire(ir: &cadmpeg_ir::CadIr) -> Value {
     wire(ir)
 }
 
-/// The one Extrude of the design and its feature.
 fn extrude(ir: &Value) -> (&Value, &Value) {
     let mut extrudes = rows(&ir["design"]["features"])
         .iter()
@@ -37,7 +45,6 @@ fn extrude(ir: &Value) -> (&Value, &Value) {
     (feature, operation(feature, "extrude"))
 }
 
-/// The one thin Extrude of the design and its feature.
 fn thin_extrude(ir: &Value) -> (&Value, &Value) {
     let mut thin = rows(&ir["design"]["features"]).iter().filter(|feature| {
         let operation = &feature["definition"]["operation"];
@@ -48,7 +55,6 @@ fn thin_extrude(ir: &Value) -> (&Value, &Value) {
     (feature, operation(feature, "extrude"))
 }
 
-/// The record of `id` in the design arena `arena`.
 fn record<'a>(ir: &'a Value, arena: &str, id: &Value) -> &'a Value {
     rows(&ir["design"][arena])
         .iter()
@@ -71,7 +77,6 @@ fn near<const N: usize>(stated: [f64; N], expected: [f64; N]) -> bool {
         .all(|(stated, expected)| (stated - expected).abs() < 1e-9)
 }
 
-/// A wall thickness: its kind, its side, and its value in millimetres.
 fn wall(ir: &Value, thickness: &Value) -> (String, Option<String>, f64) {
     let kind = thickness["kind"]
         .as_str()
@@ -148,8 +153,105 @@ fn a_thin_extrude_states_the_wall_of_each_side() {
     }
 }
 
-/// An Extrude edited from thin back to solid keeps a wall location and owns
-/// no wall parameter, so it is solid.
+#[test]
+fn a_thin_extrude_in_an_archive_states_its_wall() {
+    for (document, side, start) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_center.f3d")[..],
+            None,
+            None,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_side2.f3d")[..],
+            Some("right"),
+            None,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_two_sided.f3d")[..],
+            Some("inside"),
+            Some("outside"),
+        ),
+    ] {
+        let ir = decoded(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        let (feature, extrude) = thin_extrude(&ir);
+        let body = &extrude["output"]["body"];
+        let stated = wall(&ir, &body["thickness"]);
+        assert!(
+            stated.1.as_deref() == side && (stated.2 - 1.0).abs() < 1e-9,
+            "{stated:?}, expected {side:?}: {extrude}"
+        );
+        let second = body.get("start").map(|start| wall(&ir, start));
+        assert!(
+            second.as_ref().and_then(|second| second.1.as_deref()) == start
+                && second.is_none_or(|second| (second.2 - 2.0).abs() < 1e-9),
+            "{extrude}"
+        );
+        assert!(feature["unstated"].is_null(), "{feature}");
+    }
+}
+
+/// `document` with the byte before the measurement word of its Extrude set to
+/// `flag`.
+fn with_wall_block_flag(document: &[u8], flag: u8) -> Vec<u8> {
+    let scopes = f3d_native(decode(document).ir()).design_parameter_scopes;
+    let mut walls = scopes.iter().filter_map(|scope| match scope.payload() {
+        DesignScopePayload::Extrude(Some(extrude)) => extrude.extrude_walls,
+        _ => None,
+    });
+    let thin_at = usize::try_from(walls.next().expect("a wall block").thin_offset).unwrap();
+    assert!(walls.next().is_none(), "one wall block");
+    with_scan(document, |scan| {
+        let entry = scan
+            .entries
+            .iter()
+            .find(|entry| {
+                scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+            })
+            .expect("a Design stream");
+        let mut stream = scan.entry_bytes(&entry.name).unwrap().to_vec();
+        assert_eq!(stream[thin_at - 5..thin_at], [0; 5]);
+        stream[thin_at - 5] = flag;
+        replaced(document, &entry.name, &stream)
+    })
+}
+
+fn flag_charges(result: &DecodeResult) -> usize {
+    let code = F3dLossCode::FeatureExtrudeWallBlockFlagAssumed.kind();
+    let losses = result.report().losses.iter();
+    losses.filter(|loss| loss.code == code).count()
+}
+
+#[test]
+fn a_solid_extrude_behind_a_set_flag_byte_is_solid() {
+    let document = include_bytes!("../../../../corpus/f3d/thin_extrude_off.f3d");
+    let result = decode(&with_wall_block_flag(document, 1));
+    let ir = validated_wire(result.ir());
+    let (_, extrude) = extrude(&ir);
+    assert_eq!(extrude["output"]["body"]["kind"], "solid", "{extrude}");
+    assert_eq!(flag_charges(&result), 0);
+}
+
+#[test]
+fn a_wall_block_behind_a_set_flag_byte_keeps_its_meaning() {
+    let document = &include_bytes!("../../../../corpus/f3d/thin_extrude_center.f3d")[..];
+    for (flag, read, charged) in [(0, true, false), (1, true, true), (2, false, false)] {
+        let result = decode(&with_wall_block_flag(document, flag));
+        let ir = validated_wire(result.ir());
+        let (_, extrude) = thin_extrude(&ir);
+        let thickness = &extrude["output"]["body"]["thickness"];
+        if read {
+            let stated = wall(&ir, thickness);
+            assert!(
+                stated.0 == "symmetric" && (stated.2 - 1.0).abs() < 1e-9,
+                "{flag}: {extrude}"
+            );
+        } else {
+            assert_eq!(thickness["kind"], "native", "{flag}: {extrude}");
+        }
+        assert_eq!(flag_charges(&result), usize::from(charged), "{flag}");
+    }
+}
+
 #[test]
 fn a_thin_extrude_edited_back_to_solid_is_solid() {
     let ir = decoded(include_bytes!(
@@ -160,8 +262,6 @@ fn a_thin_extrude_edited_back_to_solid_is_solid() {
     assert!(feature["unstated"].is_null(), "{feature}");
 }
 
-/// The walls of closed square profiles drawn in each sense lie inside the
-/// region at Side1 and outside it at Side2, with or without a hole.
 #[test]
 fn a_closed_profile_puts_side_one_inside_in_either_sense() {
     for (bytes, side) in [
@@ -195,10 +295,6 @@ fn a_closed_profile_puts_side_one_inside_in_either_sense() {
     }
 }
 
-/// An open L chain drawn from (0, 0) through (20, 0) to (20, 10) in the
-/// sketch's own frame has its Side1 wall on the left and its Side2 wall on the
-/// right, seen looking against the sketch normal, on the XY plane, on the XZ
-/// plane, and on a face whose normal is -Z.
 #[test]
 fn an_open_chain_puts_side_one_on_the_left() {
     let xy = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
@@ -280,8 +376,6 @@ fn an_open_chain_puts_side_one_on_the_left() {
     }
 }
 
-/// A one-sided Extrude to a face reads the wall block after its target
-/// payload: Side1 lies inside the slot.
 #[test]
 fn a_face_target_thin_extrude_states_its_wall() {
     let ir = decoded(include_bytes!(
@@ -300,7 +394,6 @@ fn a_face_target_thin_extrude_states_its_wall() {
         .is_none_or(|options| !options.keys().any(|key| key.contains("Wall"))));
 }
 
-/// The distance in millimetres within which two box corners agree.
 const BOX_TOLERANCE: f64 = 1e-6;
 
 fn within(stated: [f64; 3], expected: [f64; 3]) -> bool {
@@ -310,12 +403,8 @@ fn within(stated: [f64; 3], expected: [f64; 3]) -> bool {
         .all(|(stated, expected)| (stated - expected).abs() <= BOX_TOLERANCE)
 }
 
-/// The ends of a sketch line or arc in the direction of travel, each with
-/// the unit tangent there.
 type Run = [([f64; 2], [f64; 2]); 2];
 
-/// The ends of the line or arc `definition` in its own sense, with their
-/// unit tangents.
 fn run(definition: &Value) -> Run {
     let curve = &definition["value"]["value"];
     match definition["value"]["kind"].as_str() {
@@ -344,9 +433,6 @@ fn run(definition: &Value) -> Run {
     }
 }
 
-/// The box, in model millimetres, of a wall `thickness` thick on `side` of
-/// the open chain that `extrude` picks, swept `distance` along the sketch
-/// normal. Each curve runs from the end of the previous one.
 fn wall_box(
     ir: &Value,
     extrude: &Value,
@@ -404,7 +490,6 @@ fn wall_box(
     (min, max)
 }
 
-/// The vertex box of the one body of `ir`, in millimetres.
 fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
     let boxes = cadmpeg_measure::body_boxes(ir).expect("the box pass completes");
     let [body] = boxes.as_slice() else {
@@ -422,13 +507,6 @@ fn body_box(ir: &cadmpeg_ir::CadIr) -> ([f64; 3], [f64; 3]) {
     (corner(measured.value().min), corner(measured.value().max))
 }
 
-/// An open chain of sketch lines and arcs, closed by the chord from its last
-/// end back to its first start, bounds a signed area in the sketch's own
-/// frame. Side1 of a 1 mm thin Extrude 5 mm along the sketch normal lies on
-/// the left of the chain where that area is zero or positive and on the
-/// right where it is negative, and Side2 on the other side. The wall that
-/// each stated side gives has the box of the body that the file stores, and
-/// Fusion's box of that body.
 #[test]
 fn an_open_chain_puts_side_one_on_the_side_that_its_chord_closes() {
     for (bytes, side, min, max) in [

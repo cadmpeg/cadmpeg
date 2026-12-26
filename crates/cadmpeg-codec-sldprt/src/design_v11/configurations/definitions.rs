@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -31,15 +32,12 @@ use super::alternatives::{self, Held};
 use super::Configurations;
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::DesignRead;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
-/// What the lane of a configuration states.
 pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) configuration: ConfigurationId,
     pub(in crate::design_v11) features: Vec<Feature>,
-    /// The records whose feature-input objects the lane holds.
     pub(in crate::design_v11) held: HashSet<String>,
-    /// The records that the lane holds with an alternative that is not read.
     pub(in crate::design_v11) unread: HashSet<String>,
 }
 
@@ -53,11 +51,6 @@ impl Stated {
     }
 }
 
-/// States in the datums of `features` what `stated`, the features as each
-/// configuration's lane states them, hold, and in `configurations` the
-/// definitions that they hold of features. Returns the note of the features
-/// whose own definition is not stated. `current` holds the features as the
-/// active lane states them and the solid settles them.
 pub(in crate::design_v11) fn project(
     configurations: &mut Configurations,
     features: &mut [Feature],
@@ -77,11 +70,82 @@ pub(in crate::design_v11) fn project(
         .iter()
         .map(|node| (&node.id, sketches(node)))
         .collect::<HashMap<_, _>>();
+    let parents: HashMap<ConfigurationId, Option<ConfigurationId>> = configurations
+        .records
+        .iter()
+        .map(|record| (record.id.clone(), record.parent.clone()))
+        .collect();
+    let mut table_targets = HashMap::<(ConfigurationId, FeatureId), FeatureDefinition>::new();
+    if let Some(active_id) = active {
+        for (own, feature) in current.iter().zip(&*features) {
+            if alternatives::can_restate_table_pattern(&feature.definition, &own.definition) {
+                let definition = alternatives::restate(
+                    &feature.definition,
+                    &own.definition,
+                    Held::of(objects, feature),
+                );
+                table_targets.insert((active_id.clone(), feature.id.clone()), definition);
+            }
+        }
+    }
+    for record in &configurations.records {
+        if active == Some(&record.id) {
+            continue;
+        }
+        let Some(lane) = of(&record.id) else {
+            continue;
+        };
+        for (own, feature) in lane.features.iter().zip(&*features) {
+            if alternatives::can_restate_table_pattern(&feature.definition, &own.definition) {
+                let definition = alternatives::restate(
+                    &feature.definition,
+                    &own.definition,
+                    Held::of(objects, feature),
+                );
+                table_targets.insert((record.id.clone(), feature.id.clone()), definition);
+            }
+        }
+    }
     let mut unstated = NamedCount::default();
-    for (own, feature) in current.iter().zip(&*features) {
-        let unread = base.is_some_and(|base| base.holds_unread(feature));
-        if let (Some(active), true) = (active, unread || !same(own, feature)) {
-            unstated.push(&format!("{} in {}", own.id.as_str(), active.as_str()));
+    if let Some(active_id) = active {
+        let mut active_overrides = Vec::new();
+        for (own, feature) in current.iter().zip(&*features) {
+            let unread = base.is_some_and(|base| base.holds_unread(feature));
+            if let Some(definition) = table_targets.get(&(active_id.clone(), feature.id.clone())) {
+                let inherited = inherited_table_definition(
+                    active_id,
+                    &feature.id,
+                    &parents,
+                    &table_targets,
+                    &feature.definition,
+                );
+                let covered = alternatives::same(definition, &own.definition, || false);
+                if definition != inherited {
+                    active_overrides.push((feature.id.clone(), definition.clone()));
+                }
+                if unread || !covered {
+                    unstated.push(format!("{} in {}", own.id.as_str(), active_id.as_str()));
+                }
+            } else if unread || !same(own, feature) {
+                unstated.push(format!("{} in {}", own.id.as_str(), active_id.as_str()));
+            }
+        }
+        if !active_overrides.is_empty() {
+            if let Some(record) = configurations
+                .records
+                .iter_mut()
+                .find(|record| record.id == *active_id)
+            {
+                for (feature_id, definition) in active_overrides {
+                    record.overrides.features.insert(
+                        feature_id,
+                        FeatureStateOverride {
+                            suppressed: None,
+                            definition: Some(definition),
+                        },
+                    );
+                }
+            }
         }
     }
     for record in &mut configurations.records {
@@ -91,7 +155,7 @@ pub(in crate::design_v11) fn project(
         let mut named = HashSet::new();
         let mut differs = |feature: &FeatureId| {
             if named.insert(feature.clone()) {
-                unstated.push(&format!("{} in {}", feature.as_str(), record.id.as_str()));
+                unstated.push(format!("{} in {}", feature.as_str(), record.id.as_str()));
             }
         };
         let lane = of(&record.id);
@@ -108,7 +172,9 @@ pub(in crate::design_v11) fn project(
                 continue;
             }
             let base = base.map_or(&*feature, |base| &base.features[at]);
-            if same(own, base) {
+            let table_pattern =
+                alternatives::can_restate_table_pattern(&feature.definition, &own.definition);
+            if !table_pattern && same(own, base) {
                 continue;
             }
             let held = Held::of(objects, feature);
@@ -146,7 +212,18 @@ pub(in crate::design_v11) fn project(
                     own_nodes,
                 );
             }
-            if definition != feature.definition {
+            let inherited = if table_pattern {
+                inherited_table_definition(
+                    &record.id,
+                    &feature.id,
+                    &parents,
+                    &table_targets,
+                    &feature.definition,
+                )
+            } else {
+                &feature.definition
+            };
+            if definition != *inherited {
                 let state = FeatureStateOverride {
                     suppressed: None,
                     definition: Some(definition),
@@ -175,7 +252,28 @@ pub(in crate::design_v11) fn project(
     })
 }
 
-/// The selected inputs that a configuration's own object states.
+fn inherited_table_definition<'a>(
+    configuration: &ConfigurationId,
+    feature: &FeatureId,
+    parents: &HashMap<ConfigurationId, Option<ConfigurationId>>,
+    target_defs: &'a HashMap<(ConfigurationId, FeatureId), FeatureDefinition>,
+    base_definition: &'a FeatureDefinition,
+) -> &'a FeatureDefinition {
+    let mut cursor = parents.get(configuration).and_then(Option::as_ref);
+    let mut steps = 0;
+    while let Some(parent) = cursor {
+        if steps >= parents.len() {
+            break;
+        }
+        steps += 1;
+        if let Some(definition) = target_defs.get(&(parent.clone(), feature.clone())) {
+            return definition;
+        }
+        cursor = parents.get(parent).and_then(Option::as_ref);
+    }
+    base_definition
+}
+
 fn restate_selected_inputs(definition: &mut FeatureDefinition, own: &FeatureDefinition) {
     match (&mut definition.operation, &own.operation) {
         (FeatureOperation::Combine(base), FeatureOperation::Combine(own)) => {
@@ -191,7 +289,6 @@ fn restate_selected_inputs(definition: &mut FeatureDefinition, own: &FeatureDefi
     }
 }
 
-/// Restate a configuration's profile when both lanes identify different sources.
 fn restate_profile(
     definition: &mut FeatureDefinition,
     own: &FeatureDefinition,
@@ -233,8 +330,6 @@ fn restate_profile(
     }
 }
 
-/// Whether `own` is a revolve whose turn is not known to be full in
-/// `configuration`.
 fn partial(
     own: &FeatureDefinition,
     configuration: &DesignConfiguration,
@@ -266,13 +361,10 @@ fn partial(
     !full_turn(angle.and_then(PositiveAngle::new))
 }
 
-/// The planar and the spatial sketch that `node` owns.
 fn sketches(node: &Node) -> (Option<(&SketchId, bool)>, Option<&SpatialSketchId>) {
     (node.owned_sketch(), node.spatial_sketch())
 }
 
-/// Whether `a` and `b` state one definition, whatever values their
-/// constructions have in configurations.
 fn same(a: &Feature, b: &Feature) -> bool {
     let plain = |feature: &Feature| {
         let mut definition = feature.definition.clone();

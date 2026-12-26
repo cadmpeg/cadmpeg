@@ -2,9 +2,60 @@
 //! Kernel header metadata shared by binary ASM, binary ACIS, and text streams.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};
+use cadmpeg_ir::units::Tolerances;
+
+use crate::nurbs::reader::LEN_TO_MM;
+
+/// The kernel family of a stream: the magic of a binary stream names it, and
+/// the end line of a text stream does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KernelFamily {
+    /// Spatial ACIS.
+    Acis,
+    /// Autodesk Shape Manager.
+    Asm,
+}
+
+impl KernelFamily {
+    /// The family as an identity or attribute token.
+    #[must_use]
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Acis => "acis",
+            Self::Asm => "asm",
+        }
+    }
+
+    /// The family as a message names it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Acis => "ACIS",
+            Self::Asm => "ASM",
+        }
+    }
+
+    /// The name of the record that ends a stream of the family.
+    #[must_use]
+    pub const fn end_record(self) -> &'static str {
+        match self {
+            Self::Acis => "End-of-ACIS-data",
+            Self::Asm => "End-of-ASM-data",
+        }
+    }
+
+    /// The family whose streams end with a record of `name`.
+    #[must_use]
+    pub fn of_end_record(name: &str) -> Option<Self> {
+        [Self::Acis, Self::Asm]
+            .into_iter()
+            .find(|family| family.end_record() == name)
+    }
+}
 
 /// Integer and reference payload width of a kernel stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RefWidth {
     /// Four-byte signed integers and references.
     Four,
@@ -32,10 +83,54 @@ impl std::fmt::Display for RefWidth {
 /// Binary kernel framing with its mandatory integer and reference width.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BinaryHeader {
+    /// Kernel family that the magic names.
+    pub family: KernelFamily,
     /// Integer and reference width used by the binary record stream.
     pub width: RefWidth,
     /// Encoding-independent kernel metadata.
     pub metadata: KernelHeader,
+}
+
+impl BinaryHeader {
+    /// Parse the header of a binary stream of either family. `None` when the
+    /// bytes start with no binary kernel magic.
+    #[must_use]
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        crate::asm_header::parse(bytes).or_else(|| crate::acis_header::parse(bytes))
+    }
+
+    /// Byte offset of the first record in `bytes`, the stream this header was
+    /// parsed from. `None` when the three product strings and the three
+    /// tolerance doubles do not frame.
+    #[must_use]
+    pub fn record_stream_start(&self, bytes: &[u8]) -> Option<usize> {
+        let strings_at = match (self.family, self.width) {
+            (KernelFamily::Acis, _) => crate::layout::acisheader_binaryfile4::LEN,
+            (KernelFamily::Asm, RefWidth::Four) => crate::layout::asmheader_binaryfile4::LEN,
+            (KernelFamily::Asm, RefWidth::Eight) => crate::layout::asmheader_binaryfile8::LEN,
+        };
+        let (strings, doubles, position) = scan_string_region(bytes, strings_at);
+        if strings != 3 || doubles != 3 {
+            return None;
+        }
+        Some(if self.metadata.has_extended_records() {
+            crate::acis_header::skip_key(bytes, position)
+        } else {
+            position
+        })
+    }
+
+    /// Byte offset of the construction history in `bytes`, the stream this
+    /// header was parsed from. `None` when the header declares no history
+    /// partition or the records before it do not lex.
+    #[must_use]
+    pub fn solved_record_limit(&self, bytes: &[u8]) -> Option<usize> {
+        if !self.metadata.has_history_partition() {
+            return None;
+        }
+        let start = self.record_stream_start(bytes)?;
+        crate::sab::scan_history_boundary(bytes, start, self.width)
+    }
 }
 
 /// The recognized metadata fields of an ASM or ACIS model stream.
@@ -64,8 +159,8 @@ pub struct KernelHeader {
 /// Flag bit selecting the optional construction-history partition.
 pub const HISTORY_PARTITION_FLAG: u64 = 1;
 
-/// Save formats whose ACIS binary stream stores the extended entity base and
-/// ends its header with the optional key string.
+/// Save formats whose ACIS binary stream stores the extended entity base,
+/// interns its identifiers and ends its header with the optional key string.
 pub const EXTENDED_ACIS_SAVE_FORMATS: std::ops::Range<u32> = 1100..10_000;
 
 /// Flag bits 1 to 7, which hold the save format's revision number.
@@ -83,6 +178,26 @@ impl KernelHeader {
         .filter_map(|(name, value)| value.is_none().then_some(name))
     }
 
+    /// States the two tolerances of the header in `tolerances`, the linear one
+    /// in millimetres. Returns the name and the stored value of each tolerance
+    /// that is not positive and finite; it leaves its default in place.
+    pub fn state_tolerances(&self, tolerances: &mut Tolerances) -> Vec<(&'static str, f64)> {
+        let mut refused = Vec::new();
+        if let Some(value) = self.linear {
+            match PositiveLength::new(value * LEN_TO_MM) {
+                Some(linear) => tolerances.linear = linear,
+                None => refused.push(("linear", value)),
+            }
+        }
+        if let Some(value) = self.angular {
+            match PositiveAngle::new(value) {
+                Some(angular) => tolerances.angular = angular,
+                None => refused.push(("angular", value)),
+            }
+        }
+        refused
+    }
+
     /// Major component of the encoded ACIS save-format version.
     pub fn save_format_major(&self) -> Option<u32> {
         self.save_format_version.map(|version| version / 100)
@@ -91,6 +206,12 @@ impl KernelHeader {
     /// Minor component of the encoded ACIS save-format version.
     pub fn save_format_minor(&self) -> Option<u32> {
         self.save_format_version.map(|version| version % 100)
+    }
+
+    /// Whether the save format is one of [`EXTENDED_ACIS_SAVE_FORMATS`].
+    pub fn has_extended_records(&self) -> bool {
+        self.save_format_version
+            .is_some_and(|version| EXTENDED_ACIS_SAVE_FORMATS.contains(&version))
     }
 
     /// Whether the stream header declares a construction-history partition.
@@ -132,7 +253,6 @@ pub(crate) fn read_string_region(bytes: &[u8], start: usize) -> HeaderRegion {
     HeaderRegion { strings, doubles }
 }
 
-/// Locate tagged header values without materializing a second copy.
 pub(crate) fn scan_string_region(bytes: &[u8], start: usize) -> (usize, usize, usize) {
     let mut cur = start;
     let mut strings = 0;
@@ -204,23 +324,13 @@ mod tests {
             }
             let record_start = original.len();
             original.extend_from_slice(b"records");
-            let start = |bytes: &[u8]| {
-                if magic.starts_with(b"ASM") {
-                    crate::asm_header::record_stream_start(bytes)
-                } else {
-                    crate::acis_header::record_stream_start(bytes)
-                }
-            };
+            let start =
+                |bytes: &[u8]| super::BinaryHeader::parse(bytes)?.record_stream_start(bytes);
             for (index, position) in positions.iter().enumerate() {
                 let mut bytes = original.clone();
                 bytes[*position] = 0xff;
                 assert_eq!(start(&bytes), Some(record_start));
-                let header = if magic.starts_with(b"ASM") {
-                    crate::asm_header::parse(&bytes)
-                } else {
-                    crate::acis_header::parse(&bytes)
-                }
-                .unwrap();
+                let header = super::BinaryHeader::parse(&bytes).unwrap();
                 assert_eq!(header.metadata.linear, Some(0.125));
                 assert_eq!(header.metadata.angular, Some(0.25));
                 assert_eq!(
@@ -265,11 +375,7 @@ mod tests {
                 bytes.push(6);
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
-            let parse = if magic.starts_with(b"ASM") {
-                crate::asm_header::parse
-            } else {
-                crate::acis_header::parse
-            };
+            let parse = super::BinaryHeader::parse;
             let header = parse(&bytes).expect("recognized partial header");
             assert_eq!(header.metadata.linear, Some(0.125));
             assert_eq!(header.metadata.angular, None);
@@ -279,5 +385,33 @@ mod tests {
             assert_eq!(header.metadata.linear, Some(0.125));
             assert_eq!(header.metadata.angular, Some(0.25));
         }
+    }
+
+    #[test]
+    fn the_key_of_an_extended_save_format_precedes_the_first_record() {
+        let record = b"\x0d\x09body%\x01\x00\x00\x00\x11";
+        let stream = |save_format: u32, key: &[u8]| {
+            let mut bytes = b"ACIS BinaryFile".to_vec();
+            bytes.extend_from_slice(&save_format.to_le_bytes());
+            bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
+            bytes.extend_from_slice(&[7, 0, 7, 0, 7, 0]);
+            for value in [10.0_f64, 0.125, 0.25] {
+                bytes.push(6);
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            let key_at = bytes.len();
+            bytes.extend_from_slice(key);
+            bytes.extend_from_slice(record);
+            let start = super::BinaryHeader::parse(&bytes)
+                .unwrap()
+                .record_stream_start(&bytes);
+            (start, key_at)
+        };
+        for key in [b"\x0a\x07\x03key".as_slice(), b"\x0b", b""] {
+            let (start, key_at) = stream(3200, key);
+            assert_eq!(start, Some(key_at + key.len()), "{key:?}");
+        }
+        let (start, key_at) = stream(21_800, b"\x0b");
+        assert_eq!(start, Some(key_at));
     }
 }

@@ -10,7 +10,6 @@ use cadmpeg_ir::report::{
 };
 use std::collections::HashSet;
 
-/// Validate `SolidWorks` native feature-input byte references.
 pub(crate) fn validate_native(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -19,7 +18,6 @@ pub(crate) fn validate_native(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
-    let mut findings = Vec::new();
     let native = match crate::native::SldprtNative::load_with_context(
         ctx,
         namespace,
@@ -27,15 +25,13 @@ pub(crate) fn validate_native(
     ) {
         Ok(native) => native,
         Err(error) => {
-            findings.extend(invalid_namespace(&error));
-            // A session refusal inside the namespace load fails validation;
-            // only a malformed namespace becomes a finding.
-            if let CodecError::ResourceLimit(limit) = CodecError::from(error) {
-                return Err(CodecError::ResourceLimit(limit));
-            }
-            return Ok(findings);
+            return Ok(vec![error.into_finding(
+                cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace"),
+                "invalid SolidWorks native namespace",
+            )?]);
         }
     };
+    let mut findings = Vec::new();
     for history in &native.feature_histories {
         if let Err(error) = crate::writer::validate_feature_graph(&history.features) {
             findings.push(Finding {
@@ -232,17 +228,6 @@ pub(crate) fn validate_native(
     }
 
     Ok(findings)
-}
-
-fn invalid_namespace(error: &cadmpeg_ir::NativeConvertError) -> Vec<Finding> {
-    vec![Finding {
-        rule: cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace"),
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        message: format!("invalid SolidWorks native namespace: {error}"),
-        entity: None,
-    }]
 }
 
 #[cfg(test)]

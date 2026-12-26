@@ -17,8 +17,6 @@ fn shape_occurrences(
     let properties = namespace
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
-    // The payloads of the current model: the records of every other payload
-    // left the geometry for a state or the native record (§5.4).
     let mut payloads = crate::test_support::shape_payloads(decoded.ir());
     payloads.retain(|payload| {
         let key = crate::native::id_key(&payload.id);
@@ -221,7 +219,8 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     for (name, pointer, expected) in [
         ("Revolution", "/value/span/kind", "symmetric"),
         ("Revolution", "/value/output/body/kind", "sheet"),
-        ("SymmetricExtrusion", "/value/span/kind", "symmetric"),
+        ("SymmetricExtrusion", "/value/span/kind", "between"),
+        ("SymmetricExtrusion", "/value/draft/end/kind", "negated"),
         ("SymmetricExtrusion", "/value/output/body/kind", "solid"),
         ("Sweep", "/value/controls/orientation/kind", "frenet"),
         ("Sweep", "/value/transition/kind", "carried"),
@@ -241,7 +240,8 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
     }
     for (name, pointer, expected) in [
         ("Revolution", "/value/axis/resolved/direction/y", 1.0),
-        ("SymmetricExtrusion", "/value/span/amount/value", 12.0),
+        ("SymmetricExtrusion", "/value/span/start/value/value", 6.0),
+        ("SymmetricExtrusion", "/value/span/end/value/value", 6.0),
         (
             "SymmetricExtrusion",
             "/value/direction/direction/resolved/z",
@@ -287,6 +287,10 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
             "{name}: {pointer}"
         );
     }
+    assert_eq!(
+        operation("SymmetricExtrusion").pointer("/value/draft/start"),
+        None
+    );
     for (owner, name, expected) in [
         ("Revolution", "Angle", 225_f64.to_radians()),
         ("SymmetricExtrusion", "TaperAngle", 3_f64.to_radians()),
@@ -585,9 +589,6 @@ fn authored_core_operation_bodies_match_source_dimensions() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    // A free feature's result is a body of the current model; a Body
-    // member's is the state after it, which an evaluation or the Body's
-    // current state holds (§5.4).
     let result = |name: &str| {
         let ir = crate::test_support::state_of(decoded.ir(), name, false)
             .unwrap_or_else(|| panic!("{name}: no state"));

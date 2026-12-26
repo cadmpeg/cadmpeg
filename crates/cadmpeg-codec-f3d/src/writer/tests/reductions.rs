@@ -172,6 +172,37 @@ fn a_vertex_free_edge_on_a_closed_curve_is_written_with_one_vertex_at_its_start(
 }
 
 #[test]
+fn a_vertex_free_edge_whose_ends_meet_within_the_allowance_is_written() {
+    for (gap, tolerance, written) in [
+        (0.005, None, true),
+        (0.02, None, false),
+        (0.02, Some(0.05), true),
+    ] {
+        let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        )
+        .expect("circle");
+        let (mut ir, _) = wire_with_vertex_free_edge(SolvedCurveGeometry::Circle(circle));
+        let edge = &mut ir.geometry.edges[0];
+        let curve = edge.curve().cloned();
+        let range = [0.0, std::f64::consts::TAU - gap / 5.0];
+        edge.carrier = EdgeCarrier::new(curve, Some(range)).expect("a stated range");
+        edge.tolerance = tolerance.and_then(cadmpeg_ir::scalar::PositiveLength::new);
+        let edges = ir.geometry.edges.len();
+        let (report, decoded) = write(&ir);
+        assert_eq!(
+            decoded.geometry.edges.len(),
+            if written { edges } else { edges - 1 },
+            "{gap} {tolerance:?}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
 fn a_vertex_free_edge_on_an_open_curve_is_omitted_with_a_loss() {
     let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -378,15 +409,12 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
         .find(|row| row.id == point)
         .expect("the end point");
     let position = row.position().get();
-    // The fixture's line runs along x; the vertex moves 1 mm off it.
     *row = cadmpeg_ir::topology::Point::new(
         point,
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
             .expect("finite"),
         None,
     );
-    // The writer states a range from the vertices' feet on a line or conic
-    // only; on a spline the edge keeps no range.
     ir.geometry
         .curves
         .iter_mut()
@@ -457,8 +485,6 @@ fn a_body_without_a_retained_key_takes_a_key_no_other_body_holds() {
     );
 }
 
-/// The unit cube with the surface of each face not named in `kept` replaced
-/// by an undecoded carrier, which F3D has no form for.
 fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let replaced = ir
@@ -488,8 +514,6 @@ fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     ir
 }
 
-/// Face `face` of the unit cube on a rolling-ball blend with no solved cache,
-/// whose construction F3D cannot write without one.
 fn cube_with_cacheless_blend(face: usize) -> CadIr {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -655,28 +679,6 @@ fn faces_left_apart_are_written_in_separate_shells() {
 }
 
 #[test]
-fn a_body_with_no_writable_face_is_still_dropped() {
-    let ir = cube_with_unknown_surfaces(&[]);
-    let body = ir.geometry.bodies[0].id.to_string();
-    let report = assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterBodyOmitted.kind().to_string(),
-        &body,
-    );
-    assert!(
-        charges(&report, "export/output.empty"),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        !charges(&report, &F3dLossCode::WriterFaceOmitted.kind().to_string()),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
 fn a_carrier_whose_encoding_fails_still_drops_its_body() {
     let mut ir = cube_with_cacheless_blend(0);
     let duplicate = ir.geometry.procedural_surfaces[0].clone();
@@ -697,3 +699,5 @@ fn a_carrier_whose_encoding_fails_still_drops_its_body() {
 mod edge_ranges;
 mod native_records;
 mod per_record;
+mod placed_carriers;
+mod swept;

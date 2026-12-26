@@ -11,27 +11,15 @@ use super::{
 };
 use crate::native::{EntryRecord, PropertyRecord};
 
-/// The largest difference between two entries of one stored rotation.
 const EPS_COPY_ROTATION: f64 = 1.0e-9;
-/// The largest difference in millimetres between two stored positions of one
-/// placement.
 const EPS_COPY_POSITION: f64 = 1.0e-7;
 
-/// The placements a stored compound of copies states.
 #[derive(Debug)]
 pub(crate) struct StoredCopies {
-    /// The root location of the compound.
     pub(crate) root: Transform,
-    /// The placement of each copy in the compound, in stored order.
     pub(crate) copies: Vec<Transform>,
 }
 
-/// Reads the shape of `property` as copies of an object placed at `source`.
-///
-/// # Errors
-///
-/// The shape does not read, is no compound of one shape, or has a copy whose
-/// location does not start from `source`.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -77,10 +65,6 @@ fn located(payload: &ShapePayload, source: Transform) -> Result<StoredCopies, Co
     })
 }
 
-/// Whether `location` proves that the shape it places is in the frame of an
-/// object placed at `source`: its first factor is `source` and its second
-/// removes it. An object at the identity needs no such factors, and its copies
-/// can have any.
 fn starts_from(
     location: LocationRef,
     locations: &[TextLocation],
@@ -112,23 +96,6 @@ fn powered(factor: &LocationFactor, locations: &[TextLocation]) -> Result<Transf
     transform_power(location.transform, factor.power)
 }
 
-/// Whether `left` and `right` are one placement within the tolerances of a
-/// stored copy.
 pub(crate) fn agrees(left: Transform, right: Transform) -> bool {
-    left.affine_rows()
-        .iter()
-        .zip(&right.affine_rows())
-        .all(|(left, right)| {
-            left.iter()
-                .zip(right)
-                .enumerate()
-                .all(|(column, (left, right))| {
-                    let tolerance = if column == 3 {
-                        EPS_COPY_POSITION
-                    } else {
-                        EPS_COPY_ROTATION
-                    };
-                    (left - right).abs() <= tolerance
-                })
-        })
+    left.agrees_with(right, EPS_COPY_POSITION, EPS_COPY_ROTATION)
 }

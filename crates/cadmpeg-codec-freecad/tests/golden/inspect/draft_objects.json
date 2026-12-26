@@ -1,0 +1,292 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "12345",
+        "crc32": "1fa2c7b1",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 72004,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 4364
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12403",
+        "crc32": "f941841d",
+        "data_offset": "4458",
+        "header_offset": "4406"
+      },
+      "expanded": 259,
+      "kind": "deflate",
+      "name": "StringHasher.Table.txt",
+      "role": "auxiliary",
+      "stored": 117
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12471",
+        "crc32": "88bf0351",
+        "data_offset": "4611",
+        "header_offset": "4575"
+      },
+      "expanded": 100,
+      "kind": "deflate",
+      "name": "Points",
+      "role": "auxiliary",
+      "stored": 18
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12523",
+        "crc32": "f6b12e2d",
+        "data_offset": "4673",
+        "header_offset": "4629"
+      },
+      "expanded": 1428,
+      "kind": "deflate",
+      "name": "Wire.Shape.brp",
+      "role": "brep",
+      "stored": 405
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12583",
+        "crc32": "88bf0351",
+        "data_offset": "5115",
+        "header_offset": "5078"
+      },
+      "expanded": 100,
+      "kind": "deflate",
+      "name": "Points1",
+      "role": "auxiliary",
+      "stored": 18
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12636",
+        "crc32": "1e2bffbf",
+        "data_offset": "5180",
+        "header_offset": "5133"
+      },
+      "expanded": 1653,
+      "kind": "deflate",
+      "name": "Wire001.Shape.brp",
+      "role": "brep",
+      "stored": 466
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12699",
+        "crc32": "88bf0351",
+        "data_offset": "5683",
+        "header_offset": "5646"
+      },
+      "expanded": 100,
+      "kind": "deflate",
+      "name": "Points2",
+      "role": "auxiliary",
+      "stored": 18
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12752",
+        "crc32": "2c89b42c",
+        "data_offset": "5748",
+        "header_offset": "5701"
+      },
+      "expanded": 1945,
+      "kind": "deflate",
+      "name": "Wire002.Shape.brp",
+      "role": "brep",
+      "stored": 519
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12815",
+        "crc32": "18a8e482",
+        "data_offset": "6316",
+        "header_offset": "6267"
+      },
+      "expanded": 1946,
+      "kind": "deflate",
+      "name": "Rectangle.Shape.brp",
+      "role": "brep",
+      "stored": 426
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12880",
+        "crc32": "3aaba280",
+        "data_offset": "6788",
+        "header_offset": "6742"
+      },
+      "expanded": 1141,
+      "kind": "deflate",
+      "name": "Circle.Shape.brp",
+      "role": "brep",
+      "stored": 360
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12942",
+        "crc32": "8aa065e1",
+        "data_offset": "7191",
+        "header_offset": "7148"
+      },
+      "expanded": 923,
+      "kind": "deflate",
+      "name": "Arc.Shape.brp",
+      "role": "brep",
+      "stored": 358
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13001",
+        "crc32": "4592825f",
+        "data_offset": "7596",
+        "header_offset": "7549"
+      },
+      "expanded": 2585,
+      "kind": "deflate",
+      "name": "Polygon.Shape.brp",
+      "role": "brep",
+      "stored": 581
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13064",
+        "crc32": "15579139",
+        "data_offset": "8227",
+        "header_offset": "8177"
+      },
+      "expanded": 2586,
+      "kind": "deflate",
+      "name": "Polygon001.Shape.brp",
+      "role": "brep",
+      "stored": 586
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13130",
+        "crc32": "0c16ac96",
+        "data_offset": "8850",
+        "header_offset": "8813"
+      },
+      "expanded": 100,
+      "kind": "deflate",
+      "name": "Points3",
+      "role": "auxiliary",
+      "stored": 21
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13183",
+        "crc32": "ff2e2eae",
+        "data_offset": "8918",
+        "header_offset": "8871"
+      },
+      "expanded": 1137,
+      "kind": "deflate",
+      "name": "BSpline.Shape.brp",
+      "role": "brep",
+      "stored": 418
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13246",
+        "crc32": "406b092a",
+        "data_offset": "9381",
+        "header_offset": "9336"
+      },
+      "expanded": 469,
+      "kind": "deflate",
+      "name": "Point.Shape.brp",
+      "role": "brep",
+      "stored": 167
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13307",
+        "crc32": "879fc37b",
+        "data_offset": "9593",
+        "header_offset": "9548"
+      },
+      "expanded": 5483,
+      "kind": "deflate",
+      "name": "Block.Shape.brp",
+      "role": "brep",
+      "stored": 956
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13368",
+        "crc32": "f919c55e",
+        "data_offset": "10598",
+        "header_offset": "10549"
+      },
+      "expanded": 544,
+      "kind": "deflate",
+      "name": "Block.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 237
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13433",
+        "crc32": "3b4aae3b",
+        "data_offset": "10880",
+        "header_offset": "10835"
+      },
+      "expanded": 4952,
+      "kind": "deflate",
+      "name": "Prism.Shape.brp",
+      "role": "brep",
+      "stored": 1161
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13494",
+        "crc32": "4db64f79",
+        "data_offset": "12090",
+        "header_offset": "12041"
+      },
+      "expanded": 576,
+      "kind": "deflate",
+      "name": "Prism.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 255
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part",
+    "object count=13",
+    "physical ledger spans=141 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

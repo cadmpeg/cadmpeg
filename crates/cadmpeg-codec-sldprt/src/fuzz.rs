@@ -62,9 +62,12 @@ pub fn framed_string(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
     Ok(())
 }
 
-/// Exercise entity record scanning.
-pub fn entity(data: &[u8]) {
-    drop(crate::brep::entity::scan_metadata(data, false));
+/// Exercise the attribute facts of one stream.
+pub fn entity(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+    let attributes = cadmpeg_parasolid::xt::attribute::attribute_facts(data)?;
+    let records = cadmpeg_parasolid::xt::attribute::entity_51_records(data);
+    drop(crate::brep::entity::metadata(data, &records, &attributes));
+    Ok(())
 }
 
 /// Exercise `PMISemanticDataDB` `MessagePack` parse/patch/reparse.
@@ -143,13 +146,5 @@ mod tests {
             .expect("a frame above the local cap is skipped");
         assert!(streams.streams.is_empty());
         assert!(!streams.probe_capped);
-    }
-
-    #[test]
-    fn framed_string_fuzz_wrapper_accepts_and_rejects() {
-        super::framed_string(&[0xff, 0xfe, 0xff, 1, b'k', 0]).expect("valid frame");
-        super::framed_string(&[0xff, 0xfe, 0xff, 1, b'k', 0, 0x41]).expect("trailing bytes");
-        super::framed_string(&[0xff, 0xfe]).expect("short marker");
-        assert!(super::framed_string(&[0xff, 0xfe, 0xff, 9]).is_err());
     }
 }

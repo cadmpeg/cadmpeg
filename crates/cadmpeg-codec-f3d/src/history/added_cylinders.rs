@@ -2,17 +2,14 @@
 //! The bend cylinders that a sheet-metal feature adds to the model.
 
 use super::EPS_HISTORY_PARALLEL_DIRECTIONS_E7;
-use crate::history_records::states::{
-    effective_scope_previous_history_state_id, unique_history_state_pair,
-};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::states::scope_state_pair;
+use cadmpeg_f3d_native::history_records::{
     same_axis_line, AsmHistoricalCylinder, AsmHistoricalTopology, AsmHistory,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::math::Vector3;
 use std::sync::Arc;
 
-/// The states before and after one feature, for the cylinders it adds.
 pub(super) struct AddedCylinders<'a> {
     pub(super) before: Arc<AsmHistoricalTopology>,
     after: Arc<AsmHistoricalTopology>,
@@ -24,11 +21,7 @@ impl<'a> AddedCylinders<'a> {
         scope: &DesignParameterScope,
         histories: &'a [AsmHistory],
     ) -> Option<Self> {
-        let (history, state, previous) = unique_history_state_pair(
-            histories,
-            scope.history_state_id()?,
-            effective_scope_previous_history_state_id(scope, histories)?,
-        )?;
+        let (history, state, previous) = scope_state_pair(scope, histories)?;
         Some(Self {
             before: history.topology(previous)?,
             after: history.topology(state)?,
@@ -44,8 +37,6 @@ impl<'a> AddedCylinders<'a> {
     }
 }
 
-/// The inner and the outer radius of two cylinders about one axis line. The
-/// inner radius can be zero.
 pub(super) fn coaxial_radii(
     first: &AsmHistoricalCylinder,
     second: &AsmHistoricalCylinder,

@@ -4,9 +4,8 @@
 use cadmpeg_asm::kernel_header::RefWidth;
 
 use crate::test_support::tokens_fixture::{t_end, t_ident, t_long, t_ref};
+use cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex;
 
-/// One `delta_state` stream whose single board carries one change from `old`
-/// to `new`.
 fn one_change_history(old: i64, new: i64) -> Vec<u8> {
     let mut bytes = Vec::new();
     t_end(&mut bytes);
@@ -53,11 +52,11 @@ fn decodes(bytes: &[u8]) -> bool {
 fn header_index_drops_a_stream_whose_bulletin_board_full_decode_drops() {
     let framed = one_change_history(-1, 1);
     assert!(decodes(&framed));
-    assert!(crate::history::decode_header_index(&framed, "history", RefWidth::Eight).is_some());
+    assert!(HistoryHeaderIndex::read(&framed, RefWidth::Eight, 0).is_some());
 
     let malformed = one_change_history(-1, -1);
     assert!(!decodes(&malformed));
-    assert!(crate::history::decode_header_index(&malformed, "history", RefWidth::Eight).is_none());
+    assert!(HistoryHeaderIndex::read(&malformed, RefWidth::Eight, 0).is_none());
 }
 
 #[test]
@@ -65,9 +64,11 @@ fn header_index_from_boundary_matches_full_scan() {
     let mut bytes = vec![0x00_u8; 32];
     let boundary = bytes.len() + 1;
     bytes.extend_from_slice(&one_change_history(-1, 1));
-    let full = crate::history::decode_header_index(&bytes, "history", RefWidth::Eight);
-    let bounded =
-        crate::history::decode_header_index_from(&bytes, "history", RefWidth::Eight, boundary);
+    let read = |boundary| {
+        HistoryHeaderIndex::read(&bytes, RefWidth::Eight, boundary)
+            .map(|index| index.history("history"))
+    };
+    let (full, bounded) = (read(0), read(boundary));
     assert!(full.is_some());
     assert_eq!(bounded, full);
 }

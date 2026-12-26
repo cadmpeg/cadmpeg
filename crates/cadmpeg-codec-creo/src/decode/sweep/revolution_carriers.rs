@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer source-owned boundary-plane charts.
 
+use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use crate::container::ContainerScan;
-use crate::decode::{native::annotate, source_carriers::SourceUnitCarriers};
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     document::CadIr,
-    geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry},
+    geometry::{SolvedSurfaceGeometry, SurfaceGeometry},
     math::{Point3, Vector3},
-    AnnotationBuilder, Exactness, SourceObjectAssociation,
+    AnnotationBuilder,
 };
 
 pub(in crate::decode) fn transfer_active_boundary_planes(
@@ -57,30 +58,17 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
             Vector3::from(reference),
         )
         .map_err(CodecError::malformed)?;
-        annotate(
-            annotations,
-            &id,
-            "ActDatums",
-            cadmpeg_core::decode::u64_from_index(plane.row.offset),
-            "active_boundary_plane_chart",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(geometry)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "ActDatums:{}",
-                        plane.row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(geometry)),
+            SurfaceRecord {
+                section: "ActDatums",
+                offset: plane.row.offset,
+                tag: "active_boundary_plane_chart",
+                object: format_args!("ActDatums:{}", plane.row.id),
             },
         )?;
     }
@@ -88,27 +76,23 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
 }
 
 pub(in crate::decode) fn retain_proved_boundaries(
-    scan: &ContainerScan<'_>,
     eligible_faces: &mut std::collections::BTreeMap<u32, Vec<&crate::topology::Loop>>,
     refused_curves: &std::collections::BTreeSet<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    for component in &scan.topology.face_components {
-        let Some(curve) = component
-            .curve_ids()
+    eligible_faces.retain(|face, loops| {
+        let refused = loops
             .iter()
-            .find(|curve| refused_curves.contains(curve))
-        else {
-            continue;
-        };
-        for face in component.face_ids() {
-            if eligible_faces.remove(face).is_some() {
-                losses.push(crate::loss::CreoLossCode::RevolutionBoundaryIntervalUnresolved.note(format!(
-                    "Source face {face} remains native because its connected boundary curve {curve} has no proved revolution interval"
-                )));
-            }
+            .flat_map(|lp| lp.half_edges())
+            .map(|half_edge| half_edge.curve_id)
+            .find(|curve| refused_curves.contains(curve));
+        if let Some(curve) = refused {
+            losses.push(crate::loss::CreoLossCode::RevolutionBoundaryIntervalUnresolved.note(format!(
+                "Source face {face} remains native because its boundary curve {curve} has no proved revolution interval"
+            )));
         }
-    }
+        refused.is_none()
+    });
 }
 
 const EPS_INTERVAL_ANGLE: f64 = 1.0e-10;
@@ -178,7 +162,7 @@ pub(in crate::decode) fn circle_parameter_range(
     CircleInterval::Admitted(range)
 }
 
-fn lifted_angle(theta: f64, bounds: [f64; 2]) -> Option<f64> {
+fn lifted_angle(theta: f64, bounds: [f64; 2], angular_tolerance: f64) -> Option<f64> {
     let base = bounds[0] + (theta - bounds[0]).rem_euclid(std::f64::consts::TAU);
     let mut selected: Option<f64> = None;
     for angle in [
@@ -186,7 +170,7 @@ fn lifted_angle(theta: f64, bounds: [f64; 2]) -> Option<f64> {
         base,
         base + std::f64::consts::TAU,
     ] {
-        if angle < bounds[0] - EPS_INTERVAL_ANGLE || angle > bounds[1] + EPS_INTERVAL_ANGLE {
+        if angle < bounds[0] - angular_tolerance || angle > bounds[1] + angular_tolerance {
             continue;
         }
         let angle = angle.clamp(bounds[0], bounds[1]);
@@ -205,6 +189,7 @@ fn circle_interval(
 ) -> Option<[f64; 2]> {
     use crate::decode::surfaces::intersection_resolve::curve_contains_points;
     use crate::vecmath::{dot, normalize};
+    use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     let SolvedCurveGeometry::Circle(circle) = geometry.solved()? else {
         return None;
@@ -212,16 +197,12 @@ fn circle_interval(
     curve_contains_points(geometry, points).then_some(())?;
     let center = <[f64; 3]>::from(circle.center().get());
     let axis = <[f64; 3]>::from(*circle.frame().axis().as_raw());
-    let reference = <[f64; 3]>::from(*circle.frame().reference().as_raw());
-    let second = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
-    let parameter = |point: [f64; 3]| {
-        let relative = std::array::from_fn(|i| point[i] - center[i]);
-        dot(relative, second).atan2(dot(relative, reference))
+    let parameter =
+        |point: [f64; 3]| conic_angle(&SolvedCurveGeometry::Circle(*circle), point.into());
+    let [Some(first_angle), Some(last_angle)] = points.map(parameter) else {
+        return None;
     };
-    let first_angle = parameter(points[0]);
-    let positive_span = (parameter(points[1]) - first_angle).rem_euclid(std::f64::consts::TAU);
+    let positive_span = (last_angle - first_angle).rem_euclid(std::f64::consts::TAU);
     (positive_span > EPS_INTERVAL_ANGLE
         && positive_span < std::f64::consts::TAU - EPS_INTERVAL_ANGLE)
         .then_some(())?;
@@ -250,13 +231,14 @@ fn circle_interval(
             .all(|i| (center_delta[i] - n[i] * center_height).abs() <= tolerance)
             .then_some(())?;
         let full_turn = angular[1] - angular[0] >= std::f64::consts::TAU - EPS_INTERVAL_ANGLE;
+        let angular_tolerance = (tolerance / radius).max(EPS_INTERVAL_ANGLE);
         let coordinate = |point: [f64; 3]| -> Option<[f64; 2]> {
             let relative = std::array::from_fn(|i| point[i] - origin[i]);
             let theta = dot(relative, v).atan2(dot(relative, u));
             let theta = if full_turn {
                 theta
             } else {
-                lifted_angle(theta, angular)?
+                lifted_angle(theta, angular, angular_tolerance)?
             };
             let height = dot(relative, n);
             (height >= axial[0].min(axial[1]) - tolerance
@@ -276,17 +258,12 @@ fn circle_interval(
             origin[i] + radius * (u[i] * theta.cos() + v[i] * theta.sin()) + n[i] * height
         });
         curve_contains_points(geometry, [interior; 2]).then_some(())?;
-        let interior_angle = (parameter(interior) - first_angle).rem_euclid(std::f64::consts::TAU);
-        let span = if interior_angle > EPS_INTERVAL_ANGLE
-            && interior_angle < positive_span - EPS_INTERVAL_ANGLE
+        let interior_angle = parameter(interior)?;
+        let span = if arc_runs_forward(first_angle, last_angle, interior_angle, EPS_INTERVAL_ANGLE)?
         {
             positive_span
-        } else if interior_angle > positive_span + EPS_INTERVAL_ANGLE
-            && interior_angle < std::f64::consts::TAU - EPS_INTERVAL_ANGLE
-        {
-            positive_span - std::f64::consts::TAU
         } else {
-            return None;
+            positive_span - std::f64::consts::TAU
         };
         if selected.is_some_and(|previous| (previous - span).abs() > EPS_INTERVAL_ANGLE) {
             return None;
@@ -294,7 +271,11 @@ fn circle_interval(
         selected = Some(span);
     }
     let span = selected?;
-    let reference = normalize(std::array::from_fn(|i| points[0][i] - center[i]))?;
+    let raw_reference: [f64; 3] = std::array::from_fn(|i| points[0][i] - center[i]);
+    let axial_reference = dot(raw_reference, axis);
+    let reference = normalize(std::array::from_fn(|i| {
+        raw_reference[i] - axis[i] * axial_reference
+    }))?;
     let oriented = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
         circle.center().get(),
         Vector3::from(axis.map(|component| component * span.signum())),
@@ -322,119 +303,22 @@ pub(in crate::decode) fn generator_carrier(
     let [Some(first_face), Some(second_face)] = row.faces else {
         return None;
     };
-    let faces = [first_face.get(), second_face.get()];
-    let [Some(first), Some(second)] = faces.map(|face| boundary_frame(scan, face)) else {
+    let patches = [first_face, second_face].map(|face| {
+        let frame = boundary_frame(scan, face.get())?;
+        let bounds = frame.parameter_bounds()?;
+        Some(CylinderPatch { frame, bounds }).filter(CylinderPatch::is_partial)
+    });
+    let [Some(first), Some(second)] = patches else {
         return None;
     };
-    let frames = [first, second];
-    frames
-        .iter()
-        .all(|frame| {
-            frame.parameter_bounds().is_some_and(|bounds| {
-                let span = bounds[0][1] - bounds[0][0];
-                span > EPS_INTERVAL_ANGLE && span < std::f64::consts::TAU - EPS_INTERVAL_ANGLE
-            })
-        })
-        .then_some(())?;
-    let mut body = record.body.as_slice();
-    if body.first() == Some(&0xfc) {
-        let (count, start) = crate::psb::compact_int(body, 1);
-        (count == 2 && start > 1).then_some(())?;
-        body = body.get(start..)?;
-    }
-    let values =
-        crate::scalar::decode_pcurve_scalar_frame(body, &crate::scalar::ScalarCache::default())?
-            .values;
-    let paths = [
-        [[values[0], values[1]], [values[4], values[5]]],
-        [[values[2], values[3]], [values[6], values[7]]],
-    ];
+    let paths = chart_paths(&record.body)?;
     paths
         .iter()
         .any(|path| path[0][0] == path[1][0] && path[0][1] != path[1][1])
         .then_some(())?;
-    Some(bounded_generator(&frames, points, paths).ok_or(
+    Some(shared_generator(&[first, second], paths, points).ok_or(
         "the complete endpoint charts require one shared stored cylinder generator and agreeing full paths",
     ))
-}
-
-pub(in crate::decode) fn bounded_generator(
-    frames: &[crate::surface::PositionalCylinderFrame; 2],
-    points: [[f64; 3]; 2],
-    paths: [[[f64; 2]; 2]; 2],
-) -> Option<cadmpeg_ir::geometry::CurveGeometry> {
-    use crate::decode::surfaces::intersection_resolve::curve_contains_points;
-    use crate::vecmath::dot;
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    let witness = paths
-        .iter()
-        .position(|path| path[0][0] == path[1][0] && path[0][1] != path[1][1])?;
-    let radii = frames.each_ref().map(|frame| frame.radius().get());
-    let bounds = [frames[0].parameter_bounds()?, frames[1].parameter_bounds()?];
-    let scale = radii
-        .into_iter()
-        .chain(bounds.map(|bound| (bound[1][1] - bound[1][0]).abs()))
-        .fold(1.0, f64::max);
-    let tolerance = EPS_INTERVAL_POSITION * scale;
-    ((radii[0] - radii[1]).abs() <= tolerance).then_some(())?;
-    let axes = frames.each_ref().map(|frame| frame.frame().axis());
-    ((dot(axes[0], axes[1]).abs() - 1.0).abs() <= EPS_INTERVAL_ANGLE).then_some(())?;
-    let origins = frames.each_ref().map(|frame| frame.frame().origin());
-    let displacement = std::array::from_fn(|i| origins[1][i] - origins[0][i]);
-    let along = dot(displacement, axes[0]);
-    (0..3)
-        .all(|i| (displacement[i] - axes[0][i] * along).abs() <= tolerance)
-        .then_some(())?;
-    let radial = |index: usize, angle: f64| {
-        let u = frames[index].frame().ref_direction();
-        let v = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axes[index]).cross(cadmpeg_ir::math::Vector3::from(u)),
-        );
-        std::array::from_fn::<_, 3, _>(|i| radii[index] * (u[i] * angle.cos() + v[i] * angle.sin()))
-    };
-    let at = |index: usize, uv: [f64; 2]| {
-        let radial = radial(index, uv[0]);
-        std::array::from_fn::<_, 3, _>(|i| origins[index][i] + radial[i] + axes[index][i] * uv[1])
-    };
-    let agrees = |first: [f64; 3], second: [f64; 3]| {
-        first
-            .into_iter()
-            .zip(second)
-            .all(|(first, second)| (first - second).abs() <= tolerance)
-    };
-    let mut alignments = [true; 2];
-    for index in 0..2 {
-        let [angular, axial] = bounds[index];
-        let delta = (paths[index][1][0] - paths[index][0][0]).abs();
-        (delta <= EPS_INTERVAL_ANGLE && radii[index] * delta <= tolerance).then_some(())?;
-        for uv in paths[index] {
-            lifted_angle(uv[0], angular)?;
-            (uv[1] >= axial[0].min(axial[1]) - tolerance
-                && uv[1] <= axial[0].max(axial[1]) + tolerance)
-                .then_some(())?;
-        }
-        let mapped = paths[index].map(|uv| at(index, uv));
-        alignments[0] &= agrees(mapped[0], points[0]) && agrees(mapped[1], points[1]);
-        alignments[1] &= agrees(mapped[0], points[1]) && agrees(mapped[1], points[0]);
-        let matching = angular.into_iter().filter(|angle| {
-            let radial = radial(index, *angle);
-            points.iter().all(|point| {
-                let relative = std::array::from_fn(|i| point[i] - origins[index][i]);
-                let height = dot(relative, axes[index]);
-                (0..3)
-                    .all(|i| (relative[i] - height * axes[index][i] - radial[i]).abs() <= tolerance)
-            })
-        });
-        crate::decode::uniqueness::exactly_one(matching)?;
-    }
-    matches!(alignments, [true, false] | [false, true]).then_some(())?;
-    let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-        Point3::from(at(witness, paths[witness][0])),
-        Vector3::from(axes[witness]),
-    )
-    .ok()?;
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
-    curve_contains_points(&geometry, points).then_some(geometry)
 }
 
 pub(in crate::decode) fn native_solid_contains_feature(

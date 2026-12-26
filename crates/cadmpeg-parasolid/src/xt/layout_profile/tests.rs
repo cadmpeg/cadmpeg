@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Frame-boundary tests for the shared Parasolid fixed-record layout.
 
-use crate::xt::framing::{fixed_record_boundary, fixed_record_candidates};
-use crate::xt::node_kind::NodeKind;
+use crate::xt::framing::{fixed_record_boundary, fixed_record_frames};
 
 use super::ParasolidFixedLayout;
 
@@ -25,34 +24,30 @@ fn fixed_frame_requires_nonnull_identity_and_a_bounded_complete_span() {
     let mut bytes = vec![0xff; 9];
     bytes.extend_from_slice(&[0; 40]);
     bytes[9..13].copy_from_slice(&[0, 29, 0, 2]);
-    let frame =
-        fixed_record_candidates(&ParasolidFixedLayout, &bytes, 9, NodeKind::Point)[0].unwrap();
+    let frame = fixed_record_frames(&ParasolidFixedLayout, &bytes, 9)
+        .next()
+        .unwrap();
     assert_eq!(u32::from(frame.xmt()), 2);
     assert_eq!(frame.end(), bytes.len());
-    assert_eq!((frame.shift(), frame.payload_shift()), (0, 0));
+    assert_eq!(frame.shift(), 0);
+    assert!(fixed_record_frames(&ParasolidFixedLayout, &bytes[..48], 9)
+        .next()
+        .is_none());
     assert!(
-        fixed_record_candidates(&ParasolidFixedLayout, &bytes[..48], 9, NodeKind::Point)
-            .iter()
-            .all(Option::is_none)
-    );
-    assert!(
-        fixed_record_candidates(&ParasolidFixedLayout, &bytes, usize::MAX, NodeKind::Point)
-            .iter()
-            .all(Option::is_none)
+        fixed_record_frames(&ParasolidFixedLayout, &bytes, usize::MAX)
+            .next()
+            .is_none()
     );
     for identity in [0_u16, 1] {
         bytes[11..13].copy_from_slice(&identity.to_be_bytes());
-        assert!(
-            fixed_record_candidates(&ParasolidFixedLayout, &bytes, 9, NodeKind::Point)
-                .iter()
-                .all(Option::is_none)
-        );
+        assert!(fixed_record_frames(&ParasolidFixedLayout, &bytes, 9)
+            .next()
+            .is_none());
     }
 }
 
 #[test]
 fn feature_frame_with_an_owner_is_a_record_boundary() {
-    // An escaped identity, the node id, four references, the type byte and the first member.
     let mut feature = vec![
         0, 90, 0xff, 0, 11, 0, 0, 0, 115, 0, 104, 0, 2, 0, 105, 0, 3, 2, 0, 82,
     ];

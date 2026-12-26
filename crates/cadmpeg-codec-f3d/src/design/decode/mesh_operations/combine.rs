@@ -4,6 +4,9 @@ use super::{
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings,
+};
 
 pub(crate) const SOURCE_KIND: &str = "MeshCombine";
 
@@ -23,6 +26,35 @@ pub(crate) struct MeshCombineScope<'a> {
     pub(crate) tail_word: Option<u32>,
     pub(crate) target: Option<MeshReference<'a>>,
     pub(crate) framing: Option<MeshOperationFraming>,
+}
+
+impl MeshCombineScope<'_> {
+    pub(crate) fn operation(&self) -> Option<(Vec<Option<u32>>, DesignMeshOperation)> {
+        if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        let target = self.target?.local()?;
+        let groups = std::iter::once(Some(target))
+            .chain(self.tools.iter().map(|tool| tool.local()))
+            .collect();
+        let operation = DesignMeshOperation {
+            prefix_word: self.prefix_word,
+            input_geometry: self.input_geometry?.local(),
+            output_geometry: self.output_geometry?.local(),
+            settings: DesignMeshSettings::Combine {
+                operation: self.control?,
+                algorithm: self.extra_word,
+                keep_tools: self.raw_byte?,
+            },
+            deviations: self
+                .tail_word
+                .filter(|word| *word != 0)
+                .map(|word| ("combine-tail-word".to_owned(), word))
+                .into_iter()
+                .collect(),
+        };
+        Some((groups, operation))
+    }
 }
 
 impl<'a> ScopeCursor<'a> {

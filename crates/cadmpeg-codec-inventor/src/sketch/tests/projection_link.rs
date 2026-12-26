@@ -12,9 +12,6 @@ use crate::sketch::projection::{
 };
 use crate::test_support::test_fixtures::{content, parse};
 
-/// Appends a projection link on the first square side, an edge item, and
-/// optionally the edge naming selector the item lists. Returns the native
-/// record id of the side.
 fn add_projection_link(
     inventory: &mut SketchInventory,
     item_sources: &[u32],
@@ -59,8 +56,8 @@ fn add_projection_link(
         item_bytes.extend_from_slice(&(-1i32).to_le_bytes());
     }
     item_bytes.extend_from_slice(&0u32.to_le_bytes());
-    let item = parse(&item_bytes, |ctx, source| {
-        parse_edge_item(ctx, source, 22).expect("edge item")
+    let item = parse(&item_bytes, |_, source| {
+        parse_edge_item(source, 22).expect("edge item")
     });
     inventory.edge_items.push(Located::new(
         item,
@@ -108,7 +105,6 @@ fn a_projection_link_whose_source_does_not_resolve_counts_the_loss() {
         let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
         assert_eq!(projected.unresolved_projection_sources, 1);
         assert!(projected.reads.projected_edges.is_empty());
-        // The decode report charges this count as the loss below.
         assert_eq!(
             crate::loss::InventorLossCode::SketchProjectionSourceUnresolved.code(),
             "sketch.projection-source-unresolved"

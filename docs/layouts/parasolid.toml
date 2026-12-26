@@ -1112,7 +1112,7 @@ note = "Type tag, XMT index, `node_id`, and the §5.1 common header through `sen
 name = "swept_surf_payload"
 kind = "byte"
 section = "6.1"
-anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21` in meters, and `scale:f64 +45`."
+anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21`, and `scale:f64 +45` in meters, which can be null."
 size = 53
 endianness = "big"
 note = "The compact partition record ends after `scale`, closing the §4.1 length of 53."
@@ -1129,7 +1129,7 @@ name = "sweep"
 offset = 21
 type = "f64[3]"
 source = "spec"
-anchor = "`sweep:v` at `+21` in meters"
+anchor = "`sweep:v` at `+21`"
 
 [[record.field]]
 name = "scale"
@@ -1675,7 +1675,7 @@ note = "Type tag and the encoded XMT identity."
 
 [[record]]
 name = "b_curve_short"
-parsed_by = ["crates/cadmpeg-parasolid/src/xt/emitted/spline.rs", "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"]
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/spline.rs"
 kind = "byte"
 section = "6.2"
 anchor = "B_SURFACE / B_CURVE are compact: header through sense `+18`, then `nurbs` ref `+19` and `data` ref `+21`"
@@ -1727,7 +1727,7 @@ note = "Owner, next, previous, and fourth common-header references."
 
 [[record]]
 name = "bspline_vertices_header"
-parsed_by = ["crates/cadmpeg-parasolid/src/xt/emitted/spline.rs", "crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs"]
+parsed_by = "crates/cadmpeg-parasolid/src/xt/emitted/spline.rs"
 kind = "byte"
 section = "6.7"
 anchor = "A type-45 control-value node is `002d [ff], double_count:u32 BE, xmt, value[double_count]:f64 BE`."

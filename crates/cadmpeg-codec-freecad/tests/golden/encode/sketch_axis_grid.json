@@ -1,0 +1,181 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 48419,
+      "payload_sha256": "f9692c7feac3254508a3183a96ad30412286765010c009e1c067c15232bf5cb3"
+    },
+    {
+      "name": "LinearGridBody.Shape.brp",
+      "payload_len": 6098,
+      "payload_sha256": "05976ca92e85cc0de1387b6cfc7295ca0c6f9826f04b8d695a4467d9f40cf5b0"
+    },
+    {
+      "name": "LinearGridBody.Shape.Map.txt",
+      "payload_len": 250,
+      "payload_sha256": "2dcc1b6ef8322c0246d20c9804631f7364b278047b38eca0793fc01fd65b0a62"
+    },
+    {
+      "name": "LinearGridSketch.InternalShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "LinearGridSketch.Shape.brp",
+      "payload_len": 1246,
+      "payload_sha256": "06e5fa86bbdbe84764f5161132f225c68b349dbee5fb53cf033a1c0a1bc10e73"
+    },
+    {
+      "name": "LinearGridSketch.Shape.Map.txt",
+      "payload_len": 219,
+      "payload_sha256": "823b37e6c453b0dff5f3bd942c6480d166eebd7f5eff658faa44016545b0f0b5"
+    },
+    {
+      "name": "LinearGridSeed.AddSubShape.brp",
+      "payload_len": 8717,
+      "payload_sha256": "574ee07efa09eb03777c8301c7438978951526a44f1ca1394802d322247cdb19"
+    },
+    {
+      "name": "LinearGridSeed.Shape.brp",
+      "payload_len": 8943,
+      "payload_sha256": "d7956609a62fcf591fc52d20742637ea901db5f9bbfb0d7c87cd1c650c8c2239"
+    },
+    {
+      "name": "LinearGridSeed.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "LinearGrid.Shape.brp",
+      "payload_len": 17580,
+      "payload_sha256": "0d3d6ee14b4a8800c1ac7b7eab4d84bf1dfdf9f51c2a6f6554ab4cd251b7161d"
+    },
+    {
+      "name": "LinearGrid.Shape.Map.txt",
+      "payload_len": 2499,
+      "payload_sha256": "6e8650aac15749c14552f114fe49f44f24376e7894423bbf11e07b08767fffd1"
+    },
+    {
+      "name": "SpacingPattern",
+      "payload_len": 12,
+      "payload_sha256": "ca888f40c3caca805b37a5434c75de5550616e0795e7602fb91156f22dd90851"
+    },
+    {
+      "name": "SpacingPattern2",
+      "payload_len": 12,
+      "payload_sha256": "ca888f40c3caca805b37a5434c75de5550616e0795e7602fb91156f22dd90851"
+    },
+    {
+      "name": "Spacings",
+      "payload_len": 12,
+      "payload_sha256": "d5cdb5bd624d2b0ef86d937b0d36e6b18bae762a90774a271e845a119c4946e5"
+    },
+    {
+      "name": "Spacings2",
+      "payload_len": 12,
+      "payload_sha256": "ca888f40c3caca805b37a5434c75de5550616e0795e7602fb91156f22dd90851"
+    },
+    {
+      "name": "LinearGrid.SuppressedShape.brp",
+      "payload_len": 0,
+      "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 1,
+        "coedges": 24,
+        "colliders": 0,
+        "curves": 12,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 1,
+        "design.evaluations": 1,
+        "design.features": 3,
+        "design.parameters": 9,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 8,
+        "design.sketches": 1,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 12,
+        "faces": 6,
+        "loops": 6,
+        "mass_properties": 0,
+        "native.fcstd.applications": 13,
+        "native.fcstd.attachments": 12,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.element_maps": 3,
+        "native.fcstd.entries": 16,
+        "native.fcstd.extensions": 8,
+        "native.fcstd.logical_ledger": 383,
+        "native.fcstd.objects": 13,
+        "native.fcstd.physical_ledger": 113,
+        "native.fcstd.properties": 185,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 1,
+        "pcurves": 0,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 8,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 0,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 2,
+        "regions": 1,
+        "rigid_bodies": 0,
+        "shells": 1,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 6,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 8
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}
