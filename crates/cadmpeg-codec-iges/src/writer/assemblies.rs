@@ -2,8 +2,8 @@
 //! Product definitions lowered to reusable IGES subfigures.
 
 use super::{
-    append_part, degrade, joined_parts, named_presentation, number, reference_marker, rigid_placement,
-    writable_name, DirectoryColor, Entity, EntityStatus, Placement, Presentation, Synthesis,
+    append_part, degrade, joined_parts, named_presentation, number, reference_marker,
+    rigid_placement, writable_name, DirectoryColor, Entity, EntityStatus, Placement, Synthesis,
     WrittenPart,
 };
 use crate::loss::IgesLossCode;
@@ -41,16 +41,26 @@ impl<'a> Graph<'a> {
             depths: BTreeMap::new(),
         };
         for definition in &ir.model.product_definitions {
-            if graph.definitions.insert(&definition.id, definition).is_some() {
+            if graph
+                .definitions
+                .insert(&definition.id, definition)
+                .is_some()
+            {
                 return Err(CodecError::malformed(format_args!(
-                    "IGES duplicate definition {}", definition.id
+                    "IGES duplicate definition {}",
+                    definition.id
                 )));
             }
         }
         for occurrence in &ir.model.occurrences {
-            if graph.occurrences.insert(&occurrence.id, occurrence).is_some() {
+            if graph
+                .occurrences
+                .insert(&occurrence.id, occurrence)
+                .is_some()
+            {
                 return Err(CodecError::malformed(format_args!(
-                    "IGES duplicate occurrence {}", occurrence.id
+                    "IGES duplicate occurrence {}",
+                    occurrence.id
                 )));
             }
             if !graph.definitions.contains_key(&occurrence.prototype) {
@@ -64,11 +74,10 @@ impl<'a> Graph<'a> {
         let mut bodies = BTreeSet::new();
         for definition in graph.definitions.values() {
             for body in &definition.bodies {
-                if !ir.geometry.bodies.iter().any(|item| &item.id == body)
-                    || !bodies.insert(body)
-                {
+                if !ir.geometry.bodies.iter().any(|item| &item.id == body) || !bodies.insert(body) {
                     return Err(CodecError::malformed(format_args!(
-                        "IGES definition {} has missing or multiply owned body {body}", definition.id
+                        "IGES definition {} has missing or multiply owned body {body}",
+                        definition.id
                     )));
                 }
             }
@@ -99,7 +108,9 @@ impl<'a> Graph<'a> {
         }
         let _nesting = ctx.enter_nested("iges_writer_subfigure")?;
         if !visiting.insert(id) {
-            return Err(CodecError::malformed(format_args!("IGES definition cycle at {id}")));
+            return Err(CodecError::malformed(format_args!(
+                "IGES definition cycle at {id}"
+            )));
         }
         let mut depth = 0;
         let definition = self.definitions[id];
@@ -150,12 +161,19 @@ pub(super) fn synthesize(
     };
     for id in writer.graph.order.clone() {
         let definition = writer.graph.definitions[id];
-        let mut members = writer.bodies(&definition.bodies, Some(Transform::identity()), definition.active == Some(false))?;
+        let mut members = writer.bodies(
+            &definition.bodies,
+            Some(Transform::identity()),
+            definition.active == Some(false),
+        )?;
         let mut depth = 0;
         for child in &definition.occurrences {
             let occurrence = writer.graph.occurrences[child];
             let children = writer.occurrence(occurrence)?;
-            if children.iter().any(|&index| writer.part.entities[index].type_code == 408) {
+            if children
+                .iter()
+                .any(|&index| writer.part.entities[index].type_code == 408)
+            {
                 depth = depth.max(writer.depths[&occurrence.prototype] + 1);
             }
             if definition.active == Some(false) {
@@ -167,19 +185,27 @@ pub(super) fn synthesize(
             continue;
         }
         writer.depend(&members);
-        let name = definition.label.as_deref().or(definition.source_name.as_deref());
+        let name = definition
+            .label
+            .as_deref()
+            .or(definition.source_name.as_deref());
         let name = match name {
             Some(name) if writable_name(name) => name.to_owned(),
             other => {
                 if other.is_some() {
-                    writer.part.losses.push(IgesLossCode::WriterAssemblyNameNotRepresented.note(
-                        format!("definition {id} name is not printable ASCII")
-                    ));
+                    writer.part.losses.push(
+                        IgesLossCode::WriterAssemblyNameNotRepresented
+                            .note(format!("definition {id} name is not printable ASCII")),
+                    );
                 }
                 id.as_str().to_owned()
             }
         };
-        let name = if writable_name(&name) { name } else { "SUBFIG".into() };
+        let name = if writable_name(&name) {
+            name
+        } else {
+            "SUBFIG".into()
+        };
         let mut parameters = format!("{depth},{}H{name},{}", name.len(), members.len());
         for member in members {
             write!(parameters, ",{}", reference_marker(member)).expect("String write");
@@ -204,7 +230,12 @@ pub(super) fn synthesize(
             writer.occurrence(occurrence)?;
         }
     }
-    let owned = ir.model.product_definitions.iter().flat_map(|d| &d.bodies).collect::<BTreeSet<_>>();
+    let owned = ir
+        .model
+        .product_definitions
+        .iter()
+        .flat_map(|d| &d.bodies)
+        .collect::<BTreeSet<_>>();
     let bodies = owned.into_iter().cloned().collect::<Vec<_>>();
     let reached = body_records(ctx, ir, &bodies)?;
     let mut free = ir.clone();
@@ -234,7 +265,8 @@ impl AssemblyWriter<'_, '_> {
         self.split_bodies.extend(parts.split_bodies);
         let start = self.part.entities.len();
         for mut part in parts.parts {
-            self.part.minimum_resolution = self.part.minimum_resolution.max(part.minimum_resolution);
+            self.part.minimum_resolution =
+                self.part.minimum_resolution.max(part.minimum_resolution);
             self.part.losses.append(&mut part.losses);
             append_part(&mut self.part.entities, &mut self.part.presentations, part)?;
         }
@@ -257,20 +289,27 @@ impl AssemblyWriter<'_, '_> {
         placed.geometry = self.ir.geometry.subset(|id| reached.contains(id));
         let mut refused = BTreeSet::new();
         for body in &mut placed.geometry.bodies {
-            let composed = transform.and_then(|t| t.compose(body.transform.unwrap_or_default()).ok());
+            let composed =
+                transform.and_then(|t| t.compose(body.transform.unwrap_or_default()).ok());
             match composed {
                 Some(transform) => body.transform = Some(transform),
                 None => {
                     refused.insert(body.id.clone());
-                    self.part.losses.push(IgesLossCode::WriterOccurrenceOmitted.note(format!(
-                        "body {} occurrence placement is not finite", body.id
-                    )));
+                    self.part
+                        .losses
+                        .push(IgesLossCode::WriterOccurrenceOmitted.note(format!(
+                            "body {} occurrence placement is not finite",
+                            body.id
+                        )));
                 }
             }
         }
         if !refused.is_empty() {
-            let remaining = bodies.iter().filter(|id| !refused.contains(*id))
-                .cloned().collect::<Vec<_>>();
+            let remaining = bodies
+                .iter()
+                .filter(|id| !refused.contains(*id))
+                .cloned()
+                .collect::<Vec<_>>();
             let keep = body_records(self.ctx, self.ir, &remaining)?;
             placed.geometry = placed.geometry.subset(|id| keep.contains(id));
         }
@@ -293,14 +332,17 @@ impl AssemblyWriter<'_, '_> {
 
     fn blank(&mut self, members: &[usize]) {
         for &index in members {
-            self.part.presentations.entry(index).or_insert_with(|| {
-                named_presentation(None, (DirectoryColor::Standard(0), None))
-            }).visible = Some(false);
+            self.part
+                .presentations
+                .entry(index)
+                .or_insert_with(|| named_presentation(None, (DirectoryColor::Standard(0), None)))
+                .visible = Some(false);
         }
     }
 
     fn occurrence(&mut self, occurrence: &Occurrence) -> Result<Vec<usize>, CodecError> {
-        let blank = occurrence.suppressed == Some(true) || occurrence.visible == Some(false)
+        let blank = occurrence.suppressed == Some(true)
+            || occurrence.visible == Some(false)
             || self.graph.definitions[&occurrence.prototype].active == Some(false);
         let transform = occurrence.transform.unwrap_or_default();
         let Some((rotation, translation, scale)) = subfigure_placement(transform) else {
@@ -309,9 +351,12 @@ impl AssemblyWriter<'_, '_> {
                 occurrence.id
             )));
             if occurrence.name.is_some() {
-                self.part.losses.push(IgesLossCode::WriterAssemblyNameNotRepresented.note(format!(
-                    "flattened occurrence {} has no instance entity for its name", occurrence.id
-                )));
+                self.part
+                    .losses
+                    .push(IgesLossCode::WriterAssemblyNameNotRepresented.note(format!(
+                        "flattened occurrence {} has no instance entity for its name",
+                        occurrence.id
+                    )));
             }
             return self.flatten(&occurrence.prototype, Some(transform), blank);
         };
@@ -322,16 +367,35 @@ impl AssemblyWriter<'_, '_> {
             form: 0,
             label: "INSTANCE",
             status: EntityStatus::Independent,
-            parameter_body: format!("{},{},{},{},{};", reference_marker(definition),
-                number(translation[0]), number(translation[1]), number(translation[2]), number(scale)).into_bytes(),
-            transform: Some(rotation), restates: vec![occurrence.id.as_str().to_owned()], spline_claims: None,
+            parameter_body: format!(
+                "{},{},{},{},{};",
+                reference_marker(definition),
+                number(translation[0]),
+                number(translation[1]),
+                number(translation[2]),
+                number(scale)
+            )
+            .into_bytes(),
+            transform: Some(rotation),
+            restates: vec![occurrence.id.as_str().to_owned()],
+            spline_claims: None,
         });
-        if occurrence.name.as_deref().is_some_and(|name| !writable_name(name)) {
-            self.part.losses.push(IgesLossCode::WriterAssemblyNameNotRepresented.note(format!(
-                "occurrence {} name is not printable ASCII", occurrence.id
-            )));
+        if occurrence
+            .name
+            .as_deref()
+            .is_some_and(|name| !writable_name(name))
+        {
+            self.part
+                .losses
+                .push(IgesLossCode::WriterAssemblyNameNotRepresented.note(format!(
+                    "occurrence {} name is not printable ASCII",
+                    occurrence.id
+                )));
         }
-        let mut presentation = named_presentation(occurrence.name.as_deref(), (DirectoryColor::Standard(0), None));
+        let mut presentation = named_presentation(
+            occurrence.name.as_deref(),
+            (DirectoryColor::Standard(0), None),
+        );
         presentation.visible = blank.then_some(false);
         self.part.presentations.insert(index, presentation);
         Ok(vec![index])
@@ -353,12 +417,18 @@ impl AssemblyWriter<'_, '_> {
                 occurrence.id, occurrence.prototype
             )));
             if occurrence.name.is_some() {
-                self.part.losses.push(IgesLossCode::WriterAssemblyNameNotRepresented.note(format!(
-                    "flattened occurrence {} has no instance entity for its name", occurrence.id
-                )));
+                self.part
+                    .losses
+                    .push(IgesLossCode::WriterAssemblyNameNotRepresented.note(format!(
+                        "flattened occurrence {} has no instance entity for its name",
+                        occurrence.id
+                    )));
             }
-            let transform = transform.and_then(|t| t.compose(occurrence.transform.unwrap_or_default()).ok());
-            let blank = blank || occurrence.visible == Some(false) || occurrence.suppressed == Some(true)
+            let transform =
+                transform.and_then(|t| t.compose(occurrence.transform.unwrap_or_default()).ok());
+            let blank = blank
+                || occurrence.visible == Some(false)
+                || occurrence.suppressed == Some(true)
                 || self.graph.definitions[&occurrence.prototype].active == Some(false);
             members.extend(self.flatten(&occurrence.prototype, transform, blank)?);
         }
@@ -372,9 +442,11 @@ fn body_records(
     bodies: &[BodyId],
 ) -> Result<BTreeSet<String>, CodecError> {
     let index = BodyIndex::new(&ir.geometry);
-    let mut reached = bodies.iter()
+    let mut reached = bodies
+        .iter()
         .flat_map(|id| index.reach(UsedRecord::Body(id)))
-        .map(str::to_owned).collect::<BTreeSet<_>>();
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
     let mut support = BTreeMap::new();
     macro_rules! links {
         ($($arena:ident),*) => {$(
@@ -388,7 +460,13 @@ fn body_records(
             }
         )*};
     }
-    links!(curves, surfaces, pcurves, procedural_curves, procedural_surfaces);
+    links!(
+        curves,
+        surfaces,
+        pcurves,
+        procedural_curves,
+        procedural_surfaces
+    );
     let mut pending = reached.iter().cloned().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
         if let Some(names) = support.get(id.as_str()) {
@@ -421,7 +499,11 @@ fn subfigure_placement(transform: Transform) -> Option<(Placement, [FiniteReal; 
     }
     let mut translation = [FiniteReal::new(0.0)?; 3];
     for (axis, value) in translation.iter_mut().enumerate() {
-        *value = FiniteReal::new((0..3).map(|i| rotation.rows[i][axis].get() * rows[i][3]).sum())?;
+        *value = FiniteReal::new(
+            (0..3)
+                .map(|i| rotation.rows[i][axis].get() * rows[i][3])
+                .sum(),
+        )?;
     }
     Some((rotation, translation, FiniteReal::new(scale)?))
 }
@@ -433,8 +515,18 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
         macro_rules! field {
             ($($field:ident),*) => {$(if definition.$field.is_some() { fields.push(stringify!($field)); })*};
         }
-        field!(kind, description, part_number, title, generated_from, representations,
-            default_representation, units, general_tolerance, unstated);
+        field!(
+            kind,
+            description,
+            part_number,
+            title,
+            generated_from,
+            representations,
+            default_representation,
+            units,
+            general_tolerance,
+            unstated
+        );
         if !definition.bom_properties.is_empty() {
             fields.push("bom_properties");
         }
@@ -456,7 +548,11 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
         if definition.active.is_some() {
             fields.push("active");
         }
-        let referenced = ir.model.occurrences.iter().any(|o| o.prototype == definition.id);
+        let referenced = ir
+            .model
+            .occurrences
+            .iter()
+            .any(|o| o.prototype == definition.id);
         if !referenced {
             if definition.source_name.is_some() {
                 fields.push("source_name");
@@ -468,9 +564,13 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
             fields.push("source_name");
         }
         if !fields.is_empty() {
-            losses.push(IgesLossCode::WriterProductMetadataNotRepresented.note(format!(
-                "definition {} has no subfigure fields for {}", definition.id, fields.join(", ")
-            )));
+            losses.push(
+                IgesLossCode::WriterProductMetadataNotRepresented.note(format!(
+                    "definition {} has no subfigure fields for {}",
+                    definition.id,
+                    fields.join(", ")
+                )),
+            );
         }
     }
     for occurrence in &ir.model.occurrences {
@@ -488,9 +588,13 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
             fields.push("suppressed (blank status carries display only)");
         }
         if !fields.is_empty() {
-            losses.push(IgesLossCode::WriterProductMetadataNotRepresented.note(format!(
-                "occurrence {} has no subfigure fields for {}", occurrence.id, fields.join(", ")
-            )));
+            losses.push(
+                IgesLossCode::WriterProductMetadataNotRepresented.note(format!(
+                    "occurrence {} has no subfigure fields for {}",
+                    occurrence.id,
+                    fields.join(", ")
+                )),
+            );
         }
     }
     losses
@@ -502,7 +606,9 @@ mod tests {
     use crate::test_support::with_service_context;
 
     fn id(key: &str) -> ProductDefinitionId {
-        format!("test:model:product-definition#{key}").try_into().unwrap()
+        format!("test:model:product-definition#{key}")
+            .try_into()
+            .unwrap()
     }
 
     fn occurrence_id(key: &str) -> OccurrenceId {
@@ -518,11 +624,13 @@ mod tests {
             ir.model.product_definitions.push(definition);
             if defect != 2 {
                 ir.model.occurrences.push(Occurrence::new(
-                    occurrence_id("child"), id(if defect == 0 { "part" } else { "absent" }), None,
+                    occurrence_id("child"),
+                    id(if defect == 0 { "part" } else { "absent" }),
+                    None,
                 ));
             }
             with_service_context(&[], |ctx| match Graph::new(ctx, &ir) {
-                Err(CodecError::Malformed(_)) => {},
+                Err(CodecError::Malformed(_)) => {}
                 Err(other) => panic!("wrong refusal: {other}"),
                 Ok(_) => panic!("defective graph admitted"),
             });

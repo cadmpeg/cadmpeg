@@ -82,7 +82,12 @@ pub(super) fn synthesize_dropping(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, CodecError> {
-    let Parts { parts, mut losses, split_bodies, mut documents } = parts_dropping(ctx, token, ir, version)?;
+    let Parts {
+        parts,
+        mut losses,
+        split_bodies,
+        mut documents,
+    } = parts_dropping(ctx, token, ir, version)?;
     match super::joined_parts(ctx, token, ir, parts, version) {
         Ok(mut synthesis) => {
             losses.append(&mut synthesis.losses);
@@ -195,11 +200,18 @@ pub(super) fn parts_dropping<'ir>(
     if parts.is_empty() {
         let mut empty = ir.clone();
         empty.geometry = cadmpeg_ir::document::Topology::default();
-        parts.push(super::written_part(ctx, token, &empty, version)
-            .map_err(|unwritten| unwritten.error)?);
+        parts.push(
+            super::written_part(ctx, token, &empty, version)
+                .map_err(|unwritten| unwritten.error)?,
+        );
         documents.push(Cow::Owned(empty));
     }
-    Ok(Parts { parts, losses: dropped, split_bodies, documents })
+    Ok(Parts {
+        parts,
+        losses: dropped,
+        split_bodies,
+        documents,
+    })
 }
 
 fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {

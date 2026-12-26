@@ -766,14 +766,19 @@ fn append_part(
     for mut entity in part.entities {
         if offset != 0 {
             entity.parameter_body = with_references(&entity.parameter_body, |index| {
-                index.checked_add(offset).map(reference_marker).ok_or_else(|| {
-                    CodecError::Malformed("IGES entity index overflows".into())
-                })
+                index
+                    .checked_add(offset)
+                    .map(reference_marker)
+                    .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
             })?;
         }
         entities.push(entity);
     }
-    presentations.extend(part.presentations.into_iter().map(|(index, value)| (offset + index, value)));
+    presentations.extend(
+        part.presentations
+            .into_iter()
+            .map(|(index, value)| (offset + index, value)),
+    );
     Ok(())
 }
 
@@ -1464,7 +1469,20 @@ impl crate::IgesVersion {
             crate::IgesVersion::V4_0 => matches!(
                 (entity.type_code, entity.form),
                 (
-                    100 | 102 | 108 | 110 | 116 | 120 | 122 | 124 | 126 | 128 | 142 | 144 | 308 | 314 | 408,
+                    100 | 102
+                        | 108
+                        | 110
+                        | 116
+                        | 120
+                        | 122
+                        | 124
+                        | 126
+                        | 128
+                        | 142
+                        | 144
+                        | 308
+                        | 314
+                        | 408,
                     0
                 ) | (104, 0 | 2 | 3)
                     | (406, 15)
@@ -1485,7 +1503,9 @@ impl crate::IgesVersion {
                         | 142
                         | 143
                         | 144
-                        | 308 | 314 | 408,
+                        | 308
+                        | 314
+                        | 408,
                     0
                 ) | (104, 1..=3)
                     | (406, 15)
@@ -5115,10 +5135,16 @@ fn with_references(
                 let count = std::str::from_utf8(&parameter_body[index..end])
                     .ok()
                     .and_then(|value| value.parse::<usize>().ok())
-                    .ok_or_else(|| CodecError::Malformed("IGES Hollerith count overflows".into()))?;
-                let payload_end = end.checked_add(1).and_then(|end| end.checked_add(count))
+                    .ok_or_else(|| {
+                        CodecError::Malformed("IGES Hollerith count overflows".into())
+                    })?;
+                let payload_end = end
+                    .checked_add(1)
+                    .and_then(|end| end.checked_add(count))
                     .filter(|end| *end <= parameter_body.len())
-                    .ok_or_else(|| CodecError::Malformed("IGES Hollerith payload is incomplete".into()))?;
+                    .ok_or_else(|| {
+                        CodecError::Malformed("IGES Hollerith payload is incomplete".into())
+                    })?;
                 replaced.extend_from_slice(&parameter_body[index..payload_end]);
                 index = payload_end;
                 continue;

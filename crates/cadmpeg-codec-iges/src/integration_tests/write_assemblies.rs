@@ -8,6 +8,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::unknown::part::record_unreadable_kind;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measured;
 use cadmpeg_measure::value::Quantity;
@@ -18,7 +19,9 @@ use crate::test_support::{assert_valid_model, decode, plan_at};
 use crate::IgesVersion;
 
 fn definition_id(key: &str) -> ProductDefinitionId {
-    format!("test:model:product-definition#{key}").try_into().unwrap()
+    format!("test:model:product-definition#{key}")
+        .try_into()
+        .unwrap()
 }
 
 fn occurrence_id(key: &str) -> OccurrenceId {
@@ -26,7 +29,11 @@ fn occurrence_id(key: &str) -> OccurrenceId {
 }
 
 fn occurrence(key: &str, prototype: &str, rows: [[f64; 4]; 3]) -> Occurrence {
-    Occurrence::new(occurrence_id(key), definition_id(prototype), Transform::affine(rows))
+    Occurrence::new(
+        occurrence_id(key),
+        definition_id(prototype),
+        Transform::affine(rows),
+    )
 }
 
 fn assembly() -> CadIr {
@@ -41,10 +48,26 @@ fn assembly() -> CadIr {
     root.occurrences = vec![occurrence_id("parent"), occurrence_id("mirrored")];
     ir.model.product_definitions = vec![root, parent, part];
     ir.model.occurrences = vec![
-        occurrence("parent", "parent", [[0., -1., 0., 10.], [1., 0., 0., 20.], [0., 0., 1., 0.]]),
-        occurrence("turned", "part", [[0., -2., 0., 2.], [2., 0., 0., 3.], [0., 0., 2., 0.]]),
-        occurrence("shifted", "part", [[1., 0., 0., 5.], [0., 1., 0., 0.], [0., 0., 1., 0.]]),
-        occurrence("mirrored", "part", [[-1., 0., 0., -30.], [0., 1., 0., 40.], [0., 0., 1., 0.]]),
+        occurrence(
+            "parent",
+            "parent",
+            [[0., -1., 0., 10.], [1., 0., 0., 20.], [0., 0., 1., 0.]],
+        ),
+        occurrence(
+            "turned",
+            "part",
+            [[0., -2., 0., 2.], [2., 0., 0., 3.], [0., 0., 2., 0.]],
+        ),
+        occurrence(
+            "shifted",
+            "part",
+            [[1., 0., 0., 5.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+        ),
+        occurrence(
+            "mirrored",
+            "part",
+            [[-1., 0., 0., -30.], [0., 1., 0., 40.], [0., 0., 1., 0.]],
+        ),
     ];
     ir
 }
@@ -59,7 +82,13 @@ fn written(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<LossNote>, DecodeR
 
 fn arena(read: &DecodeResult, name: &str) -> Vec<Value> {
     read.ir().native.namespace_any("iges").unwrap().arenas()[name]
-        .iter().map(|record| { let mut fields = record.fields().unwrap(); fields.insert("id".into(), record.id().into()); Value::Object(fields) }).collect()
+        .iter()
+        .map(|record| {
+            let mut fields = record.fields().unwrap();
+            fields.insert("id".into(), record.id().into());
+            Value::Object(fields)
+        })
+        .collect()
 }
 
 fn rows(value: &Value) -> [[f64; 4]; 3] {
@@ -75,13 +104,24 @@ fn two_levels_three_uses_and_a_mirror_keep_world_places_and_volumes() {
     let ir = assembly();
     let (_, losses, read) = written(&ir, IgesVersion::V5_3);
     assert_valid_model(read.ir());
-    assert_eq!(losses.iter().filter(|l| l.code == IgesLossCode::WriterOccurrenceFlattened.kind()).count(), 1);
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|l| l.code == IgesLossCode::WriterOccurrenceFlattened.kind())
+            .count(),
+        1
+    );
     assert_eq!(arena(&read, "subfigure_definitions").len(), 2);
     assert_eq!(arena(&read, "subfigure_instances").len(), 3);
-    let leaves = arena(&read, "product_occurrences").into_iter()
-        .filter(|record| !record["member"].is_null()).collect::<Vec<_>>();
+    let leaves = arena(&read, "product_occurrences")
+        .into_iter()
+        .filter(|record| !record["member"].is_null())
+        .collect::<Vec<_>>();
     assert_eq!(leaves.len(), 2);
-    let mut frames = leaves.iter().map(|leaf| rows(&leaf["world_transform"])).collect::<Vec<_>>();
+    let mut frames = leaves
+        .iter()
+        .map(|leaf| rows(&leaf["world_transform"]))
+        .collect::<Vec<_>>();
     frames.sort_by(|a, b| a[0][3].total_cmp(&b[0][3]));
     let expected = [
         [[-2., 0., 0., 7.], [0., -2., 0., 22.], [0., 0., 2., 0.]],
@@ -92,11 +132,20 @@ fn two_levels_three_uses_and_a_mirror_keep_world_places_and_volumes() {
             close(*actual, *expected);
         }
     }
-    let transformed = Transform::affine(frames[0]).unwrap().apply_point(Point3::new(10., 0., 0.)).unwrap();
+    let transformed = Transform::affine(frames[0])
+        .unwrap()
+        .apply_point(Point3::new(10., 0., 0.))
+        .unwrap();
     close(transformed.get().x, -13.);
     close(transformed.get().y, 22.);
-    let mirror = read.ir().geometry.bodies.iter().filter_map(|body| body.transform)
-        .find(|transform| transform.orientation().is_some_and(|d| d < 0.)).unwrap();
+    let mirror = read
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .filter_map(|body| body.transform)
+        .find(|transform| transform.orientation().is_some_and(|d| d < 0.))
+        .unwrap();
     let origin = mirror.apply_point(Point3::new(0., 0., 0.)).unwrap();
     close(origin.get().x, -30.);
     close(origin.get().y, 40.);
@@ -106,9 +155,16 @@ fn two_levels_three_uses_and_a_mirror_keep_world_places_and_volumes() {
         let volume = body.volume().as_ref().and_then(Quantity::measured).unwrap();
         close(volume.value().value.get(), 1000.);
     }
-    let reused_volume = frames.iter().map(|frame| (frame[0][0] * (frame[1][1] * frame[2][2] - frame[1][2] * frame[2][1])
-            - frame[0][1] * (frame[1][0] * frame[2][2] - frame[1][2] * frame[2][0])
-            + frame[0][2] * (frame[1][0] * frame[2][1] - frame[1][1] * frame[2][0])).abs() * 1000.).sum::<f64>();
+    let reused_volume = frames
+        .iter()
+        .map(|frame| {
+            (frame[0][0] * (frame[1][1] * frame[2][2] - frame[1][2] * frame[2][1])
+                - frame[0][1] * (frame[1][0] * frame[2][2] - frame[1][2] * frame[2][0])
+                + frame[0][2] * (frame[1][0] * frame[2][1] - frame[1][1] * frame[2][0]))
+                .abs()
+                * 1000.
+        })
+        .sum::<f64>();
     close(reused_volume + 1000., 10_000.);
 }
 
@@ -116,26 +172,47 @@ fn two_levels_three_uses_and_a_mirror_keep_world_places_and_volumes() {
 fn subfigures_have_canonical_status_depth_and_member_ownership_at_every_target() {
     for version in IgesVersion::ALL {
         let mut ir = assembly();
-        ir.model.occurrences.retain(|item| item.id != occurrence_id("mirrored"));
+        ir.model
+            .occurrences
+            .retain(|item| item.id != occurrence_id("mirrored"));
         ir.model.product_definitions[0].occurrences.pop();
         let (_, _, read) = written(&ir, version);
         assert_valid_model(read.ir());
-        assert!(!read.report().losses.iter().any(|loss| matches!(loss.code.as_str(),
-            "iges/directory.metadata-noncanonical" | "iges/entity.outside-envelope" | "record.unreadable")));
+        let refused = [
+            IgesLossCode::DirectoryMetadataNoncanonical.kind(),
+            IgesLossCode::EntityOutsideEnvelope.kind(),
+            record_unreadable_kind(),
+        ];
+        assert!(!read
+            .report()
+            .losses
+            .iter()
+            .any(|loss| refused.contains(&loss.code)));
         let definitions = arena(&read, "subfigure_definitions");
         assert_eq!(definitions.len(), 2);
-        assert_eq!(definitions[0]["name"], cadmpeg_ir::native::bytes::NativeBytes::from(b"shared part").to_string());
+        assert_eq!(
+            definitions[0]["name"],
+            cadmpeg_ir::native::bytes::NativeBytes::<&[u8]>::from(b"shared part").to_string()
+        );
         assert_eq!(definitions[0]["depth"], 0);
         assert_eq!(definitions[1]["depth"], 1);
         let entities = arena(&read, "entities");
         for definition in &definitions {
-            let entry = entities.iter().find(|e| e["id"] == definition["source_entity"]).unwrap();
+            let entry = entities
+                .iter()
+                .find(|e| e["id"] == definition["source_entity"])
+                .unwrap();
             assert_eq!(entry["use_flag"], 2);
             assert_eq!(entry["subordinate_status"], 0);
             assert_eq!(entry["hierarchy_status"], 0);
-            if version == IgesVersion::V4_0 { assert_eq!(entry["line_font"], 1); }
+            if version == IgesVersion::V4_0 {
+                assert_eq!(entry["line_font"], 1);
+            }
             for member in definition["members"].as_array().unwrap() {
-                let entry = entities.iter().find(|entry| entry["id"] == *member).unwrap();
+                let entry = entities
+                    .iter()
+                    .find(|entry| entry["id"] == *member)
+                    .unwrap();
                 assert_eq!(entry["subordinate_status"], 1);
             }
         }
@@ -151,11 +228,26 @@ fn hidden_and_suppressed_occurrences_are_blank_and_ascii_names_are_kept() {
     ir.model.occurrences[1].suppressed = Some(true);
     ir.model.product_definitions[2].source_name = Some("pi=\u{3c0}".into());
     let (_, losses, read) = written(&ir, IgesVersion::V5_3);
-    assert!(losses.iter().any(|l| l.code == IgesLossCode::WriterAssemblyNameNotRepresented.kind()));
-    assert!(losses.iter().any(|l| l.code == IgesLossCode::WriterProductMetadataNotRepresented.kind()));
-    let instances = arena(&read, "entities").into_iter().filter(|e| e["entity_type"] == 408).collect::<Vec<_>>();
-    assert_eq!(instances.iter().filter(|e| e["blank_status"] == 1).count(), 2);
-    assert!(arena(&read, "properties").iter().any(|p| p["property_kind"] == "name" && p["value"] == cadmpeg_ir::native::bytes::NativeBytes::from(b"parent placement").to_string()));
+    assert!(losses
+        .iter()
+        .any(|l| l.code == IgesLossCode::WriterAssemblyNameNotRepresented.kind()));
+    assert!(losses
+        .iter()
+        .any(|l| l.code == IgesLossCode::WriterProductMetadataNotRepresented.kind()));
+    let instances = arena(&read, "entities")
+        .into_iter()
+        .filter(|e| e["entity_type"] == 408)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        instances.iter().filter(|e| e["blank_status"] == 1).count(),
+        2
+    );
+    assert!(arena(&read, "properties")
+        .iter()
+        .any(|p| p["property_kind"] == "name"
+            && p["value"]
+                == cadmpeg_ir::native::bytes::NativeBytes::<&[u8]>::from(b"parent placement")
+                    .to_string()));
 }
 
 #[test]
@@ -169,14 +261,26 @@ fn nonuniform_scale_and_shear_are_written_in_place_and_overflow_is_charged() {
         ir.model.occurrences[3].transform = Transform::affine(transform);
         let (_, losses, read) = written(&ir, IgesVersion::V5_3);
         assert_valid_model(read.ir());
-        assert!(losses.iter().any(|l| l.code == IgesLossCode::WriterOccurrenceFlattened.kind()));
+        assert!(losses
+            .iter()
+            .any(|l| l.code == IgesLossCode::WriterOccurrenceFlattened.kind()));
         if transform[0][0] == f64::MAX {
-            assert!(losses.iter().any(|l| (l.code == IgesLossCode::WriterBodyOmitted.kind() || l.code == IgesLossCode::WriterFaceOmitted.kind())));
+            assert!(losses
+                .iter()
+                .any(|l| l.code == IgesLossCode::WriterBodyOmitted.kind()
+                    || l.code == IgesLossCode::WriterFaceOmitted.kind()));
         } else {
             let measures = measured("placed bodies", read.ir()).unwrap();
-            let expected = if transform[0][0] == 2. { 24_000. } else { 1000. };
-            assert!(measures.bodies().iter().any(|body| body.volume().as_ref()
-                .and_then(Quantity::measured).is_some_and(|v| (v.value().value.get() - expected).abs() < 1.0e-7)));
+            let expected = if transform[0][0] == 2. {
+                24_000.
+            } else {
+                1000.
+            };
+            assert!(measures.bodies().iter().any(|body| body
+                .volume()
+                .as_ref()
+                .and_then(Quantity::measured)
+                .is_some_and(|v| (v.value().value.get() - expected).abs() < 1.0e-7)));
         }
     }
 }
@@ -189,38 +293,60 @@ fn a_single_definition_without_occurrences_has_identical_geometry_cards() {
     let mut without_definition = ir.clone();
     without_definition.model.product_definitions.clear();
     let (after, _, _) = written(&without_definition, IgesVersion::V5_3);
-    let geometry_cards = |bytes: &[u8]| bytes.split(|b| *b == b'\n')
-        .filter(|line| line.get(72).is_some_and(|section| matches!(section, b'D' | b'P')))
-        .map(<[u8]>::to_vec).collect::<Vec<_>>();
+    let geometry_cards = |bytes: &[u8]| {
+        bytes
+            .split(|b| *b == b'\n')
+            .filter(|line| {
+                line.get(72)
+                    .is_some_and(|section| matches!(section, b'D' | b'P'))
+            })
+            .map(<[u8]>::to_vec)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(geometry_cards(&before), geometry_cards(&after));
 }
 
 #[test]
 fn finite_transforms_whose_composition_overflows_omit_the_occurrence_body() {
     let mut ir = assembly();
-    ir.geometry.bodies[0].transform = Transform::affine([
-        [1., 0., 0., f64::MAX], [0., 1., 0., 0.], [0., 0., 1., 0.],
-    ]);
-    ir.model.occurrences[3].transform = Transform::affine([
-        [2., 0., 0., f64::MAX], [0., 1., 0., 0.], [0., 0., 1., 0.],
-    ]);
+    ir.geometry.bodies[0].transform =
+        Transform::affine([[1., 0., 0., f64::MAX], [0., 1., 0., 0.], [0., 0., 1., 0.]]);
+    ir.model.occurrences[3].transform =
+        Transform::affine([[2., 0., 0., f64::MAX], [0., 1., 0., 0.], [0., 0., 1., 0.]]);
     let (_, losses, _) = written(&ir, IgesVersion::V5_3);
-    assert!(losses.iter().any(|loss| loss.code == IgesLossCode::WriterOccurrenceOmitted.kind()));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == IgesLossCode::WriterOccurrenceOmitted.kind()));
 }
 
 #[test]
 fn root_bodies_stay_independent_beside_instances() {
     let mut ir = unit_cube().unwrap();
-    ir.model.product_definitions[0].occurrences.push(occurrence_id("empty"));
-    ir.model.product_definitions.push(ProductDefinition::new(definition_id("empty"), Storage::Embedded));
-    ir.model.occurrences.push(Occurrence::new(occurrence_id("empty"), definition_id("empty"), None));
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(occurrence_id("empty"));
+    ir.model.product_definitions.push(ProductDefinition::new(
+        definition_id("empty"),
+        Storage::Embedded,
+    ));
+    ir.model.occurrences.push(Occurrence::new(
+        occurrence_id("empty"),
+        definition_id("empty"),
+        None,
+    ));
     let (_, _, read) = written(&ir, IgesVersion::V5_3);
     assert_valid_model(read.ir());
     assert_eq!(arena(&read, "subfigure_definitions").len(), 1);
     let entities = arena(&read, "entities");
-    let body = entities.iter().find(|entity| entity["entity_type"] == 186).unwrap();
+    let body = entities
+        .iter()
+        .find(|entity| entity["entity_type"] == 186)
+        .unwrap();
     assert_eq!(body["subordinate_status"], 0);
-    let instance = entities.iter().find(|entity| entity["entity_type"] == 408).unwrap();
+    let instance = entities
+        .iter()
+        .find(|entity| entity["entity_type"] == 408)
+        .unwrap();
     assert_eq!(instance["subordinate_status"], 0);
 }
 
@@ -230,21 +356,30 @@ fn definition_hollerith_names_keep_spaces_delimiters_and_pointer_like_text() {
     let name = "  ,;@R999999@ part  ";
     ir.model.product_definitions[2].source_name = Some(name.into());
     let (_, _, read) = written(&ir, IgesVersion::V5_3);
-    assert_eq!(arena(&read, "subfigure_definitions")[0]["name"],
-        cadmpeg_ir::native::bytes::NativeBytes::from(name.as_bytes()).to_string());
+    assert_eq!(
+        arena(&read, "subfigure_definitions")[0]["name"],
+        cadmpeg_ir::native::bytes::NativeBytes::<&[u8]>::from(name.as_bytes()).to_string()
+    );
 }
 
 #[test]
 fn flattened_children_reduce_the_emitted_definition_depth() {
     let mut ir = assembly();
     ir.model.product_definitions[1].occurrences = vec![occurrence_id("turned")];
-    ir.model.occurrences.retain(|item| item.id != occurrence_id("shifted"));
-    let turned = ir.model.occurrences.iter_mut().find(|item| item.id == occurrence_id("turned")).unwrap();
-    turned.transform = Transform::affine([
-        [-1., 0., 0., 2.], [0., 1., 0., 3.], [0., 0., 1., 0.],
-    ]);
+    ir.model
+        .occurrences
+        .retain(|item| item.id != occurrence_id("shifted"));
+    let turned = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|item| item.id == occurrence_id("turned"))
+        .unwrap();
+    turned.transform = Transform::affine([[-1., 0., 0., 2.], [0., 1., 0., 3.], [0., 0., 1., 0.]]);
     let (_, _, read) = written(&ir, IgesVersion::V5_3);
     let definitions = arena(&read, "subfigure_definitions");
     assert_eq!(definitions.len(), 2);
-    assert!(definitions.iter().all(|definition| definition["depth"] == 0));
+    assert!(definitions
+        .iter()
+        .all(|definition| definition["depth"] == 0));
 }
