@@ -256,7 +256,8 @@ impl InputCatalog {
                             feature = "vwx",
                             feature = "3dxml",
                             feature = "skp",
-                            feature = "prc"
+                            feature = "prc",
+                            feature = "rvt"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -511,6 +512,7 @@ mod tests {
         feature = "edrawings",
         feature = "prc",
         feature = "pvz",
+        feature = "rvt",
         feature = "shapr3d",
         feature = "skp",
         feature = "usd",
@@ -534,6 +536,7 @@ mod tests {
     #[cfg(any(
         feature = "edrawings",
         feature = "pvz",
+        feature = "rvt",
         feature = "usd",
         feature = "3dxml"
     ))]
@@ -764,6 +767,31 @@ synthetic",
             RawEntry::stored("model.ol", b"DIV-OL09BL\0geometry"),
         ]);
         assert_detected_as(&catalog, &package, "pvz");
+    }
+
+    #[cfg(feature = "rvt")]
+    #[test]
+    fn rvt_is_registered_as_a_read_only_codec() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "rvt", &["rvt", "rfa"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("rvt")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("revit").expect("registry loads"));
+        assert!(crate::Format::is_known_name("rfa").expect("registry loads"));
+
+        // A CFB carrying Revit root streams resolves uniquely to `rvt` without colliding
+        // with other CFB codecs.
+        let mut rvt_cfb = compound_fixture();
+        let dir = &mut rvt_cfb[512..1024];
+        directory_entry(dir, 1, "BasicFileInfo", 2, 0xffff_ffff, 1, 4096);
+        put_u32(dir, 128 + 72, 2);
+        directory_entry(dir, 2, "RevitPreview4.0", 2, 0xffff_ffff, 0xffff_fffe, 0);
+        assert_detected_as(&catalog, &rvt_cfb, "rvt");
     }
 
     #[cfg(feature = "usd")]

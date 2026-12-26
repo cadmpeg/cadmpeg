@@ -384,6 +384,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     let prc = synthetic_prc_seed()?;
     write_seed("seeds/prc_codec", "minimal", &prc)?;
     write_seed("seeds/prc_codec", "pdf3d", &synthetic_3d_pdf_seed(&prc))?;
+    write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -670,6 +671,18 @@ fn synthetic_ironcad_seed() -> std::io::Result<Vec<u8>> {
             (1, "Brep Data", NO_SECTOR, NO_SECTOR),
             (2, "Shape Data", 1, 3),
             (3, "Document Data", NO_SECTOR, NO_SECTOR),
+        ],
+    )
+}
+
+fn synthetic_rvt_seed() -> std::io::Result<Vec<u8>> {
+    synthetic_storage_cfb(
+        1,
+        [0_u8; 16],
+        &[
+            (1, "BasicFileInfo", NO_SECTOR, 2),
+            (2, "RevitPreview4.0", NO_SECTOR, 3),
+            (3, "TransmissionData", NO_SECTOR, NO_SECTOR),
         ],
     )
 }
