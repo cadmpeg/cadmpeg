@@ -81,6 +81,8 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Vectorworks `.vwx`                                 | L0    |
 | 3DXML (`.3dxml`)                                   | L0    |
 | SketchUp `.skp`                                    | L0    |
+| PRC and 3D PDF `.prc` and `.pdf`                   | L0    |
+| Autodesk Revit `.rvt` and `.rfa`                   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -953,6 +955,59 @@ Content detection, container inspection, header/metadata extraction, and PNG pre
 - **Write:** None.
 
 See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats/skp-open-items.md).
+
+## PRC and 3D PDF `.prc` and `.pdf`
+
+**Container and kernel:** Standalone ISO 14739-1 Product Representation Compact (`.prc`) binary streams and 3D PDF (`.pdf`) documents embedding raw or `FlateDecode`-compressed PRC streams (via `/Subtype /PRC` 3D stream objects or embedded-file payloads).
+
+<!-- generated: dialects prc -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `prc:stream`  | detected | none  |
+| `prc:pdf-3d`  | detected | none  |
+| `prc:unknown` | refused  | none  |
+
+<!-- /generated: dialects prc -->
+
+Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` bitstream metadata reading establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. Full `FileStructureGlobals` table parsing, schema skipping, and section-level validation block L1; exact B-rep geometry, display tessellation, and product occurrence tree decoding remain pending.
+
+### Read profile
+
+- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents carrying embedded PRC payloads; parses global `FileHeader` versions, UUIDs, `FileStructureInformation` offset tables, uncompressed auxiliary file blocks, and `FileStructureHeader` records; inflates `ModelFileData` under bounded `DecodeContext` expansion to read internal version and model name metadata; reports unreadable streams, unsupported PDF filters, capped scans, and pending geometry, tessellation, and product-tree sections through typed `prc:*` loss codes.
+- **Geometry, tessellation, and product structure (None):** Exact B-rep (`FileStructureGeometry` / `FileStructureExtraGeometry`), display meshes (`FileStructureTessellation`), and occurrence hierarchies (`FileStructureTree`) report pending losses (`prc:geometry.decode-pending`, `prc:tessellation.decode-pending`, `prc:tree.decode-pending`).
+- **Write:** None.
+
+See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats/prc-open-items.md).
+
+## Autodesk Revit `.rvt` and `.rfa`
+
+**Container and kernel:** Microsoft Compound File Binary (CFB v4, 4096-byte sectors) container holding `BasicFileInfo`, `RevitPreview4.0`, `TransmissionData`, `Contents`, `ProjectInformation` (`.rvt`) or `PartAtom` (`.rfa`), and `Global`, `Formats`, and `Partitions` storages.
+
+**Primary envelope:** CFB containers carrying `BasicFileInfo` alongside Revit root streams (`RevitPreview4.0`, `TransmissionData`, `ProjectInformation`, `PartAtom`, `Global/Latest`, `Global/ElemTable`, `Global/History`, or `Formats/Latest`), classified as `rvt:project` (`.rvt`) or `rvt:family` (`.rfa`).
+
+<!-- generated: dialects rvt -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `rvt:project` | detected | none  |
+| `rvt:family`  | detected | none  |
+| `rvt:unknown` | refused  | none  |
+
+<!-- /generated: dialects rvt -->
+
+**Domain status:**
+
+- **Container & detection (Inspect):** Detects Revit CFB containers without colliding with other CFB CAD codecs, classifies `rvt:project` and `rvt:family`, lists compound storages and streams with semantic roles, and reports recovered CFB deviations (`rvt:container.noncanonical`).
+- **Metadata & preview (Partial):** Extracts bounded document metadata from `BasicFileInfo`, `ProjectInformation` / `PartAtom`, and `TransmissionData` into `SourceMeta` attributes and dialect declared entries, and extracts the embedded PNG preview image from `RevitPreview4.0` as an `image/png` asset.
+- **Model, geometry & references (None):** Reports pending losses for `Global/*`, `Formats/*`, and `Contents` streams (`rvt:global.decode-pending`), `Partitions/*` streams (`rvt:partitions.decode-pending`), and external links declared in `TransmissionData` (`rvt:references.decode-pending`).
+- **Write:** None.
+
+See [`formats/rvt.md`](formats/rvt.md) and [`formats/rvt-open-items.md`](formats/rvt-open-items.md).
 
 ## Maintaining these profiles
 

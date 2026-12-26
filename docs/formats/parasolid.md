@@ -1003,6 +1003,11 @@ domain is the trim interval, or the solved NURBS pcurve knot domain when the FIN
 references the SP_CURVE directly. Each FIN of a tolerant edge can carry its own
 curve. When the curve of the first FIN does not resolve, the curve of the radial
 partner FIN is the carrier path.
+A surface curve built from a `FIN.curve` runs in increasing pcurve parameter.
+The FIN that names the curve runs with it when its `TRIMMED_CURVE` has
+`parm_1 < parm_2`, or, for a direct `SP_CURVE`, when the curve sense is `+`;
+otherwise it runs against it. The EDGE's vertex order and the senses of its
+coedges follow from that direction and the sense of that FIN.
 A FIN pcurve attaches to a coedge only when its `SP_CURVE.surface` and the
 owning `FACE.surface` reference the same surface in the same physical stream.
 Coincident surface geometry does not establish this identity. Evaluation

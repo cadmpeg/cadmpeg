@@ -44,6 +44,8 @@ default = [
   "shapr3d",
   "vwx",
   "skp",
+  "prc",
+  "rvt",
   "xt",
   "3dxml",
 ]
@@ -73,6 +75,8 @@ solidcraft = ["cadmpeg-registry/solidcraft"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
 vwx = ["cadmpeg-registry/vwx"]
 skp = ["cadmpeg-registry/skp"]
+prc = ["cadmpeg-registry/prc"]
+rvt = ["cadmpeg-registry/rvt"]
 xt = ["cadmpeg-registry/xt"]
 3dxml = ["cadmpeg-registry/3dxml"]
 
