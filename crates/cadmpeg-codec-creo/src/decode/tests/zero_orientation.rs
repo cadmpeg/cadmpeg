@@ -446,6 +446,49 @@ fn tensor_product_collocation_preserves_position_and_derivative_order() {
 }
 
 #[test]
+fn mixed_corner_derivatives_follow_the_point_grid_order() {
+    let zero = [0.0; 3];
+    let corner = |u: usize, v: usize| {
+        let mut mixed = [zero; 4];
+        mixed[u * 2 + v] = [0.0, 0.0, 9.0];
+        let grid = crate::interpolation_grid::InterpolationGrid::try_new(
+            vec![zero; 4],
+            vec![0.0, 1.0],
+            vec![0.0, 1.0],
+            vec![zero; 4],
+            vec![zero; 4],
+            mixed,
+        )
+        .expect("grid work admission")
+        .expect("complete interpolation grid");
+        crate::decode::with_service_context(|ctx| {
+            interpolation_spline_surface(
+                ctx,
+                &grid,
+                &"mixed corner fixture",
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            )
+        })
+        .expect("test spline allocation")
+        .expect("bicubic surface")
+    };
+    for (u, v) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let nurbs = corner(u, v);
+        for i in 0..4 {
+            for j in 0..4 {
+                let pole = nurbs.pole(i, j).expect("bicubic pole");
+                let nonzero = (i, j) == (1 + u, 1 + v);
+                assert_eq!(
+                    pole.z.abs() > 1.0e-9,
+                    nonzero,
+                    "corner {u} {v}, pole {i} {j}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn nonplanar_saved_spline_places_as_model_curve() {
     let transform = crate::placement::FeatureSectionTransform::new(
         917,

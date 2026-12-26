@@ -954,11 +954,58 @@ following same-family row is the first instance. The first instance retains
 its named chart origin and signed basis through carrier reconstruction.
 Positional row bodies carry the per-instance values for subsequent instances.
 
+#### Complete spline interpolation rows
+
+A complete `geom_type = 0x28` interpolation row stores ten envelope scalars:
+`u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`, then an optional `f7 <reference_ci>`.
+The named first instance continues with `srf_prim_ptr(splsrf) e3`, named
+`tan_cond f8 02 00 e4`, and six named arrays. A positional instance continues
+with `e3 00 e4` and the same arrays without field names.
+
+| Array | Element | Extent |
+| --- | --- | --- |
+| `i_points` | XYZ triple, u-major grid | `U * V` |
+| `end_u_tangts` | XYZ derivative, lower-u boundary then upper-u boundary | `2 * V` |
+| `end_v_tangts` | XYZ derivative, lower-v boundary then upper-v boundary | `2 * U` |
+| `end_uv_deriv` | XYZ mixed derivative at four corners | `4` |
+| `u_params` | Increasing parameter | `U >= 2` |
+| `v_params` | Increasing parameter | `V >= 2` |
+
+A named vector array starts with `f9 <extent_ci> 03`; a named parameter
+array starts with `f8 <extent_ci>`. A positional vector array can state
+`fc <extent_ci>`, and a positional parameter array can state `f8 <extent_ci>`.
+Assumption: an omitted extent equals the corresponding extent of the preceding
+complete spline row in the same counted `srf_array`. A refused spline row
+ends this chain. A row that states all six extents can start a new chain.
+
+The envelope and each array use separate scalar runs. They use the
+`fillet_srf` spline scalar lane, with the quarter-turn literals `11..17` of
+§2.3 and decimal literals `0b = 0.06`, `0c = 0.1`. These literals can also
+supply the base of a low-byte replacement `00..02`. `e4`, `e5`, and `e6`
+repeat the preceding scalar one, two, and three times. `e7 <n>` repeats it
+`n` times for a one-byte count in `1..127`. A repeat has a preceding value
+in its own run and fits that run's declared extent. Every scalar is finite.
+A scalar run expands to at most 64 scalars per encoded byte.
+
+The named row closes with `f1 f7 <reference_ci> e3`; the positional row closes
+with `e3`. All arrays end before that close and before the next row or frame
+boundary. The stored XYZ corners contain every interpolation point, with
+relative tolerance `1e-9` and a unit scale floor of `1`.
+
+The mixed-derivative array has the same u-major corner order as the point
+grid: `(u0,v0), (u0,v1), (u1,v0), (u1,v1)`. The decoder charges
+`creo/geometry.spline-row-extents-assumed` once per transferred surface that
+uses omitted extents. Parsing a row does not charge the note.
+This complete grammar owns its admitted and refused rows. The prototype
+replay grammar below applies to other forms. Carrier reconstruction uses the
+non-rational, non-periodic clamped bicubic interpolation constructor; it does
+not establish trims, pcurves, or face admission.
+
 A later positional `geom_type = 0x28` row replays its `splsrf` prototype
 positionally. The row and prototype must be in one complete counted `srf_array`
 frame, the frame must contain exactly one spline prototype, and the later row
-must have the first instance's `feat_id`. The prototype supplies the field
-order and all array extents; the row carries no field names, array headers, or
+must have the first instance's `feat_id`. In this replay form, the prototype
+supplies the field order and all array extents; the row carries no field names, array headers, or
 counts. Its body contains the leading envelope and outline, closed by `e3`,
 then the two bare `tan_cond` compact integers, followed by `U * V` u-major
 interpolation-point triples, `2 * V` u-boundary derivative triples, `2 * U`
