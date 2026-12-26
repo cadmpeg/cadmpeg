@@ -41,6 +41,54 @@ mod wide_pointers;
 mod zero_offset;
 
 #[test]
+fn a_wrapper_with_an_unreadable_later_frame_is_given_up_by_every_worker_count() {
+    use std::io::Write as _;
+    let partition = crate::test_support::parasolid::parasolid_with_body(
+        "partition body",
+        "SCH_SW_33103_11000",
+        &crate::test_support::parasolid::triangle_body(),
+    );
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&partition).unwrap();
+    let member = encoder.finish().unwrap();
+    let mut wrapped = crate::container::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    wrapped.extend_from_slice(&u32::try_from(partition.len()).unwrap().to_le_bytes());
+    wrapped.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
+    wrapped.extend_from_slice(&member);
+    wrapped.extend_from_slice(&4_u32.to_le_bytes());
+    wrapped.extend_from_slice(&4_u32.to_le_bytes());
+    wrapped.extend_from_slice(&[0xff; 4]);
+    assert!(wrapped.len() <= 4096);
+    let source = make_four_stream_compound(&wrapped);
+    for workers in [1, 4] {
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
+        let scan = crate::container::scan_with_workers(&ctx, root, workers).unwrap();
+        assert_eq!(scan.compound_streams.len(), 4);
+        let wrappers = scan
+            .compound_streams
+            .iter()
+            .filter(|stream| {
+                stream
+                    .payload
+                    .starts_with(&crate::container::WRAPPED_PAYLOAD_MAGIC)
+            })
+            .collect::<Vec<_>>();
+        assert!(!wrappers.is_empty());
+        for stream in &wrappers {
+            assert_eq!(stream.decoded_payload, None);
+            assert!(stream.ps_streams.is_empty());
+        }
+        assert_eq!(scan.given_up.len(), wrappers.len());
+        assert!(scan
+            .given_up
+            .iter()
+            .all(|part| part.kind() == crate::container::WRAPPED_MEMBER_PART));
+    }
+}
+
+#[test]
 fn parallel_container_and_display_match_serial() {
     use std::collections::BTreeSet;
     use std::io::Write as _;

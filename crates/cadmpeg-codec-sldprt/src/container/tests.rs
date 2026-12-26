@@ -340,7 +340,7 @@ fn parasolid_partition_selection_retains_a_compound_stream_site() {
         7,
         11,
         payload,
-        None,
+        container::StreamPayload::Stored,
         &mut Vec::new(),
     )
     .expect("compound stream");
@@ -518,7 +518,14 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
                 1,
                 0,
                 COMPLETE_CONFIGURATION_MANIFEST.to_vec(),
-                validated.then(|| COMPLETE_CONFIGURATION_MANIFEST.to_vec()),
+                if validated {
+                    container::StreamPayload::Decoded {
+                        bytes: COMPLETE_CONFIGURATION_MANIFEST.to_vec(),
+                        count_mismatch: None,
+                    }
+                } else {
+                    container::StreamPayload::Stored
+                },
                 &mut Vec::new(),
             )
             .unwrap();
@@ -528,7 +535,7 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
                 2,
                 0,
                 COMPLETE_CONFIGURATION_KEYWORDS.to_vec(),
-                None,
+                container::StreamPayload::Stored,
                 &mut Vec::new(),
             )
             .unwrap();
@@ -731,7 +738,7 @@ fn history_zlb_stream_that_does_not_inflate_is_unread() {
         1,
         0,
         b"\x00\x01 not a deflate stream".to_vec(),
-        None,
+        container::StreamPayload::Stored,
         &mut Vec::new(),
     )
     .unwrap();
@@ -891,21 +898,29 @@ fn a_wrapped_compound_stream_joins_its_frames_in_order() {
 
 #[test]
 fn a_wrapped_compound_stream_with_an_unreadable_later_frame_is_not_read_in_part() {
+    let partition = parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
+    let whole = crate::test_support::container::scan(&wrapped_compound(&[&partition], &[0; 8]));
+    assert_eq!(whole.compound_streams[0].ps_streams.len(), 1);
     // A second frame that declares four bytes and holds no zlib member.
     let mut broken = Vec::new();
     broken.extend_from_slice(&4_u32.to_le_bytes());
     broken.extend_from_slice(&4_u32.to_le_bytes());
     broken.extend_from_slice(&[0xff; 4]);
-    assert_eq!(
-        only_decoded_stream(&wrapped_compound(&[b"<tree>"], &broken)),
-        None
-    );
     // One that runs past the stream.
     let past = [4_u32.to_le_bytes(), 9_000_u32.to_le_bytes()].concat();
-    assert_eq!(
-        only_decoded_stream(&wrapped_compound(&[b"<tree>"], &past)),
-        None
-    );
+    for tail in [broken, past] {
+        let scan = crate::test_support::container::scan(&wrapped_compound(&[&partition], &tail));
+        let [stream] = scan.compound_streams.as_slice() else {
+            panic!("one CFB stream");
+        };
+        assert_eq!(stream.decoded_payload, None);
+        assert!(stream.ps_streams.is_empty());
+        let [given_up] = scan.given_up.as_slice() else {
+            panic!("the wrapper is given up once");
+        };
+        assert_eq!(given_up.kind(), super::WRAPPED_MEMBER_PART);
+        assert_eq!(given_up.stream(), Some(&stream.path));
+    }
 }
 
 #[test]
@@ -1089,7 +1104,7 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
             u32::try_from(index).unwrap(),
             11,
             payload.clone(),
-            None,
+            container::StreamPayload::Stored,
             &mut Vec::new(),
         )
         .unwrap()
