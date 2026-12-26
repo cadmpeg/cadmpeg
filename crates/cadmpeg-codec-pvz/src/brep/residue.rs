@@ -157,12 +157,13 @@ pub(super) fn unbounded_faces(
     charged(ctx, note).map(Some)
 }
 
+/// How often the kept loops use each written edge: 0, 1, or 2 for any more.
 fn kept_uses(exact: &ExactModel, topology: &Topology) -> Vec<usize> {
     let mut uses = vec![0_usize; exact.edges.len()];
     let coedges = exact.loops.iter().flat_map(|record| &record.coedges);
     for edge in coedges.filter_map(|coedge| coedge.edge) {
         if let Some(count) = uses.get_mut(topology.written_edge(edge).0) {
-            *count = count.saturating_add(1);
+            *count = if *count == 0 { 1 } else { 2 };
         }
     }
     uses

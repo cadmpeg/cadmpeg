@@ -384,12 +384,12 @@ fn require_a_surface(model: &ExactModel) -> Result<(), CodecError> {
         .unread
         .iter()
         .filter(|record| record.kind == RecordKind::Surface);
+    if surfaces.clone().count() < model.faces.len() {
+        return Ok(());
+    }
     let Some(first) = surfaces.next() else {
         return Ok(());
     };
-    if surfaces.count() < model.faces.len().saturating_sub(1) {
-        return Ok(());
-    }
     let message = format!(
         "none of the {} surface records reads; the first, at offset {}: {}",
         model.faces.len(),
