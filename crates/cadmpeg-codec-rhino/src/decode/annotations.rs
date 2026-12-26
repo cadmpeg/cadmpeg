@@ -10,6 +10,7 @@ use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::Exactness;
@@ -441,13 +442,39 @@ impl DecodeContext<'_> {
                 self.scan_warning(source_order, format_args!("definition-member annotation retained because annotation instance expansion is unsupported"));
                 continue;
             }
-            let link = note.annotation.id.as_str().to_owned();
-            let result = self.validate_candidate(|candidate, _annotations| {
-                candidate.model.pmi.push(note.annotation);
+            let Some(key) = self.checked_object_key(&object.identity, source_order) else {
+                continue;
+            };
+            let association = self.source_association(&object.identity)?;
+            let mut links = vec![note.annotation.id.as_str().to_owned()];
+            let mut annotation = note.annotation;
+            let result = self.validate_candidate_fallible(|candidate, annotations| {
+                if let Some(stroke) = note.stroke {
+                    let curve = commit_curve_tree(
+                        ctx,
+                        candidate,
+                        annotations,
+                        crate::curves::DecodedCurve::leaf(
+                            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stroke)),
+                            Diagnostics::new(),
+                        ),
+                        CurveTreeSource {
+                            key: key.as_str(),
+                            association: &association,
+                            path: "stroke",
+                        },
+                    )?;
+                    links.push(curve.as_str().to_owned());
+                    if let PmiDefinition::Presentation(presentation) = &mut annotation.definition {
+                        presentation.curves.push(curve);
+                    }
+                }
+                candidate.model.pmi.push(annotation);
+                Ok::<(), CandidateError>(())
             });
             match result {
                 Ok(()) => {
-                    self.append_link(source_order, &link)?;
+                    self.append_links(source_order, &links)?;
                     self.mark_decoded(source_order);
                     for what in note.unstated {
                         self.unstated(source_order, "annotation", what);
