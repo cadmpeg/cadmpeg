@@ -130,6 +130,7 @@ fn record_related_finding(
 #[derive(Clone, Copy)]
 enum Scope<'r> {
     All,
+    ErrorsOnly,
     Route(&'r admit::Admission),
     Verdict(&'r admit::Admission),
 }
@@ -137,16 +138,20 @@ enum Scope<'r> {
 impl Scope<'_> {
     fn runs(self, families: &[&str]) -> bool {
         match self {
-            Self::All => true,
+            Self::All | Self::ErrorsOnly => true,
             Self::Route(route) | Self::Verdict(route) => {
                 families.iter().any(|family| route.lists_family(family))
             }
         }
     }
 
+    fn errors_only(self) -> bool {
+        matches!(self, Self::ErrorsOnly)
+    }
+
     fn decided(self, findings: &[Finding]) -> bool {
         match self {
-            Self::All | Self::Route(_) => false,
+            Self::All | Self::ErrorsOnly | Self::Route(_) => false,
             Self::Verdict(route) => findings
                 .iter()
                 .any(|finding| finding.severity >= Severity::Error && route.admits(finding)),
@@ -508,12 +513,12 @@ fn warm_shared(
     }
 }
 
-fn validate_model_with_index<'ir>(
+fn validate_model_findings_with_index<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     ids: &crate::index::ModelIndex<'ir>,
     scope: Scope<'_>,
-) -> Result<ValidationReport, CodecError> {
+) -> Result<Vec<Finding>, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
     let _running = Running::enter(None);
     ids.warm_geometry();
@@ -583,7 +588,7 @@ fn validate_model_with_index<'ir>(
                 ctx,
                 ids,
                 ids.native_view(),
-                true,
+                !scope.errors_only(),
                 scope,
                 Some(nested_schedule),
                 findings,
@@ -668,6 +673,16 @@ fn validate_model_with_index<'ir>(
         .first(),
     ];
     run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;
+    Ok(findings)
+}
+
+fn validate_model_with_index<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    ids: &crate::index::ModelIndex<'ir>,
+    scope: Scope<'_>,
+) -> Result<ValidationReport, CodecError> {
+    let findings = validate_model_findings_with_index(ctx, ir, ids, scope)?;
 
     Ok(ValidationReport {
         coverage: ValidationCoverage::for_document(ir),
@@ -713,7 +728,9 @@ fn check_topology_rules(
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
-            check_partial_topology(ir, findings);
+            if !scope.errors_only() {
+                check_partial_topology(ir, findings);
+            }
         }),
         Pass::plain(&["topology"], move |findings| {
             check_wire_topology(ir, findings, item_workers);
@@ -749,7 +766,9 @@ fn check_topology_rules(
             if caches && !superseded() {
                 check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
             }
-            evaluations.report(findings);
+            if !scope.errors_only() {
+                evaluations.report(findings);
+            }
             Ok(())
         })
         .first(),
@@ -926,6 +945,19 @@ pub fn validate_neutral_for_decode(
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
     validate_neutral_with_index_for_decode(ctx, ir, &index)
+}
+
+/// Validate a neutral model for error-severity findings only using the caller's
+/// resource policy, skipping warning/info-only passes, coverage synthesis, and
+/// native-arena census counts.
+pub fn validate_neutral_errors_for_decode(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+) -> Result<Vec<Finding>, CodecError> {
+    let index = crate::index::ModelIndex::build(ir);
+    let mut findings = validate_model_findings_with_index(ctx, ir, &index, Scope::ErrorsOnly)?;
+    findings.retain(|finding| finding.severity >= Severity::Error);
+    Ok(findings)
 }
 
 /// Validate a neutral model using the caller's resource policy and a prebuilt

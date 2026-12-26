@@ -39,11 +39,7 @@ impl<'a> Names<'a> {
                 .entry((owner, property.name.as_str()))
                 .or_insert(property);
             if let (Some(label), Some(object)) = (property.label(), names.by_id.get(owner)) {
-                names
-                    .by_label
-                    .entry(label)
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(object));
+                cadmpeg_core::decode::insert_unique(&mut names.by_label, label, object);
             }
         }
         names
