@@ -356,6 +356,21 @@ fn a_moved_cone_or_a_resting_cylinder_that_is_stored_again_is_a_candidate_too() 
     }
 }
 #[test]
+fn a_resting_cylinder_that_is_stored_again_completes_the_selection() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 31].into();
+    after.face_surfaces = vec![binding(10, 110), binding(31, 310)].into();
+    let cylinder = changes(&[10], &[30], &[31]);
+    assert_eq!(
+        grouped(&[10, 30], &cylinder, &before, &after),
+        [Some(vec![10, 30]), Some(vec![10, 30])]
+    );
+    assert_eq!(
+        grouped(&[10], &cylinder, &before, &after),
+        [Some(vec![10]), Some(vec![10])]
+    );
+}
+#[test]
 fn a_deleted_face_that_nothing_replaces_is_a_candidate_too() {
     let (before, mut after) = stepped_shaft();
     after.faces = vec![10, 30, 50].into();
