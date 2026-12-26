@@ -318,6 +318,16 @@ impl Read<'_> {
         self.held(record, |exact, lane, span| exact.turn_end(&lane.id, span))
     }
 
+    /// The motion that the object of `record`, a move or copy of bodies, states.
+    pub(in crate::design_v11) fn body_motion(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::BodyMotion> {
+        self.held(record, |exact, lane, span| {
+            exact.body_motion(&lane.id, span)
+        })
+    }
+
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
         self.held(record, |exact, lane, span| exact.thin_wall(&lane.id, span))
     }

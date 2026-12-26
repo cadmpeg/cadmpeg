@@ -235,6 +235,7 @@ pub(crate) enum StepLossCode {
     AngleUnitFactorCorrected,
     LengthUnitContradicted,
     OccurrencePlacementInferred,
+    CompositeOmitted,
     CsgPlantOrientationAmbiguous,
     CsgSolidUnsynthesized,
     CsgBooleanUnevaluated,
@@ -487,6 +488,7 @@ impl StepLossCode {
             Self::AngleUnitFactorCorrected => "geometry.angle-unit-factor-corrected",
             Self::LengthUnitContradicted => "geometry.length-unit-contradicted",
             Self::OccurrencePlacementInferred => "product.occurrence-placement-inferred",
+            Self::CompositeOmitted => "product.composite-omitted",
             Self::CsgPlantOrientationAmbiguous => "csg.plant-orientation-ambiguous",
             Self::CsgSolidUnsynthesized => "csg.solid-unsynthesized",
             Self::CsgBooleanUnevaluated => "csg.boolean-unevaluated",
@@ -597,7 +599,7 @@ impl StepLossCode {
             | Self::PcurveGlobalFidelityUnproved
             | Self::OccurrenceExpansionOutputTruncated => LossTaxonomy::DecodeDiagnostic,
             Self::ParseDraftGrammar => LossTaxonomy::SourceDialectUnverified,
-            Self::OpaqueRecordPreserved => LossTaxonomy::RecordNotTyped,
+            Self::OpaqueRecordPreserved | Self::CompositeOmitted => LossTaxonomy::RecordNotTyped,
             Self::ImplementationLevelUnverified
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
@@ -1053,6 +1055,7 @@ mod tests {
                 "geometry.angle-unit-factor-corrected",
                 "geometry.length-unit-contradicted",
                 "product.occurrence-placement-inferred",
+                "product.composite-omitted",
                 "csg.plant-orientation-ambiguous",
                 "csg.solid-unsynthesized",
                 "csg.boolean-unevaluated",

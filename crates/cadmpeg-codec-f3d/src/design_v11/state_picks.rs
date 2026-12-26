@@ -25,6 +25,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
+use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
@@ -1535,12 +1536,12 @@ impl<'a> OperandSlots<'a> {
             ) else {
                 continue;
             };
-            if let Some((slot, assumed)) =
+            if let Some((slot, evidence)) =
                 crate::history::input_states::hole_start_face(scope, scope_histories)
             {
                 faces
                     .entry((stream, scope.record_index, selection.record_index))
-                    .or_insert(Some((vec![slot], assumed)));
+                    .or_insert(Some((vec![slot], evidence != StartFaceEvidence::Stated)));
             }
         }
 
@@ -1554,7 +1555,10 @@ impl<'a> OperandSlots<'a> {
             ) {
                 faces
                     .entry((stream, scope.record_index, record))
-                    .or_insert(Some((vec![placed.slot], !placed.drilled)));
+                    .or_insert(Some((
+                        vec![placed.slot],
+                        placed.evidence() != StartFaceEvidence::Stated,
+                    )));
             }
         }
 

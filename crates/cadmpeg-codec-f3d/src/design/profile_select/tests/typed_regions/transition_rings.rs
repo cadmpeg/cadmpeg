@@ -10,6 +10,7 @@ use crate::design::profile_select::{
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
+use crate::test_support::history::plane_faces;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
@@ -78,6 +79,8 @@ enum After {
     InsertedCap,
     /// A Cut takes the material between x 8 and 12 out of a body.
     CutAway,
+    /// A new body over `RECTANGLE`, whose Sketch lies in another component.
+    PlacedBody,
 }
 
 type Stored<'a> = &'a [(u32, bool, &'a [Member])];
@@ -228,7 +231,10 @@ fn bind_with_work(
                 draft.previous_history_state_id_offset = Some(78);
             })
             .unwrap();
-        let topology = {
+        let topology = if after == After::PlacedBody {
+            let section = RECTANGLE.map(|(_, (u, v), _)| (u + 3.0, v + 2.0)).to_vec();
+            plane_faces(&[(1, 0.0, vec![section.clone()]), (2, 1.0, vec![section])])
+        } else {
             let mut topology = AsmHistoricalTopology::default();
             rectangle_cap(&mut topology, 100, 0.0, 2.0);
             topology
@@ -290,6 +296,7 @@ fn bind_with_work(
             TravelSides::One(TravelEnd::ThroughAll),
         );
     }
+    extrusion.profile_places = (after == After::PlacedBody).then(super::placed_profile::moved);
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
@@ -846,4 +853,34 @@ fn a_ring_that_names_a_curve_off_the_removed_material_keeps_its_native_pick() {
             ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
         ));
     }
+}
+
+#[test]
+fn a_new_body_at_its_stored_place_is_read_after_the_shown_regions_are_refused() {
+    let stored: [Member; 5] = [
+        (BOTTOM, [1, 1]),
+        (RIGHT, [1, 1]),
+        (TOP, [1, 1]),
+        (LEFT, [1, 1]),
+        (124, [1, 1]),
+    ];
+    let segments = [RECTANGLE, SQUARE].concat();
+    let read = |after: After| {
+        let work = ProfileGeometryWork::new();
+        bind_with_work(
+            &work,
+            Form::Counted,
+            &segments,
+            &[&RECTANGLE, &SQUARE],
+            &[(0, false, &stored)],
+            (Some(&[SQUARE[0].0]), after),
+        )
+    };
+    assert!(read(After::Nothing).holds(F3dLossCode::FeatureProfileRegionUnresolved));
+    let bound = read(After::PlacedBody);
+    let [region] = bound.regions() else {
+        panic!("one region: {:?}", bound.profile);
+    };
+    assert_eq!(region.trimmed_uses().count(), RECTANGLE.len());
+    assert!(bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed));
 }
