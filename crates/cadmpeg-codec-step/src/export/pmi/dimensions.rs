@@ -5,13 +5,17 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{Deviations, FitDeviations, LimitSide, Tolerance};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, Deviations, FitDeviations, LimitSide, Tolerance,
+};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionModifier, FitStandard, FitZone, LimitsAndFits, MeasuredAlong,
     MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
     PmiValue, PresentationForm,
 };
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::NonzeroVector;
 
 use super::{ValueFormat, Writer, SHAPE_ASPECT};
@@ -27,7 +31,8 @@ enum Ends {
 }
 
 impl<'a> Writer<'_, 'a> {
-    pub(super) fn dimension(&mut self, annotation: &'a PmiAnnotation, dimension: &'a PmiDimension) {
+    pub(super) fn dimension(&mut self, annotation: &'a PmiAnnotation, stated: &PmiDimension) {
+        let dimension = &self.resolved(stated);
         let kind = &dimension.dimension;
         let quantity = dimension.quantity();
         if quantity == Some(PmiQuantity::Area) || matches!(kind, PmiDimensionKind::Area { .. }) {
@@ -83,10 +88,13 @@ impl<'a> Writer<'_, 'a> {
             );
             self.b.losses.push(loss);
         }
+        let bound = stated.nominal.is_some() && stated.literal_nominal().is_none();
+        let resolved = dimension.literal_nominal().is_some();
         let dropped = [
+            (bound && !resolved, "a nominal that a parameter drives"),
             (
-                dimension.nominal.is_some() && dimension.literal_nominal().is_none(),
-                "a nominal that a parameter drives",
+                bound && resolved,
+                "the parameter that drives their nominal, whose value is written",
             ),
             (
                 dimension.decimals.is_some(),
@@ -105,6 +113,44 @@ impl<'a> Writer<'_, 'a> {
                 self.charges.reduced(annotation, what);
             }
         }
+    }
+
+    /// `dimension` with the value and the tolerance of the parameter that its
+    /// nominal binds, which a dimension does not restate. The numbers of a
+    /// parameter with no quantity, or with one that the dimension does not
+    /// measure, are not in the unit of the dimension.
+    fn resolved(&self, dimension: &PmiDimension) -> PmiDimension {
+        let mut resolved = dimension.clone();
+        let (id, negated) = match &dimension.nominal {
+            Some(Dimension::Parameter(id)) => (id, false),
+            Some(Dimension::Negated(id)) => (id, true),
+            Some(Dimension::Literal(_)) | None => return resolved,
+        };
+        let Some(parameter) = self.parameters.get(id.as_str()) else {
+            return resolved;
+        };
+        let Some(quantity) = parameter_quantity(parameter) else {
+            return resolved;
+        };
+        let measured = dimension.dimension.quantity();
+        if measured.is_some_and(|measured| measured != quantity) {
+            return resolved;
+        }
+        let bound = if negated {
+            Dimension::<FiniteReal>::Negated(id.clone())
+        } else {
+            Dimension::<FiniteReal>::Parameter(id.clone())
+        };
+        if let Ok(Some(value)) = self.b.ir.dimension_value(&bound) {
+            resolved.nominal = PmiValue::new(value.get(), quantity).map(Dimension::Literal);
+        }
+        if resolved.tolerance.is_none() {
+            resolved.tolerance = match &parameter.tolerance {
+                Some(tolerance) if negated => opposite(tolerance),
+                tolerance => tolerance.clone(),
+            };
+        }
+        resolved
     }
 
     fn ends(
@@ -391,7 +437,7 @@ impl<'a> Writer<'_, 'a> {
             .collect::<Vec<_>>();
         let limits = match nominal {
             Some(nominal) => limits(annotation, dimension).and_then(|deviations| {
-                let limit = |deviation: cadmpeg_ir::scalar::FiniteReal| {
+                let limit = |deviation: FiniteReal| {
                     PmiValue::new(nominal.value.get() + deviation.get(), nominal.quantity)
                 };
                 limit(deviations.lower).zip(limit(deviations.upper))
@@ -572,6 +618,49 @@ impl<'a> Writer<'_, 'a> {
             }
         }
     }
+}
+
+/// The quantity of a dimension that `parameter` can drive. No dimension of an
+/// area is written.
+fn parameter_quantity(parameter: &DesignParameter) -> Option<PmiQuantity> {
+    match parameter.kind.as_ref()? {
+        ValueKind::Quantity(Quantity::LENGTH) => Some(PmiQuantity::Length),
+        ValueKind::Quantity(Quantity::ANGLE) => Some(PmiQuantity::Angle),
+        ValueKind::Quantity(Quantity::REAL) => Some(PmiQuantity::Ratio),
+        _ => None,
+    }
+}
+
+/// `tolerance` of a value with the opposite sign.
+fn opposite(tolerance: &Tolerance) -> Option<Tolerance> {
+    let turned = |deviations: &Deviations| {
+        Some(Deviations {
+            lower: FiniteReal::new(-deviations.upper.get())?,
+            upper: FiniteReal::new(-deviations.lower.get())?,
+        })
+    };
+    Some(match tolerance {
+        Tolerance::Deviations(deviations) => Tolerance::Deviations(turned(deviations)?),
+        Tolerance::Fit {
+            fit,
+            mate,
+            deviations,
+        } => Tolerance::Fit {
+            fit: fit.clone(),
+            mate: mate.clone(),
+            deviations: match deviations {
+                Some(FitDeviations::Cell(stated)) => Some(FitDeviations::Cell(turned(stated)?)),
+                Some(FitDeviations::Own(stated)) => Some(FitDeviations::Own(turned(stated)?)),
+                Some(FitDeviations::Unchecked(stated)) => {
+                    Some(FitDeviations::Unchecked(turned(stated)?))
+                }
+                None => None,
+            },
+        },
+        Tolerance::SingleLimit(LimitSide::Minimum) => Tolerance::SingleLimit(LimitSide::Maximum),
+        Tolerance::SingleLimit(LimitSide::Maximum) => Tolerance::SingleLimit(LimitSide::Minimum),
+        Tolerance::General | Tolerance::Basic => tolerance.clone(),
+    })
 }
 
 pub(super) fn shows(text: &str, format: &NumberFormat) -> bool {

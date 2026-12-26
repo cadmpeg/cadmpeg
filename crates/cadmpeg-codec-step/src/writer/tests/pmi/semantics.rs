@@ -2,9 +2,12 @@
 //! Datums, dimensions and geometric tolerances.
 
 use super::{
-    annotation, cube, face, faces, id, is, json, parse, references, round_trips, target, write,
-    BTreeMap, PmiAnnotation, StepSchema, Value,
+    annotation, charged, cube, face, faces, id, is, json, parse, read, references, round_trips,
+    target, write, BTreeMap, BTreeSet, CadIr, PmiAnnotation, PmiDefinition, StepLossCode,
+    StepSchema, Value, EDITIONS,
 };
+use cadmpeg_ir::design::parameter::{DesignParameter, Deviations, Tolerance};
+use cadmpeg_ir::pmi::{PmiDimension, PmiQuantity};
 
 pub(super) fn length(value: f64) -> Value {
     cadmpeg_core::json!({"value": value, "quantity": "length"})
@@ -294,6 +297,231 @@ fn every_dimension_reads_back() {
     round_trips(&cube(annotations));
 }
 
+/// A parameter of the quantity with the exponents `length` and `angle`.
+fn parameter(key: &str, length: i8, angle: i8, members: &Value) -> DesignParameter {
+    let mut row = cadmpeg_core::json!({
+        "id": format!("test:design:parameter#{key}"),
+        "scope": "test:model:product-definition#document",
+        "name": key,
+        "kind": {
+            "kind": "quantity",
+            "value": {"length": length, "mass": 0, "angle": angle, "time": 0},
+        },
+        "definition": {"kind": "driven"},
+        "native_options": {},
+        "source_settings": {},
+    });
+    let fields = row.as_object_mut().expect("object");
+    for (name, value) in members.as_object().expect("object") {
+        fields.insert(name.clone(), value.clone());
+    }
+    json::from_value(row).unwrap_or_else(|error| panic!("{key}: {error}"))
+}
+
+fn named_dimension<'i>(ir: &'i CadIr, name: &str) -> &'i PmiDimension {
+    let mut rows = ir.model.pmi.iter();
+    let row = rows.find(|row| row.name.as_deref() == Some(name));
+    match row.map(|row| &row.definition) {
+        Some(PmiDefinition::Dimension(dimension)) => dimension,
+        other => panic!("{name}: {other:?}"),
+    }
+}
+
+/// A nominal that a parameter drives is written as the value of the
+/// parameter, with the limits about it and the tolerance that only the
+/// parameter states.
+#[test]
+fn a_nominal_that_a_parameter_drives_is_written_as_its_value() {
+    const HELD: f64 = 12.5;
+    const TURNED: f64 = 0.75;
+    let binds = |kind: &str, key: &str| cadmpeg_core::json!({"nominal": {"kind": kind, "value": format!("test:design:parameter#{key}")}});
+    let deviations = |lower: f64, upper: f64| cadmpeg_core::json!({"kind": "deviations", "value": {"lower": lower, "upper": upper}});
+    let number = |value: f64| cadmpeg_core::json!({"kind": "number", "value": value});
+    let mut limited = binds("parameter", "plain");
+    limited["tolerance"] = deviations(-0.25, 0.5);
+    let mut limited = dimension("limited", &["top"], "size", &limited);
+    limited.source_settings = json::from_value(cadmpeg_core::json!({
+        "step:tolerance_display": {"kind": "text", "value": {"kind": "literal", "value": "limits"}}
+    }))
+    .expect("settings");
+    let mut angle = binds("parameter", "angle");
+    angle["angle_selection"] = "small".into();
+    let mut ir = cube(vec![
+        limited,
+        dimension(
+            "inherits",
+            &["left"],
+            "size",
+            &binds("parameter", "toleranced"),
+        ),
+        dimension(
+            "opposite",
+            &["right"],
+            "size",
+            &binds("negated", "toleranced"),
+        ),
+        dimension("angle", &["front"], "angular_size", &angle),
+        dimension("no value", &["back"], "size", &binds("parameter", "unset")),
+    ]);
+    ir.design.parameters = vec![
+        parameter(
+            "angle",
+            0,
+            1,
+            &cadmpeg_core::json!({"value": number(TURNED)}),
+        ),
+        parameter("plain", 1, 0, &cadmpeg_core::json!({"value": number(HELD)})),
+        parameter(
+            "toleranced",
+            1,
+            0,
+            &cadmpeg_core::json!({"value": number(HELD), "tolerance": deviations(-0.125, 0.5)}),
+        ),
+        parameter("unset", 1, 0, &none()),
+    ];
+    for schema in EDITIONS {
+        let (text, report) = write(&ir, schema);
+        let charged = charged(&report);
+        assert_eq!(
+            charged
+                .iter()
+                .filter(|(code, _)| *code == StepLossCode::PmiAnnotationReduced)
+                .count(),
+            2
+        );
+        assert_eq!(charged.len(), 2);
+
+        let back = read(&text);
+        for (name, quantity, nominal, tolerance) in [
+            ("limited", PmiQuantity::Length, HELD, Some((-0.25, 0.5))),
+            ("inherits", PmiQuantity::Length, HELD, Some((-0.125, 0.5))),
+            ("opposite", PmiQuantity::Length, -HELD, Some((-0.5, 0.125))),
+            ("angle", PmiQuantity::Angle, TURNED, None),
+        ] {
+            let found = named_dimension(&back, name);
+            let value = found.literal_nominal().expect("a nominal");
+            assert_eq!(value.quantity, quantity, "{name}");
+            assert!((value.value.get() - nominal).abs() < 1.0e-12, "{name}");
+            match (&found.tolerance, tolerance) {
+                (Some(Tolerance::Deviations(Deviations { lower, upper })), Some(expected)) => {
+                    assert!((lower.get() - expected.0).abs() < 1.0e-12, "{name}");
+                    assert!((upper.get() - expected.1).abs() < 1.0e-12, "{name}");
+                }
+                (None, None) => {}
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+        assert_eq!(named_dimension(&back, "no value").literal_nominal(), None);
+    }
+}
+
+#[test]
+fn a_bound_nominal_uses_the_active_configuration_cache() {
+    use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, ParameterOverride};
+    use cadmpeg_ir::design::ids::ConfigurationId;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let binds = cadmpeg_core::json!({
+        "nominal": {"kind": "parameter", "value": "test:design:parameter#length"}
+    });
+    let mut ir = cube(vec![dimension("configured", &["top"], "size", &binds)]);
+    let base = parameter(
+        "length",
+        1,
+        0,
+        &cadmpeg_core::json!({"value": {"kind": "number", "value": 12.5}}),
+    );
+    let parameter_id = base.id.clone();
+    let definition = base.scope.clone();
+    ir.design.parameters.push(base);
+    let configuration = ConfigurationId::mint("test:design:configuration#wide").expect("identity");
+    let mut scope = DesignScope::new(definition.clone());
+    scope.active_configuration = Some(configuration.clone());
+    ir.design.scopes.push(scope);
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).expect("finite"));
+    let mut overrides = Overrides::default();
+    overrides.parameters.insert(
+        parameter_id.clone(),
+        ParameterOverride {
+            expression: None,
+            value: Some(number(20.0)),
+        },
+    );
+    ir.design.configurations.push(DesignConfiguration {
+        id: configuration,
+        scope: definition,
+        name: None,
+        position: None,
+        parent: None,
+        comment: None,
+        overrides,
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        unstated: None,
+        native_ref: None,
+    });
+    for expected in [20.0, 30.0] {
+        ir.design.configurations[0]
+            .overrides
+            .parameters
+            .get_mut(&parameter_id)
+            .expect("parameter override")
+            .value = Some(number(expected));
+        let (text, _) = write(&ir, StepSchema::Ap242Edition3);
+        let back = read(&text);
+        let nominal = named_dimension(&back, "configured")
+            .literal_nominal()
+            .expect("nominal");
+        assert_eq!(nominal.quantity, PmiQuantity::Length);
+        assert!((nominal.value.get() - expected).abs() < 1.0e-12);
+    }
+    ir.design.scopes[0].active_configuration = None;
+    let (text, _) = write(&ir, StepSchema::Ap242Edition3);
+    let back = read(&text);
+    let nominal = named_dimension(&back, "configured")
+        .literal_nominal()
+        .expect("nominal");
+    assert!((nominal.value.get() - 12.5).abs() < 1.0e-12);
+}
+
+/// The number of a parameter that is no length, or whose quantity is not known,
+/// is no length in millimetres: neither it nor its tolerance is written.
+#[test]
+fn a_parameter_of_another_quantity_gives_a_dimension_no_value() {
+    let values = cadmpeg_core::json!({
+        "value": {"kind": "number", "value": 12.5},
+        "tolerance": {"kind": "deviations", "value": {"lower": -0.125, "upper": 0.5}},
+    });
+    let mut unknown = parameter("unknown", 1, 0, &values);
+    unknown.kind = None;
+    let binds = |key: &str| {
+        cadmpeg_core::json!({
+            "nominal": {"kind": "parameter", "value": format!("test:design:parameter#{key}")}
+        })
+    };
+    let mut ir = cube(vec![
+        dimension("ratio", &["left"], "size", &binds("ratio")),
+        dimension("unknown", &["right"], "size", &binds("unknown")),
+    ]);
+    ir.design.parameters = vec![parameter("ratio", 0, 0, &values), unknown];
+    for schema in EDITIONS {
+        let (text, report) = write(&ir, schema);
+        let charged = charged(&report);
+        assert_eq!(
+            charged.iter().map(|(code, _)| *code).collect::<Vec<_>>(),
+            [StepLossCode::PmiAnnotationReduced]
+        );
+        let back = read(&text);
+        for name in ["ratio", "unknown"] {
+            let found = named_dimension(&back, name);
+            assert_eq!(found.literal_nominal(), None, "{name}");
+            assert_eq!(found.tolerance, None, "{name}");
+        }
+    }
+}
+
 #[test]
 fn a_length_along_a_path_reads_back() {
     let path = |edges: &[&str]| {
@@ -305,10 +533,16 @@ fn a_length_along_a_path_reads_back() {
         members["dimension"] = path(edges);
         dimension(key, names, "size", &members)
     };
+    // The four edges of the top face, each 10 mm long.
+    let around = cadmpeg_core::json!({
+        "nominal": nominal(4.0 * 10.0),
+        "tolerance": {"kind": "deviations", "value": {"lower": -0.5, "upper": 0.25}},
+    });
     let mut unnamed = along("unnamed", &["left"], &[], &none());
     unnamed.name = None;
     round_trips(&cube(vec![
         along("size", &["top"], &["1", "2"], &none()),
+        along("around", &["top"], &["4", "5", "6", "7"], &around),
         along(
             "location",
             &["left", "right"],

@@ -3020,6 +3020,10 @@ emitted hidden layer on schemas that support visibility. A target schema that
 does not support `INVISIBILITY` reports
 `presentation.hidden-layer-visibility-unsupported`, and a hidden layer with no
 emitted assignment reports `presentation.hidden-layer-omitted`.
+CADIR decision: the mesh of a body has no visibility of its own. The writer names
+the mesh of a hidden body in the `INVISIBILITY` that hides the body. The reader
+accepts such a target where the body is hidden too, and charges `decode.warning`
+where it is not.
 An `INVISIBILITY` targeting a `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose
 single-element `style_context` names an occurrence's
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` (or the unique

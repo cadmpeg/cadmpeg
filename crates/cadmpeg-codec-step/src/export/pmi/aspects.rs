@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 
@@ -11,11 +11,23 @@ use super::{Writer, DATUM_FEATURE, SHAPE_ASPECT};
 use crate::export::Builder;
 use crate::writer::{refs, string, Ref};
 
+/// The component that a path of usages, from the assembly down, places.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct Place {
+    usages: Vec<Ref>,
+    /// The product definitions of the assembly and of the component.
+    relating: Ref,
+    related: Ref,
+}
+
+/// A part of a side that one aspect identifies.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Part {
     Items(Vec<Ref>),
+    /// Items of the prototype with the shape `shape`, in the component at
+    /// `place`.
     Component {
-        usage: Ref,
+        place: Place,
         shape: Ref,
         items: Vec<Ref>,
     },
@@ -54,13 +66,13 @@ impl Side {
         let parts = self.parts.iter().flat_map(|part| match part {
             Part::Items(items) => items.iter().map(|item| Part::Items(vec![*item])).collect(),
             Part::Component {
-                usage,
+                place,
                 shape,
                 items,
             } => items
                 .iter()
                 .map(|item| Part::Component {
-                    usage: *usage,
+                    place: place.clone(),
                     shape: *shape,
                     items: vec![*item],
                 })
@@ -77,7 +89,9 @@ impl Side {
 pub(super) struct Aspects {
     pub(super) default_shape: Ref,
     written: HashMap<(&'static str, Ref, Vec<Part>), Ref>,
-    components: HashMap<(Ref, Vec<Ref>), Ref>,
+    components: HashMap<(Vec<Ref>, Vec<Ref>), Ref>,
+    /// The location of each component that several usages place.
+    locations: HashMap<Vec<Ref>, Ref>,
     usages: Vec<(Ref, Ref, Vec<Ref>)>,
 }
 
@@ -87,6 +101,7 @@ impl Aspects {
             default_shape,
             written: HashMap::new(),
             components: HashMap::new(),
+            locations: HashMap::new(),
             usages: Vec::new(),
         }
     }
@@ -215,9 +230,9 @@ impl<'a> Writer<'_, 'a> {
                 complete = false;
                 continue;
             };
-            let usage = match &part {
-                Part::Items(_) => None,
-                Part::Component { usage, .. } => Some(*usage),
+            let usages = match &part {
+                Part::Items(_) => Vec::new(),
+                Part::Component { place, .. } => place.usages.clone(),
                 Part::Named(name) => {
                     if names.insert(name.clone()) {
                         parts.push(part);
@@ -226,13 +241,13 @@ impl<'a> Writer<'_, 'a> {
                 }
             };
             let items = part.items_mut().map(std::mem::take).unwrap_or_default();
-            let index = *held.entry(usage).or_insert_with(|| {
+            let index = *held.entry(usages.clone()).or_insert_with(|| {
                 parts.push(part);
                 parts.len() - 1
             });
             if let Some(held) = parts.get_mut(index).and_then(Part::items_mut) {
                 let items = items.into_iter();
-                held.extend(items.filter(|item| distinct.insert((usage, *item))));
+                held.extend(items.filter(|item| distinct.insert((usages.clone(), *item))));
             }
         }
         Side {
@@ -261,23 +276,49 @@ impl<'a> Writer<'_, 'a> {
         let Some(OccurrencePath(steps)) = &target.path else {
             return Some(Part::Items(items));
         };
-        let [step] = &steps[..] else {
-            return None;
-        };
-        let StepRef::Occurrence(occurrence) = &step.occurrence else {
-            return None;
-        };
-        if step.configuration.is_some() {
-            return None;
-        }
-        let usage = *self.b.occurrence_step_refs.get(occurrence.as_str())?;
-        let (prototype, shape) = self.b.occurrence_prototypes.get(occurrence.as_str())?;
+        let (place, prototype, shape) = self.end_of(steps)?;
         let definition = self.definition(&InstanceTarget::new(target.entity.clone()));
-        (definition == Some(prototype.as_str())).then_some(Part::Component {
-            usage,
-            shape: *shape,
+        (definition == Some(prototype)).then_some(Part::Component {
+            place,
+            shape,
             items,
         })
+    }
+
+    /// The place that `steps` lead to, with the definition of the document that
+    /// the last of them places and its shape. Each step is an occurrence of the
+    /// definition that the step before it places.
+    fn end_of(&self, steps: &[PathStep]) -> Option<(Place, &str, Ref)> {
+        let mut usages = Vec::with_capacity(steps.len());
+        let mut ends = None::<(Ref, Ref)>;
+        let mut placed = None;
+        for step in steps {
+            let StepRef::Occurrence(occurrence) = &step.occurrence else {
+                return None;
+            };
+            if step.configuration.is_some() {
+                return None;
+            }
+            let occurrence = occurrence.as_str();
+            let usage = self.b.occurrence_step_refs.get(occurrence)?;
+            let (parent, child) = *self.b.occurrence_definitions.get(occurrence)?;
+            let relating = match ends {
+                Some((_, last)) if last != parent => return None,
+                Some((first, _)) => first,
+                None => parent,
+            };
+            ends = Some((relating, child));
+            usages.push(*usage);
+            placed = self.b.occurrence_prototypes.get(occurrence);
+        }
+        let (relating, related) = ends?;
+        let (prototype, shape) = placed?;
+        let place = Place {
+            usages,
+            relating,
+            related,
+        };
+        Some((place, prototype.as_str(), *shape))
     }
 
     pub(super) fn semantic_aspect(&mut self, side: &Side) -> Ref {
@@ -317,10 +358,10 @@ impl<'a> Writer<'_, 'a> {
                 feature
             }
             [Part::Component {
-                usage,
+                place,
                 shape: prototype,
                 items,
-            }] => self.component(*usage, *prototype, items, shape, again),
+            }] => self.component(place, *prototype, items, shape, again),
             parts => {
                 let composite = if entity == DATUM_FEATURE {
                     self.b.emitter.emit_raw(
@@ -370,13 +411,13 @@ impl<'a> Writer<'_, 'a> {
     /// another component aspect.
     fn component(
         &mut self,
-        usage: Ref,
+        place: &Place,
         prototype: Ref,
         items: &[Ref],
         shape: Ref,
         again: bool,
     ) -> Ref {
-        let key = (usage, items.to_vec());
+        let key = (place.usages.clone(), items.to_vec());
         if let (Some(held), false) = (self.aspects.components.get(&key), again) {
             return *held;
         }
@@ -390,12 +431,38 @@ impl<'a> Writer<'_, 'a> {
         } else {
             self.plain_aspect(&side)
         };
+        let location = self.component_location(place);
         let aspect = self.b.emitter.emit(
             "COMPONENT_PATH_SHAPE_ASPECT",
-            &format!("'','',{shape},.T.,{usage},{component}"),
+            &format!("'','',{shape},.T.,{location},{component}"),
         );
         self.aspects.components.entry(key).or_insert(aspect);
         aspect
+    }
+
+    /// The usage of a component of the assembly itself, or else the designator
+    /// of the path of usages.
+    fn component_location(&mut self, place: &Place) -> Ref {
+        if let [usage] = place.usages[..] {
+            return usage;
+        }
+        if let Some(location) = self.aspects.locations.get(&place.usages) {
+            return *location;
+        }
+        let location = self.b.emitter.emit(
+            "MULTI_LEVEL_REFERENCE_DESIGNATOR",
+            &format!(
+                "{},'','',{},{},$,{}",
+                string(&format!("path {}", refs(&place.usages))),
+                place.relating,
+                place.related,
+                refs(&place.usages)
+            ),
+        );
+        self.aspects
+            .locations
+            .insert(place.usages.clone(), location);
+        location
     }
 
     fn emit_aspect(&mut self, entity: &'static str, name: &str, shape: Ref) -> Ref {

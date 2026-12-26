@@ -95,10 +95,12 @@ mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
+mod loss_names;
 mod natural_bound;
 mod non_manifold;
 mod ownership;
 mod parallel;
+mod part_properties;
 mod pmi;
 mod representations;
 mod sphere_frame;
@@ -720,6 +722,11 @@ pub(crate) struct Builder<'a> {
     body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
     definition_shapes: FastMap<String, Ref>,
+    /// The `PRODUCT_DEFINITION`s of each definition of the document: its own,
+    /// and one for each split instance of it.
+    definition_refs: FastMap<String, Vec<Ref>>,
+    /// The `PRODUCT_DEFINITION` of a document that states no structure.
+    default_product_definition: Option<Ref>,
     shape_representations: FastMap<Ref, Ref>,
     body_shape_refs: FastMap<String, Ref>,
     pub(crate) body_item_refs: FastMap<String, Vec<Ref>>,
@@ -731,6 +738,9 @@ pub(crate) struct Builder<'a> {
     product_step_refs: FastMap<String, Ref>,
     occurrence_step_refs: FastMap<String, Ref>,
     occurrence_prototypes: FastMap<String, (String, Ref)>,
+    /// The `PRODUCT_DEFINITION`s that the usage of each occurrence relates: the
+    /// assembly and the component.
+    occurrence_definitions: FastMap<String, (Ref, Ref)>,
     occurrence_cdsr_refs: BTreeMap<String, (Ref, Ref)>,
     hidden_occurrences: Vec<OccurrenceId>,
     tessellation_step_refs: FastMap<String, Ref>,
@@ -742,6 +752,7 @@ pub(crate) struct Builder<'a> {
     scaffolding: usize,
     pmi_step_refs: FastMap<String, Ref>,
     written_appearance_bindings: BTreeSet<AppearanceBindingId>,
+    /// The source attributes written as item names or as attributes of parts.
     written_attributes: FastSet<String>,
     member_names: std::sync::OnceLock<FastMap<&'a str, Option<usize>>>,
     topology_targets: std::sync::OnceLock<TopologyTargets<'a>>,
@@ -1499,6 +1510,8 @@ impl<'a> Builder<'a> {
             ),
             default_product_definition_shape: None,
             definition_shapes: FastMap::default(),
+            definition_refs: FastMap::default(),
+            default_product_definition: None,
             shape_representations: FastMap::default(),
             body_shape_refs: FastMap::with_capacity_and_hasher(
                 geom.bodies.len(),
@@ -1519,6 +1532,7 @@ impl<'a> Builder<'a> {
             product_step_refs: FastMap::default(),
             occurrence_step_refs: FastMap::default(),
             occurrence_prototypes: FastMap::default(),
+            occurrence_definitions: FastMap::default(),
             occurrence_cdsr_refs: BTreeMap::new(),
             hidden_occurrences: Vec::new(),
             tessellation_step_refs: FastMap::default(),
@@ -1725,6 +1739,7 @@ impl<'a> Builder<'a> {
         self.emit_layers();
         self.emit_layer_visibility();
         self.emit_validation_properties(context);
+        self.emit_part_properties(context);
     }
 
     fn used_surfaces(&self) -> FastSet<&'a str> {
@@ -2314,7 +2329,8 @@ impl<'a> Builder<'a> {
                 );
             }
             let mut assigned = Vec::new();
-            let mut unsupported = 0usize;
+            let mut unsupported = Vec::new();
+            let mut widened = Vec::new();
             for item in layer.items {
                 let references = match &item.entity {
                     PresentationItem::Body { body } => self
@@ -2386,24 +2402,43 @@ impl<'a> Builder<'a> {
                         Vec::new()
                     }
                     PresentationItem::Tessellation { tessellation } => self
-                        .tessellation_step_refs
+                        .mesh_step_refs
                         .get(tessellation.as_str())
                         .copied()
                         .into_iter()
                         .collect(),
                 };
                 if references.is_empty() {
-                    unsupported += 1;
+                    unsupported.push(item.entity);
                 } else {
                     assigned.extend(references);
+                    if item.path.is_some() {
+                        widened.push(item.entity);
+                    }
                 }
             }
-            if unsupported > 0 {
+            let mut distinct = HashSet::new();
+            assigned.retain(|reference| distinct.insert(*reference));
+            if !unsupported.is_empty() {
                 self.loss(
                     StepLossCode::LayerItemWithoutCarrier,
                     format!(
-                        "layer '{}' has {unsupported} item(s) without a writable STEP carrier",
-                        layer.name
+                        "layer '{}' has {} item(s) without a writable STEP carrier: {}",
+                        layer.name,
+                        unsupported.len(),
+                        loss_names::layer_items(&unsupported)
+                    ),
+                );
+            }
+            if !widened.is_empty() {
+                self.loss(
+                    StepLossCode::LayerItemInstanceWidened,
+                    format!(
+                        "layer '{}' has {} item(s) of one placed instance, written for every \
+                         instance of their definition: {}",
+                        layer.name,
+                        widened.len(),
+                        loss_names::layer_items(&widened)
                     ),
                 );
             }
@@ -2467,6 +2502,7 @@ impl<'a> Builder<'a> {
             "PRODUCT_DEFINITION",
             &format!("{},'',{formation},{pd_ctx}", string("design")),
         );
+        self.default_product_definition.get_or_insert(product_def);
         self.emitter
             .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{product_def}"))
     }
@@ -2750,6 +2786,10 @@ impl<'a> Builder<'a> {
                     string(description)
                 ),
             );
+            self.definition_refs
+                .entry(base.as_str().to_owned())
+                .or_default()
+                .push(definition);
             let shape = self
                 .emitter
                 .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{definition}"));
@@ -2930,6 +2970,10 @@ impl<'a> Builder<'a> {
             );
             self.occurrence_step_refs
                 .insert(occurrence.id.as_str().to_owned(), usage);
+            self.occurrence_definitions.insert(
+                occurrence.id.as_str().to_owned(),
+                (parent_definition, child_definition),
+            );
             if let Some(&shape) = self.definition_shapes.get(child_product.as_str()) {
                 let prototype = graph
                     .shared_products
@@ -4015,6 +4059,14 @@ impl<'a> Builder<'a> {
                 if let Some(item) = self.tessellation_step_refs.get(mesh.id.as_str()).copied() {
                     hidden.push(item);
                 }
+            }
+            let of_hidden_body = mesh
+                .of
+                .body()
+                .and_then(|body| self.bodies.get(body.as_str()))
+                .is_some_and(|body| body.visible == Some(false));
+            if of_hidden_body {
+                hidden.extend(self.mesh_step_refs.get(mesh.id.as_str()).copied());
             }
         }
         self.hidden_bodies_without_items
@@ -5885,18 +5937,22 @@ impl Builder<'_> {
                 ),
             );
         }
-        let bom_property_count = self
+        let titled = self
             .ir
             .model
             .product_definitions
             .iter()
-            .map(|product| product.bom_properties.len())
-            .sum::<usize>();
-        if bom_property_count > 0 {
+            .filter(|product| product.title.is_some())
+            .map(|product| product.id.as_str())
+            .collect::<Vec<_>>();
+        if !titled.is_empty() {
             self.loss(
-                StepLossCode::ProductBomPropertyOmitted,
+                StepLossCode::ProductTitleOmitted,
                 format!(
-                    "{bom_property_count} product BOM property value(s) were not represented in STEP"
+                    "{} product title(s), stated apart from the name, were not represented in \
+                     STEP: {}",
+                    titled.len(),
+                    pmi::listed(titled.iter().copied())
                 ),
             );
         }

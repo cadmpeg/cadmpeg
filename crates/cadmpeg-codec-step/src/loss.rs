@@ -98,6 +98,8 @@ pub(crate) enum StepLossCode {
     NoExportableSolids,
     LayerItemWithoutCarrier,
     LayerHierarchyFlattened,
+    /// A layer item of one placed instance is written for every instance.
+    LayerItemInstanceWidened,
     OccurrenceUnresolvedParent,
     OccurrenceNoLocalProduct,
     OccurrencePlacementNotRigid,
@@ -156,6 +158,11 @@ pub(crate) enum StepLossCode {
     AssemblyJointOmitted,
     ProductNonPartKind,
     ProductBomPropertyOmitted,
+    /// The summary title of a product definition was not represented.
+    ProductTitleOmitted,
+    /// A material or mass property has no written product definition or no
+    /// STEP form.
+    MaterialPropertyNotWritten,
     OccurrenceExternalProduct,
     ExternalDocumentReduced,
     OccurrenceNoWritableProduct,
@@ -359,6 +366,7 @@ impl StepLossCode {
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
+            Self::LayerItemInstanceWidened => "layer.item-instance-widened",
             Self::OccurrenceUnresolvedParent => "occurrence.unresolved-parent",
             Self::OccurrenceNoLocalProduct => "occurrence.no-local-product",
             Self::OccurrencePlacementNotRigid => "occurrence.placement-not-rigid",
@@ -423,6 +431,8 @@ impl StepLossCode {
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
             Self::ProductBomPropertyOmitted => "product.bom-property-omitted",
+            Self::ProductTitleOmitted => "product.title-omitted",
+            Self::MaterialPropertyNotWritten => "material.property-not-written",
             Self::OccurrenceExternalProduct => "occurrence.external-product",
             Self::ExternalDocumentReduced => "product.external-document-reduced",
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
@@ -576,6 +586,7 @@ impl StepLossCode {
             | Self::AssemblyJointOmitted
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
             | Self::SourceAssociationOmitted
@@ -635,6 +646,8 @@ impl StepLossCode {
             | Self::DrawingFactUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
+            | Self::MaterialPropertyNotWritten
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
@@ -643,6 +656,7 @@ impl StepLossCode {
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
+            | Self::LayerItemInstanceWidened
             | Self::HiddenBodyVisibilityUnsupported
             | Self::HiddenAppearanceVisibilityUnsupported
             | Self::HiddenPresentationLayerVisibilityUnsupported
@@ -950,6 +964,7 @@ mod tests {
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",
+                "layer.item-instance-widened",
                 "occurrence.unresolved-parent",
                 "occurrence.no-local-product",
                 "occurrence.placement-not-rigid",
@@ -1006,6 +1021,8 @@ mod tests {
                 "assembly.joint-omitted",
                 "product.non-part-kind",
                 "product.bom-property-omitted",
+                "product.title-omitted",
+                "material.property-not-written",
                 "occurrence.external-product",
                 "product.external-document-reduced",
                 "occurrence.no-writable-product",
