@@ -2,7 +2,7 @@
 
 # Graphisoft ArchiCAD PLN/PLA open items
 
-### PL-0000. `ROF FDB ` `BL` header descriptor bytes (`+0x09..+0x0B`) and inner payload checksum (`+0x21`)
+### PL-5391. `ROF FDB ` `BL` header descriptor bytes (`+0x09..+0x0B`) and inner payload checksum (`+0x21`)
 
 **Question.** What exact fields do bytes `+0x09` and `+0x0A` encode across `BL` block kinds, and which checksum or hash algorithm produces the `u32` LE word at `+0x21` before inner `QuickLZ` streams?
 
@@ -10,7 +10,7 @@
 
 **Need.** Compare minimal `ROF FDB ` v2 project files with single-byte payload edits inside a compressed `BL` block to identify the `+0x09..+0x0B` flags and `+0x21` checksum algorithm.
 
-### PL-0000A. `0xFDE9`, `0xFDEA`, and `0xFDEB` directory/index semantics and root header word (`0x3F`)
+### PL-5391A. `0xFDE9`, `0xFDEA`, and `0xFDEB` directory/index semantics and root header word (`0x3F`)
 
 **Question.** How do `0xFDE9` (primary directory), `0xFDEA` (cluster descriptors), and `0xFDEB` (secondary index) map GUIDs to file offsets and `ZBLK` super-blocks, and what version/build value does the `u32` LE word at `0x3F` inside `0xFDE8` represent?
 
@@ -18,7 +18,7 @@
 
 **Need.** Save minimal projects across known ArchiCAD releases (for example 22 through 28) and diff `0xFDE8`..`0xFDEB` after adding a single element to verify the version/build word and directory entry structure.
 
-### PL-0000B. `.pla` archive embedded-library framing vs `.pln` solo projects
+### PL-5391B. `.pla` archive embedded-library framing vs `.pln` solo projects
 
 **Question.** Do ArchiCAD 17+ `.pla` archive files add extra block kinds or trailing embedded-library sections beyond the standard `.pln` `ROF FDB ` v2 stream?
 
@@ -26,7 +26,7 @@
 
 **Need.** Inspect a minimal saved `.pla` archive alongside its equivalent `.pln` solo project to verify whether library parts and textures live solely inside `BL` blocks or in a distinct archive trailer.
 
-### PL-0000C. Legacy ArchiCAD 6–9 (`MM`/`mm`/`WW`) and ArchiCAD 10–16 container layouts
+### PL-5391C. Legacy ArchiCAD 6–9 (`MM`/`mm`/`WW`) and ArchiCAD 10–16 container layouts
 
 **Question.** What framing, compression, and section-table formats govern legacy ArchiCAD 6–9 (`fmt/1955`) and ArchiCAD 10–16 project files preceding the `ROF FDB ` container?
 
