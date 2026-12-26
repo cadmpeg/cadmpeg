@@ -1231,6 +1231,28 @@ pub(crate) struct MacroMesh {
     pub(crate) faces: (usize, u32),
 }
 
+/// What a reference of a macro feature names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MacroReference {
+    Entity(WalkedEntity),
+    /// The point or curve at `slot` of the sketch `sketch`.
+    InSketch {
+        sketch: u32,
+        slot: u16,
+    },
+}
+
+/// What a part of a macro feature (`moMacroFeature_c`) holds.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct WalkedMacro {
+    /// What each reference that the user selected names, in stream order.
+    pub(crate) references: Vec<Option<MacroReference>>,
+    /// The selection mark of each reference.
+    pub(crate) marks: Vec<u32>,
+    /// The name, the type word and the text of each setting.
+    pub(crate) settings: Vec<(String, u32, String)>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeshSource {
     Held,
@@ -1514,6 +1536,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) chamfers: Vec<WalkedChamfer>,
     pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
+    pub(crate) macros: Vec<(u32, WalkedMacro)>,
+    /// The sketch and the slot that each sketch entity component names, with the place of the
+    /// component.
+    pub(crate) sketch_slots: Vec<(usize, u32, u16)>,
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     pub(crate) handle_value: Option<f64>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
@@ -1793,6 +1819,8 @@ snapshot_fields! {
         profile_names,
         member_parts,
         plain_domes,
+        sketch_slots,
+        macros,
         slots,
         selections,
         contour_holders,
@@ -1929,6 +1957,8 @@ impl<'b> Reader<'b> {
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
+            macros: Vec::new(),
+            sketch_slots: Vec::new(),
             displayed: Vec::new(),
             handle_value: None,
             feature_children: Vec::new(),

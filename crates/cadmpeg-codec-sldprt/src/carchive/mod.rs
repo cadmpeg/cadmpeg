@@ -132,6 +132,7 @@ pub(crate) struct Walk {
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    pub(crate) macros: Vec<(u32, reader::WalkedMacro)>,
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     /// The features that stand in place in the object of another feature, by where they end.
@@ -536,6 +537,7 @@ fn finish(
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        macros: r.macros,
         displayed: r.displayed,
         feature_children: r.feature_children,
         nested_features: r.nested_features,

@@ -554,6 +554,8 @@ pub(crate) enum SldprtLossCode {
     DesignMoldOperandNative => ("design.mold-operand-native", Warning, DecodeDiagnostic),
     /// A gusset keeps the dimensions of its shape as native options.
     DesignGussetShapeNative => ("design.gusset-shape-native", Warning, DecodeDiagnostic),
+    /// A macro feature keeps its references, settings and dimensions as native options.
+    DesignMacroOperandNative => ("design.macro-operand-native", Warning, DecodeDiagnostic),
 
     DesignExtrudeProfileUnresolved => ("design.extrude-profile-unresolved", Warning, DecodeDiagnostic),
     DesignOperandNative => ("design.operand-native", Warning, DecodeDiagnostic),
@@ -1163,6 +1165,7 @@ mod tests {
                 "design.weld-bead-native",
                 "design.mold-operand-native",
                 "design.gusset-shape-native",
+                "design.macro-operand-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",

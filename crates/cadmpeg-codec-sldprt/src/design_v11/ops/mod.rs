@@ -133,6 +133,7 @@ pub(super) struct Out {
     copied_seeds: Vec<FeatureId>,
     /// The fill patterns.
     fill_patterns: Vec<FeatureId>,
+    macros: Vec<FeatureId>,
     named_bodies: Vec<FeatureId>,
     partly_named_seeds: Vec<FeatureId>,
     contradicted_axes: Vec<FeatureId>,
@@ -554,6 +555,10 @@ impl Out {
                 format_args!("the decoder does not resolve {operand}"),
             ));
         }
+        notes.extend(SldprtLossCode::DesignMacroOperandNative.notes_about(
+            &self.macros,
+            "the macro feature keeps its references, settings and dimensions as native options",
+        ));
         notes.extend(SldprtLossCode::DesignPatternLayoutNative.notes_about(
             &self.fill_patterns,
             "the fill pattern keeps its layout, and the seed that a pattern makes itself, as \
