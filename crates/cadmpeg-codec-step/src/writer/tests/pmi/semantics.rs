@@ -415,6 +415,62 @@ fn a_nominal_that_a_parameter_drives_is_written_as_its_value() {
     }
 }
 
+/// The zone of a fit is about a positive size: a nominal that the negative of a
+/// parameter drives takes the deviations beside the fit, and not the fit.
+#[test]
+fn a_negated_parameter_leaves_out_its_fit() {
+    const STATED: f64 = -20.0;
+    const UPPER: f64 = 0.021;
+    let binds = |key: &str| {
+        cadmpeg_core::json!({
+            "nominal": {"kind": "negated", "value": format!("test:design:parameter#{key}")}
+        })
+    };
+    let mut ir = cube(vec![
+        dimension("zone", &["left"], "size", &binds("zone")),
+        dimension("named", &["right"], "size", &binds("named")),
+    ]);
+    let fitted = |key: &str, members: &Value| {
+        let mut fit = cadmpeg_core::json!({
+            "fit": {"form_variance": "H", "zone": "hole", "grade": "7", "source": {"kind": "iso286"}}
+        });
+        for (name, value) in members.as_object().expect("object") {
+            fit[name.as_str()] = value.clone();
+        }
+        let value = cadmpeg_core::json!({"kind": "number", "value": STATED});
+        let tolerance = cadmpeg_core::json!({"kind": "fit", "value": fit});
+        let members = cadmpeg_core::json!({"value": value, "tolerance": tolerance});
+        parameter(key, 1, 0, &members)
+    };
+    let zone = cadmpeg_core::json!({"deviations": {"kind": "own", "lower": 0.0, "upper": UPPER}});
+    ir.design.parameters = vec![fitted("zone", &zone), fitted("named", &none())];
+    for schema in EDITIONS {
+        let (text, report) = write(&ir, schema);
+        assert!(!text.contains("LIMITS_AND_FITS"), "{text}");
+        // The severed parameter of the two dimensions, and the fit.
+        assert_eq!(
+            charged(&report)
+                .iter()
+                .map(|(code, _)| *code)
+                .collect::<Vec<_>>(),
+            [StepLossCode::PmiAnnotationReduced; 2]
+        );
+        let back = read(&text);
+        for name in ["zone", "named"] {
+            let nominal = named_dimension(&back, name).literal_nominal();
+            let nominal = nominal.expect("a nominal").value.get();
+            assert!((nominal + STATED).abs() < 1.0e-12, "{name}");
+        }
+        let tolerance = &named_dimension(&back, "zone").tolerance;
+        let Some(Tolerance::Deviations(Deviations { lower, upper })) = tolerance else {
+            panic!("{tolerance:?}");
+        };
+        assert!((lower.get() + UPPER).abs() < 1.0e-12);
+        assert!(upper.get().abs() < 1.0e-12);
+        assert_eq!(named_dimension(&back, "named").tolerance, None);
+    }
+}
+
 #[test]
 fn a_bound_nominal_uses_the_active_configuration_cache() {
     use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, ParameterOverride};

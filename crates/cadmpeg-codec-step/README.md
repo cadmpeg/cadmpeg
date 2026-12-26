@@ -78,8 +78,9 @@ The writer writes BOM properties as user-defined attributes of each emitted
 product definition. AP203 edition 1 has no `GENERAL_PROPERTY` and reports
 `product.bom-property-omitted`. The same code reports properties whose product
 definition has no output carrier, whose value is empty, or whose name is reserved
-for semantic text, validation properties, or material properties. STEP does not identify which
-attributes a parts list uses, so these properties decode as source attributes.
+for semantic text, validation properties, or material properties. Spaces around
+a reserved name do not count. STEP does not identify which attributes a parts
+list uses, so these properties decode as source attributes.
 
 STEP user-defined part attributes with one text, integer, or real value retain
 their name and value on write. Other source attributes remain subject to
@@ -107,7 +108,8 @@ paths have no writable target and report `pmi.annotation-not-written`.
 A parameter-bound nominal uses the cache selected by the active configuration
 and arrangements. It uses the parameter's tolerance when the dimension states
 none. Negated parameters reverse the deviations
-and their order. A parameter of unknown or incompatible quantity supplies
+and their order, and leave out a fit, whose zone is about a positive size;
+`pmi.annotation-reduced` reports the fit. A parameter of unknown or incompatible quantity supplies
 neither a nominal nor a tolerance. `pmi.annotation-reduced` reports the severed
 parameter link, including when its stored value is written.
 

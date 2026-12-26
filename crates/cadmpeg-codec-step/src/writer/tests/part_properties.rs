@@ -92,9 +92,17 @@ fn an_empty_bom_property_is_charged_and_not_written() {
 #[test]
 fn a_bom_property_that_has_no_form_is_named() {
     let ir = with_bom(&[("Material Property", "steel"), ("stock code", "A-1")]);
-    let (_, report) = written_step(&ir, StepSchema::Ap214);
-    let omitted = charged(&report, StepLossCode::ProductBomPropertyOmitted);
-    assert_eq!(omitted, 1);
+    for reserved in ["Material Property", " semantic text "] {
+        let ir = with_bom(&[(reserved, "steel"), ("stock code", "A-1")]);
+        let (text, report) = written_step(&ir, StepSchema::Ap214);
+        let omitted = charged(&report, StepLossCode::ProductBomPropertyOmitted);
+        assert_eq!(omitted, 1, "{reserved}");
+        let back = decode_source(text);
+        let model = &back.ir().model;
+        assert!(model.pmi.is_empty(), "{reserved}: {:?}", model.pmi);
+        let names = model.attributes.iter().map(|row| row.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["stock code"], "{reserved}");
+    }
 
     let (text, report) = written_step(&ir, StepSchema::Ap203Edition1);
     let omitted = charged(&report, StepLossCode::ProductBomPropertyOmitted);

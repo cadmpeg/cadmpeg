@@ -90,11 +90,20 @@ impl<'a> Writer<'_, 'a> {
         }
         let bound = stated.nominal.is_some() && stated.literal_nominal().is_none();
         let resolved = dimension.literal_nominal().is_some();
+        let turned_fit = stated.tolerance.is_none()
+            && matches!(&stated.nominal, Some(Dimension::Negated(id))
+            if self.parameters.get(id.as_str()).is_some_and(|parameter| {
+                matches!(parameter.tolerance, Some(Tolerance::Fit { .. }))
+            }));
         let dropped = [
             (bound && !resolved, "a nominal that a parameter drives"),
             (
                 bound && resolved,
                 "the parameter that drives their nominal, whose value is written",
+            ),
+            (
+                turned_fit,
+                "the fit of a parameter whose negative drives a nominal",
             ),
             (
                 dimension.decimals.is_some(),
@@ -632,31 +641,19 @@ fn parameter_quantity(parameter: &DesignParameter) -> Option<PmiQuantity> {
 }
 
 /// `tolerance` of a value with the opposite sign.
+///
+/// The zone of a fit is about a positive size, so only the deviations of a fit
+/// remain.
 fn opposite(tolerance: &Tolerance) -> Option<Tolerance> {
     let turned = |deviations: &Deviations| {
         Some(Deviations {
-            lower: FiniteReal::new(-deviations.upper.get())?,
-            upper: FiniteReal::new(-deviations.lower.get())?,
+            lower: FiniteReal::new(0.0 - deviations.upper.get())?,
+            upper: FiniteReal::new(0.0 - deviations.lower.get())?,
         })
     };
     Some(match tolerance {
         Tolerance::Deviations(deviations) => Tolerance::Deviations(turned(deviations)?),
-        Tolerance::Fit {
-            fit,
-            mate,
-            deviations,
-        } => Tolerance::Fit {
-            fit: fit.clone(),
-            mate: mate.clone(),
-            deviations: match deviations {
-                Some(FitDeviations::Cell(stated)) => Some(FitDeviations::Cell(turned(stated)?)),
-                Some(FitDeviations::Own(stated)) => Some(FitDeviations::Own(turned(stated)?)),
-                Some(FitDeviations::Unchecked(stated)) => {
-                    Some(FitDeviations::Unchecked(turned(stated)?))
-                }
-                None => None,
-            },
-        },
+        Tolerance::Fit { .. } => Tolerance::Deviations(turned(tolerance.deviations()?)?),
         Tolerance::SingleLimit(LimitSide::Minimum) => Tolerance::SingleLimit(LimitSide::Maximum),
         Tolerance::SingleLimit(LimitSide::Maximum) => Tolerance::SingleLimit(LimitSide::Minimum),
         Tolerance::General | Tolerance::Basic => tolerance.clone(),

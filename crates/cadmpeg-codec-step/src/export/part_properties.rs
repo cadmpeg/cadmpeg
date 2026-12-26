@@ -154,7 +154,7 @@ impl Builder<'_> {
             Some("their product definition is not written")
         } else if RESERVED_NAMES
             .iter()
-            .any(|reserved| name.eq_ignore_ascii_case(reserved))
+            .any(|reserved| name.trim().eq_ignore_ascii_case(reserved))
         {
             Some("STEP practice gives their name another meaning")
         } else {
