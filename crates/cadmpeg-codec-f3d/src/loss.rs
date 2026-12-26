@@ -440,6 +440,8 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionAngleSectorUnread,
+    DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
     FeaturePositionOrderAssumed,
     ParameterOwnerTrailerFlagUninterpreted,
@@ -1462,6 +1464,8 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
+            Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
             Self::FeaturePositionOrderAssumed => "feature.position-order-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
@@ -2566,6 +2570,8 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionAngleSectorUnread
+            | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
             | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
@@ -3340,6 +3346,8 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionAngleSectorUnread
+            | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
             | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
@@ -4291,6 +4299,8 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.angle-sector-unread",
+                "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",
                 "feature.position-order-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",

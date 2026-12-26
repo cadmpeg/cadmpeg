@@ -876,7 +876,7 @@ fn restate(
         if layouts.consumed(&constraint.id) {
             continue;
         }
-        let (statement, unbound) = relation(
+        let (mut statement, unbound) = relation(
             constraint,
             (name, stated),
             owner,
@@ -885,6 +885,7 @@ fn restate(
             &anchor,
             out,
         );
+        relations::state_sector(&mut statement, &constraint.definition);
         let Statement::Relations(relation, _) = &statement else {
             losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
                 "sketch relation {} names one point for all operands; the point states the coincidence, and the design holds no relation record for it",

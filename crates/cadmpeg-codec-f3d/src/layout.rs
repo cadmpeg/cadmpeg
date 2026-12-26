@@ -12597,6 +12597,16 @@ pub(crate) mod sketch_item_dimension_frame_angular {
     pub(crate) const LEN: usize = 146;
     /// Offset of `angle` (`f64`, little-endian). Spec §Records of a Sketch item.
     pub(crate) const ANGLE: usize = 0;
+    /// Offset of `quadrant` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const QUADRANT: usize = 8;
+    /// Offset of `first_line_end` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const FIRST_LINE_END: usize = 18;
+    /// Offset of `first_line_start` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const FIRST_LINE_START: usize = 42;
+    /// Offset of `second_line_end` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SECOND_LINE_END: usize = 66;
+    /// Offset of `second_line_start` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SECOND_LINE_START: usize = 90;
 }
 
 /// Byte offsets for the `sketch_item_dimension_frame_text` record.
