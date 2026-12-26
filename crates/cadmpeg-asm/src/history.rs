@@ -116,38 +116,53 @@ pub fn walk_bulletin_boards(
     Some(position)
 }
 
-/// Materialize the `RecordTable` of one historical state.
-///
-/// `versions` maps each live entity slot to its record revision; `lookup`
-/// returns the record of a revision. The result is ordered by record index.
-/// It is `None` when `versions` is empty, a revision has no record, a
-/// record's index differs from its slot, or a non-negative reference leaves
-/// the slot set.
-pub fn materialize_record_table<'a>(
-    versions: &BTreeMap<i64, i64>,
+fn materialize_slots<'v, T>(
+    versions: impl IntoIterator<Item = (&'v i64, &'v i64)>,
+    mut load: impl FnMut(i64, i64) -> Option<T>,
+) -> Option<Vec<T>> {
+    let mut versions: Vec<_> = versions.into_iter().collect();
+    versions.sort_unstable();
+    let records: Vec<_> = versions
+        .into_iter()
+        .map(|(&slot, &revision)| load(slot, revision))
+        .collect::<Option<_>>()?;
+    (!records.is_empty()).then_some(records)
+}
+
+/// The record table of one historical state, ordered by slot. `versions` maps
+/// each live entity slot to its record revision, `live` tells whether it holds
+/// a slot, and `lookup` resolves a revision to its archived record. `None`
+/// when the state has no slot, a revision is missing, a record does not carry
+/// its slot, or a non-negative reference names a slot that is not live.
+pub fn materialize_record_refs<'v, 'a>(
+    versions: impl IntoIterator<Item = (&'v i64, &'v i64)>,
+    live: impl Fn(i64) -> bool,
     lookup: impl Fn(i64) -> Option<&'a Record>,
-) -> Option<Vec<Record>> {
-    if versions.is_empty() {
-        return None;
-    }
-    let mut records = Vec::new();
-    for (&entity_ref, &record_ref) in versions {
-        let record = lookup(record_ref)?;
-        if i64::try_from(record.index).ok() != Some(entity_ref) {
-            return None;
-        }
-        for token in &*record.tokens {
-            let Token::Ref(reference) = token else {
-                continue;
-            };
-            if *reference >= 0 && !versions.contains_key(reference) {
-                return None;
-            }
-        }
-        records.push(record.clone());
-    }
-    records.sort_unstable_by_key(|a| a.index);
-    Some(records)
+) -> Option<Vec<&'a Record>> {
+    materialize_slots(versions, |slot, revision| {
+        let record = lookup(revision)?;
+        let dead = |token: &Token| matches!(token, Token::Ref(to) if *to >= 0 && !live(*to));
+        (i64::try_from(record.index) == Ok(slot) && !record.tokens.iter().any(dead))
+            .then_some(record)
+    })
+}
+
+/// The table of [`materialize_record_refs`], read from an archive that packs
+/// its records.
+pub fn materialize_archived_records<'v>(
+    versions: impl IntoIterator<Item = (&'v i64, &'v i64)>,
+    live: impl Fn(i64) -> bool,
+    lease: &ArchiveLease<'_>,
+    ledger: &MemoryLedger,
+    authority: ExecutionAuthority,
+) -> Option<Vec<ArchivedRecord>> {
+    let archive = lease.archive();
+    materialize_slots(versions, |slot, revision| {
+        let key = archive.record_key(revision)?;
+        let closed = archive.nonneg_refs(key).iter().all(|to| live(to.get()));
+        (closed && archive.slot_of(key)?.get() == slot)
+            .then(|| lease.materialize_as(key, ledger, authority).ok())?
+    })
 }
 
 pub(crate) const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";

@@ -19,8 +19,8 @@ use crate::history::body_producers::{
     TopologyStableBodyRevision,
 };
 use crate::history::historical_record_archive;
+use crate::history::history_bodies::materialize_hashed_table;
 use crate::history::insert_only_active_record_count;
-use crate::history::materialize_record_table;
 use crate::history::profile_face_groups::profile_face_group_cardinality_candidates;
 use crate::history::selection::bind_edge_identity_history;
 use crate::history::selection::bind_selection_history;
@@ -1138,7 +1138,7 @@ fn materialized_record_table_normalizes_revision_references() {
     archived_bytes.push(0x11);
     let (state, archive) = revised_record_archive(&archived_bytes, "edge", "edge");
     let archive = archive.expect("complete historical record archive");
-    let table = materialize_record_table(
+    let table = materialize_hashed_table(
         &state
             .2
             .iter()

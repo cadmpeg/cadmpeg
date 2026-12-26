@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_asm::history::materialize_record_table;
+use cadmpeg_asm::history::materialize_record_refs;
 use cadmpeg_core::decode::{unique_index, work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
@@ -88,9 +88,11 @@ pub(super) fn read(
         if !work.charge_by(work_units(versions.len())) {
             return Err(Cut::Bounded);
         }
-        let Some(table) =
-            materialize_record_table(versions, |revision| stream.archive.get(&revision))
-        else {
+        let Some(table) = materialize_record_refs(
+            versions,
+            |slot| versions.contains_key(&slot),
+            |revision| stream.archive.get(&revision),
+        ) else {
             return Ok(());
         };
         for plate in candidates {

@@ -264,12 +264,11 @@ pub(super) const fn class_chain_matched_schema(schema: u32) -> bool {
     legacy_schema(schema) || schema == 43
 }
 
-pub(super) fn records_by_index(records: &[Record]) -> HashMap<i64, &Record> {
-    cadmpeg_core::decode::unique_index(
-        records
-            .iter()
-            .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
-    )
+pub(super) fn records_by_index<R: AsRef<Record>>(records: &[R]) -> HashMap<i64, &Record> {
+    cadmpeg_core::decode::unique_index(records.iter().filter_map(|record| {
+        let record = record.as_ref();
+        Some((i64::try_from(record.index).ok()?, record))
+    }))
     .into_iter()
     .filter_map(|(index, record)| Some((index, record?)))
     .collect()
@@ -285,15 +284,16 @@ pub(super) struct Matched {
 pub(super) struct MatchedOwners(HashMap<(u32, u32), HashMap<i64, Matched>>);
 
 impl MatchedOwners {
-    pub(super) fn of(
-        records: &[Record],
+    pub(super) fn of<R: AsRef<Record>>(
+        records: &[R],
         schema: u32,
         usual_qualifier: i64,
         admit: impl Fn(i64) -> bool,
     ) -> Self {
         let mut owners = Self::default();
         for record in records {
-            let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) else {
+            let Some((source, key, owner, qualifier)) = matched_qualified(record.as_ref(), schema)
+            else {
                 continue;
             };
             if !admit(owner) {
