@@ -409,6 +409,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-zw3d"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-container"
 version = "0.7.17"
 dependencies = [
@@ -487,6 +495,7 @@ dependencies = [
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-xt",
+ "cadmpeg-codec-zw3d",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
