@@ -18,6 +18,7 @@ use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
 use crate::records::FeatureInputLane;
 use crate::sole::{sole, unanimous};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, SlopeAngle};
@@ -546,10 +547,7 @@ fn inherited_thread_diameters(
                 let Some(diameter) = major else {
                     continue;
                 };
-                inherited
-                    .entry(thread.id.clone())
-                    .and_modify(|kept| *kept = kept.filter(|kept| *kept == diameter))
-                    .or_insert(Some(diameter));
+                insert_consistent(&mut inherited, thread.id.clone(), diameter);
             }
         }
     }

@@ -980,6 +980,8 @@ pub(super) const CURVE_RECORD_OUTSIDE_ITS_LIST: &str = "sketch-curve-record-outs
 
 pub(super) const ARC_POINTS_DO_NOT_DEFINE_CIRCLE: &str = "arc-points-do-not-define-circle";
 
+const SELECTOR_BIT_0_UNRESOLVED: &str = "curve-index-selector-bit-0-unresolved";
+
 pub(super) fn unresolved_handle_reason(
     payload: &[u8],
     lists: &SketchRecordLists,
@@ -993,18 +995,19 @@ pub(super) fn unresolved_handle_reason(
             CURVE_RECORD_NOT_LISTED
         };
     };
-    if !external_record(payload, offset)
+    let open = !external_record(payload, offset)
         && record_selector(payload, offset)
-            .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0)
-    {
-        return "curve-index-selector-bit-0-unresolved";
-    }
+            .is_some_and(|selector| selector & SELECTOR_OPEN_BIT != 0);
     let indices = match curve_form(payload, offset) {
         Some(CurveForm::Line { start, end }) => [start, end, end],
         Some(CurveForm::Arc {
             start, end, center, ..
         }) => [start, end, center],
-        None => return "curve-form-unread",
+        None => match helper_line(payload, offset) {
+            Some([start, end]) => [start, end, end],
+            None if open => return SELECTOR_BIT_0_UNRESOLVED,
+            None => return "curve-form-unread",
+        },
     };
     for index in indices {
         let Some(point) = sketch.point(index) else {
@@ -1013,6 +1016,9 @@ pub(super) fn unresolved_handle_reason(
         if point_coordinates(payload, point).is_none() {
             return "point-record-coordinates-unread";
         }
+    }
+    if open {
+        return SELECTOR_BIT_0_UNRESOLVED;
     }
     match listed_entity(
         payload,
