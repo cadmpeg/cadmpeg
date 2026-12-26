@@ -50,7 +50,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
+use cadmpeg_ir::topology::{
+    BodyKind, Color, Face, IncreasingParameterInterval, LoopBoundary, PcurveUse, Sense,
+};
 use cadmpeg_ir::units::FinitePoint3;
 
 pub(super) const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
@@ -116,6 +118,8 @@ enum SurfacePlan {
         profile: CurveId,
         base: cadmpeg_ir::math::Point3,
         axis: cadmpeg_ir::units::UnitVector3,
+        profile_range: Option<[f64; 2]>,
+        profile_points: [Option<Point3>; 2],
     },
     Offset {
         support: SurfaceId,
@@ -2440,6 +2444,8 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                     profile,
                     base,
                     axis,
+                    profile_range,
+                    profile_points,
                 },
             ) => {
                 let profile = need(&sources.indices.curves, &profile, "curve")?;
@@ -2449,10 +2455,15 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                     f.ptr(profile)?;
                     f.vector(metres_vec(base, sources.profile));
                     f.vector([axis.x, axis.y, axis.z]);
-                    f.vector([NULL_REAL; 3]);
-                    f.vector([NULL_REAL; 3]);
-                    f.real(NULL_REAL);
-                    f.real(NULL_REAL);
+                    for point in profile_points {
+                        f.vector(
+                            point
+                                .map_or([NULL_REAL; 3], |point| metres_vec(point, sources.profile)),
+                        );
+                    }
+                    let parameters = profile_range.unwrap_or([NULL_REAL; 2]);
+                    f.real(parameters[0]);
+                    f.real(parameters[1]);
                     f.vector([x_axis.x, x_axis.y, x_axis.z]);
                     f.real(NULL_REAL);
                     Ok(())
@@ -2597,10 +2608,35 @@ fn spun_plan(
             "the model states no profile curve",
         ));
     }
+    let curve = sources
+        .ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| &curve.id == revolution.directrix());
+    let range = curve
+        .and_then(|curve| curve.parameter_range)
+        .map(IncreasingParameterInterval::endpoints);
+    let profile_points = if let Some(range) = range {
+        curve_points(curve, range)?
+    } else {
+        [None; 2]
+    };
+    let profile_range = range.map(|range| {
+        if curve.is_some_and(|curve| {
+            matches!(curve.geometry.solved(), Some(SolvedCurveGeometry::Line(_)))
+        }) {
+            range.map(|value| metres(value, sources.profile))
+        } else {
+            range
+        }
+    });
     Ok(SurfacePlan::Spun {
         profile: revolution.directrix().clone(),
         base: revolution.axis_origin().get(),
         axis: revolution.axis_direction(),
+        profile_range,
+        profile_points,
     })
 }
 
