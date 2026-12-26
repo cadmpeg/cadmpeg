@@ -19,6 +19,7 @@ use crate::dialect;
 use crate::history;
 use crate::items;
 use crate::loss::Shapr3dLossCode;
+use crate::names::{self, CallTable, HistoryNameTable};
 use crate::sketch;
 use crate::sqlite::{SqliteDb, WorkspaceSummary};
 
@@ -113,12 +114,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             ir.display_unresolved_meshes(&root);
                         }
                     }
+                    let mut shared_names: Option<HistoryNameTable> = None;
+                    let mut shared_calls: Option<CallTable> = None;
+                    let mut calls_loaded = false;
                     if ctx.depth().scope().holds(ArenaClass::Model) {
-                        match items::read_workspace_items(&db, &summary.settings) {
-                            Ok(ws_items) => {
-                                scan_capped |= ws_items.scan_capped;
-                                items::apply_to_ir(&ws_items, &body_sources, &mut ir, &mut losses)?;
-                            }
+                        let loaded_names = match HistoryNameTable::load(&db) {
+                            Ok(table) => Some(table),
                             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
                                 return Err(error);
                             }
@@ -126,13 +127,92 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
                                     "`workspace` item metadata could not be read: {error}"
                                 )));
+                                None
+                            }
+                        };
+                        let loaded_calls = if loaded_names.is_some() {
+                            calls_loaded = true;
+                            match names::read_calls(&db) {
+                                Ok(table) => Some(table),
+                                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                    return Err(error);
+                                }
+                                Err(error) => {
+                                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
+                                        format!(
+                                            "`workspace` item metadata could not be read: {error}"
+                                        ),
+                                    ));
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        if let (Some(names), Some(calls)) =
+                            (loaded_names.as_ref(), loaded_calls.as_ref())
+                        {
+                            match items::read_workspace_items_with_history(
+                                &db,
+                                &summary.settings,
+                                names,
+                                calls,
+                            ) {
+                                Ok(ws_items) => {
+                                    scan_capped |= ws_items.scan_capped;
+                                    items::apply_to_ir(
+                                        &ws_items,
+                                        &body_sources,
+                                        &mut ir,
+                                        &mut losses,
+                                    )?;
+                                }
+                                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                    return Err(error);
+                                }
+                                Err(error) => {
+                                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
+                                        format!(
+                                            "`workspace` item metadata could not be read: {error}"
+                                        ),
+                                    ));
+                                }
                             }
                         }
+                        shared_names = loaded_names;
+                        shared_calls = loaded_calls;
                     }
                     if summary.has_history_tables {
                         if ctx.depth().scope().holds(ArenaClass::Design) {
-                            let loaded =
-                                history::decode_into(&db, &summary.settings, &mut ir, &mut losses)?;
+                            let loaded = if db.has_table("HistoryTreeNodes") {
+                                if shared_names.is_none() {
+                                    shared_names = Some(HistoryNameTable::load(&db)?);
+                                }
+                                if !calls_loaded {
+                                    shared_calls = match names::read_calls(&db) {
+                                        Ok(table) => Some(table),
+                                        Err(
+                                            error @ (CodecError::ResourceLimit(_)
+                                            | CodecError::Io(_)),
+                                        ) => return Err(error),
+                                        Err(_) => None,
+                                    };
+                                }
+                                if let Some(names) = shared_names.as_ref() {
+                                    history::decode_into(
+                                        &db,
+                                        &summary.settings,
+                                        names,
+                                        shared_calls.as_ref(),
+                                        &mut ir,
+                                        &mut losses,
+                                    )?
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
                             if !loaded {
                                 losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
                                     "workspace carries history tables without a HistoryTreeNodes table",

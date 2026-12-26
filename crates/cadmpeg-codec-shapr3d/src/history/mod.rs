@@ -24,7 +24,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::Shapr3dLossCode;
-use crate::names::{read_calls, HistoryNameTable};
+use crate::names::{CallTable, HistoryNameTable};
 use crate::sqlite::SqliteDb;
 
 use self::dispatch::{decode_step, HistoryContext};
@@ -32,11 +32,15 @@ use self::ids::{root_definition_id, timeline_container_id};
 use self::refs::{load_active_partitions, TopologyResolver};
 use self::tree::HistoryTree;
 
-/// Decode `HistoryTreeNodes` into CADIR design containers and features.
+/// Decode `HistoryTreeNodes` into CADIR design containers and features using
+/// already-loaded `HistoryNames` and call tables so the shared `SQLite` work
+/// budget is not consumed twice.
 /// Returns `Ok(true)` when a `HistoryTreeNodes` table was present.
 pub(crate) fn decode_into(
     db: &SqliteDb<'_>,
     settings: &BTreeMap<String, String>,
+    names: &HistoryNameTable,
+    calls: Option<&CallTable>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -69,23 +73,14 @@ pub(crate) fn decode_into(
         )));
     }
 
-    let names = HistoryNameTable::load(db)?;
-    let calls = read_calls(db).ok();
-    let active = load_active_partitions(db, calls.as_ref())?;
-    if names.scan_capped()
-        || calls.as_ref().is_some_and(|table| table.scan_capped)
-        || active.scan_capped
-    {
+    let active = load_active_partitions(db, calls)?;
+    if names.scan_capped() || calls.is_some_and(|table| table.scan_capped) || active.scan_capped {
         losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
             "history reference or partition scan reached its work bound; references may be incomplete",
         ));
     }
-    let refs = TopologyResolver::from_history(
-        &names,
-        calls.as_ref(),
-        active.partitions,
-        active.imported_bodies,
-    );
+    let refs =
+        TopologyResolver::from_history(names, calls, active.partitions, active.imported_bodies);
 
     let scope_id = ensure_root_scope(ir);
     let unproduced: Vec<_> = ir
@@ -101,7 +96,7 @@ pub(crate) fn decode_into(
             scope.unproduced.insert(body_id);
         }
     }
-    let mut ctx = HistoryContext::new(&tree, &names, &refs, scope_id.clone(), losses);
+    let mut ctx = HistoryContext::new(&tree, names, &refs, scope_id.clone(), losses);
     let mut features: Vec<Feature> = Vec::with_capacity(tree.steps.len());
     let mut members: Vec<Member> = Vec::with_capacity(tree.steps.len());
     for step in &tree.steps {
