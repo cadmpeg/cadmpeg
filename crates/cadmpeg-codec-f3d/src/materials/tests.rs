@@ -1216,6 +1216,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
         bulk.push(hidden);
         bulk.extend_from_slice(&[0x01, 0x01]);
         bulk.extend_from_slice(&member.to_le_bytes());
+        bulk.extend_from_slice(&[0x00, 0x00]);
     }
 
     let stored = cadmpeg_container::member_options(CompressionMethod::Stored);

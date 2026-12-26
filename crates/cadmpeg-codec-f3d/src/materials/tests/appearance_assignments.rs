@@ -35,6 +35,7 @@ fn browser_body_appearance_joins_through_browser_node_guid() {
         bytes.push(0);
         bytes.extend([0x01, 0x01]);
         bytes.extend(entity_suffix.to_le_bytes());
+        bytes.extend([0x00, 0x00]);
     }
 
     assert_eq!(

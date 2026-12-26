@@ -710,20 +710,14 @@ pub(super) struct NodeReferences {
 
 pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
-    let guid_end = fixed_guid_end(record, node_prefix::GUID_CODE_UNIT_COUNT)?;
-    let mut cursor = guid_end.checked_add(2)?;
-    let hidden = match record.get(guid_end..cursor)? {
-        [hidden @ (0 | 1), 0 | 1] => *hidden == 1,
-        _ => return None,
-    };
-    let entity = take_reference(record, &mut cursor)?.into_local()?.0;
-    let creating_scope = take_reference(record, &mut cursor)
-        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
-        .map(|(scope, _)| scope);
+    let payload = super::presentation::parse_browser_node_from_guid(
+        record,
+        node_prefix::GUID_CODE_UNIT_COUNT,
+    )?;
     Some(NodeReferences {
-        hidden,
-        entity,
-        creating_scope,
+        hidden: payload.hidden,
+        entity: payload.entity_suffix,
+        creating_scope: payload.creating_scope,
     })
 }
 

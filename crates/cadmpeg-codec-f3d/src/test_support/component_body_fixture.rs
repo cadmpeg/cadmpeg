@@ -188,6 +188,7 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.push(u8::from(*hidden));
         bulk.extend_from_slice(&[1, 1]);
         bulk.extend_from_slice(&entity.to_le_bytes());
+        bulk.extend_from_slice(&[0, 0]);
     }
     let mut component_entities = vec![COMPONENT];
     if let Some(consumer) = consumer {

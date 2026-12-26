@@ -739,6 +739,7 @@ pub(crate) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, node_guid);
     out.extend_from_slice(&[0, 1, 1]);
     out.extend_from_slice(&985u64.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
     records.push((
         277,
         u64::try_from(out.len()).expect("synthetic Design record offset"),
