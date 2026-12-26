@@ -3,18 +3,23 @@
 //! operand names.
 
 use super::FaceRecipeIndex;
-use crate::test_support::history::{changed_boundary_operand, face_name_tag, tetrahedron_topology};
+use crate::history::face_recipe::own_name::repeated_names;
+use crate::test_support::history::{
+    changed_boundary_operand, face_name_tag, face_operand_21, tetrahedron_topology,
+    unlocated_recipe_reference,
+};
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::ids::brep_face_id;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 fn own_name(operand: &DesignFaceOperand, topology: &AsmHistoricalTopology) -> Option<i64> {
     FaceRecipeIndex::new(topology)
         .resolve_own_name(operand, topology, &WorkBudget::new(10_000))
         .unwrap()
 }
+
 #[test]
 fn two_named_faces_that_bind_the_same_nodes_need_a_complete_name() {
     let mut topology = tetrahedron_topology();
@@ -39,6 +44,7 @@ fn two_named_faces_that_bind_the_same_nodes_need_a_complete_name() {
     .into();
     assert_eq!(own_name(&operand, &topology), None);
 }
+
 #[test]
 fn the_comparison_of_named_faces_stops_at_its_work_limit() {
     let topology = tetrahedron_topology();
@@ -68,4 +74,39 @@ fn a_deleted_face_that_a_recipe_names_alone_needs_no_further_work() {
         let read = index.resolve_deleted_own_name(&operand, &topology, &deleted, &work);
         assert!(matches!(read, Ok(Some((100, found))) if found == sole));
     }
+}
+
+#[test]
+fn a_simple_recipe_keeps_the_faces_that_repeat_its_whole_reference_lists() {
+    let repeated = |names: &[(&str, &[i64])]| {
+        let mut operand = face_operand_21(1, &[0, -1]);
+        operand.resolved_face_slots = vec![100, 101, 102, 103];
+        for (ordinal, (token, numbers)) in (0_u64..).zip(names) {
+            for number in *numbers {
+                let mut reference = unlocated_recipe_reference(1, token, *number, &[]);
+                reference.operand_offset = Some(1);
+                reference.token_offset = 10 + ordinal;
+                operand.recipe_references.push(reference);
+            }
+        }
+        let topology = AsmHistoricalTopology {
+            persistent_subentity_tags: vec![
+                face_name_tag(100, "side", &[3, 7, 8]),
+                face_name_tag(101, "side", &[3, 7]),
+                face_name_tag(101, "cap", &[7]),
+                face_name_tag(102, "cap", &[7]),
+                face_name_tag(103, "side", &[7]),
+            ]
+            .into(),
+            ..AsmHistoricalTopology::default()
+        };
+        repeated_names(&operand, &topology, &WorkBudget::new(1_000)).unwrap()
+    };
+    assert_eq!(repeated(&[("side", &[3, 7])]), BTreeSet::from([101]));
+    assert_eq!(repeated(&[("cap", &[7])]), BTreeSet::from([101, 102]));
+    assert_eq!(
+        repeated(&[("side", &[3, 7]), ("cap", &[7])]),
+        BTreeSet::from([101])
+    );
+    assert!(repeated(&[("side", &[7]), ("cap", &[7])]).is_empty());
 }

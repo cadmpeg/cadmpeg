@@ -37,6 +37,7 @@ use self::closure_ids::ClosureIds;
 mod byte_classes;
 mod claims;
 mod closure_ids;
+mod composites;
 mod csg;
 pub(crate) mod dependencies;
 mod drawing;
@@ -384,6 +385,14 @@ fn decode_exchange_mode(
     {
         (Vec::new(), BTreeMap::new(), None)
     } else {
+        let withheld = match composites::find(exchange, session.ctx)? {
+            Some(composites) => {
+                session.body.losses.push(composites.loss);
+                composites.withheld
+            }
+            None => BTreeSet::new(),
+        };
+        let withheld_records = exchange.withhold(&withheld, session.ctx)?;
         session.charge_pending_ir_entities("step_geometry_decode")?;
         let (mut geometry, carrier_index) =
             geometry::decode(exchange, &mut session.ir, session.ctx)?;
@@ -526,6 +535,7 @@ fn decode_exchange_mode(
         let management = management::decode(
             exchange,
             &product.value,
+            &withheld,
             &mut session.ir,
             session.ctx,
             &mut session.admitted_ir_entities,
@@ -602,6 +612,7 @@ fn decode_exchange_mode(
                 session.ctx,
             )?;
         }
+        exchange.restore(withheld_records, session.ctx)?;
         (
             csg.value.derived,
             topology.value.faces_by_source,
