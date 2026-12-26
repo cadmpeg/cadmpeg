@@ -256,6 +256,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-rvt"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-sat"
 version = "0.7.17"
 dependencies = [
@@ -439,6 +448,7 @@ dependencies = [
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
+ "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
  "cadmpeg-codec-shapr3d",
  "cadmpeg-codec-skp",
