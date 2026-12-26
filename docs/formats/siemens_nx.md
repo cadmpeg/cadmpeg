@@ -1021,7 +1021,31 @@ separate membership-table admission.
 
 The `RMFastLoad` record area carries creation-display relations selected by the section-local class registry entry named `UGS::RM_creation_display_data`. A relation uses one complete self-framed index, linked-index, or target-index row. The selecting class ordinal is the fourth post-flag index of an index row or the third post-marker index of a linked-index or target-index row. The relation retains the registered class definition, row form, ordered decoded indices, exact compact-index tokens, flags, modes, discriminators, and absolute token offsets. In linked-index and target-index rows, the target index is the zero-based ordinal of a member in the section's counted object-ID table; an in-range target retains that member identity. The leading index retains its serialized role only. This framing does not assign a topology kind, display value, color-table index, or inheritance rule.
 
-A `UGS::COLOR_table` offset store carries one counted name roster followed by the part palette. The name roster begins `02 80 d9 01` and contains 217 consecutive frames. Each frame is `byte_len:u8, printable_name[byte_len-2], 00`, where `byte_len >= 2`; entry zero names the background and entries 1 through 216 name the corresponding NX color indices. The palette preamble is `02 14 ff 06 00 f0 02 80 9d 80 c7 00 c0 13 0a c6 01 80 d9 80 c8`, followed by the three background component atoms. Each color record is `05, index_token, 01 80 c8, red, green, blue`. Indices 1 through 127 use the one-byte token equal to the index; indices 128 through 216 use `80, index-1`. A component atom is `00` for zero, `01` for one, a shifted binary32 scalar, or a shifted binary64 scalar. Binary scalar values are divided by four and must produce a finite normalized component in `[0,1]`. The complete table retains all names, normalized components, exact index tokens, exact component atoms, and absolute offsets. A missing name, index discontinuity, changed marker, malformed scalar, component outside `[0,1]`, or truncated record rejects the table atomically.
+The part palette is one list of 217 entries. It is in the model OM section, or
+in an offset store with a `UGS::COLOR_table` class:
+
+```text
+00 c0 13 0a c6 01 80 d9
+217 x (class:token  red  green  blue  name  01)
+```
+
+`class` is a registry token (§3.3). It is equal in all entries of one palette,
+and its value differs between parts. Entry zero is the background, with the
+name `Background`. Entries 1 through 216 are the colors with those NX color
+indices.
+
+A `name` has one of two forms. `03, byte_len:u8, printable_name[byte_len-2], 00`
+states the name in the entry. `05, roster_index:token` refers to a name roster
+that precedes the palette in the same section or store. The value of the token
+is the ordinal of the entry plus one. The roster is `02 80 d9 01` and 217 consecutive frames
+`byte_len:u8, printable_name[byte_len-2], 00`. In both forms `byte_len >= 2`.
+
+A component atom is `00` for zero, `01` for one, or an eight-byte or four-byte
+matrix atom (§2.3 "Atoms `00`, `01`, `80`, and `81` encode"), in `[0,1]`. The
+complete table retains all names, normalized components, exact component atoms,
+and absolute offsets. A missing name, a changed class token, a roster reference to
+another ordinal, another component atom, or a truncated entry rejects the table
+atomically.
 
 An `RMFastLoad` linked-index or target-index row has an explicit display-color assignment when a canonical color-index token occurs immediately before its row opener and immediately after the preceding row's exact `01 c0 44 04 00` suffix. The linked opener is `02 0b`; the target-index opener is `02 01 01 01 16`. Indices 1 through 127 use the one-byte token equal to the index. Indices 128 through 216 use `80, index`. The assignment retains its complete row encoding, resolved part color definition, exact compact-index and color tokens, and absolute token and row offsets. The linked encoding retains the unresolved leading object identity, discriminator, target index, three post-marker indices, flag, and mode. The target encoding retains its target index, three post-marker indices, and mode. The target index is the zero-based ordinal of a member in the section's counted object-ID table; an in-range target retains that member identity. The other row indices retain serialized roles only. Index zero, an index greater than 216, a changed preceding suffix, a missing unique part color definition, or intervening bytes reject the assignment atomically.
 
@@ -2319,6 +2343,24 @@ decisive set selects the current bodies, and `RMFastLoad` membership and
 feature lineage are not considered. A selection that uses an assumed reading
 charges `history.body-record-state-assumed`. Without a decisive set, the rules
 below select the bodies.
+
+The model OM section holds one face record for a face of a body image:
+
+```text
+47 03 04 01 c0 44 04
+blank:u8  color  disposition:token  body_name:token  face_name:token
+93 8c
+```
+
+`body_name` is the segment ID of the body image plus one, and `face_name` is
+the `node_id` of the FACE plus one.
+
+A `color` token holds an index of 1 through 216 into the part palette (§7.1), plus
+one. In a face record, the three bytes `c0 7f ff` replace the token when the face
+has the color of its body. The body record gives the color of the body, and a face
+record with a token gives a color of the face alone. These colors take precedence
+over the color attributes of the Parasolid stream. A record whose color is not
+decoded charges `attribute.display-color-unresolved`.
 
 `/Root/part/attrs` is a versioned XML attribute table. Each `Attr` element
 contains its owner token, UTF-8 title and value, schema type, PDM-ownership flag,

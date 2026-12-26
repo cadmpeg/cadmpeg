@@ -12,17 +12,19 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::carrier_use::drop_unused_carriers;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
-    ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles, XtScopeRole,
+    ParasolidAnnotationProfile, ParasolidIdentityProfile, XtIdentityKind, XtProfiles, XtScopeRole,
 };
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
@@ -35,13 +37,13 @@ pub(super) const NX_PROFILES: XtProfiles<'static> = XtProfiles::new(
     &ParasolidAnnotationProfile,
 );
 
-use super::current_bodies::RecordSelection;
+use super::current_bodies::{RecordSelection, StatedColors};
 use super::selection::{
     apply_preselected_active_body_selection, bodies_of_streams, body_preselection,
-    has_plain_beside_partition_streams, model_record_streams, rmfastload_allows_terminal_lineage,
-    rmfastload_selected_bodies, rmfastload_stream_indices, select_active_body,
-    select_terminal_feature_bodies, withhold_plain_history_images, MODEL_BODY_RECORD_SELECTOR,
-    RMFASTLOAD_MEMBERSHIP_SELECTOR,
+    has_plain_beside_partition_streams, model_record_colors, model_record_streams,
+    rmfastload_allows_terminal_lineage, rmfastload_selected_bodies, rmfastload_stream_indices,
+    select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
+    MODEL_BODY_RECORD_SELECTOR, RMFASTLOAD_MEMBERSHIP_SELECTOR,
 };
 use crate::decode::Scan;
 use crate::loss::NxLossCode;
@@ -69,6 +71,8 @@ pub(super) struct NxXtHost<'a, 'scan> {
     rmfastload_ids: Vec<u32>,
     preselection: Option<Preselection>,
     record_selection: Option<RecordSelection>,
+    body_colors: BTreeMap<BodyId, Color>,
+    face_colors: BTreeMap<FaceId, Option<Color>>,
     selection_applied: bool,
     carriers_unpruned: bool,
     attributes: Vec<StreamAttributes>,
@@ -97,6 +101,8 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             rmfastload_ids: Vec::new(),
             preselection: None,
             record_selection: None,
+            body_colors: BTreeMap::new(),
+            face_colors: BTreeMap::new(),
             selection_applied: false,
             carriers_unpruned: false,
             attributes: Vec::new(),
@@ -126,6 +132,44 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
 
     pub(super) fn take_given_up(&mut self) -> Vec<cadmpeg_ir::unknown::part::GivenUpPart> {
         std::mem::take(&mut self.given_up)
+    }
+
+    /// Names the bodies and faces to which the model section gives a color.
+    fn name_colored(&mut self, parsed: &ParsedStreams<'_>) -> Result<(), CodecError> {
+        let Some(StatedColors {
+            bodies,
+            faces,
+            unresolved,
+        }) = model_record_colors(&self.scan.container, &self.scan.streams)
+        else {
+            return Ok(());
+        };
+        if unresolved != 0 {
+            self.attach_losses
+                .push(NxLossCode::DisplayColorUnresolved.note(format!(
+                "The colors of {unresolved} body or face record(s) are not decoded. These bodies and faces keep no color from the records."
+            )));
+        }
+        let identity = NX_PROFILES.identity;
+        for (ordinal, stream) in parsed.iter() {
+            let scope = identity.scope(XtScopeRole::Stream(ordinal))?;
+            if let Some(color) = bodies.get(&ordinal) {
+                let kind = identity.kind(XtIdentityKind::Body);
+                for body in stream.graph.of_kind(NodeKind::Body) {
+                    self.body_colors
+                        .insert(scope.id_from_display_kind(kind, body.xmt())?, *color);
+                }
+            }
+            let kind = identity.kind(XtIdentityKind::Face);
+            for face in stream.graph.of_kind(NodeKind::Face) {
+                let color = face.node_id().and_then(|id| faces.get(&(ordinal, id)));
+                if let Some(color) = color {
+                    self.face_colors
+                        .insert(scope.id_from_display_kind(kind, face.xmt())?, *color);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn attach_xt_attributes(
@@ -181,6 +225,32 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             .extend(crate::loss::attribute_fact_losses(&unresolved));
         Ok(())
     }
+}
+
+/// Gives the named bodies and faces their colors, in place of a color that a
+/// Parasolid attribute gives. The color of a face that has the color of its
+/// body is on the body.
+pub(super) fn attach_stated_colors(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    bodies: &BTreeMap<BodyId, Color>,
+    faces: &BTreeMap<FaceId, Option<Color>>,
+) -> Result<(), CodecError> {
+    for body in &mut ir.geometry.bodies {
+        if let Some(color) = bodies.get(&body.id) {
+            body.color = Some(*color);
+            annotations.derived(&body.id, "color")?;
+        }
+    }
+    for face in &mut ir.geometry.faces {
+        if let Some(color) = faces.get(&face.id) {
+            face.color = *color;
+            if color.is_some() {
+                annotations.derived(&face.id, "color")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl XtHostHooks for NxXtHost<'_, '_> {
@@ -271,6 +341,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             parsed,
             lineage,
         )?);
+        self.name_colored(parsed)?;
         for (ordinal, stream) in parsed.iter() {
             let facts = attribute_facts_with_primary(stream.source, parsed.primary(ordinal))?;
             self.attributes
@@ -375,7 +446,8 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         )?;
         self.history = history;
         self.given_up.extend(given_up);
-        self.attach_xt_attributes(ir, annotations)
+        self.attach_xt_attributes(ir, annotations)?;
+        attach_stated_colors(ir, annotations, &self.body_colors, &self.face_colors)
     }
 
     fn retain_stream_data(
@@ -391,3 +463,6 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         super::emit::retain_unknown_stream_data(ctx, stream, unknown)
     }
 }
+
+#[cfg(test)]
+mod tests;

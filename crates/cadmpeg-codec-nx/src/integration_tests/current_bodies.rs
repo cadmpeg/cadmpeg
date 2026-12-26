@@ -8,7 +8,7 @@ use crate::test_support::test_prt::ug_part_prt;
 use crate::test_support::test_streams::partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
-use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::topology::{BodyKind, Color};
 
 use crate::loss::NxLossCode;
 
@@ -80,6 +80,44 @@ fn ctc_03_exports_the_solid_that_its_body_records_name() {
         assert!(
             (high[axis] - CTC_03_VERTEX_BOX_MM[1][axis]).abs() < CTC_03_VERTEX_BOX_TOLERANCE_MM
         );
+    }
+}
+
+fn rgb(color: Option<Color>) -> Option<[f64; 3]> {
+    color.map(|color| [color.r(), color.g(), color.b()].map(|value| (value * 1e4).round() / 1e4))
+}
+
+#[test]
+fn ctc_03_gives_its_solid_the_palette_color_of_its_body_record() {
+    let result = decode_prt(CTC_03.to_vec());
+    let geometry = &result.ir().geometry;
+    // Color 129, "Medium Steel", in the palette of the part.
+    assert_eq!(
+        rgb(geometry.bodies[0].color),
+        Some([0.5961, 0.6667, 0.6863])
+    );
+    // Each face record of the solid states the color of the body.
+    assert!(geometry.faces.iter().all(|face| face.color.is_none()));
+}
+
+#[test]
+fn ctc_03_gives_each_face_the_color_that_its_face_record_states() {
+    let mut bytes = CTC_03.to_vec();
+    // A face record of the solid: blank, the color of the body, disposition `02`.
+    let record = [
+        0x47, 0x03, 0x04, 0x01, 0xc0, 0x44, 0x04, 0x00, 0xc0, 0x7f, 0xff, 0x02,
+    ];
+    let starts = memchr::memmem::find_iter(CTC_03, &record).collect::<Vec<_>>();
+    assert!(!starts.is_empty());
+    for start in starts {
+        // The three-byte token of color 44, "Light Gray".
+        bytes[start + 8..start + 11].copy_from_slice(&[0xa0, 0x00, 0x2c]);
+    }
+    let result = decode_prt(bytes);
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), CTC_03_FACE_COUNT);
+    for face in &geometry.faces {
+        assert_eq!(rgb(face.color), Some([0.8; 3]));
     }
 }
 

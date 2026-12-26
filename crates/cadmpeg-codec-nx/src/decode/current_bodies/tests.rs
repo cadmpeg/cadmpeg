@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the body records of the model section.
 
-use super::{exported_streams, table_end, table_header, table_row, RecordSelection};
-use std::collections::BTreeSet;
+use super::{
+    exported_streams, stated_colors, table_end, table_header, table_row, RecordSelection,
+    StatedColors,
+};
+use crate::test_support::test_om::{color_table, ColorNames};
+use cadmpeg_ir::topology::Color;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SOLID: u8 = 2;
 const SHEET: u8 = 3;
@@ -10,8 +15,17 @@ const FACELESS: u8 = 4;
 const EXPORTED: &[u8] = &[0x02];
 const NOT_EXPORTED: &[u8] = &[0x81, 0x0f];
 
+/// The token of color 210.
+const COLOR_210: &[u8] = &[0x80, 0xd2];
+const COLOR_OF_THE_BODY: &[u8] = &[0xc0, 0x7f, 0xff];
+
 fn record(blank: u8, disposition: &[u8], name: &[u8], kind: u8) -> Vec<u8> {
-    let mut bytes = vec![0x47, 0x01, 0x04, 0x01, 0xc0, 0x44, 0x04, blank, 0x80, 0xd2];
+    colored_record(COLOR_210, blank, disposition, name, kind)
+}
+
+fn colored_record(color: &[u8], blank: u8, disposition: &[u8], name: &[u8], kind: u8) -> Vec<u8> {
+    let mut bytes = vec![0x47, 0x01, 0x04, 0x01, 0xc0, 0x44, 0x04, blank];
+    bytes.extend_from_slice(color);
     bytes.extend_from_slice(disposition);
     bytes.extend_from_slice(name);
     bytes.extend_from_slice(&[0x01, 0x93, 0x8e, kind, 0x0d]);
@@ -233,4 +247,139 @@ fn a_shared_stream_is_exported_whole_or_states_no_selection() {
     // A wrapper that shares a stream in an unknown way.
     let unknown = [(21, 10, guest(3, 22)), (22, 10, owner())];
     assert_eq!(select(&[plain_guest, plain_owner], &unknown), None);
+}
+
+fn face_record(color: &[u8], body_name: &[u8], face_name: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x47, 0x03, 0x04, 0x01, 0xc0, 0x44, 0x04, 0x00];
+    bytes.extend_from_slice(color);
+    bytes.extend_from_slice(EXPORTED);
+    bytes.extend_from_slice(body_name);
+    bytes.extend_from_slice(face_name);
+    bytes.extend_from_slice(&[0x93, 0x8c, 0x16]);
+    bytes
+}
+
+/// The stated colors of a part whose model section also holds a palette.
+fn colors(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> Option<StatedColors> {
+    let mut section = records.to_vec();
+    section.push(color_table(&[0x80, 0xc8], ColorNames::Entries));
+    let (payload, streams) = part(&section, images);
+    stated_colors(&payload, &streams)
+}
+
+fn color(rgb: [f64; 3]) -> Color {
+    Color::new(rgb[0], rgb[1], rgb[2], 1.0).expect("a color")
+}
+
+/// The color of index 2 in the test palette, and of each other index.
+fn palette_colors() -> [Color; 2] {
+    [[0.5, 0.25, 0.0], [1.0; 3]].map(color)
+}
+
+#[test]
+fn a_record_holds_the_color_index_plus_one() {
+    let [second, other] = palette_colors();
+    let records = [
+        colored_record(&[0x03], 0, EXPORTED, &[12], SOLID),
+        colored_record(&[0x80, 0x81], 0, EXPORTED, &[14], SHEET),
+        face_record(COLOR_OF_THE_BODY, &[12], &[0x07]),
+        face_record(&[0x02], &[12], &[0x08]),
+        face_record(&[0x80, 0x02], &[14], &[0xa0, 0x1a, 0xd5]),
+        // No segment has this identity.
+        face_record(COLOR_210, &[99], &[0x07]),
+    ];
+    assert_eq!(
+        colors(&records, &three_images()),
+        Some(StatedColors {
+            bodies: BTreeMap::from([(0, second), (1, other)]),
+            faces: BTreeMap::from([
+                ((0, 6), None),
+                ((0, 7), Some(other)),
+                ((1, 0x1ad5), Some(second)),
+            ]),
+            unresolved: 0,
+        })
+    );
+}
+
+#[test]
+fn a_color_that_is_not_decoded_is_counted() {
+    let [second, other] = palette_colors();
+    let body = colored_record(&[0x03], 0, EXPORTED, &[12], SOLID);
+    let face = face_record(&[0x02], &[12], &[0x07]);
+    // The background, an index beyond the palette, a token of another form,
+    // and a second record of the face with another color.
+    for unresolved in [
+        face_record(&[0x01], &[12], &[0x08]),
+        face_record(&[0x80, 0xd9], &[12], &[0x08]),
+        face_record(&[0xc0, 0x00, 0x00], &[12], &[0x08]),
+        face_record(&[0x03], &[12], &[0x07]),
+    ] {
+        assert_eq!(
+            colors(&[body.clone(), face.clone(), unresolved], &three_images()),
+            Some(StatedColors {
+                bodies: BTreeMap::from([(0, second)]),
+                faces: BTreeMap::from([((0, 6), Some(other))]),
+                unresolved: 1,
+            })
+        );
+    }
+}
+
+#[test]
+fn a_shared_stream_states_one_body_color_or_the_color_of_each_face() {
+    let [second, other] = palette_colors();
+    let images = [
+        (11, 16, owner()),
+        (13, 16, guest(2, 11)),
+        (15, 16, guest(2, 11)),
+    ];
+    for (guest_color, bodies, first, last) in [
+        (COLOR_210, BTreeMap::from([(0, other)]), None, None),
+        (&[0x03], BTreeMap::new(), Some(other), Some(second)),
+    ] {
+        let records = [
+            record(0, EXPORTED, &[12], SOLID),
+            colored_record(guest_color, 0, EXPORTED, &[14], SOLID),
+            // A body that the part does not export has no part in it.
+            colored_record(&[0x03], 4, EXPORTED, &[16], SOLID),
+            face_record(&[0x03], &[14], &[0x07]),
+            face_record(COLOR_OF_THE_BODY, &[12], &[0x08]),
+            face_record(COLOR_OF_THE_BODY, &[14], &[0x09]),
+            face_record(&[0x03], &[16], &[0x0a]),
+        ];
+        assert_eq!(
+            colors(&records, &images),
+            Some(StatedColors {
+                bodies,
+                faces: BTreeMap::from([((0, 6), Some(second)), ((0, 7), first), ((0, 8), last)]),
+                unresolved: 0,
+            })
+        );
+    }
+}
+
+#[test]
+fn records_without_one_palette_or_one_body_set_are_counted() {
+    let palette = || color_table(&[0x80, 0xc8], ColorNames::Entries);
+    let body = || record(0, EXPORTED, &[12], SOLID);
+    let faces = [
+        face_record(&[0x03], &[12], &[0x07]),
+        face_record(COLOR_OF_THE_BODY, &[12], &[0x08]),
+    ];
+    for (head, unresolved) in [
+        (vec![body()], 3),
+        (vec![body(), palette(), palette()], 3),
+        // Two records name one segment.
+        (vec![body(), body(), palette()], 4),
+    ] {
+        let (payload, streams) = part(&[head, faces.to_vec()].concat(), &three_images());
+        assert_eq!(
+            stated_colors(&payload, &streams),
+            Some(StatedColors {
+                unresolved,
+                ..StatedColors::default()
+            })
+        );
+    }
 }
