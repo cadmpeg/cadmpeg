@@ -1396,8 +1396,6 @@ impl RowSnapshot {
             notes: self.target_meta.notes.to_vec(),
             helix_axes_assumed: self.target_meta.helix_axes_assumed,
             sequence,
-            dirty: None,
-            prior: None,
         }
     }
 
