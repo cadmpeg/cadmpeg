@@ -79,8 +79,8 @@ impl<'a> Context<'a> {
         Some(scopes.map(|at| &self.record.scopes[*at]).collect())
     }
 }
-const COMPONENTS: &str = "the source occurrences and the scopes that insert them";
 
+const COMPONENTS: &str = "the source occurrences and the scopes that insert them";
 const LISTED: &str = "the source components and joints that the derive record lists";
 
 /// The derive records by stream and record index.
