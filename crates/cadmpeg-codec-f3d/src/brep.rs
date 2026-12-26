@@ -458,7 +458,7 @@ fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> 
     None
 }
 
-fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
+pub(crate) fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
     attribute_family(attribute, "sketch_attrib_def")
         .and_then(|family| sketch_link_payload(&attribute.values[family + 1..]))
         .is_some()

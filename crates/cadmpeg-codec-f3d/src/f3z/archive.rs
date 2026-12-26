@@ -158,6 +158,7 @@ pub(super) struct ArchiveSession {
     pub(super) losses: Vec<LossNote>,
     lineage: std::sync::Arc<LineageMembers>,
     pub(super) given_up: Vec<GivenUpPart>,
+    pub(super) history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
 #[derive(Default)]
@@ -196,11 +197,22 @@ impl ArchiveSession {
         path: &str,
         work: impl FnOnce(&ContainerScan<'_>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
-        let arena = DecodeArena::new();
-        let root = outer.member_view(&arena, path)?;
-        let local = self.member_checkpoint(path)?.resume(&arena);
+        let member_bytes: std::sync::Arc<[u8]> = {
+            let arena = DecodeArena::new();
+            let root = outer.member_view(&arena, path)?;
+            std::sync::Arc::from(root.window())
+        };
+        let scan_arena = DecodeArena::new();
+        let root = cadmpeg_core::decode::View::over_retained(&member_bytes);
+        let local = self.member_checkpoint(path)?.resume(&scan_arena);
         local.take_trace();
-        let mut scan = crate::container::scan_member(&local, root, path)?;
+        let mut scan = crate::container::scan_member_in_pool(
+            &local,
+            root,
+            path,
+            std::sync::Arc::clone(&self.history_pool),
+        )?;
+        scan.set_source_image_arc(std::sync::Arc::clone(&member_bytes));
         scan.set_lineage_members(self.lineage.clone());
         work(&scan)
     }
@@ -217,12 +229,13 @@ impl ArchiveSession {
         let root = outer.member_view(&arena, path)?;
         let local = self.member_checkpoint(path)?.resume(&arena);
         local.take_trace();
-        let mut scan = crate::container::scan_member_history_breps(
+        let mut scan = crate::container::scan_member_history_breps_in_pool(
             &local,
             &expand_arena,
             root,
             path,
             workers,
+            std::sync::Arc::clone(&self.history_pool),
         )?;
         scan.set_lineage_members(self.lineage.clone());
         work(&scan)
@@ -241,12 +254,13 @@ impl ArchiveSession {
         let expand_arena = DecodeArena::new();
         ctx.with_arena(&arena, |local| {
             let root = outer.open_member(local, path)?;
-            let scan = crate::container::scan_member_history_breps(
+            let scan = crate::container::scan_member_history_breps_in_pool(
                 local,
                 &expand_arena,
                 root,
                 path,
                 workers,
+                std::sync::Arc::clone(&self.history_pool),
             )?;
             work(local, &scan)
         })
@@ -516,6 +530,7 @@ pub(super) fn classify_members<'a>(
         losses,
         lineage,
         given_up,
+        history_pool: std::sync::Arc::clone(scan.history_pool()),
     })
 }
 
