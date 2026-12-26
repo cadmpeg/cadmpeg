@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component insert, derived instance, occurrence and copy-paste component features.
 
+use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
+use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
 use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
 use crate::layout::local_component_occurrence_leading_flag_prefix as leading_prefix;
+use crate::layout::local_component_occurrence_prefix as fixed_prefix;
+use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
 use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
@@ -10,7 +14,7 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 pub const OCCURRENCE_PLACEMENT_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 pub const DERIVED_INSTANCE_RELATION_TYPE_GUID: &str = "2D6E13A1-BBEF-4FB3-9277-00D99F634136";
@@ -656,6 +660,19 @@ impl DesignDerivedInstanceReference {
 const BASE_OWNER_OFFSET: u64 = 219;
 const PLACED_OWNER_OFFSET: u64 = 347;
 const MATRIX_BYTES: u64 = 128;
+/// Bytes that the reference to a source record adds to a fixed frame.
+pub const SOURCE_REFERENCE_SHIFT: usize =
+    sourced_prefix::COMPONENT_REFERENCE_REPEAT - fixed_prefix::COMPONENT_REFERENCE_REPEAT;
+/// Bytes of the reference to a source record.
+pub const SOURCE_REFERENCE_BYTES: usize =
+    sourced_prefix::COMPONENT_REFERENCE_REPEAT - sourced_prefix::SOURCE_REFERENCE;
+const _: () = assert!(
+    SOURCE_REFERENCE_SHIFT == sourced_prefix::LEN - fixed_prefix::LEN
+        && SOURCE_REFERENCE_SHIFT == empty_sourced_prefix::LEN - empty_prefix::LEN
+        && SOURCE_REFERENCE_BYTES
+            == empty_sourced_prefix::COMPONENT_REFERENCE_REPEAT
+                - empty_sourced_prefix::SOURCE_REFERENCE
+);
 /// UTF-16 code units of a hyphenated GUID occurrence key.
 const GUID_KEY_UNITS: usize = 36;
 
@@ -691,6 +708,8 @@ pub struct DesignComponentOccurrence {
     pub operation_pose: Option<crate::records::xref::XrefOperationPose>,
     /// The nonempty instance name the frame stores before its owner.
     instance_name: Option<String>,
+    /// The source record that a fixed untyped frame references.
+    fixed_source_record_index: Option<NonZeroU64>,
 }
 
 pub const OCCURRENCE_OWNER_TYPE_GUID: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";
@@ -851,6 +870,7 @@ impl DesignComponentOccurrence {
             current_pose: None,
             operation_pose: None,
             instance_name: None,
+            fixed_source_record_index: None,
         })
     }
 
@@ -870,6 +890,39 @@ impl DesignComponentOccurrence {
         Ok(self)
     }
 
+    /// Give a fixed untyped frame the source record that it references. The
+    /// reference moves the matrix and the owner entity.
+    pub fn with_source_record(mut self, source: NonZeroU64) -> Result<Self, String> {
+        if !matches!(
+            self.frame,
+            DesignComponentOccurrenceFrame::Fixed | DesignComponentOccurrenceFrame::EmptyAttributes
+        ) {
+            return Err("only a fixed untyped frame stores this source reference".into());
+        }
+        if !crate::bytes::is_guid_relaxed(self.occurrence_guid.as_str())
+            || self.instance_name.is_some()
+        {
+            return Err("a frame with this source reference stores a GUID key and no name".into());
+        }
+        self.fixed_source_record_index = Some(source);
+        self.instance_name_bytes()
+            .and_then(|bytes| self.owner_entity_offset_checked(bytes))
+            .ok_or("component occurrence offsets overflow byte_offset")?;
+        Ok(self)
+    }
+
+    /// Whether this is a fixed untyped frame with a source reference.
+    pub fn has_fixed_source_record(&self) -> bool {
+        self.fixed_source_record_index.is_some()
+    }
+
+    /// Bytes that the source reference of a fixed untyped frame adds.
+    fn source_reference_shift(&self) -> u64 {
+        self.fixed_source_record_index.map_or(0, |_| {
+            cadmpeg_core::decode::u64_from_index(SOURCE_REFERENCE_SHIFT)
+        })
+    }
+
     /// Give a fixed frame its nonempty instance name, which moves its owner
     /// entity by two bytes per UTF-16 code unit.
     pub fn with_instance_name(mut self, name: String) -> Result<Self, String> {
@@ -878,6 +931,9 @@ impl DesignComponentOccurrence {
         }
         if name.is_empty() {
             return Err("a stored instance name is nonempty".into());
+        }
+        if self.fixed_source_record_index.is_some() {
+            return Err("a fixed frame with a source reference stores no instance name".into());
         }
         self.instance_name = Some(name);
         self.instance_name_bytes()
@@ -910,6 +966,7 @@ impl DesignComponentOccurrence {
         self.byte_offset
             .checked_add(Self::empty_attributes_shift())?
             .checked_add(PLACED_OWNER_OFFSET)?
+            .checked_add(self.source_reference_shift())?
             .checked_add(name_bytes)
     }
 
@@ -1074,7 +1131,7 @@ impl DesignComponentOccurrence {
     pub fn source_record_index(&self) -> Option<u64> {
         match &self.frame {
             DesignComponentOccurrenceFrame::Attributed(frame) => frame.source_record_index,
-            _ => None,
+            _ => self.fixed_source_record_index.map(NonZeroU64::get),
         }
     }
 
@@ -1228,6 +1285,7 @@ impl DesignComponentOccurrence {
                         DesignComponentOccurrencePlacement::Explicit { .. } => PLACED_OWNER_OFFSET,
                     }
                     + self.instance_name_bytes().unwrap_or_default()
+                    + self.source_reference_shift()
                     - self.short_key_bytes()
             }
             DesignComponentOccurrenceFrame::FixedTyped { separated, role } => {
@@ -1267,12 +1325,14 @@ impl DesignComponentOccurrence {
                         frame.transform_offset.unwrap_or(self.byte_offset + 209)
                     }
                     DesignComponentOccurrenceFrame::Fixed => {
-                        self.byte_offset + 209 - self.short_key_bytes()
+                        self.byte_offset + 209 + self.source_reference_shift()
+                            - self.short_key_bytes()
                     }
                     DesignComponentOccurrenceFrame::EmptyAttributes => self.byte_offset
                         + cadmpeg_core::decode::u64_from_index(
                             crate::layout::local_component_occurrence_empty_attributes_prefix::LEN,
                         )
+                        + self.source_reference_shift()
                         - self.short_key_bytes(),
                     DesignComponentOccurrenceFrame::FixedTyped { separated, .. } => {
                         self.byte_offset
@@ -1388,7 +1448,21 @@ struct DesignComponentOccurrenceWire {
         deserialize_with = "deserialize_occurrence_instance_name"
     )]
     instance_name: Option<String>,
+    /// Source record of a fixed untyped frame; an attributed frame states its
+    /// own in `attributed`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_fixed_source_record_index"
+    )]
+    source_record_index: Option<NonZeroU64>,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_fixed_source_record_index,
+    NonZeroU64,
+    "source_record_index"
+);
 
 cadmpeg_core::named_optional_field!(deserialize_persistent_key, String, "persistent_key");
 cadmpeg_core::named_optional_field!(deserialize_guid_marker, u8, "guid_marker");
@@ -1530,6 +1604,8 @@ impl Serialize for DesignComponentOccurrence {
             operation_pose: Option<&'a crate::records::xref::XrefOperationPose>,
             #[serde(skip_serializing_if = "Option::is_none")]
             instance_name: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            source_record_index: Option<NonZeroU64>,
         }
         let transform = self.transform();
         WireRef {
@@ -1555,6 +1631,7 @@ impl Serialize for DesignComponentOccurrence {
             current_pose: self.current_pose.as_ref(),
             operation_pose: self.operation_pose.as_ref(),
             instance_name: self.instance_name.as_deref(),
+            source_record_index: self.fixed_source_record_index,
         }
         .serialize(serializer)
     }
@@ -1594,6 +1671,7 @@ impl From<DesignComponentOccurrence> for DesignComponentOccurrenceWire {
             current_pose: value.current_pose,
             operation_pose: value.operation_pose,
             instance_name: value.instance_name,
+            source_record_index: value.fixed_source_record_index,
         }
     }
 }
@@ -1639,6 +1717,9 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
             }
             if value.role.is_some() {
                 return Err("only a typed fixed frame stores a role".into());
+            }
+            if value.source_record_index.is_some() {
+                return Err("an attributed frame stores its source reference in attributed".into());
             }
             if attributed.source_record_index == Some(0) {
                 return Err("an attributed frame's source reference names a nonzero record".into());
@@ -1713,6 +1794,9 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
             }
             Self::try_new(draft)?
         };
+        if let Some(source) = value.source_record_index {
+            record = record.with_source_record(source)?;
+        }
         if let Some(name) = value.instance_name {
             record = record.with_instance_name(name)?;
         }
