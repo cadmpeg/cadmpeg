@@ -2000,7 +2000,23 @@ pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
 /// The version that the archive walk reads the feature stream beside `config`
 /// with.
 pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
-    crate::carchive::walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
+    stated_walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
+}
+
+/// The version the walk reads a configuration with: the declared `swVersion`
+/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
+/// when it lies in 9000..=40000, else `storage`, the version that the
+/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
+/// them: the walk does not substitute a grammar for an undeclared dialect.
+pub(crate) fn stated_walk_version(
+    declared: Option<&str>,
+    config: &[u8],
+    storage: Option<&str>,
+) -> Option<u32> {
+    declared
+        .and_then(parse_sw_version)
+        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
+        .or_else(|| storage.and_then(parse_sw_version))
 }
 
 /// Whether `name` names the `Contents/Config-<N>` stream of a configuration.

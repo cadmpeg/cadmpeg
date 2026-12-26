@@ -889,24 +889,6 @@ fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
         .collect()
 }
 
-/// The version the walk reads a configuration with: the declared `swVersion`
-/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
-/// when it lies in 9000..=40000, else `storage`, the version that the
-/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
-/// them: the walk does not substitute a grammar for an undeclared dialect.
-pub(crate) fn walk_version(
-    declared: Option<&str>,
-    config: &[u8],
-    storage: Option<&str>,
-) -> Option<u32> {
-    use crate::container::parse_sw_version;
-
-    declared
-        .and_then(parse_sw_version)
-        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
-        .or_else(|| storage.and_then(parse_sw_version))
-}
-
 #[derive(Debug, Default)]
 pub(crate) struct BaseBodyRecovery {
     pub(crate) body: Option<reader::BaseBody>,
