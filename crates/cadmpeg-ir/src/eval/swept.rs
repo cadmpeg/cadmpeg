@@ -109,7 +109,7 @@ pub fn offset_base<'ir>(
 pub fn offset_keeps_sides([du, dv]: [Vector3; 2], offset: [Vector3; 2]) -> bool {
     let normal = du.cross(dv);
     let area = normal.norm();
-    if !(area > LEAST_PARTIAL_SINE * du.norm() * dv.norm()) {
+    if area.is_nan() || area <= LEAST_PARTIAL_SINE * du.norm() * dv.norm() {
         return true;
     }
     let normal = normal.scale(1.0 / area);
