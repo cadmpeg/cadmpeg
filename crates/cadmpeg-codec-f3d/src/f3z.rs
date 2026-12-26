@@ -7,7 +7,7 @@
 //! occurrence-scoped graph composition to [`merge`].
 
 use cadmpeg_asm::history::ExecutionAuthority;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::decode::{wave_ranges, ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -890,27 +890,20 @@ fn finalize_result(
             let max_light_wave = workers.min(8);
             let pool_ledger = session.archive.history_pool.ledger();
             'member_waves: while committed < jobs.len() {
-                if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
-                    let inner_workers = workers.min(8);
-                    let result = run_coordinator(&ir, committed, inner_workers);
-                    settle(&mut ir, &mut held, committed, result)?;
-                    committed += 1;
-                    continue;
-                }
-                let mut wave_end = committed + 1;
-                let mut wave_bytes = job_weights[committed];
-                while wave_end < jobs.len() && wave_end - committed < max_light_wave {
-                    let w = job_weights[wave_end];
-                    let Some(next_bytes) = wave_bytes.checked_add(w) else {
-                        break;
-                    };
-                    if w >= HEAVY_MEMBER_WORKING_BYTES || next_bytes > LIGHT_WAVE_WORKING_BYTES {
-                        break;
-                    }
-                    wave_bytes = next_bytes;
-                    wave_end += 1;
-                }
-                let wave_count = wave_end - committed;
+                let light = job_weights[committed..]
+                    .iter()
+                    .take(max_light_wave)
+                    .take_while(|&&weight| weight < HEAVY_MEMBER_WORKING_BYTES)
+                    .count();
+                let wave_count = wave_ranges(
+                    &job_weights[committed..committed + light],
+                    max_light_wave,
+                    LIGHT_WAVE_WORKING_BYTES,
+                    |&weight| weight,
+                )
+                .next()
+                .map_or(0, |wave| wave.len());
+                let wave_end = committed + wave_count;
                 if wave_count < 2 {
                     let inner_workers = workers.min(8);
                     let result = run_coordinator(&ir, committed, inner_workers);

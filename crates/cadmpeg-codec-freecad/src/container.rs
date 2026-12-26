@@ -268,40 +268,27 @@ fn open_members<'a>(
     let workers = parallelism();
     for wave in wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, weight) {
         let wave_files = &files[wave];
-        let parallel_count = wave_files
-            .iter()
-            .filter(|file| inflate_parallel(file))
-            .take(2)
-            .count();
-        let mut pending = if workers >= 2 && parallel_count >= 2 {
-            ctx.fork_each_with(
+        let mut inflated = ctx
+            .fork_each_with(
                 ForkOptions {
-                    workers: workers.min(wave_files.len()),
+                    workers,
                     max_inflight_weight: Some(WAVE_BYTES),
                 },
                 wave_files,
                 weight,
                 |local, file| {
-                    if !inflate_parallel(file) {
-                        return Some(None);
+                    if inflate_parallel(file) {
+                        archive.open_owned(local, &file.name).ok().map(Some)
+                    } else {
+                        Some(None)
                     }
-                    archive.open_owned(local, &file.name).ok().map(Some)
                 },
             )
             .into_iter()
-        } else {
-            Vec::new().into_iter()
-        };
+            .map_while(|fork| ctx.commit_fork(&fork).then_some(fork.value))
+            .fuse();
         for file in wave_files {
-            let bytes = match pending.next() {
-                Some(fork) if ctx.commit_fork(&fork) => fork.value,
-                Some(_) => {
-                    pending = Vec::new().into_iter();
-                    None
-                }
-                None => None,
-            };
-            accept(file, bytes)?;
+            accept(file, inflated.next().flatten())?;
         }
     }
     Ok(())
