@@ -12,6 +12,16 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// The histories of the states of the scopes.
+pub(crate) struct ScopeHistories {
+    /// The history that each scope reads, by scope id.
+    pub(crate) bound: HashMap<String, String>,
+    /// The scopes whose history an edge recipe selects, or that take it from
+    /// such a scope, and the scopes of derived bases whose saved result bodies
+    /// the Design body map does not place in the history.
+    pub(crate) inferred: HashSet<String>,
+}
+
 pub(crate) fn bind_scope_histories(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     body_bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
@@ -21,6 +31,27 @@ pub(crate) fn bind_scope_histories(
     timelines: &[DesignFeatureTimeline],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> HashMap<String, String> {
+    read_scope_histories(
+        scopes,
+        body_bindings,
+        body_recipe_operands,
+        edge_recipes,
+        histories,
+        timelines,
+        losses,
+    )
+    .bound
+}
+
+pub(crate) fn read_scope_histories(
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    body_bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
+    body_recipe_operands: &[cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
+    edge_recipes: super::edge_recipe_scope::Sources<'_>,
+    histories: &[AsmHistory],
+    timelines: &[DesignFeatureTimeline],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> ScopeHistories {
     let positions = TimelinePositions::new(timelines);
     let lookup = StateLookup::new(histories);
     let mut by_occurrence = FastMap::<_, Vec<_>>::default();
@@ -187,12 +218,16 @@ pub(crate) fn bind_scope_histories(
     }
     for scope in unconfirmed {
         if let Some(history) = resolved.get(scope) {
+            inferred_scopes.insert(scope.to_owned());
             losses.push(crate::loss::F3dLossCode::DerivedBaseHistoryAssumed.note(format!(
                 "scope {scope}: it is taken to commit its states to {history}, and the Design body map does not name the BREP blob of that history for each of its saved result bodies."
             )));
         }
     }
-    resolved
+    ScopeHistories {
+        bound: resolved,
+        inferred: inferred_scopes,
+    }
 }
 
 type ScopeCandidates<'a> = (&'a DesignParameterScope, Vec<&'a AsmHistory>);

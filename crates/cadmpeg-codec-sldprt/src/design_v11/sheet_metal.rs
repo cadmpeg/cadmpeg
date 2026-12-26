@@ -24,6 +24,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
+use super::typed::counted_note;
 use super::{base_flange, convert, edge_flange};
 use crate::history::flat_sketches::pairs;
 use crate::history::parameters::sheet_thickness_name;
@@ -35,22 +36,25 @@ use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 
+pub(super) const MM_PER_M: f64 = 1000.0;
+
+pub(super) fn position(features: &[Feature], record: &str) -> Option<usize> {
+    features.iter().position(|feature| {
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(record)
+    })
+}
+
 pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<usize> {
-    features
-        .iter()
-        .position(|feature| {
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(native_ref)
-        })
-        .filter(|&at| {
-            matches!(
-                features[at].definition.operation,
-                FeatureOperation::Native { .. }
-            )
-        })
+    position(features, native_ref).filter(|&at| {
+        matches!(
+            features[at].definition.operation,
+            FeatureOperation::Native { .. }
+        )
+    })
 }
 
 pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalKind) -> bool {
@@ -172,6 +176,47 @@ fn project_restatements(
         ));
     }
     notes
+}
+
+/// State the native operation of `feature` as the sheet-metal operation
+/// `kind`, with its native values, and that the document does not state all
+/// its operands. An operation that is not native stays as it is.
+pub(super) fn typed(feature: &mut Feature, kind: SheetMetalKind) {
+    if restate_native(&mut feature.definition.operation, kind) {
+        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    }
+}
+
+/// The note of `code` that names the sheet-metal features that `what`
+/// describes, each with the reason or the operands beside it.
+pub(super) fn note(
+    code: SldprtLossCode,
+    what: &str,
+    features: &[(FeatureId, &str)],
+) -> Option<LossNote> {
+    counted_note(
+        code,
+        features,
+        format_args!("sheet-metal {what}"),
+        |(feature, why)| format!("{} ({why})", feature.as_str()),
+    )
+}
+
+/// The rule of the walls among `features`, where all of them name one.
+pub(super) fn one_rule(features: &[Feature]) -> Option<SheetMetalRuleId> {
+    let mut rules = features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
+                SheetMetalKind::Wall { rule, .. } => Some(rule.as_ref()),
+                _ => None,
+            },
+            _ => None,
+        });
+    let first = rules.next()??;
+    rules
+        .all(|other| other == Some(first))
+        .then(|| first.clone())
 }
 
 const COPIED_DIMENSIONS: [&str; 4] = ["D1", "D2", "D3", "D6"];

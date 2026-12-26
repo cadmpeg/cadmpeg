@@ -733,8 +733,9 @@ fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError
             return Ok(12);
         }
     }
-    if bytes.get(marker_at) == Some(&1) && bytes.get(marker_at + 5..marker_at + 11) == Some(&[0; 6])
-    {
+    if [false, true].iter().any(|&typed| {
+        cadmpeg_f3d_native::bytes::local_reference_target(bytes, marker_at, typed).is_some()
+    }) {
         return Ok(9);
     }
     Err(CodecError::Malformed(
@@ -749,8 +750,12 @@ fn patch_sketch_nurbs(
     knots: &[f64],
     poles: &cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
-    let fit_at = start + 94;
-    let knots_at = start + 114;
+    let shift = start
+        .checked_sub(133)
+        .ok_or_else(|| CodecError::Malformed("sketch NURBS starts before its record".into()))?;
+    let (_, _, members) = crate::design::decode::sketch::read_sketch_nurbs(&bytes[shift..], shift)?
+        .ok_or_else(|| CodecError::Malformed("sketch NURBS payload has no form".into()))?;
+    let (fit_at, knots_at) = (shift + members.fit_tolerance, shift + members.knots + 12);
     let weights_header = knots_at + knots.len() * 8;
     let weights_at = weights_header + 12;
     let points_header = weights_at + poles.weights().len() * 8;
