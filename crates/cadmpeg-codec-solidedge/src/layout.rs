@@ -1209,8 +1209,6 @@ pub(crate) mod assembly_gear {
 /// The size ends after the value; the object can be longer.
 /// ```
 pub(crate) mod assembly_ratio_value {
-    /// Record length in bytes. Spec §9.10.
-    pub(crate) const LEN: usize = 16;
     /// Offset of `value` (`f64`, little-endian). Spec §9.10.
     pub(crate) const VALUE: usize = 8;
 }
@@ -2091,8 +2089,6 @@ pub(crate) mod drawing_background_wrapper {
 pub(crate) mod old_constraints_collection {
     /// Record length in bytes. Spec §9.5.
     pub(crate) const LEN: usize = 24;
-    /// Offset of `form` (`u8`). Spec §9.5.
-    pub(crate) const FORM: usize = 15;
 }
 
 /// Byte offsets for the `old_constraint_entry` record.
@@ -2164,8 +2160,6 @@ pub(crate) mod variable_record {
     pub(crate) const LEN: usize = 24;
     /// Offset of `key` (`u32`, little-endian). Spec §15.1.
     pub(crate) const KEY: usize = 0;
-    /// Offset of `index` (`u32`, little-endian). Spec §15.1.
-    pub(crate) const INDEX: usize = 4;
     /// Offset of `object` (`u32`, little-endian). Spec §15.1.
     pub(crate) const OBJECT: usize = 8;
     /// Offset of `unit` (`u16`, little-endian). Spec §15.1.
