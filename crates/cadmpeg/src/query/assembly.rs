@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn a_visit_refuses_a_path_below_the_deepest_level() {
         let ir = CadIr::empty();
-        let id = OccurrenceId::new("synthetic:test:occurrence#o").unwrap();
+        let id = OccurrenceId::mint("synthetic:test:occurrence#o").unwrap();
         let visit = |levels| {
             let path = vec![id.clone(); levels];
             Walk::of(&ir, None).visit(&path).unwrap_err().to_string()
