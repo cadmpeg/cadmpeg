@@ -259,28 +259,29 @@ fn revolved_sphere_keeps_what_names_its_surface() {
         source_settings: NativeOptions::new(),
     }];
     let (text, _) = written_with_losses(&ir, StepSchema::Ap242Edition3);
-    let sphere = text
+    let instances: Vec<(&str, &str)> = text
         .lines()
-        .find(|line| line.contains("=SPHERICAL_SURFACE("))
-        .and_then(|line| line.split('=').next())
+        .filter_map(|line| line.split_once(" = "))
+        .collect();
+    let (sphere, _) = instances
+        .iter()
+        .find(|(_, body)| body.starts_with("SPHERICAL_SURFACE("))
         .expect("one sphere");
-    let names_the_sphere = |entity: &str| {
-        text.lines()
-            .filter(|line| line.contains(entity))
-            .any(|line| {
-                line.split(['(', ')', ',', ';'])
-                    .any(|field| field == sphere)
-            })
-    };
-    assert!(names_the_sphere("=STYLED_ITEM("), "{text}");
-    assert!(
-        names_the_sphere("=PRESENTATION_LAYER_ASSIGNMENT("),
-        "{text}"
-    );
-    assert!(
-        names_the_sphere("=GEOMETRIC_ITEM_SPECIFIC_USAGE("),
-        "{text}"
-    );
+    for entity in [
+        "STYLED_ITEM(",
+        "PRESENTATION_LAYER_ASSIGNMENT(",
+        "GEOMETRIC_ITEM_SPECIFIC_USAGE(",
+    ] {
+        assert!(
+            instances.iter().any(|(_, body)| {
+                body.starts_with(entity)
+                    && body
+                        .split(['(', ')', ',', ';'])
+                        .any(|field| field.trim() == *sphere)
+            }),
+            "{entity} names {sphere}: {text}"
+        );
+    }
 }
 
 #[test]
