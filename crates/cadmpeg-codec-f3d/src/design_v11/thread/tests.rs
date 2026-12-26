@@ -265,6 +265,7 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
             draft.layout_fixture_tail();
         })
         .unwrap();
+    earlier.output_bodies.clone_from(&thread.output_bodies);
     let [hole_without_bodies, thread_without_bodies] = [&hole, &thread].map(|scope| {
         let mut scope = scope.clone();
         scope.output_bodies.clear();
