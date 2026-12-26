@@ -51,8 +51,9 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(family_names.len(), 100);
+    assert_eq!(family_names.len(), 101);
     assert!(catalogue_names.contains("design_inline_meshes"));
+    assert!(catalogue_names.contains("design_derived_contexts"));
     assert!(catalogue_names.contains("cam_tool_documents"));
     assert!(catalogue_names.contains("sketch_derivations"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
@@ -1250,4 +1251,31 @@ fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round
         redecoded.ir().native.namespace_any("f3d").unwrap().arenas()["asm_delta_states"].len(),
         states.len()
     );
+}
+
+#[test]
+fn a_restored_document_has_the_derive_records_that_no_link_names() {
+    let context = |record: u32| {
+        cadmpeg_core::serde_erase::json::from_value::<
+            cadmpeg_f3d_native::records::feature::derived_context::DesignDerivedContext,
+        >(cadmpeg_core::json!({
+            "id": format!("f3d:Design/BulkStream.dat:design-derived-context#{record}"),
+            "byte_offset": record, "record_index": record, "ordinal": 1,
+            "source_name": "Source v17", "scopes": []
+        }))
+        .unwrap()
+    };
+    let native = |records: &[u32]| cadmpeg_f3d_native::native::F3dNative {
+        design_derived_contexts: records.iter().map(|record| context(*record)).collect(),
+        ..Default::default()
+    };
+    let baseline = native(&[40, 50]);
+    for kept in [&[40][..], &[50], &[]] {
+        let mut compacted = native(kept);
+        compacted.merge_missing_source_backed(&baseline);
+        assert_eq!(
+            compacted.design_derived_contexts, baseline.design_derived_contexts,
+            "{kept:?}"
+        );
+    }
 }

@@ -17,6 +17,7 @@ mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod definition_incomplete;
+mod derived_context;
 mod design_containment;
 mod design_parameters;
 mod design_v11;

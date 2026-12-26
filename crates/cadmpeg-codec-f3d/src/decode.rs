@@ -3360,6 +3360,7 @@ fn project_document(
         &decoded.ir,
         &mut decoded.source_fidelity.annotations,
         projected.marks,
+        &projected.chosen_names,
     )?;
     release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();

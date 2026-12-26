@@ -40,6 +40,7 @@ mod coil;
 mod combine_tools;
 pub(crate) mod configurations;
 mod datum;
+pub(crate) mod derived_context;
 mod draft;
 mod emboss;
 pub(crate) mod exactness;
@@ -162,6 +163,9 @@ pub(crate) struct Projected {
     pub(crate) line_endpoints: usize,
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) marks: Vec<exactness::Mark>,
+    /// The definitions of derive sources whose label is one of several stored
+    /// names.
+    pub(crate) chosen_names: BTreeSet<cadmpeg_ir::ids::ProductDefinitionId>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
@@ -366,7 +370,7 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
-    let documents = timeline::project(
+    let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
@@ -375,6 +379,15 @@ pub(crate) fn project_with_states(
         &records.design_timeline_groups,
         losses,
     )?;
+    if history {
+        derived_context::link_items(
+            &mut documents,
+            &derived_context::index(&records.design_derived_contexts),
+            scope_records,
+            (&mut marks, &mut incomplete),
+            losses,
+        );
+    }
     let history_of = |id: &str| {
         member_scope_histories
             .and_then(|histories| histories.get(id))
@@ -834,6 +847,7 @@ pub(crate) fn project_with_states(
         losses,
     );
     ir.design.features.extend(projected_features);
+    let chosen_names = derived_context::define(ctx, ir, &records.design_derived_contexts, losses)?;
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     grounded::state(ir, records, losses);
     ctx.charge_entities(
@@ -1015,6 +1029,7 @@ pub(crate) fn project_with_states(
         line_endpoints: projected_ends,
         carried,
         marks,
+        chosen_names,
         member_scopes,
         bound_move_faces,
         absent_limits,
