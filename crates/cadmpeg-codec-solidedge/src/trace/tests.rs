@@ -499,12 +499,12 @@ fn a_vertex_that_the_stored_fit_admits_stays_admitted() {
     let stored = swept_points();
     let off = |point: Point3| Point3::new(point.x, point.y, point.z + GAP_MM);
     for angle in [0.0, -0.02] {
-        let ends = Some([off(swept_section(angle)), stored[8]]);
+        let vertex = off(swept_section(angle));
+        let ends = Some([vertex, stored[8]]);
         let chart = stored_chart(stored.clone(), 0.5);
         let traced = refine_in(&ctx, &ir, &pair, &chart, ends).expect("refined");
         assert!(traced.departure > 0.5 * GAP_MM);
         assert!(traced.departure < 2.0 * GAP_MM);
-        let vertex = ends.expect("ends")[0];
         let nearest = points_of(&traced)
             .into_iter()
             .map(|point| point.distance(vertex))
