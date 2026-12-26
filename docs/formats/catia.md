@@ -3027,9 +3027,11 @@ The part root's other segments are its remaining fields:
 
 | Root field | Value | Selects |
 |---|---|---|
-| `CurrentFeature` | entity | the in-work object: a member of a body or set, or a body |
+| `CurrentFeature` | entity | the in-work object: a member of a body or set, a body, or a set |
 | `MainTool` | entity | the main body |
 | `_ReferencePlanes` | list | the principal planes |
+
+A set that is itself the in-work object builds each of its members, and no rollback states it. An in-work object that is a member of a set whose kind is unread, or that no stated body or set lists, reports `design.rollback-unread`.
 
 The root's other fields, such as `PartAlgoConfigs`, have the same segment form. The `_ReferencePlanes` list selects the same three `GSMPlane` records as the first three members of the root's `_FtrList`. The list order is the xy plane, the yz plane, and the zx plane. Each of these records states its plane by name: its class is `GSMPlane` and its second name is `xy-plane`, `yz-plane`, or `zx-plane`, or its class is that name. The normal of the xy plane is +z, of the yz plane +x, and of the zx plane +y. A record with one of these definitions transfers as that principal plane.
 
