@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Shared SolidCraft implicit `BodyN` counter and body-maker tracking.
+//! Shared `SolidCraft` implicit `BodyN` counter and body-maker tracking.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::is_decimal_digits;
 
-/// Tracks SolidCraft's implicit `BodyN` counter along an ordered timeline.
+/// Tracks `SolidCraft`'s implicit `BodyN` counter along an ordered timeline.
 #[derive(Debug, Clone)]
 pub(crate) struct BodyCounter<Id = u64> {
     makers: BTreeMap<String, Id>,
