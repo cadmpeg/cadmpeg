@@ -59,6 +59,11 @@ fn planar_ellipse(
         return None;
     }
     let orientation = sketch_normal_sign(&major.cross(minor))?;
+    let [start, end] = if end < start {
+        [end, start]
+    } else {
+        [start, end]
+    };
     let range = if is_full_turn(start, end) {
         None
     } else if orientation > 0.0 {
