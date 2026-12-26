@@ -1080,10 +1080,54 @@ fn shared_loop_and_coedge_stays_incremental_and_matches_baseline() {
         "shared coedge edit must touch O(1) faces (not 2,000), saw {touched_faces3}"
     );
 
-    // Step 4: detach face #3 from loop #6 so coedge #7 returns exclusively to loop #5 on face #4.
+    // Step 4: edit shared coedge #7 directly (setting null edge=-1 and unlinking coedge #8)
+    // while coedge #7 is shared across loop #5 (face #4) and loop #6 (face #3), then re-attach
+    // edge #11 so `walked_coedge_faces_rev` re-walks BOTH faces even without edge links!
+    let null_edge_c7 = coedge_rec(7, 7, 7, 7, -1, false, 5, -1);
+    recs[7] = null_edge_c7.clone();
+    let out4a = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&null_edge_c7)],
+        &bytes,
+        None,
+        "shared-loop",
+        "editing shared coedge to null edge updates both walking faces",
+    );
+    assert!(
+        matches!(out4a.plan(), AsmStepPlan::Incremental { .. }),
+        "shared coedge edit must stay Incremental, got {:?}",
+        out4a.plan()
+    );
+    let restored_c7 = coedge_rec(7, 8, 8, 7, 11, false, 5, -1);
+    recs[7] = restored_c7.clone();
+    let out4b = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        vec![upsert(&restored_c7)],
+        &bytes,
+        None,
+        "shared-loop",
+        "editing shared coedge with previously null edge updates both walking faces",
+    );
+    assert!(
+        matches!(out4b.plan(), AsmStepPlan::Incremental { .. }),
+        "shared coedge null->live edit must stay Incremental, got {:?}",
+        out4b.plan()
+    );
+    let touched_faces4b = out4b
+        .dirty_manifest()
+        .arena(ArenaKind::Faces)
+        .map_or(0, |d| d.upserted().len() + d.removed().len());
+    assert!(
+        touched_faces4b <= 4,
+        "shared coedge edit must touch O(1) faces (not 2,000), saw {touched_faces4b}"
+    );
+
+    // Step 5: detach face #3 from loop #6 so coedge #7 returns exclusively to loop #5 on face #4.
     let release_f3 = face_rec(3, -1, 4, -1, 2, 15, true);
     recs[3] = release_f3.clone();
-    let out4 = run_step_and_assert_oracle(
+    let out5 = run_step_and_assert_oracle(
         &mut engine,
         &recs,
         vec![upsert(&release_f3)],
@@ -1093,16 +1137,16 @@ fn shared_loop_and_coedge_stays_incremental_and_matches_baseline() {
         "releasing shared coedge transfers back to remaining loop",
     );
     assert!(
-        matches!(out4.plan(), AsmStepPlan::Incremental { .. }),
+        matches!(out5.plan(), AsmStepPlan::Incremental { .. }),
         "shared coedge release must stay Incremental, got {:?}",
-        out4.plan()
+        out5.plan()
     );
-    let touched_faces4 = out4
+    let touched_faces5 = out5
         .dirty_manifest()
         .arena(ArenaKind::Faces)
         .map_or(0, |d| d.upserted().len() + d.removed().len());
     assert!(
-        touched_faces4 <= 4,
-        "shared coedge release must touch O(1) faces (not 2,000), saw {touched_faces4}"
+        touched_faces5 <= 4,
+        "shared coedge release must touch O(1) faces (not 2,000), saw {touched_faces5}"
     );
 }

@@ -174,6 +174,7 @@ pub(crate) struct LiveSlotGraph {
     pub(crate) face_edge_counts: SlotPagedMap<u32>,
     pub(crate) face_surface_counts: SlotPagedMap<u32>,
     pub(crate) walked_loop_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) walked_coedge_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
     pub(crate) pcurve_walk_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
     pub(crate) edge_walk_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
     pub(crate) saved_free_edges: SlotPagedSet,
@@ -469,6 +470,11 @@ impl LiveSlotGraph {
         }
         for ce in shared_coedges {
             delta.dirty_coedges.insert(ce);
+            if let Some(faces) = self.walked_coedge_faces_rev.get(ce) {
+                for f in faces.iter() {
+                    delta.dirty_faces.insert(f);
+                }
+            }
             if let Some(lp) = self.ref_at_slot(ce, 8) {
                 delta.dirty_loops.insert(lp);
                 if let Some(owner_face) = self.ref_at_slot(lp, 5) {
@@ -666,6 +672,11 @@ impl LiveSlotGraph {
             }
             Some(RecordKind::Coedge | RecordKind::TCoedge) => {
                 delta.dirty_coedges.insert(slot);
+                if let Some(faces) = self.walked_coedge_faces_rev.get(slot) {
+                    for f in faces.iter() {
+                        affected.faces.insert(f);
+                    }
+                }
                 if let Some(lp) = self.ref_at_slot(slot, 8) {
                     delta.dirty_loops.insert(lp);
                     if let Some(face) = self.ref_at_slot(lp, 5) {
@@ -1541,6 +1552,7 @@ impl LiveSlotGraph {
             delta.dirty_loops.insert(lp);
         }
         for &ce in walk.coedges.iter() {
+            Self::remove_rev(&mut self.walked_coedge_faces_rev, ce, face_slot);
             if Self::dec_count(&mut self.face_coedge_counts, ce) > 0 {
                 accum.shared_coedges.push(ce);
             } else {
@@ -1589,6 +1601,7 @@ impl LiveSlotGraph {
             delta.dirty_loops.insert(lp);
         }
         for &ce in walk.coedges.iter() {
+            Self::add_rev(&mut self.walked_coedge_faces_rev, ce, face_slot);
             if Self::inc_count(&mut self.face_coedge_counts, ce) > 1 {
                 accum.shared_coedges.push(ce);
             }

@@ -313,6 +313,15 @@ impl WitnessReachState {
 
     fn inc_entity_key(&mut self, kind: ArenaKind, code: u8, node: NodeId) {
         self.ensure_node_slot(node);
+        if !self.overflow_entity_counts.is_empty() {
+            if let Some(count) = self.overflow_entity_counts.get_mut(&(kind, node)) {
+                *count += 1;
+                if *count == 2 {
+                    self.duplicate_entity_keys += 1;
+                }
+                return;
+            }
+        }
         let meta = &mut self.node_meta[node.index()];
         if meta.entity_kind == NONE_ENTITY_KIND || meta.entity_kind == code {
             meta.entity_kind = code;
@@ -1669,5 +1678,36 @@ mod tests {
         assert!(matches!(rows, SmallRowList::One((ArenaKind::Bodies, _))));
         rows.remove_item((ArenaKind::Bodies, k0));
         assert!(matches!(rows, SmallRowList::Empty));
+    }
+
+    #[test]
+    fn entity_key_overflow_tracks_duplicates_across_kind_transitions() {
+        let mut reach = WitnessReachState::new();
+        let node = reach.graph.intern("f3d:brep:shared#0").unwrap();
+        let k1 = ArenaKind::Faces;
+        let k2 = ArenaKind::Edges;
+        let c1 = entity_arena_code(k1).unwrap();
+        let c2 = entity_arena_code(k2).unwrap();
+
+        // K1 in node_meta, K2 spills to overflow_entity_counts.
+        reach.inc_entity_key(k1, c1, node);
+        reach.inc_entity_key(k2, c2, node);
+        assert!(reach.all_entities_unique());
+
+        // Removing K1 frees node_meta while K2 stays in overflow; incrementing K2 again
+        // MUST increment overflow (not split into node_meta) and flag duplicate_entity_keys!
+        reach.dec_entity_key(k1, c1, node);
+        assert!(reach.all_entities_unique());
+        reach.inc_entity_key(k2, c2, node);
+        assert!(!reach.all_entities_unique());
+        assert_eq!(reach.duplicate_entity_keys, 1);
+
+        // Decrementing K2 twice clears duplicate and removes the overflow entry cleanly.
+        reach.dec_entity_key(k2, c2, node);
+        assert!(reach.all_entities_unique());
+        assert_eq!(reach.duplicate_entity_keys, 0);
+        reach.dec_entity_key(k2, c2, node);
+        assert!(reach.all_entities_unique());
+        assert!(reach.overflow_entity_counts.is_empty());
     }
 }

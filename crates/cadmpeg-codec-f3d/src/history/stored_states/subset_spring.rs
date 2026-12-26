@@ -1342,6 +1342,7 @@ impl RetentionAdmissionState {
             self.cache_first_springs.insert(new_slot, id.clone());
             self.dirty_springs.insert(id.clone());
         } else {
+            self.spring_cache.remove(&id);
             self.dirty_springs.remove(&id);
             self.clear_spring_watches(&id);
         }
@@ -1672,6 +1673,7 @@ impl RetentionAdmissionState {
             };
 
             let Some(owner_id) = self.unique_owner_for_construction(pc_id) else {
+                self.spring_cache.remove(pc_id);
                 if let Some(entry) = self.proc_curves.get_mut(pc_id) {
                     if entry.spring_replaced {
                         entry.admitted = Arc::clone(&entry.raw);
@@ -1684,6 +1686,14 @@ impl RetentionAdmissionState {
                 continue;
             };
             let Some(owner_curve) = self.localized_curves.get(&owner_id).cloned() else {
+                self.spring_cache.remove(pc_id);
+                if let Some(entry) = self.proc_curves.get_mut(pc_id) {
+                    if entry.spring_replaced {
+                        entry.admitted = Arc::clone(&entry.raw);
+                        entry.spring_replaced = false;
+                        self.writebacks.proc_curves.push(pc_id.clone());
+                    }
+                }
                 self.set_spring_watches(
                     pc_id,
                     vec![pc_id.as_str().into(), owner_id.as_str().into()],
@@ -2239,6 +2249,24 @@ impl RetentionAdmissionState {
         owner_curve: Arc<Curve>,
         hull: Option<[f64; 2]>,
     ) -> Result<(SpringEvalKey, Vec<Box<str>>), CodecError> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum SupportArenaProbe {
+            Surface,
+            ProcSurface,
+            Curve,
+            ProcCurve,
+            Point,
+            Pcurve,
+        }
+        const BASELINE_PROBES: [SupportArenaProbe; 6] = [
+            SupportArenaProbe::Surface,
+            SupportArenaProbe::ProcSurface,
+            SupportArenaProbe::Curve,
+            SupportArenaProbe::ProcCurve,
+            SupportArenaProbe::Point,
+            SupportArenaProbe::Pcurve,
+        ];
+
         let mut worklist: Vec<String> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
 
@@ -2274,101 +2302,118 @@ impl RetentionAdmissionState {
         };
 
         while let Some(id_str) = worklist.pop() {
-            // Fast kind dispatch avoids 5 wasted `String::clone` + `try_from` + `RawTable`
-            // probes per visited ID while preserving an exact fallback for non-standard IDs.
-            let kind_hint = id_str
+            // Probe the kind-hinted arena first to avoid 5 redundant `try_from` + hash
+            // probes on standard IDs, then fall back through the remaining arenas in exact
+            // baseline priority order (support entities can reuse their parent kind prefix).
+            let hint = match id_str
                 .rsplit_once('#')
-                .and_then(|(prefix, _)| prefix.rsplit([':', '/']).next());
-            let try_surface = matches!(kind_hint, Some("surface") | None);
-            let try_proc_surface = matches!(kind_hint, Some("procedural_surface") | None);
-            let try_curve = matches!(kind_hint, Some("curve") | None);
-            let try_proc_curve = matches!(kind_hint, Some("procedural_curve") | None);
-            let try_point = matches!(kind_hint, Some("point") | None);
-            let try_pcurve = matches!(kind_hint, Some("pcurve") | None);
-            let fallback_all = !(try_surface
-                || try_proc_surface
-                || try_curve
-                || try_proc_curve
-                || try_point
-                || try_pcurve);
+                .and_then(|(prefix, _)| prefix.rsplit([':', '/']).next())
+            {
+                Some("surface") => Some(SupportArenaProbe::Surface),
+                Some("procedural_surface") => Some(SupportArenaProbe::ProcSurface),
+                Some("curve") => Some(SupportArenaProbe::Curve),
+                Some("procedural_curve") => Some(SupportArenaProbe::ProcCurve),
+                Some("point") => Some(SupportArenaProbe::Point),
+                Some("pcurve") => Some(SupportArenaProbe::Pcurve),
+                _ => None,
+            };
 
-            if try_surface || fallback_all {
-                if let Ok(sid) = SurfaceId::try_from(id_str.clone()) {
-                    if let Some(surface) = self
-                        .attached_surfaces
-                        .get(&sid)
-                        .or_else(|| self.raw_surfaces.get(&sid))
-                    {
-                        support_surfaces.push((sid.clone(), Arc::clone(surface)));
-                        if let Some(ps_ids) = self.owner_to_proc_surfaces.get(&sid) {
-                            for ps_id in ps_ids {
-                                enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+            let mut probe_order = [SupportArenaProbe::Surface; 6];
+            let mut probe_len = 0_usize;
+            if let Some(h) = hint {
+                probe_order[probe_len] = h;
+                probe_len += 1;
+            }
+            for arena in BASELINE_PROBES {
+                if Some(arena) != hint {
+                    probe_order[probe_len] = arena;
+                    probe_len += 1;
+                }
+            }
+
+            for arena in &probe_order[..probe_len] {
+                match arena {
+                    SupportArenaProbe::Surface => {
+                        if let Ok(sid) = SurfaceId::try_from(id_str.clone()) {
+                            if let Some(surface) = self
+                                .attached_surfaces
+                                .get(&sid)
+                                .or_else(|| self.raw_surfaces.get(&sid))
+                            {
+                                support_surfaces.push((sid.clone(), Arc::clone(surface)));
+                                if let Some(ps_ids) = self.owner_to_proc_surfaces.get(&sid) {
+                                    for ps_id in ps_ids {
+                                        enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                                    }
+                                }
+                                if let Some(ps_id) = surface.geometry.procedural_construction() {
+                                    enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                                }
+                                surface.visit_identity_references(&scratch_ctx, &mut |target| {
+                                    enqueue(target, &mut seen, &mut worklist);
+                                    Ok(())
+                                })?;
+                                break;
                             }
                         }
-                        if let Some(ps_id) = surface.geometry.procedural_construction() {
-                            enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                    }
+                    SupportArenaProbe::ProcSurface => {
+                        if let Ok(ps_id) = ProceduralSurfaceId::try_from(id_str.clone()) {
+                            if let Some((_, ps)) = self.raw_proc_surfaces.get(&ps_id) {
+                                support_proc_surfaces.push((ps_id, Arc::clone(ps)));
+                                ps.visit_identity_references(&scratch_ctx, &mut |target| {
+                                    enqueue(target, &mut seen, &mut worklist);
+                                    Ok(())
+                                })?;
+                                break;
+                            }
                         }
-                        surface.visit_identity_references(&scratch_ctx, &mut |target| {
-                            enqueue(target, &mut seen, &mut worklist);
-                            Ok(())
-                        })?;
-                        continue;
                     }
-                }
-            }
-            if try_proc_surface || fallback_all {
-                if let Ok(ps_id) = ProceduralSurfaceId::try_from(id_str.clone()) {
-                    if let Some((_, ps)) = self.raw_proc_surfaces.get(&ps_id) {
-                        support_proc_surfaces.push((ps_id, Arc::clone(ps)));
-                        ps.visit_identity_references(&scratch_ctx, &mut |target| {
-                            enqueue(target, &mut seen, &mut worklist);
-                            Ok(())
-                        })?;
-                        continue;
-                    }
-                }
-            }
-            if try_curve || fallback_all {
-                if let Ok(cid) = CurveId::try_from(id_str.clone()) {
-                    if let Some(curve) = self.localized_curves.get(&cid) {
-                        support_curves.push((cid, Arc::clone(curve)));
-                        if let Some(pc_id) = curve.geometry.procedural_construction() {
-                            enqueue(pc_id.as_str(), &mut seen, &mut worklist);
+                    SupportArenaProbe::Curve => {
+                        if let Ok(cid) = CurveId::try_from(id_str.clone()) {
+                            if let Some(curve) = self.localized_curves.get(&cid) {
+                                support_curves.push((cid, Arc::clone(curve)));
+                                if let Some(pc_id) = curve.geometry.procedural_construction() {
+                                    enqueue(pc_id.as_str(), &mut seen, &mut worklist);
+                                }
+                                curve.visit_identity_references(&scratch_ctx, &mut |target| {
+                                    enqueue(target, &mut seen, &mut worklist);
+                                    Ok(())
+                                })?;
+                                break;
+                            }
                         }
-                        curve.visit_identity_references(&scratch_ctx, &mut |target| {
-                            enqueue(target, &mut seen, &mut worklist);
-                            Ok(())
-                        })?;
-                        continue;
                     }
-                }
-            }
-            if try_proc_curve || fallback_all {
-                if let Ok(pc_id) = ProceduralCurveId::try_from(id_str.clone()) {
-                    if let Some(entry) = self.proc_curves.get(&pc_id) {
-                        support_proc_curves.push((pc_id, Arc::clone(&entry.raw)));
-                        entry
-                            .raw
-                            .visit_identity_references(&scratch_ctx, &mut |target| {
-                                enqueue(target, &mut seen, &mut worklist);
-                                Ok(())
-                            })?;
-                        continue;
+                    SupportArenaProbe::ProcCurve => {
+                        if let Ok(pc_id) = ProceduralCurveId::try_from(id_str.clone()) {
+                            if let Some(entry) = self.proc_curves.get(&pc_id) {
+                                support_proc_curves.push((pc_id, Arc::clone(&entry.raw)));
+                                entry.raw.visit_identity_references(
+                                    &scratch_ctx,
+                                    &mut |target| {
+                                        enqueue(target, &mut seen, &mut worklist);
+                                        Ok(())
+                                    },
+                                )?;
+                                break;
+                            }
+                        }
                     }
-                }
-            }
-            if try_point || fallback_all {
-                if let Ok(pt_id) = PointId::try_from(id_str.clone()) {
-                    if let Some(pt) = self.raw_points.get(&pt_id) {
-                        support_points.push((pt_id, Arc::clone(pt)));
-                        continue;
+                    SupportArenaProbe::Point => {
+                        if let Ok(pt_id) = PointId::try_from(id_str.clone()) {
+                            if let Some(pt) = self.raw_points.get(&pt_id) {
+                                support_points.push((pt_id, Arc::clone(pt)));
+                                break;
+                            }
+                        }
                     }
-                }
-            }
-            if try_pcurve || fallback_all {
-                if let Ok(pcv_id) = PcurveId::try_from(id_str) {
-                    if let Some(pcv) = self.raw_pcurves.get(&pcv_id) {
-                        support_pcurves.push((pcv_id, Arc::clone(pcv)));
+                    SupportArenaProbe::Pcurve => {
+                        if let Ok(pcv_id) = PcurveId::try_from(id_str.clone()) {
+                            if let Some(pcv) = self.raw_pcurves.get(&pcv_id) {
+                                support_pcurves.push((pcv_id, Arc::clone(pcv)));
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -3650,5 +3695,100 @@ mod tests {
         state2.upsert_curve(attached_curve);
         state2.localize_dirty_subsets().unwrap();
         assert_eq!(state2.admits_tracker().validate(), Ok(()));
+    }
+
+    #[test]
+    fn spring_support_surface_with_procedural_curve_prefix_is_included_and_evaluated() {
+        crate::test_support::with_decode_context(|ctx| {
+            let (curve, mut surface, proc_curve) = make_spring_fixture();
+            let curve_id = curve.id.clone();
+            let proc_id = proc_curve.id.clone();
+
+            // Production ASM emits support surfaces with the parent's `procedural_curve` kind prefix.
+            let support_surf_id = SurfaceId::mint("f3d:brep:procedural_curve#42:support0").unwrap();
+            surface.id = support_surf_id.clone();
+            let mut proc_json = json::to_value(&proc_curve).unwrap();
+            proc_json["definition"]["layout"]["context"]["sides"][0]["surface"] =
+                cadmpeg_core::json!(support_surf_id.as_str());
+            let proc_curve: ProceduralCurve = json::from_value(proc_json).unwrap();
+
+            let mut state = RetentionAdmissionState::new(Tolerances::default());
+            state.upsert_surface(surface);
+            state.upsert_curve(curve);
+            state.upsert_procedural_curve(Some(curve_id.clone()), proc_curve);
+            state.upsert_edge(Edge {
+                id: EdgeId::mint("f3d:brep:edge#support-prefix").unwrap(),
+                carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, 10.0])).unwrap(),
+                ends: None,
+                tolerance: None,
+            });
+
+            // With the support surface resolved, endpoint t=10 misses by 40mm and strips the pcurve!
+            let out = state.admit(ctx).unwrap();
+            assert_eq!(out.replaced_springs, vec![proc_id.clone()]);
+            assert_eq!(
+                out.notes,
+                vec![Note::SpringPcurve {
+                    curve: proc_id.as_str().to_owned(),
+                }]
+            );
+            let ProceduralCurveDefinition::Spring(admitted) = state
+                .admitted_procedural_curve(&proc_id)
+                .unwrap()
+                .definition()
+            else {
+                panic!("expected spring definition");
+            };
+            assert!(admitted.support_context().sides()[0].pcurve.is_none());
+        });
+    }
+
+    #[test]
+    fn ownerless_clean_spring_does_not_replay_stale_cache_trace() {
+        crate::test_support::with_decode_context(|ctx| {
+            let (curve, surface, proc_curve) = make_spring_fixture();
+            let curve_id = curve.id.clone();
+            let proc_id = proc_curve.id.clone();
+
+            let mut state = RetentionAdmissionState::new(Tolerances::default());
+            state.upsert_surface(surface);
+            state.upsert_curve(curve);
+            state.upsert_procedural_curve(Some(curve_id.clone()), proc_curve.clone());
+            state.upsert_edge(Edge {
+                id: EdgeId::mint("f3d:brep:edge#ownerless").unwrap(),
+                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
+                ends: None,
+                tolerance: None,
+            });
+
+            // Step 1: evaluate live and populate `spring_cache`.
+            let _ = state.admit(ctx).unwrap();
+            assert_eq!(state.counters().spring_evals, 1);
+
+            // Step 2: remove owner curve -> spring becomes ownerless and clears `spring_cache`.
+            state.remove_curve(&curve_id);
+            let out2 = state.admit(ctx).unwrap();
+            assert!(out2.replaced_springs.is_empty());
+
+            // Step 3: clean re-admit of ownerless spring MUST NOT replay stale trace charges!
+            let hits_before = state.counters().spring_cache_hits;
+            let usage_before = ctx.usage();
+            let out3 = state.admit(ctx).unwrap();
+            let usage_after = ctx.usage();
+            assert!(out3.replaced_springs.is_empty());
+            assert_eq!(state.counters().spring_cache_hits, hits_before);
+            assert_eq!(usage_after.entities, usage_before.entities);
+            assert_eq!(usage_after.retained, usage_before.retained);
+
+            // Also test transitioning to `owner: None` directly.
+            state.upsert_procedural_curve(None, proc_curve);
+            let _ = state.admit(ctx).unwrap();
+            let usage_before2 = ctx.usage();
+            let _ = state.admit(ctx).unwrap();
+            let usage_after2 = ctx.usage();
+            assert_eq!(usage_after2.entities, usage_before2.entities);
+            assert_eq!(usage_after2.retained, usage_before2.retained);
+            assert!(state.admitted_procedural_curve(&proc_id).is_some());
+        });
     }
 }
