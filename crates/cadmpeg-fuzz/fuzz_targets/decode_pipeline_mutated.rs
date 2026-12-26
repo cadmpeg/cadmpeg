@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mutates container bytes, then runs detection, inspection, and decoding with
-//! the registered container codecs, including STEP, IGES, SAT, and USD. The first
-//! input byte selects deterministic mutation and truncation strategies. Codec
-//! errors are expected; panics are failures.
+//! the registered container codecs. The first input byte selects deterministic
+//! mutation and truncation strategies. Codec errors are expected; panics are
+//! failures.
 
 #![no_main]
 
@@ -11,10 +11,14 @@ use std::io::Cursor;
 #[cfg(feature = "alibre")]
 use cadmpeg_codec_alibre::AlibreCodec;
 
+#[cfg(feature = "3dxml")]
+use cadmpeg_codec_3dxml::ThreeDxmlCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
+#[cfg(feature = "dwg")]
+use cadmpeg_codec_dwg::DwgCodec;
 #[cfg(feature = "edrawings")]
 use cadmpeg_codec_edrawings::EdrawingsCodec;
 #[cfg(feature = "f3d")]
@@ -25,20 +29,44 @@ use cadmpeg_codec_freecad::FcstdCodec;
 use cadmpeg_codec_iges::IgesCodec;
 #[cfg(feature = "inventor")]
 use cadmpeg_codec_inventor::InventorCodec;
+#[cfg(feature = "ironcad")]
+use cadmpeg_codec_ironcad::IronCadCodec;
+#[cfg(feature = "jt")]
+use cadmpeg_codec_jt::JtCodec;
 #[cfg(feature = "nx")]
 use cadmpeg_codec_nx::NxCodec;
+#[cfg(feature = "onshape")]
+use cadmpeg_codec_onshape::OnshapeCodec;
+#[cfg(feature = "prc")]
+use cadmpeg_codec_prc::PrcCodec;
 #[cfg(feature = "pvz")]
 use cadmpeg_codec_pvz::PvzCodec;
 #[cfg(feature = "rhino")]
 use cadmpeg_codec_rhino::RhinoCodec;
+#[cfg(feature = "rvt")]
+use cadmpeg_codec_rvt::RvtCodec;
 #[cfg(feature = "sat")]
 use cadmpeg_codec_sat::SatCodec;
+#[cfg(feature = "shapr3d")]
+use cadmpeg_codec_shapr3d::Shapr3dCodec;
+#[cfg(feature = "skp")]
+use cadmpeg_codec_skp::SkpCodec;
 #[cfg(feature = "sldprt")]
 use cadmpeg_codec_sldprt::SldprtCodec;
+#[cfg(feature = "solidcraft")]
+use cadmpeg_codec_solidcraft::SolidcraftCodec;
+#[cfg(feature = "solidedge")]
+use cadmpeg_codec_solidedge::SolidEdgeCodec;
 #[cfg(feature = "step")]
 use cadmpeg_codec_step::StepCodec;
 #[cfg(feature = "usd")]
 use cadmpeg_codec_usd::UsdCodec;
+#[cfg(feature = "vwx")]
+use cadmpeg_codec_vwx::VwxCodec;
+#[cfg(feature = "xt")]
+use cadmpeg_codec_xt::XtCodec;
+#[cfg(feature = "onshape")]
+use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_core::decode::InspectOptions;
@@ -111,6 +139,36 @@ fuzz_target!(|data: &[u8]| {
         Box::new(UsdCodec),
         #[cfg(feature = "step")]
         Box::new(StepCodec::default()),
+        #[cfg(feature = "ironcad")]
+        Box::new(IronCadCodec),
+        #[cfg(feature = "solidedge")]
+        Box::new(SolidEdgeCodec),
+        #[cfg(feature = "solidcraft")]
+        Box::new(SolidcraftCodec),
+        #[cfg(feature = "shapr3d")]
+        Box::new(Shapr3dCodec),
+        #[cfg(feature = "skp")]
+        Box::new(SkpCodec),
+        #[cfg(feature = "vwx")]
+        Box::new(VwxCodec),
+        #[cfg(feature = "prc")]
+        Box::new(PrcCodec),
+        #[cfg(feature = "rvt")]
+        Box::new(RvtCodec),
+        #[cfg(feature = "dwg")]
+        Box::new(DwgCodec),
+        #[cfg(feature = "xt")]
+        Box::new(XtCodec),
+        #[cfg(feature = "jt")]
+        Box::new(JtCodec),
+        #[cfg(feature = "3dxml")]
+        Box::new(ThreeDxmlCodec),
+        #[cfg(feature = "onshape")]
+        Box::new(OnshapeCodec::new(|ctx, view| {
+            let step = StepCodec::default();
+            let token = Codec::native_token(&step);
+            CodecBackend::decode_impl(&step, ctx, token, view)
+        })),
     ];
 
     for codec in codecs {

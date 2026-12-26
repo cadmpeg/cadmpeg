@@ -25,6 +25,7 @@ unreachable_pub = "forbid"
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "xt", "3dxml", "jt",
+  "onshape",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -53,6 +54,7 @@ dwg = ["dep:cadmpeg-codec-dwg"]
 xt = ["dep:cadmpeg-codec-xt"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
 jt = ["dep:cadmpeg-codec-jt"]
+onshape = ["dep:cadmpeg-codec-onshape", "step"]
 
 [dependencies]
 libfuzzer-sys = "0.4"
@@ -89,6 +91,7 @@ cadmpeg-codec-dwg = { path = "../cadmpeg-codec-dwg", optional = true }
 cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
 cadmpeg-codec-3dxml = { path = "../cadmpeg-codec-3dxml", optional = true }
 cadmpeg-codec-jt = { path = "../cadmpeg-codec-jt", optional = true }
+cadmpeg-codec-onshape = { path = "../cadmpeg-codec-onshape", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 crc32fast = "1"
@@ -981,6 +984,22 @@ test = false
 doc = false
 bench = false
 required-features = ["jt"]
+
+[[bin]]
+name = "xt_roundtrip"
+path = "fuzz_targets/xt_roundtrip.rs"
+test = false
+doc = false
+bench = false
+required-features = ["xt"]
+
+[[bin]]
+name = "onshape_codec"
+path = "fuzz_targets/onshape_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["onshape"]
 
 [[bin]]
 name = "alibre_codec"
