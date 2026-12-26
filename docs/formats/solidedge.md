@@ -5082,7 +5082,7 @@ negative revolved sweep angle):
 | `JMHelixProtrusionFunction`, `JMHelixCutoutFunction` | `212` (§6.5) | helix pitch (skipped when the stored parameter is `0`) |
 | `JMRoundFunction` | `96 + 40 * n + 20 * k` (§7.3) | constant-radius set `k` |
 | `JMHoleFunction` | `124`, `152`, `264`, `460`, `488`, `516` (§7.2) | counterbore depth, countersink angle, finite depth, thread depth, bore diameter, head diameter |
-| `JMChamferFunction` | `156`, `184` (§7.4) | first setback, second setback or angle |
+| `JMChamferFunction` | `136 + 20 * n`, and `184` when `n` is `1` (§7.4) | first setback of all `n` edge sets, second setback or angle |
 | `JMThinwallAssocFunctionNew` | `96` (§7.5) | wall thickness |
 | `JMBaseTabFunction` | `100`, `100 + 20 * (n - 1)`, or `96` (§15.2) | wall thickness |
 | `JMTabFunction` | `128 + 20 * (n - 1)` or `124` (§15.2) | wall thickness |

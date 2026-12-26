@@ -725,9 +725,57 @@ pub(crate) fn round_set_count(
     object: &Object<'_>,
     end: usize,
 ) -> usize {
+    proxy_run(
+        cluster,
+        types,
+        object,
+        end,
+        ROUND_PROXY_AFTER_NAME,
+        ROUND_STRIDE,
+    )
+}
+
+/// Number of consecutive edge-set proxy slots starting at `chamfer_slots::EDGES`
+/// after the function name ending at `end` (§7.4).
+pub(crate) fn chamfer_set_count(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> usize {
+    proxy_run(
+        cluster,
+        types,
+        object,
+        end,
+        CHAMFER_EDGES_AFTER_NAME,
+        CHAMFER_STRIDE,
+    )
+}
+
+/// Byte offset after the function name for the first setback of a chamfer with
+/// `count` edge sets (§7.4). `None` where the chamfer has no set.
+pub(crate) fn chamfer_first_offset(count: usize) -> Option<usize> {
+    stride(
+        CHAMFER_FIRST_AFTER_NAME,
+        count.checked_sub(1)?,
+        CHAMFER_STRIDE,
+    )
+    .ok()
+}
+
+/// Number of consecutive slots that name a topology proxy, `step` bytes apart
+/// from `base` after the function name ending at `end`.
+fn proxy_run(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    base: usize,
+    step: usize,
+) -> usize {
     let mut count = 0_usize;
-    while stride(ROUND_PROXY_AFTER_NAME, count, ROUND_STRIDE)
-        .is_ok_and(|after| is_proxy(cluster, types, object, end, after))
+    while stride(base, count, step).is_ok_and(|after| is_proxy(cluster, types, object, end, after))
     {
         let Some(next) = count.checked_add(1) else {
             break;
@@ -820,33 +868,24 @@ fn chamfer(
     end: usize,
 ) -> Result<Read, String> {
     let kind = double_slot(cluster, types, object, end, CHAMFER_TYPE_AFTER_NAME, "type")?;
+    let count = chamfer_set_count(cluster, types, object, end);
+    let Some(first_at) = chamfer_first_offset(count) else {
+        return Err("the edge slot names no topology proxy".to_owned());
+    };
     let mut selections = Vec::new();
     let mut stated = true;
-    loop {
-        let edges_at = stride(CHAMFER_EDGES_AFTER_NAME, selections.len(), CHAMFER_STRIDE)?;
-        if !is_proxy(cluster, types, object, end, edges_at) {
-            break;
-        }
+    for index in 0..count {
+        let edges_at = stride(CHAMFER_EDGES_AFTER_NAME, index, CHAMFER_STRIDE)?;
         let (edges, read) = edges_of(cluster, types, object, end, edges_at)?;
         stated &= read;
         selections.push(edges);
     }
-    let Some(further) = selections.len().checked_sub(1) else {
-        return Err("the edge slot names no topology proxy".to_owned());
-    };
-    if further > 0 && !is(kind, CHAMFER_EQUAL) {
+    if count > 1 && !is(kind, CHAMFER_EQUAL) {
         return Err(format!(
             "the slots of a chamfer of type {kind} with several edge sets are not known"
         ));
     }
-    let first = measure_slot(
-        cluster,
-        types,
-        object,
-        end,
-        stride(CHAMFER_FIRST_AFTER_NAME, further, CHAMFER_STRIDE)?,
-        "first setback",
-    )?;
+    let first = measure_slot(cluster, types, object, end, first_at, "first setback")?;
     let second =
         |what: &str| measure_slot(cluster, types, object, end, CHAMFER_SECOND_AFTER_NAME, what);
     let (size, reference) = if is(kind, CHAMFER_EQUAL) {
