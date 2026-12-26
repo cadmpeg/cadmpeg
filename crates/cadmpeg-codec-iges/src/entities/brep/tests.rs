@@ -2,7 +2,7 @@
 
 use crate::loss::IgesLossCode;
 use crate::test_support::{
-    assert_lossless, assert_single_loss, assert_valid_model, decode, mentions,
+    assert_lossless, assert_single_loss, assert_valid_model, code_count, decode, mentions,
 };
 use std::io::Cursor;
 
@@ -19,9 +19,9 @@ use crate::test_support::test_drawing_and_trimming::{
 };
 use crate::test_support::test_owned::{explicit_void_solid_file, owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
-    explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_with_options,
-    explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file_with_outer_flag,
-    two_solids_of_one_shell_file,
+    explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_extended,
+    explicit_tetrahedron_solid_file_with_options, explicit_tetrahedron_solid_file_with_transform,
+    explicit_vertex_loop_file_with_outer_flag, two_solids_of_one_shell_file,
 };
 use crate::IgesCodec;
 
@@ -134,6 +134,41 @@ fn tetrahedron_with_turned_supports(count: usize) -> Vec<u8> {
     .fold(explicit_tetrahedron_solid_file(), |bytes, (from, to)| {
         with_parameters(bytes, from, to)
     })
+}
+
+/// The first face of the tetrahedron, in the plane z = 0, lies on an offset by 1
+/// against z whose indicator is zero. Its vertices are on the offset of a
+/// support at z = 1 and not on that of a support at z = 0.5.
+#[test]
+fn the_vertices_of_a_face_show_the_side_of_its_offset_surface() {
+    for (height, assumed) in [("1", 0), ("0.5", 1)] {
+        let file = explicit_tetrahedron_solid_file_extended(
+            false,
+            false,
+            vec![
+                OwnedTestEntity::new(
+                    128,
+                    0,
+                    "SUPPORT",
+                    "00010000",
+                    format!("128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,{height},0,1,{height},1,0,{height},1,1,{height},0,1,0,1;"),
+                ),
+                OwnedTestEntity::new(140, 0, "OFFSET", "00010000", "140,0,0,0,1,57;"),
+            ],
+        );
+        let result = decode(with_parameters(file, "510,13,1,1,37;", "510,59,1,1,37;"));
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::OffsetSideAssumed),
+            assumed,
+            "{:#?}",
+            result.report().losses
+        );
+        if assumed == 0 {
+            assert_eq!(result.ir().geometry.faces.len(), 4);
+            assert_lossless(&result);
+            assert_valid_model(result.ir());
+        }
+    }
 }
 
 fn face_senses(ir: &CadIr) -> Vec<Sense> {

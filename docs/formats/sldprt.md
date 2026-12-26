@@ -55,7 +55,12 @@ uncompressed byte count as u32 LE, the complete zlib-member byte count as u32
 LE, that zlib member, and an 8-byte trailer. The zlib member expands to exactly
 the declared uncompressed byte count. A wrapper whose uncompressed byte count
 or zlib-member byte count is zero holds an empty stream, as does such a frame
-of the chained-section form. Decoders retain the wrapper bytes and
+of the chained-section form. A stream longer than 1 MiB is split: each
+1,048,576 bytes and the rest have a frame of their own, which repeats the two
+byte counts and the zlib member but not the magic. The trailer is a frame whose
+two counts are zero, and ends the stream. The stream is the frames' inflated
+bytes in file order. A stream with a frame that does not read is not read in
+part. Decoders retain the wrapper bytes and
 apply semantic parsers to the inflated bytes.
 
 In a part with no partition stream, the decoder reads a compound stream
