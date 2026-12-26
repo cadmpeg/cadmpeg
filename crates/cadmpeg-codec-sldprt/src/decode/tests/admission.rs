@@ -285,6 +285,7 @@ fn configuration_source_index_allocation_rejects_exhaustion() {
 
 mod projections;
 
+mod chart_parameters;
 mod surface_solver;
 
 #[test]

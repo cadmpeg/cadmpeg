@@ -383,3 +383,97 @@ fn reversed_dependency_chain_resolves_without_retrying_settled_failures() {
     assert_eq!(surfaces[1].record_id, 11);
     assert_eq!(surfaces[2].record_id, 12);
 }
+
+#[test]
+fn e5_swept_surfaces_decodes_class_66_ellipse_profile_and_refuses_malformed() {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let ellipse_payload =
+        |u_axis: [f64; 3], v_axis: [f64; 3], r_u: f64, r_v: f64, lo: f64, hi: f64, unit: f64| {
+            let mut payload = vec![0x80];
+            payload.extend_from_slice(&scalars(&[
+                1.0, 2.0, 3.0, u_axis[0], u_axis[1], u_axis[2], v_axis[0], v_axis[1], v_axis[2],
+                r_u, r_v, lo, hi, unit, 0.0,
+            ]));
+            payload
+        };
+
+    let mut stream = Vec::new();
+    append_e5_record(
+        &mut stream,
+        0x66,
+        PROFILE,
+        &ellipse_payload(
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            3.0,
+            5.0,
+            0.0,
+            std::f64::consts::TAU,
+            1.0,
+        ),
+    );
+    append_e5_record(&mut stream, 0xd2, SWEPT, &extrusion([0.0, 0.0, 1.0], 1.0));
+    append_e5_record(&mut stream, 0x00, FACE, &[]);
+
+    let (native_count, standard_swept) = crate::test_support::with_service_context(|ctx| {
+        let mut native = Vec::new();
+        append_e5_swept_surfaces(ctx, &stream, &mut native, &mut LaneRefusals::new())
+            .expect("native E5 sweeps");
+        let standard = super::e5_swept_surfaces(ctx, &stream, &mut LaneRefusals::new())
+            .expect("standard E5 sweeps");
+        (native.len(), standard)
+    });
+    assert_eq!(native_count, 0, "native E5 route does not admit class 0x66");
+    assert_eq!(standard_swept.len(), 1);
+    assert_eq!(standard_swept[0].record_id, SWEPT);
+    let procedure = standard_swept[0]
+        .procedure
+        .as_ref()
+        .expect("swept procedure");
+    let (_, CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))) =
+        procedure.directrix.as_ref().expect("ellipse directrix")
+    else {
+        panic!("expected solved ellipse directrix");
+    };
+    assert_eq!(ellipse.center().get(), Point3::new(1.0, 2.0, 3.0));
+    assert!((ellipse.major_radius().get() - 5.0).abs() < 1e-12);
+    assert!((ellipse.minor_radius().get() - 3.0).abs() < 1e-12);
+
+    for bad_payload in [
+        // Non-orthogonal axes
+        ellipse_payload(
+            [1.0, 0.0, 0.0],
+            [0.5, 0.866_025_4, 0.0],
+            3.0,
+            5.0,
+            0.0,
+            6.0,
+            1.0,
+        ),
+        // Non-increasing limits
+        ellipse_payload([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 3.0, 5.0, 6.0, 6.0, 1.0),
+        // Non-unit scale sentinel
+        ellipse_payload([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 3.0, 5.0, 0.0, 6.0, 2.0),
+        // Truncated payload
+        vec![0x80; 16],
+    ] {
+        let mut bad_stream = Vec::new();
+        append_e5_record(&mut bad_stream, 0x66, PROFILE, &bad_payload);
+        append_e5_record(
+            &mut bad_stream,
+            0xd2,
+            SWEPT,
+            &extrusion([0.0, 0.0, 1.0], 1.0),
+        );
+        append_e5_record(&mut bad_stream, 0x00, FACE, &[]);
+        let found = crate::test_support::with_service_context(|ctx| {
+            super::e5_swept_surfaces(ctx, &bad_stream, &mut LaneRefusals::new())
+                .expect("malformed ellipse refusal")
+        });
+        assert!(
+            found.is_empty(),
+            "malformed class 0x66 ellipse must be refused"
+        );
+    }
+}

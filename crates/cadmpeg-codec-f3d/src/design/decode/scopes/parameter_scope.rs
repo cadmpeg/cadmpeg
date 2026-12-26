@@ -59,7 +59,7 @@ use super::hole::exact_hole_construction;
 use super::path_feature::{
     exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
     loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    three_flag_loft_settings_loss,
+    sweep_lead_flag_loss, three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -1197,6 +1197,12 @@ fn decode_header_chunk(
             ) = &construction
             {
                 losses.extend(referenced_revolve_reference_loss(bytes, &scope, value));
+            }
+            if let cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Sweep(
+                value,
+            ) = &construction
+            {
+                losses.extend(sweep_lead_flag_loss(bytes, &scope, value));
             }
             match (scope.payload_mut(), construction) {
                 (

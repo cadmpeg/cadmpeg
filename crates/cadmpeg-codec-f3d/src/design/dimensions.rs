@@ -33,7 +33,7 @@ use cadmpeg_f3d_native::records::{
     parameters::{
         DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
     },
-    sketch_geometry::{SketchCurveIdentity, SketchPoint},
+    sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchPoint},
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation, SketchRelationOperand},
 };
@@ -3844,6 +3844,35 @@ fn radial_measure(
     };
     (expected > 0.0 && linear_measurement_matches(measured, expected, linear_tolerance))
         .then_some(measure)
+}
+
+/// Whether two or more circles or arcs of the sketch entity `owner_reference`
+/// have the size that a radial `parameter` states. The companion reading then
+/// relates all of them (DR-1285).
+pub(crate) fn repeats_a_radial_size<'a>(
+    parameter: &DesignParameter,
+    owner_reference: u32,
+    curves: impl Iterator<Item = &'a SketchCurveIdentity>,
+) -> bool {
+    /// The largest difference of two sizes that one dimension can state, in
+    /// millimetres.
+    const SAME_SIZE: f64 = 1e-3;
+    curves
+        .filter(|curve| curve.owner_reference == Some(owner_reference))
+        .filter(|curve| {
+            let Some(SketchCurveGeometry::Arc { radius, .. }) = &curve.geometry else {
+                return false;
+            };
+            radial_measure(
+                parameter.source_kind_str(),
+                radius.get(),
+                parameter.evaluated_value().get() * MM_PER_CM,
+                SAME_SIZE,
+            )
+            .is_some()
+        })
+        .nth(1)
+        .is_some()
 }
 
 fn repeated_linear_dimension(
