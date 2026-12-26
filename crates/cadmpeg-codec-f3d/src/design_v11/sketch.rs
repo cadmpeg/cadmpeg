@@ -19,6 +19,7 @@
 //! `Driven` parameter minted for it. Text states its frame, path, or anchor.
 //! An unrepresentable entity states its native kind; a loss names each.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -543,6 +544,7 @@ pub(super) struct Incidence {
 }
 
 /// The derivation record that made a point or curve record (§6.1).
+#[derive(PartialEq)]
 struct Derived {
     mode: DerivationMode,
     source: u32,
@@ -580,11 +582,29 @@ impl Incidence {
             })
             .collect::<HashMap<_, _>>();
         let mut unnamed = Vec::new();
+        let mut conflicts = Vec::new();
         for derivation in derivations {
             let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&derivation.id) else {
                 continue;
             };
             let mode = derivation_mode(derivation);
+            let source = derivation
+                .resolved_source
+                .as_ref()
+                .map(|resolved| resolved.member_record_index)
+                .or_else(|| {
+                    derivation
+                        .sibling_candidates
+                        .first()
+                        .map(|candidate| candidate.member_record_index)
+                })
+                .or_else(|| {
+                    derivation
+                        .resolved_sketch_source
+                        .as_ref()
+                        .map(|resolved| resolved.member_record_index)
+                })
+                .unwrap_or(derivation.source_reference);
             let results = derivation.results.iter().flatten().copied();
             let shared = results.clone().count() > 1;
             for (piece, result) in results.enumerate() {
@@ -592,30 +612,28 @@ impl Incidence {
                     unnamed.push((derivation.record_index, result));
                     continue;
                 };
-                self.derived
-                    .entry((*id).to_owned())
-                    .or_insert_with(|| Derived {
-                        mode: mode.clone(),
-                        source: derivation
-                            .resolved_source
-                            .as_ref()
-                            .map(|resolved| resolved.member_record_index)
-                            .or_else(|| {
-                                derivation
-                                    .sibling_candidates
-                                    .first()
-                                    .map(|candidate| candidate.member_record_index)
-                            })
-                            .or_else(|| {
-                                derivation
-                                    .resolved_sketch_source
-                                    .as_ref()
-                                    .map(|resolved| resolved.member_record_index)
-                            })
-                            .unwrap_or(derivation.source_reference),
-                        piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
-                    });
+                let derived = Derived {
+                    mode: mode.clone(),
+                    source,
+                    piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
+                };
+                match self.derived.entry((*id).to_owned()) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(derived);
+                    }
+                    Entry::Occupied(first) => {
+                        if *first.get() != derived {
+                            conflicts.push((derivation.record_index, *id));
+                        }
+                    }
+                }
             }
+        }
+        if let Some((record, id)) = conflicts.first() {
+            losses.push(F3dLossCode::SketchDerivationConflict.note(format!(
+                "{} result(s) of sketch derivation records, first record {record} result {id}, have an earlier derivation with other content; the earlier one states them.",
+                conflicts.len()
+            )));
         }
         if let Some((record, result)) = unnamed.first() {
             losses.push(F3dLossCode::SketchDerivationUndecoded.note(format!(
@@ -886,7 +904,7 @@ fn restate(
         if layouts.consumed(&constraint.id) {
             continue;
         }
-        let (statement, unbound) = relation(
+        let (mut statement, unbound) = relation(
             constraint,
             (name, stated),
             owner,
@@ -895,6 +913,7 @@ fn restate(
             &anchor,
             out,
         );
+        relations::state_sector(&mut statement, &constraint.definition);
         let Statement::Relations(relation, _) = &statement else {
             losses.push(F3dLossCode::DesignSketchRelationSinglePoint.note(format!(
                 "sketch relation {} names one point for all operands; the point states the coincidence, and the design holds no relation record for it",

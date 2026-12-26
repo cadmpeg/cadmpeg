@@ -3,8 +3,9 @@
 
 use super::patterns::DesignPlane;
 use crate::records::identity::Located;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_combine, bool, "combine");
@@ -18,6 +19,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_assumed_plane_scope,
     DesignMirrorAssumedPlaneScope,
     "assumed_plane_scope"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_plane_frame,
+    DesignMirrorPlaneFrame,
+    "plane_frame"
 );
 cadmpeg_core::named_optional_field!(deserialize_plane_normal, FiniteVector3, "plane_normal");
 cadmpeg_core::named_optional_field!(deserialize_plane_origin, FinitePoint3, "plane_origin");
@@ -85,6 +91,8 @@ pub struct DesignMirrorConstruction {
     pub plane_selection_record_index: Option<u32>,
     /// Proven selected-face mirror plane, when exact.
     pub plane: Option<DesignPlane>,
+    /// Frame that the plane selection stores.
+    pub plane_frame: Option<DesignMirrorPlaneFrame>,
     /// `WorkPlane` scope named by a construction-plane selection identity.
     pub construction_plane_scope: Option<DesignMirrorConstructionPlaneScope>,
     /// `WorkPlane` scope read from the plane selection identity when no face
@@ -185,6 +193,13 @@ struct DesignMirrorConstructionWire {
         deserialize_with = "deserialize_plane_normal"
     )]
     plane_normal: Option<FiniteVector3>,
+    /// Frame that the plane selection stores.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_plane_frame"
+    )]
+    plane_frame: Option<DesignMirrorPlaneFrame>,
     /// `WorkPlane` scope named by a construction-plane selection identity.
     #[serde(
         default,
@@ -215,7 +230,30 @@ struct DesignMirrorConstructionWire {
     combine_offset: Option<u64>,
 }
 
-/// `WorkPlane` scope at a construction-plane selection identity plus one.
+/// Type GUID and version of the frame record of a plane selection.
+pub const PLANE_FRAME_TYPE: (&str, u32) = ("CC54ECAD-6DE8-4DE1-803D-BBE0E751975B", 0);
+
+/// Frame of the selected plane in the component that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DesignMirrorPlaneFrame {
+    pub record_index: u32,
+    /// Byte offset of the origin.
+    pub origin_offset: u64,
+    /// Origin in source centimetres.
+    pub origin: FinitePoint3,
+    pub u_axis: UnitVector3,
+    pub v_axis: UnitVector3,
+}
+
+impl DesignMirrorPlaneFrame {
+    /// The normal, `None` for axes that are not perpendicular.
+    pub fn normal(&self) -> Option<UnitVector3> {
+        UnitVector3::new(Vector3::from(self.u_axis).cross(Vector3::from(self.v_axis)))
+    }
+}
+
+/// `WorkPlane` scope that the plane entity at a construction-plane selection
+/// identity references, or else the scope at that identity plus one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignMirrorConstructionPlaneScope {
     pub scope_record_index: u32,
@@ -284,6 +322,10 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
                 (Some(origin), Some(normal)) => Some(DesignPlane::from_parts(origin, normal).ok_or("plane_normal must be a unit vector")?),
                 _ => return Err("plane_origin and plane_normal must occur together".into()),
             },
+            plane_frame: match wire.plane_frame {
+                Some(frame) if frame.normal().is_none() => return Err("plane_frame must have perpendicular axes".into()),
+                frame => frame,
+            },
             construction_plane_scope: match (wire.construction_plane_scope, &wire.assumed_plane_scope, wire.plane_scope_record_index) {
                 (Some(_), Some(_), _) => return Err("construction_plane_scope and assumed_plane_scope cannot occur together".into()),
                 (Some(selected), None, Some(reference)) if reference != selected.scope_record_index => return Err("construction_plane_scope must name the plane reference's scope".into()),
@@ -327,6 +369,7 @@ impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
             plane_normal: record
                 .plane
                 .map(|plane| FiniteVector3::from(plane.normal())),
+            plane_frame: record.plane_frame,
             construction_plane_scope: record.construction_plane_scope,
             assumed_plane_scope: record.assumed_plane_scope,
             combine: record.combine.map(|combine| combine.value),

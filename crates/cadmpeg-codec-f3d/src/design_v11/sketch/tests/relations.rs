@@ -338,6 +338,61 @@ fn a_reference_dimension_on_several_circles_states_no_equality() {
 }
 
 #[test]
+fn an_angle_keeps_the_sector_of_its_frame() {
+    use crate::design::sketches::AngleSweep;
+    use cadmpeg_ir::design::ops::sketch::AngleSector;
+
+    let angle = std::f64::consts::FRAC_PI_3;
+    let tilt = super::super::super::tests::parameter("tilt", Some(OWNER), "60 deg", "deg", angle);
+    let stated = stated().into_iter().chain([tilt]).collect::<Vec<_>>();
+    let parameters = in_scope_of(&stated, &["tilt"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let sector_of = |sweep: Option<AngleSweep>| {
+        let mut model = model();
+        model.entities.push(drawn("twin", line_to(30.0)));
+        model.constraints = vec![related(
+            "tilt",
+            SketchConstraintDefinition::Angle {
+                first: eid("line"),
+                second: eid("twin"),
+                sweep,
+                parameter: bind("tilt"),
+            },
+        )];
+        let mut features = [unresolved_sketch(OWNER)];
+        let mut out = Sketches::default();
+        project(
+            &scope(&model, &BTreeSet::new(), &parameters),
+            &mut features,
+            &mut out,
+            &mut Vec::new(),
+        )
+        .expect("the session admits the evaluation");
+        match out.constraints.as_slice() {
+            [Stated {
+                relation: SketchRelation::Angle { sector, .. },
+                ..
+            }] => sector.clone(),
+            other => panic!("one angle: {other:#?}"),
+        }
+    };
+    assert_eq!(sector_of(None), None);
+    for (second_reversed, clockwise) in [(false, false), (false, true), (true, false), (true, true)]
+    {
+        assert_eq!(
+            sector_of(Some(AngleSweep {
+                second_reversed,
+                clockwise,
+            })),
+            Some(AngleSector::Directed {
+                second_reversed,
+                clockwise,
+            })
+        );
+    }
+}
+
+#[test]
 fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driven_one() {
     let mut model = model();
     model.constraints.push(related(

@@ -256,13 +256,46 @@ enum ExactSpineSample {
     Point(Point3),
 }
 
+struct ExactSpineRun {
+    knots: Vec<f64>,
+    nodes: Vec<SpineNode>,
+}
+
+impl ExactSpineRun {
+    fn from_nodes(nodes: Vec<SpineNode>) -> Self {
+        let knots = nodes.iter().map(|node| node.0).collect();
+        Self { knots, nodes }
+    }
+
+    fn point(&self, s: f64) -> Option<Point3> {
+        let first = *self.knots.first()?;
+        let last = *self.knots.last()?;
+        if !(first..=last).contains(&s) {
+            return None;
+        }
+        let index = self
+            .knots
+            .partition_point(|&knot| knot <= s)
+            .checked_sub(1)?;
+        let start = self.nodes.get(index)?;
+        let end = self.nodes.get(index + 1).unwrap_or(start);
+        Some(hermite_segment_point(*start, *end, s))
+    }
+}
+
 struct ExactSpine {
-    runs: Vec<Vec<SpineNode>>,
+    runs: Vec<ExactSpineRun>,
 }
 
 impl ExactSpine {
+    fn from_runs(runs: Vec<Vec<SpineNode>>) -> Self {
+        Self {
+            runs: runs.into_iter().map(ExactSpineRun::from_nodes).collect(),
+        }
+    }
+
     fn point(&self, s: f64) -> Option<Point3> {
-        self.runs.iter().find_map(|run| hermite_spine_point(run, s))
+        self.runs.iter().find_map(|run| run.point(s))
     }
 }
 
@@ -344,13 +377,20 @@ fn exact_spine_bytes(spine: Option<&ExactSpine>) -> Option<u64> {
         spine
             .runs
             .capacity()
-            .checked_mul(std::mem::size_of::<Vec<SpineNode>>())?,
+            .checked_mul(std::mem::size_of::<ExactSpineRun>())?,
     )?;
     for run in &spine.runs {
-        bytes = bytes.checked_add(
-            run.capacity()
-                .checked_mul(std::mem::size_of::<SpineNode>())?,
-        )?;
+        bytes = bytes
+            .checked_add(
+                run.knots
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<f64>())?,
+            )?
+            .checked_add(
+                run.nodes
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<SpineNode>())?,
+            )?;
     }
     Some(u64_from_index(bytes))
 }
@@ -406,6 +446,29 @@ fn side_blends<'a, 'ctx>(members: [&Side<'a, 'ctx>; 2]) -> Vec<Rc<BlendGeometry<
     blends
 }
 
+#[inline]
+fn hermite_segment_point(start: SpineNode, end: SpineNode, s: f64) -> Point3 {
+    let span = end.0 - start.0;
+    if span <= 0.0 {
+        return start.1;
+    }
+    let f = (s - start.0) / span;
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let two_f3 = 2.0 * f3;
+    let three_f2 = 3.0 * f * f;
+    let h00 = two_f3 - three_f2 + 1.0;
+    let h10_span = (f3 - 2.0 * f2 + f) * span;
+    let h01 = -two_f3 + three_f2;
+    let h11_span = (f3 - f2) * span;
+    let lane = |a: f64, da: f64, b: f64, db: f64| h00 * a + h10_span * da + h01 * b + h11_span * db;
+    Point3::new(
+        lane(start.1.x, start.2[1].x, end.1.x, end.2[0].x),
+        lane(start.1.y, start.2[1].y, end.1.y, end.2[0].y),
+        lane(start.1.z, start.2[1].z, end.1.z, end.2[0].z),
+    )
+}
+
 fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
     let first = nodes.first()?;
     let last = nodes.last()?;
@@ -415,28 +478,15 @@ fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
     let index = nodes.partition_point(|node| node.0 <= s).checked_sub(1)?;
     let start = nodes.get(index)?;
     let end = nodes.get(index + 1).unwrap_or(start);
-    let span = end.0 - start.0;
-    if span <= 0.0 {
-        return Some(start.1);
-    }
-    let f = (s - start.0) / span;
-    let (h00, h10, h01, h11) = (
-        2.0 * f * f * f - 3.0 * f * f + 1.0,
-        f * f * f - 2.0 * f * f + f,
-        -2.0 * f * f * f + 3.0 * f * f,
-        f * f * f - f * f,
-    );
-    let lane =
-        |a: f64, da: f64, b: f64, db: f64| h00 * a + h10 * span * da + h01 * b + h11 * span * db;
-    Some(Point3::new(
-        lane(start.1.x, start.2[1].x, end.1.x, end.2[0].x),
-        lane(start.1.y, start.2[1].y, end.1.y, end.2[0].y),
-        lane(start.1.z, start.2[1].z, end.1.z, end.2[0].z),
-    ))
+    Some(hermite_segment_point(*start, *end, s))
 }
 
 pub(crate) enum Side<'a, 'ctx> {
     Surface(&'a SurfaceGeometry),
+    Offset {
+        base: &'a SurfaceGeometry,
+        distance: f64,
+    },
     Blend(std::rc::Rc<BlendGeometry<'a, 'ctx>>),
     Wedge(Box<Wedge<'a>>),
 }
@@ -454,6 +504,11 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
             Self::Surface(surface) => {
                 key.add([0].into_iter())?;
                 key.surface_geometry(surface)
+            }
+            Self::Offset { base, distance } => {
+                key.add([3].into_iter())?;
+                key.surface_geometry(base)?;
+                key.numbers(&[*distance])
             }
             Self::Blend(blend) => {
                 key.add([1].into_iter())?;
@@ -737,7 +792,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             candidates
                 .iter()
                 .map(|candidate| match candidate {
-                    Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                    Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                        super::evaluate::HoistedFoot::new(surface)
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -798,7 +855,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.sides.iter().all(|side| {
             !side.is_empty()
                 && side.iter().all(|candidate| match candidate {
-                    Side::Surface(surface) => {
+                    Side::Surface(surface) | Side::Offset { base: surface, .. } => {
                         analytic(surface)
                             || matches!(
                                 surface,
@@ -1111,11 +1168,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let contact_s = |s: f64| self.side_normal(candidate, spine.point(s)?).map(|(f, _)| f);
         let mut runs = Vec::with_capacity(spine.runs.len());
         for spine_run in &spine.runs {
-            if spine_run.len() < 2 {
+            let spine_nodes = &spine_run.nodes;
+            if spine_nodes.len() < 2 {
                 continue;
             }
-            let first_s = spine_run.first()?.0;
-            let last_s = spine_run.last()?.0;
+            let first_s = spine_nodes.first()?.0;
+            let last_s = spine_nodes.last()?.0;
             let step = TRACK_DIFFERENCE_STEP;
             let node = |s: f64| -> Option<SpineNode> {
                 let c = contact_s(s)?;
@@ -1129,12 +1187,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     cadmpeg_ir::math::Vector3::new(diff.x / span, diff.y / span, diff.z / span);
                 Some((s, c, [deriv; 2]))
             };
-            let mut run = Vec::with_capacity(spine_run.len());
-            let Some(first_node) = node(spine_run[0].0) else {
+            let mut run = Vec::with_capacity(spine_nodes.len());
+            let Some(first_node) = node(spine_nodes[0].0) else {
                 continue;
             };
             run.push(first_node);
-            for spine_node in &spine_run[1..] {
+            for spine_node in &spine_nodes[1..] {
                 let Some(end_node) = node(spine_node.0) else {
                     if run.len() > 1 {
                         runs.push(std::mem::take(&mut run));
@@ -1171,7 +1229,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 runs.push(run);
             }
         }
-        let solved = (!runs.is_empty()).then(|| Arc::new(ExactSpine { runs }));
+        let solved = (!runs.is_empty()).then(|| Arc::new(ExactSpine::from_runs(runs)));
         self.exact_tracks.borrow_mut().push((key, solved.clone()));
         solved
     }
@@ -1228,6 +1286,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             .and_then(Option::as_ref);
         match (hoisted, candidate) {
             (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, point),
+            (Some(hoisted), Side::Offset { base, distance }) => {
+                offset_foot(base, hoisted.foot(base, point), *distance)
+            }
             _ => self.side_normal(candidate, point),
         }
     }
@@ -1240,6 +1301,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         match candidate {
             Side::Surface(surface) => super::evaluate::analytic_surface_foot(surface, point)
                 .or_else(|| self.nurbs_foot(surface, point)),
+            Side::Offset { base, distance } => {
+                let foot = super::evaluate::analytic_surface_foot(base, point)
+                    .or_else(|| self.nurbs_foot(base, point));
+                offset_foot(base, foot, *distance)
+            }
             Side::Blend(blend) => {
                 let foot = blend.pipe_foot(point);
                 if let Some(limit) = blend.take_refusal() {
@@ -1763,11 +1829,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let step = TRACK_DIFFERENCE_STEP;
         let hoisted_storage = [
             match members[0] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
             match members[1] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
         ];
@@ -1836,6 +1906,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 for (member, hoisted) in members.into_iter().zip(hoisted_refs) {
                     let (foot, _) = match (hoisted, member) {
                         (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, center),
+                        (Some(hoisted), Side::Offset { base, distance }) => {
+                            offset_foot(base, hoisted.foot(base, center), *distance)
+                        }
                         _ => self.side_normal(member, center),
                     }?;
                     let miss = (foot.distance(center) - self.radius).abs();
@@ -1910,7 +1983,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if run.len() > 1 {
             runs.push(run);
         }
-        (!runs.is_empty()).then_some(ExactSpine { runs })
+        (!runs.is_empty()).then(|| ExactSpine::from_runs(runs))
     }
 
     fn extend_spine(
@@ -1945,11 +2018,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     fn solve_center(&self, s: f64, members: [&Side<'a, 'ctx>; 2]) -> Option<Point3> {
         let hoisted_feet = [
             match members[0] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
             match members[1] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
         ];
@@ -1979,6 +2056,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             for slot in 0..2 {
                 let foot_res = match (hoisted_feet[slot], members[slot]) {
                     (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, current),
+                    (Some(hoisted), Side::Offset { base, distance }) => {
+                        offset_foot(base, hoisted.foot(base, current), *distance)
+                    }
                     _ => self.side_normal(members[slot], current),
                 };
                 let Some((foot, normal)) = foot_res else {
@@ -2162,6 +2242,110 @@ fn hermite_patch(start: &Node, end: &Node) -> BlendPatch {
 fn arc_point(section: &SectionPoles, t: f64) -> Point3 {
     let [x, y, z, weight] = value(section, t);
     Point3::new(x / weight, y / weight, z / weight)
+}
+
+fn offset_foot(
+    base: &SurfaceGeometry,
+    foot: Option<(Point3, cadmpeg_ir::math::Vector3)>,
+    distance: f64,
+) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+    let (point, normal) = foot?;
+    if !distance.is_finite() {
+        return None;
+    }
+    let shifted = point.translated(normal, distance);
+    let shifted = cadmpeg_ir::units::FinitePoint3::new(shifted)?.get();
+    offset_stays_on_sheet(base, point, shifted, normal).then_some((shifted, normal))
+}
+
+fn same_nonzero_sign(before: f64, after: f64) -> bool {
+    before.is_finite()
+        && after.is_finite()
+        && before != 0.0
+        && after != 0.0
+        && before.is_sign_positive() == after.is_sign_positive()
+}
+
+fn same_side_of_axis(
+    origin: Point3,
+    axis: cadmpeg_ir::math::Vector3,
+    point: Point3,
+    shifted: Point3,
+    normal: cadmpeg_ir::math::Vector3,
+) -> bool {
+    let radial = |p: Point3| {
+        let rel = p.vector_from(origin);
+        let axial = rel.dot(axis);
+        cadmpeg_ir::math::Vector3::new(
+            rel.x - axial * axis.x,
+            rel.y - axial * axis.y,
+            rel.z - axial * axis.z,
+        )
+    };
+    same_nonzero_sign(radial(point).dot(normal), radial(shifted).dot(normal))
+}
+
+fn same_side_of_center(
+    center: Point3,
+    point: Point3,
+    shifted: Point3,
+    normal: cadmpeg_ir::math::Vector3,
+) -> bool {
+    same_nonzero_sign(
+        point.vector_from(center).dot(normal),
+        shifted.vector_from(center).dot(normal),
+    )
+}
+
+fn offset_stays_on_sheet(
+    base: &SurfaceGeometry,
+    point: Point3,
+    shifted: Point3,
+    normal: cadmpeg_ir::math::Vector3,
+) -> bool {
+    match base {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => same_side_of_axis(
+            cylinder.origin().get(),
+            *cylinder.frame().axis().as_raw(),
+            point,
+            shifted,
+            normal,
+        ),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => same_side_of_axis(
+            cone.origin().get(),
+            *cone.frame().axis().as_raw(),
+            point,
+            shifted,
+            normal,
+        ),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
+            same_side_of_center(sphere.center().get(), point, shifted, normal)
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+            let center = torus.center().get();
+            let axis = *torus.frame().axis().as_raw();
+            let rel = point.vector_from(center);
+            let axial = rel.dot(axis);
+            let radial = cadmpeg_ir::math::Vector3::new(
+                rel.x - axial * axis.x,
+                rel.y - axial * axis.y,
+                rel.z - axial * axis.z,
+            );
+            let radial_len = radial.norm();
+            if !(radial_len > 0.0 && radial_len.is_finite()) {
+                return false;
+            }
+            let e_r = cadmpeg_ir::math::Vector3::new(
+                radial.x / radial_len,
+                radial.y / radial_len,
+                radial.z / radial_len,
+            );
+            let tube_center = center.translated(e_r, torus.major_radius().get());
+            same_side_of_center(tube_center, point, shifted, normal)
+                && same_nonzero_sign(radial_len, shifted.vector_from(center).dot(e_r))
+        }
+        _ => true,
+    }
 }
 
 const fn analytic(surface: &SurfaceGeometry) -> bool {
@@ -3082,6 +3266,145 @@ mod tests {
     }
 
     #[test]
+    fn a_blend_rolls_on_an_offset_surface_side() {
+        let floor = floor_plane();
+        let wall = plane(
+            Point3::new(-2.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
+        let vertices = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 1.0),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let fit = super::fit(
+            &ctx,
+            &spine,
+            [
+                Side::Surface(&floor),
+                Side::Offset {
+                    base: &wall,
+                    distance: 2.0,
+                },
+            ],
+            1.0,
+            ends(&vertices),
+            &solved_spines,
+        )
+        .unwrap()
+        .unwrap();
+        let surface = SolvedSurfaceGeometry::Nurbs(fit.surface);
+        for u in [0.0, 0.5, 1.0, 1.5, 2.0] {
+            for (v, expected) in [
+                (0.0, Point3::new(1.0, u, 0.0)),
+                (1.0, Point3::new(0.0, u, 1.0)),
+            ] {
+                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    .unwrap()
+                    .into_raw()
+                    .point;
+                assert!(point.distance(expected) <= super::BLEND_FIT_TOLERANCE_MM);
+            }
+        }
+    }
+
+    #[test]
+    fn offset_foot_rejects_offsets_crossing_the_axis_or_center() {
+        use cadmpeg_ir::geometry::analytic::{
+            ConeSurface, CylinderSurface, SphereSurface, TorusSurface,
+        };
+        use cadmpeg_ir::scalar::{Angle, PositiveLength};
+
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        ));
+        let cyl_foot = Some((Point3::new(5.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&cylinder, cyl_foot, -3.0).is_some());
+        assert!(super::offset_foot(&cylinder, cyl_foot, 2.0).is_some());
+        assert!(super::offset_foot(&cylinder, cyl_foot, -5.0).is_none());
+        assert!(super::offset_foot(&cylinder, cyl_foot, -6.0).is_none());
+        assert!(super::offset_foot(&cylinder, cyl_foot, f64::NAN).is_none());
+        let cyl_inward = Some((Point3::new(5.0, 0.0, 1.0), Vector3::new(-1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&cylinder, cyl_inward, 3.0).is_some());
+        assert!(super::offset_foot(&cylinder, cyl_inward, 5.0).is_none());
+
+        let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        ));
+        let sph_foot = Some((Point3::new(5.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&sphere, sph_foot, -4.0).is_some());
+        assert!(super::offset_foot(&sphere, sph_foot, 2.0).is_some());
+        assert!(super::offset_foot(&sphere, sph_foot, -5.0).is_none());
+        assert!(super::offset_foot(&sphere, sph_foot, -6.0).is_none());
+
+        let half_angle = Angle::new(std::f64::consts::FRAC_PI_4).unwrap();
+        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                PositiveLength::new(5.0).unwrap().get(),
+                1.0,
+                half_angle.get(),
+            )
+            .unwrap(),
+        ));
+        let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+        let cone_foot = Some((
+            Point3::new(5.0, 0.0, 0.0),
+            Vector3::new(inv_s2, 0.0, -inv_s2),
+        ));
+        assert!(super::offset_foot(&cone, cone_foot, 2.0).is_some());
+        assert!(super::offset_foot(&cone, cone_foot, -3.0).is_some());
+        assert!(super::offset_foot(&cone, cone_foot, -5.0 / inv_s2 - 1.0e-6).is_none());
+        assert!(super::offset_foot(&cone, cone_foot, -10.0).is_none());
+
+        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+                2.0,
+            )
+            .unwrap(),
+        ));
+        let outer = Some((Point3::new(12.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&torus, outer, -1.0).is_some());
+        assert!(super::offset_foot(&torus, outer, -2.0).is_none());
+        assert!(super::offset_foot(&torus, outer, -3.0).is_none());
+        let inner = Some((Point3::new(8.0, 0.0, 0.0), Vector3::new(-1.0, 0.0, 0.0)));
+        assert!(super::offset_foot(&torus, inner, 5.0).is_some());
+        assert!(super::offset_foot(&torus, inner, 8.0).is_none());
+        assert!(super::offset_foot(&torus, inner, 9.0).is_none());
+
+        let floor = floor_plane();
+        let plane_foot = Some((Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)));
+        assert!(super::offset_foot(&floor, plane_foot, -1000.0).is_some());
+        assert!(super::offset_foot(&floor, plane_foot, 1000.0).is_some());
+        assert!(super::offset_foot(&floor, plane_foot, f64::INFINITY).is_none());
+    }
+
+    #[test]
     fn a_blend_runs_to_the_tip_where_its_supports_touch() {
         for gap in [0.0, 3.0e-8, -3.0e-8] {
             for from_tip in [false, true] {
@@ -3273,6 +3596,80 @@ mod tests {
                 .unwrap();
                 assert!(nearest.is_some(), "{sweep}");
             }
+        }
+    }
+
+    #[test]
+    fn exact_spine_hermite_matches_unfactored_cubic_bit_for_bit() {
+        use cadmpeg_ir::math::Vector3;
+        let run1: Vec<super::SpineNode> = vec![
+            (
+                0.0,
+                Point3::new(1.0, -2.0, 0.5),
+                [Vector3::new(0.2, 0.3, -0.4), Vector3::new(0.5, -0.1, 0.8)],
+            ),
+            (
+                0.37,
+                Point3::new(1.4, -1.7, 1.1),
+                [Vector3::new(0.6, 0.4, 0.7), Vector3::new(0.6, 0.4, 0.7)],
+            ),
+            (
+                1.0,
+                Point3::new(2.2, -1.0, 1.9),
+                [Vector3::new(0.9, 0.8, 0.5), Vector3::new(0.9, 0.8, 0.5)],
+            ),
+        ];
+        let run2: Vec<super::SpineNode> = vec![
+            (
+                2.0,
+                Point3::new(3.0, 0.0, 2.0),
+                [Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 0.2, -0.3)],
+            ),
+            (
+                3.25,
+                Point3::new(4.5, 0.4, 1.6),
+                [Vector3::new(1.2, 0.5, -0.2), Vector3::new(1.2, 0.5, -0.2)],
+            ),
+        ];
+        let reference = |nodes: &[super::SpineNode], s: f64| -> Option<Point3> {
+            let first = nodes.first()?;
+            let last = nodes.last()?;
+            if !(first.0..=last.0).contains(&s) {
+                return None;
+            }
+            let index = nodes.partition_point(|node| node.0 <= s).checked_sub(1)?;
+            let start = nodes.get(index)?;
+            let end = nodes.get(index + 1).unwrap_or(start);
+            let span = end.0 - start.0;
+            if span <= 0.0 {
+                return Some(start.1);
+            }
+            let f = (s - start.0) / span;
+            let (h00, h10, h01, h11) = (
+                2.0 * f * f * f - 3.0 * f * f + 1.0,
+                f * f * f - 2.0 * f * f + f,
+                -2.0 * f * f * f + 3.0 * f * f,
+                f * f * f - f * f,
+            );
+            let lane = |a: f64, da: f64, b: f64, db: f64| {
+                h00 * a + h10 * span * da + h01 * b + h11 * span * db
+            };
+            Some(Point3::new(
+                lane(start.1.x, start.2[1].x, end.1.x, end.2[0].x),
+                lane(start.1.y, start.2[1].y, end.1.y, end.2[0].y),
+                lane(start.1.z, start.2[1].z, end.1.z, end.2[0].z),
+            ))
+        };
+        let spine = super::ExactSpine::from_runs(vec![run1.clone(), run2.clone()]);
+        for step in -2..=70 {
+            let s = f64::from(step) * 0.05;
+            let got = spine.point(s);
+            let want = reference(&run1, s).or_else(|| reference(&run2, s));
+            assert_eq!(
+                got.map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]),
+                want.map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]),
+                "hermite bit mismatch at s={s}"
+            );
         }
     }
 }

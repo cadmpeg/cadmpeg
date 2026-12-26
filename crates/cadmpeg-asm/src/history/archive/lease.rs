@@ -20,6 +20,7 @@ use cadmpeg_core::CodecError;
 /// Decoded token and owned-string bytes above which only
 /// [`ExecutionAuthority::GlobalCoordinator`] materializes one record, and
 /// only as a mandatory reservation.
+// resource-cap: MAX_MATERIALIZED_RECORD_BYTES = N
 pub const MAX_MATERIALIZED_RECORD_BYTES: u64 = 256 << 20;
 
 /// Why a record did not materialize.
@@ -207,7 +208,9 @@ impl<'a> ArchiveLease<'a> {
         let capacity = usize::try_from(meta.token_count())
             .map_err(|_| malformed("record token count exceeds the address space"))?;
         let mut sink = CollectTokens {
+            lease: *self,
             tokens: Vec::with_capacity(capacity),
+            unresolved_ref: false,
         };
         let mut scanner = RecordScanner::new(self.bytes, end, self.archive.width, true)
             .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
@@ -216,17 +219,10 @@ impl<'a> ArchiveLease<'a> {
             Ok(_) => return Err(malformed("leased record does not frame to its extent")),
             Err(failure) => return Err(MaterializeError::Malformed(stream_failure(failure))),
         }
-        let mut tokens = sink.tokens;
-        for token in &mut tokens {
-            if let Token::Ref(reference) = token {
-                if *reference >= 0 {
-                    *reference = self
-                        .resolve(*reference)
-                        .ok_or_else(|| malformed("leased record names an unplaced revision"))?
-                        .get();
-                }
-            }
+        if sink.unresolved_ref {
+            return Err(malformed("leased record names an unplaced revision"));
         }
+        let tokens = sink.tokens;
         let index = meta
             .resolved_slot()
             .index()
@@ -286,18 +282,64 @@ impl<'a> ArchiveLease<'a> {
         if u64_from_index(index) >= u64::from(meta.chunk_count()) {
             return Ok(None);
         }
-        let cursor = self.cursor(key).ok_or(MaterializeError::UnknownRevision)?;
+        let (start, end) = Self::extent(meta).ok_or(MaterializeError::UnknownRevision)?;
+        let Some(bytes) = self.bytes.get(..end) else {
+            return Ok(None);
+        };
+        let width = self.archive.width;
+        let mut pos = start;
+        let mut depth = 0_usize;
+        let mut name_done = false;
         let mut chunk = 0_usize;
-        for token in cursor {
-            let token =
-                token.map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
-            if token.is_payload_ident() {
-                continue;
+        while pos < end {
+            let (lexed, next) = lex(bytes, pos, width)
+                .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
+            pos = next;
+            match lexed {
+                Lexed::Terminator => return Ok(None),
+                Lexed::SubIdent(_) if !name_done => {}
+                Lexed::Ident(_) if !name_done => {
+                    name_done = true;
+                }
+                Lexed::Ident(raw) | Lexed::SubIdent(raw) => {
+                    // Validate UTF-8 identically to `TokenCursor` without interning.
+                    if let Err(error) = raw.text() {
+                        return Err(MaterializeError::Malformed(CodecError::malformed(error)));
+                    }
+                }
+                Lexed::Str(_) => {
+                    name_done = true;
+                    if chunk == index {
+                        return Ok(Some(ChunkSummary::Other));
+                    }
+                    chunk += 1;
+                }
+                Lexed::Value(value) => {
+                    if matches!(value, Token::SubtypeOpen) {
+                        name_done = true;
+                        depth += 1;
+                    } else if matches!(value, Token::SubtypeClose) {
+                        if let Some(next_depth) = depth.checked_sub(1) {
+                            depth = next_depth;
+                        }
+                    } else {
+                        name_done = true;
+                    }
+                    if chunk == index {
+                        let resolved = match value {
+                            Token::Ref(reference) if reference >= 0 => {
+                                match self.resolve(reference) {
+                                    Some(slot) => Token::Ref(slot.get()),
+                                    None => Token::Ref(reference),
+                                }
+                            }
+                            other => other,
+                        };
+                        return Ok(Some(ChunkSummary::of_raw(&resolved)));
+                    }
+                    chunk += 1;
+                }
             }
-            if chunk == index {
-                return Ok(Some(ChunkSummary::of_raw(&token)));
-            }
-            chunk += 1;
         }
         Ok(None)
     }
@@ -313,15 +355,32 @@ fn stream_failure(failure: StreamFailure) -> CodecError {
     }
 }
 
-struct CollectTokens {
+struct CollectTokens<'a> {
+    lease: ArchiveLease<'a>,
     tokens: Vec<Token>,
+    unresolved_ref: bool,
 }
 
-impl<'b> RecordSink<'b> for CollectTokens {
+impl<'b> RecordSink<'b> for CollectTokens<'_> {
     fn begin_payload(&mut self, _parts: &[&'b str]) {}
 
     fn token(&mut self, token: ScanToken<'b>) {
-        self.tokens.push(token.into_token());
+        if self.unresolved_ref {
+            return;
+        }
+        let resolved = match token {
+            ScanToken::Value(Token::Ref(reference)) if reference >= 0 => {
+                match self.lease.resolve(reference) {
+                    Some(slot) => Token::Ref(slot.get()),
+                    None => {
+                        self.unresolved_ref = true;
+                        return;
+                    }
+                }
+            }
+            other => other.into_token(),
+        };
+        self.tokens.push(resolved);
     }
 
     fn subtype_depth(&mut self, _depth: usize) -> Result<(), StreamFailure> {
@@ -489,7 +548,9 @@ impl Iterator for TokenCursor<'_> {
                     Token::SubtypeOpen
                 }
                 Lexed::Value(Token::SubtypeClose) => {
-                    self.depth = self.depth.saturating_sub(1);
+                    if let Some(next) = self.depth.checked_sub(1) {
+                        self.depth = next;
+                    }
                     Token::SubtypeClose
                 }
                 Lexed::Value(Token::Ref(reference)) if reference >= 0 => {

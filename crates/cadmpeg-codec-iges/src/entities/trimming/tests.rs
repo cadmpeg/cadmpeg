@@ -640,8 +640,9 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             pcurves: &pcurves,
             sense: Sense::Forward,
             tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+            pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
             parameter_curves_authoritative: true,
-            allow_reversed_pcurve: false,
+            reversal: super::PairedSegmentReversal::None,
         },
         &ctx,
     )
@@ -673,8 +674,9 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
                 pcurves: &[],
                 sense: Sense::Forward,
                 tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
                 parameter_curves_authoritative: false,
-                allow_reversed_pcurve: false,
+                reversal: super::PairedSegmentReversal::None,
             },
             &ctx,
         )
@@ -801,8 +803,9 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
                 pcurves: &[(pcurve, [0.0, std::f64::consts::TAU])],
                 sense: Sense::Reversed,
                 tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
                 parameter_curves_authoritative: true,
-                allow_reversed_pcurve: false,
+                reversal: super::PairedSegmentReversal::None,
             },
             &ctx,
         )
@@ -1075,8 +1078,12 @@ fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
 }
 
 #[test]
-fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution() {
-    for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
+fn decode_brackets_curve_on_surface_carrier_agreement_by_resolution_and_boundary_size() {
+    for (shift, decoded, apart) in [
+        ("0.000999", true, 0),
+        ("0.001001", true, 1),
+        ("0.01", false, 0),
+    ] {
         let shifted_one = 1.0 + shift.parse::<f64>().unwrap();
         let shifted_outer =
             format!("106,1,5,0,{shift},0,{shifted_one},0,{shifted_one},1,{shift},1,{shift},0;");
@@ -1095,6 +1102,11 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
             "carriers disagree beyond the minimum resolution",
             decoded,
             shift,
+        );
+        assert_eq!(
+            reported_count(result.report(), IgesLossCode::BoundaryCurvesApart),
+            apart,
+            "{shift}"
         );
     }
 }
@@ -1162,8 +1174,12 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
 }
 
 #[test]
-fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
-    for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
+fn decode_brackets_type_141_pcurve_agreement_by_resolution_and_boundary_size() {
+    for (shift, decoded, apart) in [
+        ("0.000999", true, 0),
+        ("0.001001", true, 1),
+        ("0.01", false, 0),
+    ] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,1,1,0,0,1,0,0,1;");
         let result = decode(multi_pcurve_boundary_file_with_first_pcurve(&shifted));
         let holds_carrier = result
@@ -1178,6 +1194,11 @@ fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
             "curve-on-surface carriers disagree beyond the minimum resolution",
             decoded,
             shift,
+        );
+        assert_eq!(
+            reported_count(result.report(), IgesLossCode::BoundaryCurvesApart),
+            apart,
+            "{shift}"
         );
     }
 }

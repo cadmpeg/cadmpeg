@@ -135,6 +135,23 @@ pub enum DetectionOutcome<'a> {
     Ambiguous(AmbiguousDetection),
 }
 
+impl<'a> DetectionOutcome<'a> {
+    /// The source that this outcome selects, or `none` where it selects none.
+    fn resolved_or(
+        self,
+        none: Result<ResolvedSource<'a>, ResolveSourceError>,
+    ) -> Result<ResolvedSource<'a>, ResolveSourceError> {
+        match self {
+            Self::None => none,
+            Self::Detected { codec, confidence } => Ok(ResolvedSource::Native {
+                codec,
+                selection: Selection::Detected { confidence },
+            }),
+            Self::Ambiguous(tie) => Err(ResolveSourceError::Ambiguous(tie)),
+        }
+    }
+}
+
 /// How a native codec was selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selection {
@@ -235,7 +252,8 @@ impl InputCatalog {
                             feature = "usd",
                             feature = "onshape",
                             feature = "solidcraft",
-                            feature = "shapr3d"
+                            feature = "shapr3d",
+                            feature = "vwx"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -313,7 +331,8 @@ impl InputCatalog {
     }
 
     /// Resolves seekable source evidence beyond the leading window when needed.
-    /// ZIP directory evidence is acquired without reading member payloads. The
+    /// ZIP directory evidence is acquired without reading member payloads. Where
+    /// the directory settles no format, the first bytes of each member can. The
     /// original source position and prefix remain available for input completion.
     /// When nothing is recognized and the prefix holds the whole source, every
     /// codec judges the whole source once more.
@@ -331,14 +350,7 @@ impl InputCatalog {
         let Some(whole) = WholeInput::of_source(prefix, source)? else {
             return resolved;
         };
-        match self.detect_whole(ctx, whole)? {
-            DetectionOutcome::None => resolved,
-            DetectionOutcome::Detected { codec, confidence } => Ok(ResolvedSource::Native {
-                codec,
-                selection: Selection::Detected { confidence },
-            }),
-            DetectionOutcome::Ambiguous(tie) => Err(ResolveSourceError::Ambiguous(tie)),
-        }
+        self.detect_whole(ctx, whole)?.resolved_or(resolved)
     }
 
     fn resolve_with_archive_probe<'a>(
@@ -349,17 +361,7 @@ impl InputCatalog {
         forced: Option<ForcedInput>,
     ) -> Result<ResolvedSource<'a>, ResolveSourceError> {
         let initial = self.resolve_source(ctx, prefix, forced);
-        let probe = forced.is_none()
-            && match &initial {
-                Ok(ResolvedSource::Unrecognized) => true,
-                Ok(ResolvedSource::Native {
-                    selection: Selection::Detected { confidence },
-                    ..
-                }) => *confidence == Confidence::Low,
-                Err(ResolveSourceError::Ambiguous(tie)) => tie.confidence() == Confidence::Low,
-                _ => false,
-            };
-        if !probe {
+        if forced.is_some() || is_proven(&initial) {
             return initial;
         }
         let image = match cadmpeg_container::ArchiveSnapshot::detection_image(ctx, source) {
@@ -370,9 +372,29 @@ impl InputCatalog {
         let Some(image) = image else {
             return initial;
         };
-        match self.resolve_source(ctx, View::over_retained(&image), None) {
+        let resolved = match self.resolve_source(ctx, View::over_retained(&image), None) {
             Ok(ResolvedSource::Unrecognized) => initial,
             resolved => resolved,
+        };
+        if is_proven(&resolved) {
+            return resolved;
+        }
+        let mut claims = Vec::new();
+        let searched =
+            cadmpeg_container::ArchiveSnapshot::source_has_member(ctx, source, |name, start| {
+                claims.extend(
+                    self.descriptors
+                        .iter()
+                        .filter_map(InputDescriptor::codec)
+                        .filter(|codec| codec.is_package_member(name, start))
+                        .map(|codec| (codec, Confidence::Medium)),
+                );
+                !claims.is_empty()
+            });
+        match searched {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error.into()),
+            Err(_) => resolved,
+            Ok(_) => outcome(claims).resolved_or(resolved),
         }
     }
 
@@ -405,18 +427,28 @@ impl InputCatalog {
                 })
             }
             Some(ForcedInput::Cadir) => Ok(ResolvedSource::Cadir),
-            None => match self.detect(ctx, prefix)? {
-                DetectionOutcome::None if is_cadir_prefix(prefix.window()) => {
-                    Ok(ResolvedSource::Cadir)
-                }
-                DetectionOutcome::None => Ok(ResolvedSource::Unrecognized),
-                DetectionOutcome::Detected { codec, confidence } => Ok(ResolvedSource::Native {
-                    codec,
-                    selection: Selection::Detected { confidence },
-                }),
-                DetectionOutcome::Ambiguous(tie) => Err(ResolveSourceError::Ambiguous(tie)),
-            },
+            None => {
+                self.detect(ctx, prefix)?
+                    .resolved_or(Ok(if is_cadir_prefix(prefix.window()) {
+                        ResolvedSource::Cadir
+                    } else {
+                        ResolvedSource::Unrecognized
+                    }))
+            }
         }
+    }
+}
+
+/// Whether evidence stronger than a bare container signature settled `resolved`.
+fn is_proven(resolved: &Result<ResolvedSource<'_>, ResolveSourceError>) -> bool {
+    match resolved {
+        Ok(ResolvedSource::Unrecognized) => false,
+        Ok(ResolvedSource::Native {
+            selection: Selection::Detected { confidence },
+            ..
+        }) => *confidence > Confidence::Low,
+        Err(ResolveSourceError::Ambiguous(tie)) => tie.confidence() > Confidence::Low,
+        _ => true,
     }
 }
 
@@ -476,7 +508,8 @@ mod tests {
         feature = "edrawings",
         feature = "pvz",
         feature = "shapr3d",
-        feature = "usd"
+        feature = "usd",
+        feature = "vwx"
     ))]
     #[track_caller]
     fn registered_descriptor<'a>(
@@ -604,6 +637,17 @@ mod tests {
         let descriptor = registered_descriptor(&catalog, "shapr3d", &["shapr"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("shapr3d")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "vwx")]
+    #[test]
+    fn vwx_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "vwx", &["vwx"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("vwx")
             .expect("registry loads")
             .is_none());
     }

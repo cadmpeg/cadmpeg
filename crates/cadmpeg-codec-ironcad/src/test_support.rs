@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::compound::directory_entry;
 use std::io::Write as _;
 
 use flate2::write::ZlibEncoder;
@@ -254,4 +255,177 @@ pub(crate) fn name(text: &str) -> Vec<u8> {
     out.push(u8::try_from(text.encode_utf16().count()).unwrap());
     out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
     out
+}
+
+struct CfbEntry<'a> {
+    name: String,
+    data: Option<&'a [u8]>,
+    children: Vec<usize>,
+}
+
+fn cfb_entries<'a>(streams: &[(&str, &'a [u8])]) -> Vec<CfbEntry<'a>> {
+    let mut entries = vec![CfbEntry {
+        name: "Root Entry".to_owned(),
+        data: None,
+        children: Vec::new(),
+    }];
+    for &(path, data) in streams {
+        let mut parent = 0;
+        for segment in path.split('/') {
+            let known = entries[parent]
+                .children
+                .iter()
+                .copied()
+                .find(|&child| entries[child].name == segment);
+            parent = known.unwrap_or_else(|| {
+                let child = entries.len();
+                entries.push(CfbEntry {
+                    name: segment.to_owned(),
+                    data: None,
+                    children: Vec::new(),
+                });
+                entries[parent].children.push(child);
+                child
+            });
+        }
+        entries[parent].data = Some(data);
+    }
+    for at in 0..entries.len() {
+        let mut children = std::mem::take(&mut entries[at].children);
+        children.sort_by_key(|&child| {
+            let name = &entries[child].name;
+            (name.encode_utf16().count(), name.to_ascii_uppercase())
+        });
+        entries[at].children = children;
+    }
+    entries
+}
+
+/// A compound file of the scene class that holds `streams`, each named by its
+/// `/`-separated path.
+pub(crate) fn scene_cfb(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    const SECTOR: usize = 512;
+    const MINI: usize = 64;
+    const END_CHAIN: u32 = 0xffff_fffe;
+    const FREE: u32 = 0xffff_ffff;
+    let word = |value: usize| u32::try_from(value).unwrap();
+    let chain = |table: &mut Vec<u32>, count: usize| {
+        let first = table.len();
+        table.extend((1..count).map(|step| word(first + step)));
+        table.push(END_CHAIN);
+        word(first)
+    };
+    let entries = cfb_entries(streams);
+
+    let mut mini_table = Vec::new();
+    let mut mini_stream = Vec::new();
+    let mut starts = vec![END_CHAIN; entries.len()];
+    for (start, entry) in starts.iter_mut().zip(&entries) {
+        if let Some(data) = entry
+            .data
+            .filter(|data| !data.is_empty() && data.len() < 4096)
+        {
+            *start = chain(&mut mini_table, data.len().div_ceil(MINI));
+            mini_stream.extend_from_slice(data);
+            mini_stream.resize(mini_table.len() * MINI, 0);
+        }
+    }
+
+    // Sector 0 holds the FAT; the directory follows it.
+    let mut fat = vec![0xffff_fffd];
+    let mut sectors = vec![0; SECTOR];
+    let mut store = |fat: &mut Vec<u32>, data: &[u8], fill: u8| {
+        if data.is_empty() {
+            return END_CHAIN;
+        }
+        sectors.extend_from_slice(data);
+        sectors.resize(sectors.len().next_multiple_of(SECTOR), fill);
+        chain(fat, data.len().div_ceil(SECTOR))
+    };
+    let mut directory = vec![0; (entries.len() * 128).next_multiple_of(SECTOR)];
+    let directory_start = store(&mut fat, &directory, 0);
+    let mini_table: Vec<u8> = mini_table.into_iter().flat_map(u32::to_le_bytes).collect();
+    let mini_table_start = store(&mut fat, &mini_table, 0xff);
+    starts[0] = store(&mut fat, &mini_stream, 0);
+    for (start, entry) in starts.iter_mut().zip(&entries) {
+        if let Some(data) = entry.data.filter(|data| data.len() >= 4096) {
+            *start = store(&mut fat, data, 0);
+        }
+    }
+    assert!(fat.len() <= SECTOR / 4, "one FAT sector maps the file");
+    fat.resize(SECTOR / 4, FREE);
+    for (slot, next) in sectors.chunks_exact_mut(4).zip(fat) {
+        slot.copy_from_slice(&next.to_le_bytes());
+    }
+
+    let mut siblings = vec![FREE; entries.len()];
+    for entry in &entries {
+        for pair in entry.children.windows(2) {
+            siblings[pair[0]] = word(pair[1]);
+        }
+    }
+    for (at, entry) in entries.iter().enumerate() {
+        let (kind, start, size) = match (at, entry.data) {
+            (0, _) => (5, starts[0], mini_stream.len()),
+            (_, Some(data)) => (2, starts[at], data.len()),
+            (_, None) => (1, 0, 0),
+        };
+        let child = entry.children.first().map_or(FREE, |&child| word(child));
+        let size = u64::try_from(size).unwrap();
+        directory_entry(&mut directory, at, &entry.name, kind, child, start, size);
+        directory[at * 128 + 72..at * 128 + 76].copy_from_slice(&siblings[at].to_le_bytes());
+    }
+    directory[80..96].copy_from_slice(&[
+        0x2b, 0xc5, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+    ]);
+    sectors[SECTOR..SECTOR + directory.len()].copy_from_slice(&directory);
+
+    let mut bytes = vec![0; SECTOR];
+    bytes[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    for (offset, value) in [(24, 0x003e_u16), (26, 3), (28, 0xfffe), (30, 9), (32, 6)] {
+        bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    for (offset, value) in [
+        (44, 1),
+        (48, directory_start),
+        (56, 4096),
+        (60, mini_table_start),
+        (64, word(mini_table.len().div_ceil(SECTOR))),
+        (68, END_CHAIN),
+    ] {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[76..].fill(0xff);
+    bytes[76..80].copy_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&sectors);
+    bytes
+}
+
+/// The public scene `name` with the streams that hold its bodies, its
+/// placements, and its shapes, after `edit` of the `Shape Data` payload.
+pub(crate) fn scene_with_shape_data(name: &str, edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS, SHAPE_DATA};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = corpus(name);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let snapshot = crate::container::open(&ctx, root).unwrap();
+    let open = |path: &str| {
+        let entry = snapshot.stream(path).unwrap();
+        snapshot.open_part(&ctx, entry).unwrap()
+    };
+    let mut shape_data = crate::frame::payload(&ctx, open(SHAPE_DATA))
+        .unwrap()
+        .payload
+        .window()
+        .to_vec();
+    edit(&mut shape_data);
+    let shape_data = framed(&shape_data);
+    let mut streams: Vec<(&str, &[u8])> = [BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS]
+        .map(|path| (path, open(path).window()))
+        .to_vec();
+    streams.push((SHAPE_DATA, &shape_data));
+    scene_cfb(&streams)
 }

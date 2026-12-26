@@ -1374,4 +1374,44 @@ fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() 
     assert_eq!(losses.len(), 1);
 }
 
+#[test]
+fn sampled_planar_circle_carrier_fits_stored_sample_precision_arcs_and_refuses_lines() {
+    let plane = SurfaceGeometry::Solved(plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let arc_samples: Vec<[[f64; 2]; 2]> = (0..7)
+        .map(|index| {
+            let angle = std::f64::consts::FRAC_PI_2 * f64::from(index) / 6.0;
+            let jitter = if index % 2 == 1 { 2.0e-6 } else { -2.0e-6 };
+            let r = 0.7 + jitter;
+            [[1.25 + r * angle.cos(), 3.2 + r * angle.sin()], [0.0, 0.0]]
+        })
+        .collect();
+    let record = crate::curve::TwoChartPcurveSamples {
+        curve_id: 9,
+        faces: [10, 0],
+        samples: arc_samples,
+        offset: 0,
+    };
+    let carrier = super::sampled_planar_circle_carrier(&plane, &record, 0)
+        .expect("stored-sample precision planar arc");
+    assert!(matches!(
+        carrier,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))
+            if (circle.radius().get() - 0.7).abs() < 1.0e-5
+    ));
+
+    let nearly_collinear = crate::curve::TwoChartPcurveSamples {
+        curve_id: 10,
+        faces: [10, 0],
+        samples: [[0.0, 0.0], [1.0, 2.0e-5], [2.0, 3.0e-5], [3.0, 0.0]]
+            .map(|uv| [uv, [0.0, 0.0]])
+            .to_vec(),
+        offset: 0,
+    };
+    assert!(super::sampled_planar_circle_carrier(&plane, &nearly_collinear, 0).is_none());
+}
+
 mod overflowing_and_envelope;

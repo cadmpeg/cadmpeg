@@ -585,6 +585,15 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
             }
             PmiDefinition::Datum { .. } => {}
+            PmiDefinition::Note { text } => {
+                if text.is_empty() {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!("pmi.note-without-text", "note states no text"),
+                    );
+                }
+            }
             PmiDefinition::DatumTarget {
                 datum,
                 placement,

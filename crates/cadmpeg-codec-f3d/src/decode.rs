@@ -178,10 +178,10 @@ impl<'a> DimensionCompanionSources<'a> {
     }
 }
 
-fn unresolved_dimension_companion_count(
+fn unresolved_dimension_companions(
     sources: &DimensionCompanionSources<'_>,
     sketches: &crate::design::sketches::Sketches,
-) -> usize {
+) -> NamedRecords {
     use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
     let mut parameters = FastMap::default();
@@ -306,19 +306,17 @@ fn unresolved_dimension_companion_count(
                 && dimension_owners.contains(&(stream, companion.owner_record_index()))
                 && !typed.contains(&(stream, companion.record_index()))
         })
-        .count()
+        .map(cadmpeg_f3d_native::records::parameters::DesignParameterCompanion::id)
+        .collect()
 }
 
-fn report_unresolved_dimension_companions(report: &mut DecodeBody, count: usize) {
-    if count != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::DimensionCompanionUntyped,
-            format_args!(
-                "{count} payload-bearing Design dimension companion(s) were retained without a typed locus frame."
-            ),
-        );
-    }
+fn report_unresolved_dimension_companions(report: &mut DecodeBody, companions: &NamedRecords) {
+    push_named(
+        &mut report.losses,
+        F3dLossCode::DimensionCompanionUntyped,
+        companions,
+        "payload-bearing Design dimension companion(s) were retained without a typed locus frame.",
+    );
 }
 
 fn report_unresolved_configuration_rules(
@@ -362,30 +360,38 @@ fn report_untyped_material_distances(report: &mut DecodeBody, count: usize) {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct DesignProjectionGaps {
-    unresolved_body_bindings: usize,
-    history_only_body_bindings: usize,
-    assumed_reference_image_flags: usize,
-    unresolved_parameter_owners: usize,
-    untyped_parameter_units: usize,
-    native_sketch_relations: usize,
-    native_equal_ellipses: usize,
-    withheld_equal_ellipse_groups: usize,
-    one_operand_offset_frames: usize,
-    native_dimensions: usize,
-    unprojected_sketch_placements: usize,
-    unprojected_sketch_points: usize,
-    unprojected_sketch_curves: usize,
-    unprojected_sketch_surfaces: usize,
+    unresolved_body_bindings: NamedRecords,
+    history_only_body_bindings: NamedRecords,
+    assumed_reference_image_flags: NamedRecords,
+    unresolved_parameter_owners: NamedRecords,
+    untyped_parameter_units: NamedRecords,
+    native_sketch_relations: NamedRecords,
+    native_equal_ellipses: NamedRecords,
+    withheld_equal_ellipse_groups: NamedRecords,
+    one_operand_offset_frames: NamedRecords,
+    native_dimensions: NamedRecords,
+    assumed_unit_sketch_placements: NamedRecords,
+    unprojected_sketch_placements: NamedRecords,
+    unprojected_sketch_points: NamedRecords,
+    unprojected_sketch_curves: NamedRecords,
+    unprojected_sketch_surfaces: NamedRecords,
     ownerless_sketch_geometry: [usize; 3],
-    unprojected_sketch_texts: usize,
-    unprojected_sketch_text_styles: usize,
-    unprojected_sketch_relations: usize,
-    unprojected_sketch_pattern_states: usize,
-    unprojected_sketch_flags: usize,
-    unprojected_dimensions: usize,
-    unrepaired_lost_edge_references: usize,
+    unprojected_sketch_texts: NamedRecords,
+    unprojected_sketch_text_styles: NamedRecords,
+    unprojected_sketch_relations: NamedRecords,
+    unprojected_sketch_pattern_states: NamedRecords,
+    unprojected_sketch_flags: NamedRecords,
+    unprojected_dimensions: NamedRecords,
+    unrepaired_lost_edge_references: NamedRecords,
     unplaced_linked_scopes:
         Vec<crate::design::feature_project::reverse_normal::UnplacedLinkedScope>,
+}
+
+fn constraint_name<'a>(
+    native_ref: Option<&'a str>,
+    id: &'a cadmpeg_ir::design::ids::SketchConstraintId,
+) -> &'a str {
+    native_ref.unwrap_or_else(|| id.as_str())
 }
 
 fn design_projection_gaps(
@@ -499,9 +505,9 @@ fn design_projection_gaps(
         })
         .filter_map(|entity| entity.native_ref.as_deref())
         .collect::<std::collections::HashSet<_>>();
-    let mut native_sketch_relations = 0;
-    let mut native_equal_ellipses = 0;
-    let mut native_dimensions = 0;
+    let mut native_sketch_relations = NamedRecords::default();
+    let mut native_equal_ellipses = NamedRecords::default();
+    let mut native_dimensions = NamedRecords::default();
     for constraint in &sketches.constraints {
         let crate::design::sketches::SketchConstraintDefinition::Native {
             native_kind,
@@ -511,6 +517,7 @@ fn design_projection_gaps(
         else {
             continue;
         };
+        let name = constraint_name(constraint.native_ref.as_deref(), &constraint.id);
         if constraint
             .native_ref
             .as_deref()
@@ -530,12 +537,12 @@ fn design_projection_gaps(
                 && matches!(returned.as_slice(), [Some(first), Some(second)]
                     if first != second && ellipses.contains(first) && ellipses.contains(second))
             {
-                native_equal_ellipses += 1;
+                native_equal_ellipses.push(name);
             } else {
-                native_sketch_relations += 1;
+                native_sketch_relations.push(name);
             }
         } else {
-            native_dimensions += 1;
+            native_dimensions.push(name);
         }
     }
     let elliptical_records = native
@@ -579,7 +586,8 @@ fn design_projection_gaps(
                     elliptical_records.contains(&(stream, locus.geometry_record_index))
                 })
         })
-        .count();
+        .map(|group| group.id.as_str())
+        .collect();
     let one_operand_frames = native
         .design_dimension_annotation_frames
         .iter()
@@ -600,7 +608,8 @@ fn design_projection_gaps(
                 .as_deref()
                 .is_some_and(|native_ref| one_operand_frames.contains(native_ref))
         })
-        .count();
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect();
     for constraint in &sketches.spatial_constraints {
         if !matches!(
             constraint.definition,
@@ -608,14 +617,15 @@ fn design_projection_gaps(
         ) {
             continue;
         }
+        let name = constraint_name(constraint.native_ref.as_deref(), &constraint.id);
         if constraint
             .native_ref
             .as_deref()
             .is_some_and(|native_ref| native_sketch_relation_ids.contains(native_ref))
         {
-            native_sketch_relations += 1;
+            native_sketch_relations.push(name);
         } else {
-            native_dimensions += 1;
+            native_dimensions.push(name);
         }
     }
 
@@ -643,17 +653,20 @@ fn design_projection_gaps(
             .design_canvas_images
             .iter()
             .filter(|image| image.geometry().flag_assumed())
-            .count(),
+            .map(|image| image.id.as_str())
+            .collect(),
         unresolved_body_bindings: native
             .design_body_bindings
             .iter()
             .filter(|binding| binding.body.is_none() && !binding.history_only)
-            .count(),
+            .map(|binding| binding.id().as_str())
+            .collect(),
         history_only_body_bindings: native
             .design_body_bindings
             .iter()
             .filter(|binding| binding.history_only)
-            .count(),
+            .map(|binding| binding.id().as_str())
+            .collect(),
         unresolved_parameter_owners: native
             .design_parameters
             .iter()
@@ -667,35 +680,55 @@ fn design_projection_gaps(
                 !parameter.flags().detached
                     && !resolved_owners.contains(&(stream, owner_record_index))
             })
-            .count(),
-        untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(
-            &native.design_parameters,
-        ),
+            .map(|parameter| parameter.id.as_str())
+            .collect(),
+        untyped_parameter_units: native
+            .design_parameters
+            .iter()
+            .filter(|parameter| crate::design::parameters::has_untyped_unit(parameter))
+            .map(|parameter| parameter.id.as_str())
+            .collect(),
         native_sketch_relations,
         native_equal_ellipses,
         withheld_equal_ellipse_groups,
         one_operand_offset_frames,
         native_dimensions,
+        assumed_unit_sketch_placements: native
+            .design_sketch_placements
+            .iter()
+            .filter(|placement| projected_sketch_refs.contains(placement.id.as_str()))
+            .filter(|placement| {
+                matches!(
+                    placement.frame.form(),
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeLegacy325(_)
+                ) && placement.transform()[..3].iter().any(|row| row[3] != 0.0)
+            })
+            .map(|placement| placement.id.as_str())
+            .collect(),
         unprojected_sketch_placements: native
             .design_sketch_placements
             .iter()
             .filter(|placement| !projected_sketch_refs.contains(placement.id.as_str()))
-            .count(),
+            .map(|placement| placement.id.as_str())
+            .collect(),
         unprojected_sketch_points: native
             .sketch_points
             .iter()
             .filter(|point| !projected_sketch_entity_refs.contains(point.id.as_str()))
-            .count(),
+            .map(|point| point.id.as_str())
+            .collect(),
         unprojected_sketch_curves: native
             .sketch_curve_identities
             .iter()
             .filter(|curve| !projected_sketch_entity_refs.contains(curve.id.as_str()))
-            .count(),
+            .map(|curve| curve.id.as_str())
+            .collect(),
         unprojected_sketch_surfaces: native
             .sketch_surfaces
             .iter()
             .filter(|surface| !projected_sketch_entity_refs.contains(surface.id.as_str()))
-            .count(),
+            .map(|surface| surface.id.as_str())
+            .collect(),
         ownerless_sketch_geometry: [
             native
                 .sketch_points
@@ -723,7 +756,8 @@ fn design_projection_gaps(
                 !projected_sketch_entity_refs.contains(text.id.as_str())
                     && crate::design::decode::sketch::sketch_text_neutral_state(text) != Some(false)
             })
-            .count(),
+            .map(|text| text.id.as_str())
+            .collect(),
         unprojected_sketch_text_styles: native
             .sketch_texts
             .iter()
@@ -731,7 +765,8 @@ fn design_projection_gaps(
                 !projected_sketch_entity_refs.contains(text.id.as_str())
                     && crate::design::decode::sketch::sketch_text_neutral_state(text) == Some(false)
             })
-            .count(),
+            .map(|text| text.id.as_str())
+            .collect(),
         unprojected_sketch_relations: native
             .sketch_relations
             .iter()
@@ -740,7 +775,8 @@ fn design_projection_gaps(
                     && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
                         != Some(false)
             })
-            .count(),
+            .map(|relation| relation.id.as_str())
+            .collect(),
         unprojected_sketch_pattern_states: native
             .sketch_relations
             .iter()
@@ -749,7 +785,8 @@ fn design_projection_gaps(
                     && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
                         == Some(false)
             })
-            .count(),
+            .map(|relation| relation.id.as_str())
+            .collect(),
         unprojected_sketch_flags: native
             .design_sketch_placements
             .iter()
@@ -758,7 +795,8 @@ fn design_projection_gaps(
                     .visibility
                     .is_some_and(|visibility| visibility.sketch_flag)
             })
-            .count(),
+            .map(|placement| placement.id.as_str())
+            .collect(),
         unprojected_dimensions: {
             let container_only = container_only_dimension_parameters(native);
             let relation_bearing_companions = native
@@ -841,27 +879,26 @@ fn design_projection_gaps(
                         .then_some((stream, owner.parameter_record_index()))
                 })
                 .collect::<std::collections::HashSet<_>>();
-            native
-                .design_parameters
-                .iter()
-                .try_fold(0usize, |count, parameter| {
+            native.design_parameters.iter().fold(
+                NamedRecords::default(),
+                |mut unprojected, parameter| {
                     let stream = cadmpeg_f3d_native::ids::native_stream(&parameter.id)
                         .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
                     if parameter.kind()
                         != cadmpeg_f3d_native::records::parameters::DesignParameterKind::Dimension
                         || !relation_bearing_parameters.contains(&(stream, parameter.record_index))
                     {
-                        return Ok(count);
+                        return unprojected;
                     }
                     let id = crate::record_ids::neutral_parameter_id(parameter);
-                    Ok::<_, CodecError>(
-                        count
-                            + usize::from(
-                                !projected_dimension_parameters.contains(&id)
-                                    && !container_only.contains(&id),
-                            ),
-                    )
-                })?
+                    if !projected_dimension_parameters.contains(&id)
+                        && !container_only.contains(&id)
+                    {
+                        unprojected.push(&parameter.id);
+                    }
+                    unprojected
+                },
+            )
         },
         ..DesignProjectionGaps::default()
     };
@@ -881,9 +918,13 @@ fn design_projection_gaps(
         .lost_edge_references
         .iter()
         .filter(|reference| !repaired_lost_edge_reference_ids.contains(reference.id.as_str()))
-        .count();
+        .map(|reference| reference.id.as_str())
+        .collect();
     Ok(gaps)
 }
+
+const UNTYPED_UNITS: &str =
+    "decoded Design parameter(s) retain unit tokens without a settled neutral quantity kind.";
 
 /// Charge `code` once for `records`, where there are any. `finding` is what the
 /// note says of them, after their count.
@@ -934,21 +975,19 @@ fn refresh_parameter_unit_loss(
                 .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .collect::<std::collections::HashSet<_>>();
-    let mut count = 0;
+    let mut untyped = NamedRecords::default();
     for parameter in cadmpeg_f3d_native::native::iter_parameters(ctx, namespace) {
         let parameter = parameter?;
         if !typed.contains(parameter.id.as_str())
-            && crate::design::parameters::untyped_parameter_unit_count(std::slice::from_ref(
-                &parameter,
-            )) != 0
+            && crate::design::parameters::has_untyped_unit(&parameter)
         {
-            count += 1;
+            untyped.push(&parameter.id);
         }
     }
-    if count == 0 {
+    if untyped.is_empty() {
         losses.remove(at);
     } else {
-        losses[at] = F3dLossCode::ParameterUnitUntyped.note(format!("{count} decoded Design parameter(s) retain unit tokens without a settled neutral quantity kind."));
+        losses[at] = F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS);
     }
     Ok(())
 }
@@ -1041,16 +1080,13 @@ fn report_parameter_findings(report: &mut DecodeBody, prereqs: &prereqs::Product
     }
 }
 
-fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
-    if count != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ParameterOwnerUnparsed,
-            format_args!(
-                "{count} Design parameter owner binding(s) match no owner grammar; their parameters state an unresolved owner."
-            ),
-        );
-    }
+fn report_unparsed_parameter_owners(report: &mut DecodeBody, parameters: &[String]) {
+    push_named(
+        &mut report.losses,
+        F3dLossCode::ParameterOwnerUnparsed,
+        &parameters.iter().map(String::as_str).collect(),
+        "Design parameter owner binding(s) match no owner grammar; their parameters state an unresolved owner.",
+    );
 }
 
 fn states_operands(emboss: &cadmpeg_ir::design::ops::dressup::Emboss) -> bool {
@@ -1079,7 +1115,7 @@ pub(crate) fn report_unstated_embosses(
     ir: &CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let count = ir
+    let unstated = ir
         .design
         .features
         .iter()
@@ -1090,16 +1126,14 @@ pub(crate) fn report_unstated_embosses(
                     if !states_operands(emboss)
             )
         })
-        .count();
-    if count != 0 {
-        push_loss_vec(
-            losses,
-            F3dLossCode::FeatureScopePayloadUninterpreted,
-            format_args!(
-                "{count} Emboss feature(s) do not state their profile, their face, or their depth."
-            ),
-        );
-    }
+        .map(|feature| feature.id.as_str())
+        .collect::<NamedRecords>();
+    push_named(
+        losses,
+        F3dLossCode::FeatureScopePayloadUninterpreted,
+        &unstated,
+        "Emboss feature(s) do not state their profile, their face, or their depth.",
+    );
 }
 
 fn stated_paste_objects(
@@ -1136,113 +1170,110 @@ fn report_design_projection_gaps(
         .asm_histories
         .iter()
         .filter(|history| history.binding_budget_exceeded)
-        .count();
-    if history_budget_skips != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::HistoryBindingBudgetExceeded,
-            format_args!(
-                "{history_budget_skips} ASM history stream(s) retain only their state headers, with no bulletin boards, history records or historical topology, because their estimated retained size exceeded the decode session's remaining retained-byte allowance."
-            ),
-        );
-    }
+        .map(|history| history.id.as_str())
+        .collect::<NamedRecords>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::HistoryBindingBudgetExceeded,
+        &history_budget_skips,
+        "ASM history stream(s) retain only their state headers, with no bulletin boards, history records or historical topology, because their estimated retained size exceeded the decode session's remaining retained-byte allowance.",
+    );
     let recipe_search_skips = native
         .design_edge_operands
         .iter()
         .filter(|operand| operand.recipe_search_exhausted)
-        .map(|_| 1_u64)
-        .sum::<u64>()
-        + native
-            .design_face_operands
-            .iter()
-            .map(|operand| u64::from(operand.recipe_search_exhaustions))
-            .sum::<u64>();
+        .map(|operand| (operand.id.as_str(), 1))
+        .chain(
+            native
+                .design_face_operands
+                .iter()
+                .map(|operand| {
+                    (
+                        operand.id.as_str(),
+                        u64::from(operand.recipe_search_exhaustions),
+                    )
+                })
+                .filter(|(_, searches)| *searches != 0),
+        )
+        .collect::<Vec<_>>();
     for cap in cadmpeg_f3d_native::records::feature::patterns::RectangularPatternSearchCap::ALL {
         let capped_pattern_searches = native
             .design_parameter_scopes
             .iter()
-            .filter_map(
-                cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::rectangular_pattern_construction,
-            )
-            .filter(|construction| construction.instance_search_cap() == Some(cap))
-            .count();
-        if capped_pattern_searches != 0 {
-            push_loss_vec(
-                &mut report.losses,
-                F3dLossCode::FeaturePatternInstanceSearchCapped,
-                format_args!(
-                    "{capped_pattern_searches} rectangular pattern(s) have no instance transforms or direction because their instance search exceeded the local cap {} ({}).",
-                    cap.name(),
-                    cap.limit(),
-                ),
-            );
-        }
+            .filter(|scope| {
+                scope
+                    .rectangular_pattern_construction()
+                    .is_some_and(|construction| construction.instance_search_cap() == Some(cap))
+            })
+            .map(|scope| scope.id.as_str())
+            .collect::<NamedRecords>();
+        push_named(
+            &mut report.losses,
+            F3dLossCode::FeaturePatternInstanceSearchCapped,
+            &capped_pattern_searches,
+            &format!(
+                "rectangular pattern(s) have no instance transforms or direction because their instance search exceeded the local cap {} ({}).",
+                cap.name(),
+                cap.limit(),
+            ),
+        );
     }
-    if recipe_search_skips != 0 {
+    if !recipe_search_skips.is_empty() {
         push_loss_vec(
             &mut report.losses,
             F3dLossCode::RecipeSideSearchBudgetExceeded,
             format_args!(
-                "{recipe_search_skips} Design recipe program(s) retain no recipe structure because their side-sequence search exceeded the local work cap RECIPE_SIDE_SEARCH_WORK ({}).",
+                "{} Design recipe program(s) retain no recipe structure because their side-sequence search exceeded the local work cap RECIPE_SIDE_SEARCH_WORK ({}). Records: {}.",
+                recipe_search_skips
+                    .iter()
+                    .map(|(_, searches)| searches)
+                    .sum::<u64>(),
                 crate::design::decode::operands::recipe_structure::RECIPE_SIDE_SEARCH_WORK,
+                recipe_search_skips
+                    .iter()
+                    .map(|(operand, _)| *operand)
+                    .collect::<NamedRecords>(),
             ),
         );
     }
-    for error in native
-        .asm_histories
-        .iter()
-        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::framing_errors)
-    {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::HistoryRecordFramingFailed,
-            format_args!(
-                "An ASM history span remains opaque because record framing failed: {error}."
-            ),
-        );
+    for history in &native.asm_histories {
+        for error in history.framing_errors() {
+            push_loss_vec(
+                &mut report.losses,
+                F3dLossCode::HistoryRecordFramingFailed,
+                format_args!(
+                    "A span of ASM history {} remains opaque because record framing failed: {error}.",
+                    history.id
+                ),
+            );
+        }
     }
-    if gaps.unresolved_body_bindings != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::DesignBodyBindingUnresolved,
-            format_args!(
-                "{} Design body-map pair(s) do not resolve to a body in the named BREP blob.",
-                gaps.unresolved_body_bindings
-            ),
-        );
-    }
-    if gaps.history_only_body_bindings != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::HistoryOnlyBodyOmitted,
-            format_args!(
-                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; the appearance, physical material and display name of its body-presentation record stay native with it.",
-                gaps.history_only_body_bindings
-            ),
-        );
-    }
+    push_named(
+        &mut report.losses,
+        F3dLossCode::DesignBodyBindingUnresolved,
+        &gaps.unresolved_body_bindings,
+        "Design body-map pair(s) do not resolve to a body in the named BREP blob.",
+    );
+    push_named(
+        &mut report.losses,
+        F3dLossCode::HistoryOnlyBodyOmitted,
+        &gaps.history_only_body_bindings,
+        "Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; the appearance, physical material and display name of its body-presentation record stay native with it.",
+    );
 
-    if gaps.assumed_reference_image_flags != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ReferenceImageFlagAssumed,
-            format_args!(
-                "{} Canvas image(s) store a zero flag byte before the second boundary segment; the decoder places each image by its boundary segments and payload frame and assumes that the byte leaves the placement unchanged (DR-308).",
-                gaps.assumed_reference_image_flags
-            ),
-        );
-    }
+    push_named(
+        &mut report.losses,
+        F3dLossCode::ReferenceImageFlagAssumed,
+        &gaps.assumed_reference_image_flags,
+        "Canvas image(s) store a zero flag byte before the second boundary segment; the decoder places each image by its boundary segments and payload frame and assumes that the byte leaves the placement unchanged (DR-308).",
+    );
 
-    if gaps.unrepaired_lost_edge_references != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::EdgeReferenceLostUnrepaired,
-            format_args!(
-                "{} source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof.",
-                gaps.unrepaired_lost_edge_references
-            ),
-        );
-    }
+    push_named(
+        &mut report.losses,
+        F3dLossCode::EdgeReferenceLostUnrepaired,
+        &gaps.unrepaired_lost_edge_references,
+        "source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof.",
+    );
     for scope in &native.design_parameter_scopes {
         if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss {
             continue;
@@ -1262,15 +1293,6 @@ fn report_design_projection_gaps(
             .losses
             .push(code.note(format!("{}: {reason}.", scope.id)));
     }
-    let mut push = |code: F3dLossCode,
-                    count: usize,
-                    message: std::fmt::Arguments<'_>|
-     -> Result<(), CodecError> {
-        if count != 0 {
-            push_loss_vec(&mut report.losses, code, message);
-        }
-        Ok(())
-    };
     let is_emboss = |scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
     };
@@ -1282,27 +1304,27 @@ fn report_design_projection_gaps(
     } else {
         std::collections::HashSet::new()
     };
-    let mut uninterpreted_scopes = 0;
     let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
-    for scope in &native.design_parameter_scopes {
-        let counted_as_feature = is_emboss(scope) && positioned.contains(&scope.id);
-        if !counted_as_feature
-            && !is_stated_paste(&stated_pastes, scope)
-            && scope.occurrence_transfer.is_none()
-            && scope.occurrence_transfer_intent.is_none()
-            && scope.captured_positions.is_none()
-            && scope.payload().is_uninterpreted()
-        {
-            uninterpreted_scopes += 1;
-        }
-    }
-    push(
+    let uninterpreted_scopes = native
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| {
+            let counted_as_feature = is_emboss(scope) && positioned.contains(&scope.id);
+            !counted_as_feature
+                && !is_stated_paste(&stated_pastes, scope)
+                && scope.occurrence_transfer.is_none()
+                && scope.occurrence_transfer_intent.is_none()
+                && scope.captured_positions.is_none()
+                && scope.payload().is_uninterpreted()
+        })
+        .map(|scope| scope.id.as_str())
+        .collect::<NamedRecords>();
+    push_named(
+        &mut report.losses,
         F3dLossCode::FeatureScopePayloadUninterpreted,
-        uninterpreted_scopes,
-        format_args!(
-            "{uninterpreted_scopes} native feature scope(s) retain their source envelope without interpreted specialized operation data."
-        ),
-    )?;
+        &uninterpreted_scopes,
+        "native feature scope(s) retain their source envelope without interpreted specialized operation data.",
+    );
     for unplaced in &gaps.unplaced_linked_scopes {
         let (code, reason) = if unplaced.shared {
             (
@@ -1315,160 +1337,129 @@ fn report_design_projection_gaps(
                 "no timeline item carries that link",
             )
         };
-        push(
+        push_loss_vec(
+            &mut report.losses,
             code,
-            1,
             format_args!(
                 "Reverse Normal scope {} with link {} takes no timeline position: {reason}.",
                 unplaced.scope_id, unplaced.link
             ),
-        )?;
+        );
     }
-    push(
-        F3dLossCode::ParameterOwnerUnrecognized,
-        gaps.unresolved_parameter_owners,
-        format_args!(
-            "{} decoded Design parameter owner binding(s) have no recognized feature scope.",
-            gaps.unresolved_parameter_owners
-        ),
-    )?;
-    push(
-        F3dLossCode::ParameterUnitUntyped,
-        gaps.untyped_parameter_units,
-        format_args!(
-            "{} decoded Design parameter(s) retain unit tokens without a settled neutral quantity kind.",
-            gaps.untyped_parameter_units
-        ),
-    )?;
-    push(
-        F3dLossCode::SketchRelationNativeRetained,
-        gaps.native_sketch_relations,
-        format_args!(
-            "{} sketch relation(s) retain native operands because no unique neutral relation was resolved.",
-            gaps.native_sketch_relations
-        ),
-    )?;
-    push(
-        F3dLossCode::SketchEqualEllipsesNative,
-        gaps.native_equal_ellipses,
-        format_args!(
-            "{} sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
-            gaps.native_equal_ellipses
-        ),
-    )?;
-    push(
-        F3dLossCode::SketchEqualEllipsesNative,
-        gaps.withheld_equal_ellipse_groups,
-        format_args!(
-            "{} dimension locus group(s) whose owner role names the equal constraint and no other constraint, and that hold an elliptical entity, take the relation of their loci and withhold the equal relation, because the neutral equal relation takes only lines and circular entities.",
-            gaps.withheld_equal_ellipse_groups
-        ),
-    )?;
-    push(
-        F3dLossCode::SketchOffsetOneOperandAssumed,
-        gaps.one_operand_offset_frames,
-        format_args!(
-            "{} offset dimension(s) come from a `Linear Dimension*` annotation frame with one curve operand and no null locus, read as the single-source offset form.",
-            gaps.one_operand_offset_frames
-        ),
-    )?;
-    push(
-        F3dLossCode::SketchDimensionNativeRetained,
-        gaps.native_dimensions,
-        format_args!(
-            "{} sketch dimension(s) retain native operands because no unique neutral dimension was resolved.",
-            gaps.native_dimensions
-        ),
-    )?;
-    push(
-        F3dLossCode::SketchPlacementUnprojected,
-        gaps.unprojected_sketch_placements,
-        format_args!(
-            "{} decoded Sketch placement(s) have no neutral sketch.",
-            gaps.unprojected_sketch_placements
-        ),
-    )?;
-    let ownerless = |count: usize| {
+    let with_ownerless = |finding: &str, count: usize| {
         if count == 0 {
-            String::new()
+            finding.to_owned()
         } else {
-            format!(" {count} of them name(s) no owning sketch.")
+            format!("{finding} {count} of them name(s) no owning sketch.")
         }
     };
-    let [ownerless_points, ownerless_curves, ownerless_surfaces] =
-        gaps.ownerless_sketch_geometry.map(ownerless);
-    push(
-        F3dLossCode::SketchPointUnprojected,
-        gaps.unprojected_sketch_points,
-        format_args!(
-            "{} decoded sketch point(s) have no neutral sketch entity.{ownerless_points}",
-            gaps.unprojected_sketch_points
+    let [ownerless_points, ownerless_curves, ownerless_surfaces] = gaps.ownerless_sketch_geometry;
+    let points = with_ownerless(
+        "decoded sketch point(s) have no neutral sketch entity.",
+        ownerless_points,
+    );
+    let curves = with_ownerless(
+        "decoded sketch curve(s) have no neutral sketch entity.",
+        ownerless_curves,
+    );
+    let surfaces = with_ownerless(
+        "decoded sketch surface(s) have no neutral spatial sketch entity.",
+        ownerless_surfaces,
+    );
+    for (code, records, finding) in [
+        (
+            F3dLossCode::ParameterOwnerUnrecognized,
+            &gaps.unresolved_parameter_owners,
+            "decoded Design parameter owner binding(s) have no recognized feature scope.",
         ),
-    )?;
-    push(
-        F3dLossCode::SketchCurveUnprojected,
-        gaps.unprojected_sketch_curves,
-        format_args!(
-            "{} decoded sketch curve(s) have no neutral sketch entity.{ownerless_curves}",
-            gaps.unprojected_sketch_curves
+        (
+            F3dLossCode::ParameterUnitUntyped,
+            &gaps.untyped_parameter_units,
+            UNTYPED_UNITS,
         ),
-    )?;
-    push(
-        F3dLossCode::SketchSurfaceUnprojected,
-        gaps.unprojected_sketch_surfaces,
-        format_args!(
-            "{} decoded sketch surface(s) have no neutral spatial sketch entity.{ownerless_surfaces}",
-            gaps.unprojected_sketch_surfaces
+        (
+            F3dLossCode::SketchRelationNativeRetained,
+            &gaps.native_sketch_relations,
+            "sketch relation(s) retain native operands because no unique neutral relation was resolved.",
         ),
-    )?;
-    push(
-        F3dLossCode::SketchTextUnprojected,
-        gaps.unprojected_sketch_texts,
-        format_args!(
-            "{} decoded sketch text record(s) have no neutral sketch entity.",
-            gaps.unprojected_sketch_texts
+        (
+            F3dLossCode::SketchEqualEllipsesNative,
+            &gaps.native_equal_ellipses,
+            "sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
         ),
-    )?;
-    push(
-        F3dLossCode::SketchTextStyleUnprojected,
-        gaps.unprojected_sketch_text_styles,
-        format_args!(
-            "{} decoded sketch text record(s) retain unsupported style or orientation state.",
-            gaps.unprojected_sketch_text_styles
+        (
+            F3dLossCode::SketchEqualEllipsesNative,
+            &gaps.withheld_equal_ellipse_groups,
+            "dimension locus group(s) whose owner role names the equal constraint and no other constraint, and that hold an elliptical entity, take the relation of their loci and withhold the equal relation, because the neutral equal relation takes only lines and circular entities.",
         ),
-    )?;
-    push(
-        F3dLossCode::SketchPatternStateUnprojected,
-        gaps.unprojected_sketch_pattern_states,
-        format_args!(
-            "{} sketch pattern(s) retain unsupported symmetry, suppression or flag state.",
-            gaps.unprojected_sketch_pattern_states
+        (
+            F3dLossCode::SketchOffsetOneOperandAssumed,
+            &gaps.one_operand_offset_frames,
+            "offset dimension(s) come from a `Linear Dimension*` annotation frame with one curve operand and no null locus, read as the single-source offset form.",
         ),
-    )?;
-    push(
-        F3dLossCode::SketchGeometryFlagUnprojected,
-        gaps.unprojected_sketch_flags,
-        format_args!(
-            "{} sketch Geometry member(s) set the byte-34 flag; the native sketch visibility keeps it as sketch_flag.",
-            gaps.unprojected_sketch_flags
+        (
+            F3dLossCode::SketchDimensionNativeRetained,
+            &gaps.native_dimensions,
+            "sketch dimension(s) retain native operands because no unique neutral dimension was resolved.",
         ),
-    )?;
-    push(
-        F3dLossCode::SketchRelationUnprojected,
-        gaps.unprojected_sketch_relations,
-        format_args!(
-            "{} decoded sketch relation(s) have no neutral constraint.",
-            gaps.unprojected_sketch_relations
+        (
+            F3dLossCode::SketchPlacementUnitAssumed,
+            &gaps.assumed_unit_sketch_placements,
+            "Sketch placement frame(s) of 325 bytes have a translation that is read in centimetres.",
         ),
-    )?;
-    push(
-        F3dLossCode::DimensionUnprojected,
-        gaps.unprojected_dimensions,
-        format_args!(
-            "{} Design dimension parameter(s) have no parameter-backed neutral or native sketch constraint.",
-            gaps.unprojected_dimensions
+        (
+            F3dLossCode::SketchPlacementUnprojected,
+            &gaps.unprojected_sketch_placements,
+            "decoded Sketch placement(s) have no neutral sketch.",
         ),
-    )?;
+        (
+            F3dLossCode::SketchPointUnprojected,
+            &gaps.unprojected_sketch_points,
+            points.as_str(),
+        ),
+        (
+            F3dLossCode::SketchCurveUnprojected,
+            &gaps.unprojected_sketch_curves,
+            curves.as_str(),
+        ),
+        (
+            F3dLossCode::SketchSurfaceUnprojected,
+            &gaps.unprojected_sketch_surfaces,
+            surfaces.as_str(),
+        ),
+        (
+            F3dLossCode::SketchTextUnprojected,
+            &gaps.unprojected_sketch_texts,
+            "decoded sketch text record(s) have no neutral sketch entity.",
+        ),
+        (
+            F3dLossCode::SketchTextStyleUnprojected,
+            &gaps.unprojected_sketch_text_styles,
+            "decoded sketch text record(s) retain unsupported style or orientation state.",
+        ),
+        (
+            F3dLossCode::SketchPatternStateUnprojected,
+            &gaps.unprojected_sketch_pattern_states,
+            "sketch pattern(s) retain unsupported symmetry, suppression or flag state.",
+        ),
+        (
+            F3dLossCode::SketchGeometryFlagUnprojected,
+            &gaps.unprojected_sketch_flags,
+            "sketch Geometry member(s) set the byte-34 flag; the native sketch visibility keeps it as sketch_flag.",
+        ),
+        (
+            F3dLossCode::SketchRelationUnprojected,
+            &gaps.unprojected_sketch_relations,
+            "decoded sketch relation(s) have no neutral constraint.",
+        ),
+        (
+            F3dLossCode::DimensionUnprojected,
+            &gaps.unprojected_dimensions,
+            "Design dimension parameter(s) have no parameter-backed neutral or native sketch constraint.",
+        ),
+    ] {
+        push_named(&mut report.losses, code, records, finding);
+    }
     Ok(())
 }
 
@@ -2064,7 +2055,7 @@ impl<'a> F3dDecodeSession<'a> {
         report_parameter_findings(&mut self.report, &prereqs);
         report_unparsed_parameter_owners(
             &mut self.report,
-            prereqs.design_parameter_owner_unparsed.len(),
+            &prereqs.design_parameter_owner_unparsed,
         );
         self.report
             .losses
@@ -2166,17 +2157,19 @@ impl<'a> F3dDecodeSession<'a> {
             }
         }
         for brep in container::history_breps(scan) {
-            let bytes = scan.entry_bytes(&brep.name)?;
-            let Some(start) =
-                crate::history::partition_start(bytes).filter(|_| !brep.empty_history)
-            else {
+            let start = scan.with_entry_bytes(&brep.name, |bytes| {
+                Ok(crate::history::partition_start(bytes)
+                    .filter(|_| !brep.empty_history)
+                    .map(|start| (start, bytes.len())))
+            })?;
+            let Some((start, len)) = start else {
                 continue;
             };
             self.given_up.push(scan.give_up_entry_span(
                 self.ctx,
                 &brep.name,
                 design_intent::HISTORY_PART,
-                start..bytes.len(),
+                start..len,
                 [ArenaClass::Design],
                 (cause, error()),
             )?);
@@ -2802,7 +2795,7 @@ impl<'a> F3dDecodeSession<'a> {
                 if let (true, DesignState::Projected(design)) = (history, &design) {
                     report_unresolved_dimension_companions(
                         &mut self.report,
-                        unresolved_dimension_companion_count(
+                        &unresolved_dimension_companions(
                             &DimensionCompanionSources::new(&prereqs, design),
                             &self.sketches,
                         ),
@@ -2857,12 +2850,12 @@ impl<'a> F3dDecodeSession<'a> {
             }
             FinalizePath::Bodyless(inputs) => {
                 let unresolved_companions = match &design {
-                    _ if !history => 0,
-                    DesignState::Projected(design) => unresolved_dimension_companion_count(
+                    _ if !history => NamedRecords::default(),
+                    DesignState::Projected(design) => unresolved_dimension_companions(
                         &DimensionCompanionSources::new(&prereqs, design),
                         &self.sketches,
                     ),
-                    DesignState::Absent => 0,
+                    DesignState::Absent => NamedRecords::default(),
                 };
                 let xref = prereqs.store(&mut self.native);
                 let projected = match design {
@@ -2959,7 +2952,7 @@ impl<'a> F3dDecodeSession<'a> {
                     },
                     assembly,
                 );
-                report_unresolved_dimension_companions(&mut self.report, unresolved_companions);
+                report_unresolved_dimension_companions(&mut self.report, &unresolved_companions);
                 match xref {
                     Ok(Some(table)) => {
                         self.native.derived_references = table.derived_references;
@@ -3083,6 +3076,7 @@ pub(crate) struct StandalonePrepared<'a> {
     body_tails: ProjectionTails,
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
+    history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3130,6 +3124,7 @@ pub(crate) fn start_standalone<'h>(
         body_tails,
         histories,
         annotation_streams,
+        history_pool: std::sync::Arc::clone(scan.history_pool()),
     })
 }
 
@@ -3145,24 +3140,27 @@ pub(crate) fn finish_standalone(
         body_tails,
         histories,
         annotation_streams,
+        history_pool,
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
-    let mut decoded = project_document(
-        ctx,
-        token,
-        decoded,
-        body_tails,
-        crate::design_v11::states::HistorySource::Standalone(&histories),
-        pre_compact,
-    )?;
+    let mut decoded = crate::archive_pool::with_active_pool(&history_pool, "", || {
+        project_document(
+            ctx,
+            token,
+            decoded,
+            body_tails,
+            crate::design_v11::states::HistorySource::Standalone(&histories),
+            pre_compact,
+        )
+    })?;
     drop(histories);
     decoded.clear_projection_inputs();
     if ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
         || ctx.wants(Product::StoredStates)
     {
-        decoded.retain_image(source_image)?;
+        decoded.retain_image_with_ctx(ctx, source_image, None)?;
     }
     if !full_native {
         compact_source_backed_native_with_streams(
@@ -3192,15 +3190,18 @@ pub(crate) fn decode_scanned_single(
         body_tails.as_deref().unwrap_or(&[]),
         Some(&decoded.scope_histories),
     );
-    let mut decoded = project_document(
-        ctx,
-        token,
-        decoded,
-        body_tails,
-        crate::design_v11::states::HistorySource::Member(scan),
-        None,
-    )?;
-    decoded.retain_image(scan.source_image)?;
+    let mut decoded =
+        crate::archive_pool::with_active_pool(scan.history_pool(), scan.pool_scope(), || {
+            project_document(
+                ctx,
+                token,
+                decoded,
+                body_tails,
+                crate::design_v11::states::HistorySource::Member(scan),
+                None,
+            )
+        })?;
+    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     Ok(decoded.into_decoded())
 }
 
@@ -3417,7 +3418,7 @@ pub(crate) fn decode_archive_member<'a>(
         Some(&decoded.scope_histories),
     );
     decoded.tail_nodes = tail_nodes;
-    decoded.retain_image(scan.source_image)?;
+    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
         token,
@@ -4226,18 +4227,20 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
     let native_metadata = table
         .references
         .iter()
-        .filter_map(|reference| reference.placement_source.as_ref())
-        .filter(|source| crate::xref::legacy_placement_metadata_native(source))
-        .count();
-    if native_metadata != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::XrefPlacementMetadataNative,
-            format_args!(
-                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements, object prelude and ordinal in native source frames"
-            ),
-        );
-    }
+        .filter(|reference| {
+            reference
+                .placement_source
+                .as_ref()
+                .is_some_and(crate::xref::legacy_placement_metadata_native)
+        })
+        .map(|reference| reference.id.as_str())
+        .collect::<NamedRecords>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::XrefPlacementMetadataNative,
+        &native_metadata,
+        "legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements, object prelude and ordinal in native source frames.",
+    );
     if table.placement_metadata_missing && !table.references.is_empty() {
         push_loss_vec(
             &mut report.losses,
@@ -4549,9 +4552,16 @@ impl AuthoredDecoded {
         self.joints = Vec::new();
     }
 
-    fn retain_image(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
-        self.source_fidelity
-            .retain_unknown_records("f3d", [preserve_source_image(bytes)])?;
+    fn retain_image_with_ctx(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+        member_arc: Option<&std::sync::Arc<[u8]>>,
+    ) -> Result<(), CodecError> {
+        self.source_fidelity.retain_unknown_records(
+            "f3d",
+            [preserve_source_image_with_ctx(ctx, bytes, member_arc)],
+        )?;
         self.source_fidelity.mark_untyped(
             cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
             std::mem::take(&mut self.untyped),
@@ -4751,11 +4761,23 @@ fn file_definition(
     }
 }
 
-pub(crate) fn preserve_source_image(bytes: &[u8]) -> UnknownRecord {
+pub(crate) fn preserve_source_image_with_ctx(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    member_arc: Option<&std::sync::Arc<[u8]>>,
+) -> UnknownRecord {
+    let shared = member_arc
+        .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
+        .or_else(|| {
+            ctx.source_image().filter(|arc| {
+                std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
+            })
+        })
+        .map_or_else(|| std::sync::Arc::from(bytes), std::sync::Arc::clone);
     UnknownRecord::retained_arc(
         cadmpeg_f3d_native::ids::file_source_image_id(),
         0,
-        std::sync::Arc::from(bytes),
+        shared,
         Vec::new(),
     )
 }
@@ -6353,9 +6375,11 @@ fn try_decode_brep(
         Ok(header) => header,
         Err(failure) => return Ok((Err(failure), None)),
     };
-    let bytes = match solved {
-        Some(bytes) => bytes,
-        None => scan.entry_bytes(&brep_entry.name)?,
+    let Some(bytes) = solved else {
+        return scan.with_entry_bytes(&brep_entry.name, |bytes| {
+            decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1)
+                .map(|decoded| (decoded, None))
+        });
     };
     decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
 }

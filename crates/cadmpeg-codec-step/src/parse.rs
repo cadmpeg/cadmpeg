@@ -499,6 +499,24 @@ impl Exchange {
         &self.records
     }
 
+    /// Takes the instances `ids` out of the exchange until
+    /// [`Self::restore`] puts them back.
+    pub(crate) fn withhold(
+        &mut self,
+        ids: &BTreeSet<u64>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<(u64, RawRecord)>, CodecError> {
+        self.records.withhold(ids, ctx)
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        withheld: Vec<(u64, RawRecord)>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(), CodecError> {
+        self.records.restore(withheld, ctx)
+    }
+
     pub(crate) fn omitted_spans(&self) -> &[Range<usize>] {
         &self.omitted_spans
     }

@@ -102,6 +102,7 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "encoding_rs",
  "regex",
  "serde",
  "serde_json",
@@ -250,6 +251,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-parasolid",
  "serde_json",
 ]
 
@@ -322,6 +324,15 @@ dependencies = [
  "crc32fast",
  "unicode-ident",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-vwx"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
 ]
 
 [[package]]
@@ -404,6 +415,7 @@ dependencies = [
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vwx",
  "cadmpeg-codec-xt",
  "cadmpeg-container",
  "cadmpeg-core",

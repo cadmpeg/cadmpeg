@@ -288,7 +288,13 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
     let rows = crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS;
     let eight = vec![100, 41, 300, 301, 302, 303, 304, 305];
     let ten = vec![100, 41, 300, 301, 302, 303, 304, 305, 306, 307];
-    for (frame_length, references) in [(426, eight.clone()), (1186, eight.clone()), (448, ten)] {
+    for (frame_length, references) in [
+        (426, eight.clone()),
+        (427, eight.clone()),
+        (437, eight.clone()),
+        (1186, eight.clone()),
+        (448, ten),
+    ] {
         let scope = version_twelve(scope.clone(), frame_length, references);
         let read = |bytes: &[u8], placement: &DesignPlacementConstruction| {
             resolved_placement(

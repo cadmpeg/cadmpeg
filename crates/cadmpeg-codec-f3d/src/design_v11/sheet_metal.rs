@@ -1104,10 +1104,13 @@ pub(super) fn contour_flange(
             .map(NativeOption::Length),
         None => role("AlongDistance", source),
     };
-    if travel.is_some_and(|travel| travel.owner_role_assumed) && distance.is_some() {
+    if let Some(travel) = travel.filter(|travel| travel.owner_role_assumed && distance.is_some()) {
         source.assume(
             F3dLossCode::ContourVectorOwnerDistanceRoleAssumed,
-            "the one registered owner reference after a unit vector is read as the AlongDistance owner",
+            format_args!(
+                "owner record {} after a unit vector, the one registered owner there, is read as the AlongDistance owner",
+                travel.owner.value
+            ),
         );
     }
     let current = stored.and_then(|stored| stored.current.as_ref());
@@ -1171,7 +1174,10 @@ pub(super) fn contour_flange(
         if rule.values_assumed && rule.k_factor.is_some() {
             source.assume(
                 F3dLossCode::ContourMaterialScalarFactorAssumed,
-                "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
+                format_args!(
+                    "the material scalar of the linked version-0 rule {} is read as the neutral-axis factor",
+                    rule.record_index
+                ),
             );
         }
     }
@@ -1341,16 +1347,23 @@ pub(super) fn unfold(
         source.unstated("the operation frame");
     }
     if let Some(stored) = stored.filter(|stored| stored.rule_k_factor.is_some()) {
+        let rule = stored
+            .rule_record_index
+            .map_or_else(String::new, |record| format!(" {record}"));
         if stored.rule_reference_assumed {
             source.assume(
                 F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
-                "the one registered rule before the settings tail is read as the linked rule",
+                format_args!(
+                    "the one registered rule{rule} before the settings tail is read as the linked rule"
+                ),
             );
         }
         if stored.rule_values_assumed {
             source.assume(
                 F3dLossCode::UnfoldMaterialScalarFactorAssumed,
-                "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
+                format_args!(
+                    "the material scalar of the linked version-0 rule{rule} is read as the neutral-axis factor"
+                ),
             );
         }
     }
@@ -1570,10 +1583,13 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
         cadmpeg_ir::codec_name!("f3d:bend_stationary"),
         NativeOption::Selection(source.members(stationary, "the stationary face")),
     );
-    if stationary.is_some() {
+    if let Some(stationary) = stationary {
         source.assume(
             F3dLossCode::BendStationaryRoleAssumed,
-            "the group of role 0x10 is read as the stationary face",
+            format_args!(
+                "group {} of role 0x10 is read as the stationary face",
+                stationary.record_index
+            ),
         );
     }
     sheet_metal(

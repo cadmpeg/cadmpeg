@@ -14,6 +14,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::{
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
+use std::collections::HashSet;
 
 pub(super) fn resolve(
     stream: &str,
@@ -493,8 +494,10 @@ pub(super) fn resolve_assumed_boundary(
         return Ok((
             bridged,
             Some(
-                crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed
-                    .note("A unique unlisted arc joins selected profile endpoints.".to_owned()),
+                crate::loss::F3dLossCode::FeatureProfileArcBridgeAssumed.note(format!(
+                    "{stream} record {}: a unique unlisted arc joins selected profile endpoints.",
+                    profile.record_index
+                )),
             ),
         ));
     }
@@ -509,6 +512,38 @@ pub(super) fn resolve_assumed_boundary(
         resolution.profile_work.finish_selection();
     }
     Ok((selected, None))
+}
+
+/// The curves of `sketch` that the outer rings of the picked regions name and
+/// that are no construction geometry. `None` when `profile` has no such ring.
+pub(super) fn exterior_curves(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+) -> Option<HashSet<SketchEntityId>> {
+    let owner = u32::try_from(profile.entity_id.suffix()).ok()?;
+    let selected = profile.planar_region_selection()?.selected_regions();
+    let mut members = selected
+        .iter()
+        .flat_map(|region| &region.own)
+        .filter(|ring| !ring.hole)
+        .flat_map(|ring| &ring.members)
+        .peekable();
+    members.peek()?;
+    let named = members
+        .filter_map(|member| {
+            sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)
+        })
+        .filter(|id| {
+            entities
+                .iter()
+                .any(|entity| entity.id() == *id && !entity.construction)
+        })
+        .cloned()
+        .collect();
+    Some(named)
 }
 
 pub(super) fn resolve_later_curve_boundary(
