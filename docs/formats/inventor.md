@@ -921,9 +921,67 @@ Type `384853529f445255e1e1dab410eb06c4` is a regular-polygon record. It starts w
 
 Type `bc144b4ed211fea4600010b38932edb0` encodes an equal-distance relation. After the constraint header, whose parameter is null, it stores two pairs of line references. The lines of each pair are parallel, and the two pairs have the same separation.
 
-Sketch blocks use three record types. Type `4c12f14c1d4f0fb4d3f80f8244528fcb` is a block instance. It starts with the planar-entity prefix and then stores a block-definition reference, a block-group reference, u16 value and zero masks, the explicit values of a 3-by-3 placement matrix, and `value:u32`. The masks select the matrix cells in row-major order with the rule of the sketch transform record; mask bits above bit 8 are clear. Type `7e71a918ee49612a268c549c6584f7fe` is a block member link. It starts with the planar-entity prefix and then stores a type-2 list of the block instance and the reference of one sketch point or line that the instance contains. Type `cf8d56f2324a27ddb666f1894a9d1617` is a block group. It stores the constraint header without its parameter reference, followed by a type-2 list of the block instance and its member links.
+Type `637dc972644f10ae9bfa398be861dd47` is a rectangular sketch pattern. No member array lists it. After the state content header it stores:
+
+```text
+state i32                       -1
+members                         map of (member reference, instance reference) pairs
+sketch reference                sketch that lists the members
+list                            type-2 list, empty in the defined form
+flags u8[3]                     0, 0, 1 in the defined form
+value u32                       1 in the defined form
+instance_count u32
+instances reference[]           instance_count values, the seed instance first
+direction reference             line of the sketch
+second_direction reference      null in a pattern of one direction
+sense i32                       1 or -1
+second_sense i32                1 in a pattern of one direction
+spacing_parameter reference
+second_spacing_parameter reference
+anchor reference                record of type 384853529f445255e1e1dab410eb06c4
+direction_state u8[6]           all 0 for sense 1; 0, 0, 0, 0, 1, 0 for sense -1
+count_parameter reference
+second_count_parameter reference
+spacing f64                     internal centimetres
+second_spacing f64
+```
+
+The keys of the member map are the points and curves of the pattern, and each value is the instance that holds the key. The anchor is an entity of the sketch with the grammar of the regular-polygon record: its reference entity is the direction line, and its `value` is the qualified reference of the pattern. A polygon relation that names the anchor pairs a member with its source. Its first reference is a member of instance `n`, its second reference is the matching member of instance `n - 1`, its reference entity is the direction line, and its two u32 values are 1 and the qualified reference of the pattern. The member of instance `n`, counted from 0 at the seed, is the seed member moved by `n * spacing` along the stored direction of the line, or against it when `sense` is -1.
+
+The reader transfers a pattern of one direction as a linear sketch pattern. It takes the instance count from the instance list and the pitch from the spacing parameter. The transfer needs all of these conditions:
+
+- the stored spacing equals the value of the spacing parameter;
+- each member of each copy has one polygon relation to a member of the instance before it;
+- no other relation names the anchor;
+- each copy is at its position within `1e-5` millimetres.
+
+The pattern then states the anchor and its polygon relations, and the reader reports no `sketch.curve-native` loss for the anchor. When a pattern fails one of these conditions, has a second direction, or stores another control value, the anchor and the relations stay native.
+
+Sketch blocks use these record types. Type `4c12f14c1d4f0fb4d3f80f8244528fcb` is a block instance. It starts with the planar-entity prefix and then stores a block-definition reference, a block-group reference, u16 value and zero masks, the explicit values of a 3-by-3 placement matrix, and `value:u32`. The masks select the matrix cells in row-major order with the rule of the sketch transform record; mask bits above bit 8 are clear. Type `7e71a918ee49612a268c549c6584f7fe` is a block member link. It starts with the planar-entity prefix and then stores a type-2 list of the block instance and the reference of one sketch point or line that the instance contains. Type `cf8d56f2324a27ddb666f1894a9d1617` is a block group. It stores the constraint header without its parameter reference, followed by a type-2 list of the block instance and its member links.
 
 A block instance places the curves of its block definition in the sketch that lists the instance. The sketch reference of each definition entity is the block definition. The placement matrix maps the definition point `(x, y, 1)` to the sketch point in internal centimetres, and its upper-left 2-by-2 part is orthonormal. A placed arc runs counterclockwise in the sketch, so a matrix with negative determinant exchanges the arc's start and end points. The instance gives the curves it places associative identifiers that no entity-style link stores. The first identifier is the instance's associative identifier plus 2. The full circles of the definition take one identifier each, in record order. Then each other curve of the definition, in record order, takes one identifier, followed by one identifier for each of its two end points that has no identifier yet. The identifiers that an ellipse, a spline, or a member curve takes are not established, so the reader names no placed curve of a definition that holds one by its identifier.
+
+Type `c4aaa4865f4a916625d4ae83c3122a26` is a block definition. After the state content header it stores:
+
+```text
+state i32
+count_value u32
+entities                        type-8 list of the entities and relations of the block
+transform reference             as in a planar sketch
+direction reference             as in a planar sketch
+values u32[2]
+auxiliary                       type-2 list
+instances                       type-2 list of the block instances
+insertion reference             point of the definition
+identifier u8[16]
+trailing u32
+```
+
+A record of type `d5260222234b0c07c328159fff503432` is the block folder of a part. The participants of its feature label are the block definitions of the part. The feature label of a block definition states the name of the block.
+
+The reader transfers a block definition of a PmDc segment as a block sketch. The feature of that sketch has the name of the block and is a member of an unordered group that has the name of the folder. The definition transfers only when exactly one folder label lists it and when each record of its `entities` list projects as an entity or as a typed relation, with no record listed twice.
+
+An instance of a transferred definition is a block-instance entity with the placement matrix of the record. Each curve that it places states the instance and the definition curve that it shows. The instance transfers only when its `value` is 1, each curve of the definition is placed, and its block group lists the instance, each member link of the instance, and no other record. A relation of the host sketch that names a member link has the placed curve of the linked definition curve as its operand. The reader states a member link in full when each relation that names it is a typed relation. An instance or a member link that fails its rule stays native with the loss `sketch.curve-native`, and the placed curves stay curves of the host sketch.
 
 In segment major versions 15 through 31, type `dad8e93ad4113a2cc000ad967a14684f` is a spatial sketch. Its state content header is followed by `state:i32`, `count_value:u32`, a type-8 entity-reference array, `values:u32[2]`, `lower:f64[3]`, and `upper:f64[3]`. The record ends after `upper`. The two triples are the lower and upper corners of the sketch bounds in model-space internal centimetres. The entity array contains geometric entities, constraints, and helper records. A record that this grammar does not consume exactly stays unread.
 
