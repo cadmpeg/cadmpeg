@@ -67,7 +67,7 @@ impl ReferenceRule {
     pub const ONSHAPE_HELIX: Self = Self::new(Seed::LeastAligned, Square::SeedCrossNormal);
     /// The plane of an Onshape mirror. The rule gives +x for +z.
     pub const ONSHAPE_MIRROR: Self = Self::new(Seed::XUnlessNear, Square::Projected);
-    /// A principal plane of a Shapr3D document. The rule gives +x for +z.
+    /// A principal plane of a `Shapr3D` document. The rule gives +x for +z.
     pub const SHAPR3D_PRINCIPAL_PLANE: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// The axis of a SOLIDWORKS mate connector. The rule gives -y for +z.
     pub const SLDPRT_MATE: Self = Self::new(Seed::XUnlessNear, Square::SeedCrossNormal);
