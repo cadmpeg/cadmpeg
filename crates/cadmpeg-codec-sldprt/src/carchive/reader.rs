@@ -620,6 +620,21 @@ pub(crate) struct WalkedEndSpec {
     pub(crate) direction: Option<[f64; 3]>,
 }
 
+/// The datum features whose references, data and dimensions follow their object. Its end is not
+/// the end of what the feature holds.
+const HEADED_DATUMS: [&str; 3] = ["moRefPlane_c", "moRefAxis_c", "moRefLine_c"];
+
+/// The object of a feature that stands in place in the object of another feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NestedFeature {
+    /// The number of the feature that holds it.
+    pub(crate) parent: u32,
+    /// Where its tag stands.
+    pub(crate) at: usize,
+    /// Where it ends.
+    pub(crate) end: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCurveContact {
     pub(crate) end: usize,
@@ -719,6 +734,43 @@ impl WalkedEntity {
     pub(crate) fn is_body(&self) -> bool {
         matches!(self, Self::Body(Some(_)) | Self::BodyBy(_))
     }
+}
+
+/// The motion of a move or copy of bodies, and where its data object starts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedBodyMove {
+    pub(crate) at: usize,
+    pub(crate) motion: BodyMotion,
+}
+
+/// The motion that the transform block of a move or copy of bodies states, in metres and radians.
+/// A point *p* goes to *pR* + *t* with the rotation *R* and the shift *t*.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BodyMotion {
+    /// The rows of the rotation, which multiplies a row vector from the right.
+    pub(crate) rotation: [[f64; 3]; 3],
+    /// The shift after the rotation.
+    pub(crate) shift_m: [f64; 3],
+    /// The center of the bodies, through which the axes of the turns run unless the feature names
+    /// a point or a line.
+    pub(crate) center_m: [f64; 3],
+    /// The turns about axes along x, y and z.
+    pub(crate) angles: [f64; 3],
+    /// The move along x, y and z.
+    pub(crate) delta_m: [f64; 3],
+    /// The number of copies, where the feature copies the bodies.
+    pub(crate) copies: Option<u32>,
+    /// The point or the line that the feature turns about, where it names one.
+    pub(crate) reference: Option<TurnReference>,
+}
+
+/// The point or the line that a move or copy of bodies turns about.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TurnReference {
+    /// Whether it is a line.
+    pub(crate) line: bool,
+    /// What it names.
+    pub(crate) entity: Option<WalkedEntity>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -911,6 +963,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) lines: Vec<WalkedLine>,
     pub(crate) thread_values: Vec<ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The motions of the moves and copies of bodies read, in stream order.
+    pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
     pub(crate) turn_ends: Vec<(usize, u32)>,
     /// Where each `moRevolvSurfData_c` body read starts, and its reverse byte, in stream order.
@@ -921,6 +975,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) handle_value: Option<f64>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     pub(crate) feature_numbers: LayeredMap<usize, u32>,
+    /// The features that stand in place in the object of another feature, by where they end.
+    pub(crate) nested_features: Vec<NestedFeature>,
     pub(crate) extensions: Vec<WalkedExtension>,
     pub(crate) curve_contacts: Vec<WalkedCurveContact>,
     pub(crate) loft_merges: Vec<(String, u32)>,
@@ -1070,6 +1126,7 @@ pub(crate) struct Snapshot {
     lines: usize,
     thread_values: usize,
     thin_walls: usize,
+    body_moves: usize,
     turn_ends: usize,
     surface_turns: usize,
     chamfers: usize,
@@ -1078,6 +1135,7 @@ pub(crate) struct Snapshot {
     handle_value: Option<f64>,
     feature_children: usize,
     feature_numbers: LayeredMap<usize, u32>,
+    nested_features: usize,
     extensions: usize,
     curve_contacts: usize,
     loft_merges: usize,
@@ -1169,6 +1227,7 @@ impl<'b> Reader<'b> {
             lines: Vec::new(),
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
+            body_moves: Vec::new(),
             turn_ends: Vec::new(),
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
@@ -1177,6 +1236,7 @@ impl<'b> Reader<'b> {
             handle_value: None,
             feature_children: Vec::new(),
             feature_numbers: LayeredMap::default(),
+            nested_features: Vec::new(),
             extensions: Vec::new(),
             curve_contacts: Vec::new(),
             loft_merges: Vec::new(),
@@ -1309,6 +1369,7 @@ impl<'b> Reader<'b> {
             lines: self.lines.len(),
             thread_values: self.thread_values.len(),
             thin_walls: self.thin_walls.len(),
+            body_moves: self.body_moves.len(),
             turn_ends: self.turn_ends.len(),
             surface_turns: self.surface_turns.len(),
             chamfers: self.chamfers.len(),
@@ -1317,6 +1378,7 @@ impl<'b> Reader<'b> {
             handle_value: self.handle_value,
             feature_children: self.feature_children.len(),
             feature_numbers: self.feature_numbers.clone(),
+            nested_features: self.nested_features.len(),
             extensions: self.extensions.len(),
             curve_contacts: self.curve_contacts.len(),
             loft_merges: self.loft_merges.len(),
@@ -1397,6 +1459,7 @@ impl<'b> Reader<'b> {
         self.lines.truncate(snapshot.lines);
         self.thread_values.truncate(snapshot.thread_values);
         self.thin_walls.truncate(snapshot.thin_walls);
+        self.body_moves.truncate(snapshot.body_moves);
         self.turn_ends.truncate(snapshot.turn_ends);
         self.surface_turns.truncate(snapshot.surface_turns);
         self.chamfers.truncate(snapshot.chamfers);
@@ -1405,6 +1468,7 @@ impl<'b> Reader<'b> {
         self.handle_value = snapshot.handle_value;
         self.feature_children.truncate(snapshot.feature_children);
         self.feature_numbers = snapshot.feature_numbers;
+        self.nested_features.truncate(snapshot.nested_features);
         self.extensions.truncate(snapshot.extensions);
         self.curve_contacts.truncate(snapshot.curve_contacts);
         self.loft_merges.truncate(snapshot.loft_merges);
@@ -2190,6 +2254,23 @@ impl<'b> Reader<'b> {
         outcome
     }
 
+    /// Keep the end of the feature object of `class` at `at`, where it stands in place in the
+    /// object of another feature.
+    fn note_nested(&mut self, class: &str, at: usize) {
+        let numbers = &self.feature_numbers;
+        if !numbers.contains_key(&at) || HEADED_DATUMS.contains(&class) {
+            return;
+        }
+        let holder = self.open.last().and_then(|(_, holder)| numbers.get(holder));
+        if let Some(parent) = holder.copied() {
+            self.nested_features.push(NestedFeature {
+                parent,
+                at,
+                end: self.p,
+            });
+        }
+    }
+
     fn open_object(&mut self, class: Arc<str>, at: usize, want: Option<&[&str]>) -> Res<Ptr> {
         self.check_object_depth()?;
         if let Some(want) = want {
@@ -2226,6 +2307,7 @@ impl<'b> Reader<'b> {
         if PROFILE_FAMILY.contains(&&*class) || &*class == SPLIT_PROJECTION_CLASS {
             self.ends.insert(at, self.p);
         }
+        self.note_nested(&class, at);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")

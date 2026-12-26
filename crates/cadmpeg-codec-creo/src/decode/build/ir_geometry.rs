@@ -475,6 +475,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         );
         for kind in crate::decode::coverage::SURFACE_KINDS {
             let (rows, transferred) = surface_coverage.family(kind);
+            let unknown = surface_coverage.unknown_family(kind);
+            if kind == crate::surface::SurfaceKind::Revolution
+                && rows == 0
+                && transferred == 0
+                && unknown == 0
+            {
+                continue;
+            }
             let keys = crate::coverage::surface_family_keys(kind);
             coverage.record(keys.visible, rows);
             coverage.record(keys.transferred, transferred);
@@ -484,7 +492,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
                     CodecError::malformed("transferred geometry count exceeds source count")
                 })?,
             );
-            coverage.record(keys.retained_unknown, surface_coverage.unknown_family(kind));
+            coverage.record(keys.retained_unknown, unknown);
         }
         coverage.record(
             crate::coverage::UNIQUE_VISIBLE_CURVE_ROW_COUNT,

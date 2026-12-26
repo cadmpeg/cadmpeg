@@ -63,6 +63,8 @@ pub(crate) enum SurfaceKind {
     Spline,
     /// `geom_type = 0x29`: fillet surface family.
     Fillet,
+    /// `geom_type = 0x2b`: surface of revolution (`srf_rev`).
+    Revolution,
     Extrusion(ExtrusionVariant),
 }
 
@@ -93,6 +95,7 @@ impl SurfaceKind {
             Self::TorusOrSphere => 0x26,
             Self::Spline => 0x28,
             Self::Fillet => 0x29,
+            Self::Revolution => 0x2b,
             Self::Extrusion(ExtrusionVariant::Linear) => 0x2a,
             Self::Extrusion(ExtrusionVariant::TabulatedCylinder) => 0x2c,
         }
@@ -6145,7 +6148,10 @@ pub(crate) fn parameter_records_for_rows_cached(
                 _ => decode_tabulated_cylinder_frame(&record.body, cache)
                     .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame }),
             },
-            SurfaceKind::Plane | SurfaceKind::Spline | SurfaceKind::Fillet => None,
+            SurfaceKind::Plane
+            | SurfaceKind::Spline
+            | SurfaceKind::Fillet
+            | SurfaceKind::Revolution => None,
         };
         if let Some(suffix_start) = inline.and_then(|layout| layout.withheld_cone_origin_start) {
             record.carrier = SurfaceParameterCarrier::WithheldConeOrigin { suffix_start };

@@ -684,3 +684,42 @@ fn partition_circle_regions_splits_disjoint_and_nested_annuli() {
     ];
     assert!(super::partition_circle_regions(&overlapping).is_none());
 }
+
+#[test]
+fn concentric_non_overlapping_arcs_and_tangent_shared_endpoints_do_not_cross() {
+    let first = CircularArc {
+        circle: ([0.0, 0.0], 2.0),
+        endpoints: [[2.0, 0.0], [0.0, 2.0]],
+        midpoint: [2.0_f64.sqrt(), 2.0_f64.sqrt()],
+        span: std::f64::consts::FRAC_PI_2,
+    };
+    let adjacent = CircularArc {
+        circle: ([0.0, 0.0], 2.0),
+        endpoints: [[0.0, 2.0], [-2.0, 0.0]],
+        midpoint: [-2.0_f64.sqrt(), 2.0_f64.sqrt()],
+        span: std::f64::consts::FRAC_PI_2,
+    };
+    let overlapping = CircularArc {
+        circle: ([0.0, 0.0], 2.0),
+        endpoints: [
+            [
+                2.0 * (0.25 * std::f64::consts::PI).cos(),
+                2.0 * (0.25 * std::f64::consts::PI).sin(),
+            ],
+            [-2.0, 0.0],
+        ],
+        midpoint: [0.0, 2.0],
+        span: 0.75 * std::f64::consts::PI,
+    };
+    assert!(!arcs_cross(&first, &adjacent));
+    assert!(arcs_cross(&first, &overlapping));
+
+    // A line tangent at a shared arc endpoint with tiny rounding does not cross;
+    // a secant penetrating the circle interior does cross.
+    assert!(!segment_arc_crosses(
+        [2.0 - 1.0e-12, -2.0],
+        [2.0, 0.0],
+        &first
+    ));
+    assert!(segment_arc_crosses([1.0, -2.0], [1.0, 3.0], &first));
+}
