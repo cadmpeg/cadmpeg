@@ -86,7 +86,6 @@ pub(crate) struct WorkspaceItems {
     pub(crate) imported_face_colors: BTreeMap<(i64, i64), MaterialColor>,
     pub(crate) folders: Vec<FolderRecord>,
     pub(crate) units: Option<DocumentUnit>,
-    pub(crate) deleted_partitions: BTreeSet<i64>,
     pub(crate) has_unrecognized_calls: bool,
     pub(crate) shared_partitions: usize,
     pub(crate) shared_instances: usize,
@@ -131,9 +130,6 @@ pub(crate) fn read_workspace_items_with_history(
     items.unparsed_material_instances = materials.unparsed_instances();
     items.has_unrecognized_calls = replay.has_unrecognized_records;
     items.unresolved_placements = replay.unresolved_placements;
-    items
-        .deleted_partitions
-        .clone_from(&replay.deleted_partitions);
 
     let (raw_folders, folder_by_meta, folder_by_solid, folder_issues, folder_capped) =
         read_folders(db)?;
@@ -276,7 +272,7 @@ fn read_history_metadata(
     }
 
     for (&pid, tags) in &replay.instances_by_partition {
-        if items.deleted_partitions.contains(&pid) {
+        if replay.deleted_partitions.contains(&pid) {
             continue;
         }
         let group: Vec<_> = tags

@@ -256,10 +256,9 @@ mod tests {
         BodyId::compose(&ns, cadmpeg_ir::ids::IdentityKey::try_new(key).unwrap())
     }
 
-    fn mk_step(id: i64, order_index: usize, op_name: &str) -> StepNode {
+    fn mk_step(id: i64, op_name: &str) -> StepNode {
         StepNode {
             id,
-            order_index,
             version: Some(72),
             secondary_version: Some(72),
             step_name: op_name.to_owned(),
@@ -277,7 +276,6 @@ mod tests {
             },
             op_name: Some(op_name.to_owned()),
             kind: CallKind::PersistedCalls6,
-            frames: Vec::new(),
             partitions: Vec::new(),
             partition_states: Vec::new(),
             record_entries: Vec::new(),
@@ -396,9 +394,9 @@ mod tests {
         );
 
         let steps = [
-            mk_step(10, 0, "MaterializeImportedBodies"),
-            mk_step(20, 1, "Extrude"),
-            mk_step(30, 2, "Transform"),
+            mk_step(10, "MaterializeImportedBodies"),
+            mk_step(20, "Extrude"),
+            mk_step(30, "Transform"),
         ];
         let mut ir = CadIr::empty();
         let scope_id = super::super::ensure_root_scope(&mut ir);

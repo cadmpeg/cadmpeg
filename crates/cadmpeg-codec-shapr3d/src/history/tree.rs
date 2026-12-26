@@ -60,7 +60,6 @@ pub(crate) enum HistoryNode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StepNode {
     pub(crate) id: i64,
-    pub(crate) order_index: usize,
     pub(crate) version: Option<i64>,
     pub(crate) secondary_version: Option<i64>,
     pub(crate) step_name: String,
@@ -217,10 +216,8 @@ impl HistoryTree {
                     op_name,
                     params,
                 } => {
-                    let order_index = self.steps.len();
                     self.steps.push(StepNode {
                         id: node_id,
-                        order_index,
                         version: *version,
                         secondary_version: *secondary_version,
                         step_name: step_name.clone(),

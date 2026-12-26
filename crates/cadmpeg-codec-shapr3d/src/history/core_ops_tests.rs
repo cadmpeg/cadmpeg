@@ -428,7 +428,6 @@ fn empty_call_record(node_id: i64, op_name: &str) -> CallRecord {
         },
         op_name: Some(op_name.to_owned()),
         kind: CallKind::PersistedCalls6,
-        frames: Vec::new(),
         partitions: Vec::new(),
         partition_states: Vec::new(),
         record_entries: Vec::new(),

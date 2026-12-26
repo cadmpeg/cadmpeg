@@ -4,7 +4,7 @@
 //! `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, and `ProjectEdge`.
 
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation, Subject,
+    Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -55,8 +55,14 @@ pub(crate) fn read_align(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     let (bodies, unresolved) = ctx
         .refs
         .build_set_selection(ctx.names, &body_ids, TargetKind::Body);
-    let from = parse_align_frame(ctx.param_literal(step, 1));
-    let to = parse_align_frame(ctx.param_literal(step, 2));
+    let from = ctx
+        .param_literal(step, 1)
+        .and_then(TypedValue::as_map)
+        .and_then(parse_frame_map);
+    let to = ctx
+        .param_literal(step, 2)
+        .and_then(TypedValue::as_map)
+        .and_then(parse_frame_map);
 
     let mut native_options = NativeOptions::new();
     retain_non_unset(ctx, step, 1, "align_source_frame", &mut native_options);
@@ -1080,10 +1086,6 @@ pub(crate) fn read_project_edge(ctx: &mut HistoryContext<'_>, step: &StepNode) -
         )));
     }
     outcome
-}
-
-fn parse_align_frame(value: Option<&TypedValue>) -> Option<FrameValue> {
-    parse_frame_map(value?.as_map()?)
 }
 
 fn f64_to_u32_exact(value: f64) -> Option<u32> {

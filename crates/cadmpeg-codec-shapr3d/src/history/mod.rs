@@ -107,13 +107,6 @@ pub(crate) fn decode_into(
     }
     let step_outputs = replay.map(StepOutputs::from_replay);
 
-    if names.scan_capped() || names.dedup_capped() || calls.is_some_and(|table| table.scan_capped) {
-        losses.push(
-            Shapr3dLossCode::WorkspaceScanCapped.note(
-                "history reference scan reached its work bound; references may be incomplete",
-            ),
-        );
-    }
     let extrude_steps: BTreeSet<i64> = tree
         .steps
         .iter()

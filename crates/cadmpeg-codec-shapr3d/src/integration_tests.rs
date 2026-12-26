@@ -90,7 +90,7 @@ fn inspects_modern_and_legacy_archives() {
 }
 
 #[test]
-fn decodes_metadata_settings_and_pending_losses_at_design_depth() {
+fn decodes_metadata_and_settings_at_design_depth() {
     let modern = synthetic_modern_shapr();
     let options = DecodeOptions {
         demand: DecodeDepth::Design.into(),
@@ -154,7 +154,7 @@ fn decodes_metadata_settings_and_pending_losses_at_design_depth() {
 }
 
 #[test]
-fn container_only_decode_skips_workspace_expansion_and_pending_losses() {
+fn container_only_decode_skips_workspace_expansion() {
     let modern = synthetic_modern_shapr();
     let options = DecodeOptions {
         demand: DecodeDepth::Container.into(),

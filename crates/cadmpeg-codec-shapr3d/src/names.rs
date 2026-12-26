@@ -370,12 +370,6 @@ impl HistoryNameTable {
         matched
     }
 
-    /// Return all canonical `Type 0 (qualifier=4)` body names created by `node_id`
-    /// whose `callKey.entropy` starts with `entropy_prefix`.
-    pub(crate) fn body_names_for_step(&self, node_id: i64, entropy_prefix: &[i64]) -> Vec<i64> {
-        self.names_for_step_and_qualifier(node_id, BODY_QUALIFIER, entropy_prefix)
-    }
-
     /// Resolve a target name (after `Type 18`) into the set(s) of canonical body
     /// name IDs it denotes. Returns an empty vector for face or non-body names.
     pub(crate) fn resolve_body_targets(&self, target_name_id: i64) -> Vec<BTreeSet<i64>> {
@@ -405,7 +399,7 @@ impl HistoryNameTable {
                     return Vec::new();
                 };
                 let prefix = json_i64_list(prefix_obj.get("entropyPrefix"));
-                self.body_names_for_step(step_id, &prefix)
+                self.names_for_step_and_qualifier(step_id, BODY_QUALIFIER, &prefix)
                     .into_iter()
                     .map(|id| BTreeSet::from([id]))
                     .collect()
@@ -499,14 +493,6 @@ pub(crate) enum TouchState {
     Kept,
 }
 
-/// Origin, normal, and in-plane reference direction frame (metres).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct PlaneFrame {
-    pub(crate) origin: [f64; 3],
-    pub(crate) normal: [f64; 3],
-    pub(crate) u_dir: [f64; 3],
-}
-
 /// One partition record from `ModelerEffects` or 3-slot `PersistedCalls`.
 #[derive(Debug, Clone)]
 pub(crate) struct LegacyEffectEntry {
@@ -556,7 +542,6 @@ pub(crate) struct CallRecord {
     pub(crate) key: CallKey,
     pub(crate) op_name: Option<String>,
     pub(crate) kind: CallKind,
-    pub(crate) frames: Vec<PlaneFrame>,
     pub(crate) partitions: Vec<(i64, i64)>,
     pub(crate) partition_states: Vec<(i64, TouchState)>,
     pub(crate) record_entries: Vec<LegacyEffectEntry>,
@@ -868,7 +853,6 @@ fn parse_modeler_effects(
     let Some(slots) = value.as_array() else {
         return rec;
     };
-    parse_frames(slots.get(1), &mut rec.frames);
     parse_legacy_effect_slots(
         slots.first(),
         slots.get(2),
@@ -894,7 +878,6 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
     match kind {
         CallKind::PersistedCalls3 => {
             if let Some(inner) = opt_true_payload(slots.get(2)).and_then(MsgPackValue::as_array) {
-                parse_frames(inner.get(1), &mut rec.frames);
                 parse_legacy_effect_slots(
                     inner.first(),
                     inner.get(2),
@@ -905,7 +888,6 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
         }
         CallKind::PersistedCalls5 | CallKind::PersistedCalls6 => {
             if let Some(inner) = opt_true_payload(slots.get(2)).and_then(MsgPackValue::as_array) {
-                parse_frames(inner.first(), &mut rec.frames);
                 let entries = inner.get(1).and_then(MsgPackValue::as_array).unwrap_or(&[]);
                 let tags = inner.get(2).and_then(MsgPackValue::as_array).unwrap_or(&[]);
                 let mut parsed_entries: Vec<Option<ParsedEntry<'_>>> =
@@ -1084,40 +1066,6 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
     rec
 }
 
-fn parse_frames(slot: Option<&MsgPackValue>, out: &mut Vec<PlaneFrame>) {
-    if let Some(list) = slot.and_then(MsgPackValue::as_array) {
-        for item in list {
-            if let Some(frame) = parse_tagged_frame(Some(item), 1) {
-                out.push(frame);
-            }
-        }
-    }
-}
-
-fn parse_tagged_frame(value: Option<&MsgPackValue>, expected_tag: i64) -> Option<PlaneFrame> {
-    let arr = value?.as_array()?;
-    if arr.first()?.as_i64()? != expected_tag {
-        return None;
-    }
-    let parts = arr.get(1)?.as_array()?;
-    Some(PlaneFrame {
-        origin: vec3_from_msgpack(parts.first()?)?,
-        normal: vec3_from_msgpack(parts.get(1)?)?,
-        u_dir: vec3_from_msgpack(parts.get(2)?)?,
-    })
-}
-
-fn vec3_from_msgpack(value: &MsgPackValue) -> Option<[f64; 3]> {
-    let arr = value.as_array()?;
-    if arr.len() != 3 {
-        return None;
-    }
-    let x = arr.first()?.as_f64()?;
-    let y = arr.get(1)?.as_f64()?;
-    let z = arr.get(2)?.as_f64()?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
-}
-
 fn parse_legacy_effect_slots(
     partitions_slot: Option<&MsgPackValue>,
     records_slot: Option<&MsgPackValue>,
@@ -1178,7 +1126,6 @@ fn empty_record(key: CallKey, op_name: Option<String>, kind: CallKind) -> CallRe
         key,
         op_name,
         kind,
-        frames: Vec::new(),
         partitions: Vec::new(),
         partition_states: Vec::new(),
         record_entries: Vec::new(),
@@ -2013,7 +1960,10 @@ mod tests {
         assert!(!names.is_empty());
         assert!(!names.scan_capped());
         assert_eq!(names.unwrap_import_face_name(4), Some((5, 4242)));
-        assert_eq!(names.body_names_for_step(10, &[0]), vec![1]);
+        assert_eq!(
+            names.names_for_step_and_qualifier(10, super::BODY_QUALIFIER, &[0]),
+            vec![1]
+        );
         assert_eq!(
             names.resolve_body_targets(5),
             vec![std::collections::BTreeSet::from([1])]
@@ -2024,7 +1974,6 @@ mod tests {
         );
         let calls = read_calls(&db).unwrap();
         assert_eq!(calls.records[0].kind, CallKind::PersistedCalls6);
-        assert_eq!(calls.records[1].frames.len(), 1);
         assert_eq!(calls.records[1].forked[0].new_partition_id, 201);
         let replay = replay_instances(&calls, &names).unwrap();
         let moved = replay.instances.get(&1).unwrap();
@@ -2053,7 +2002,6 @@ mod tests {
                     },
                     op_name: Some("MaterializeImportedBodies".to_owned()),
                     kind: CallKind::PersistedCalls6,
-                    frames: Vec::new(),
                     partitions: Vec::new(),
                     partition_states: Vec::new(),
                     record_entries: Vec::new(),
@@ -2080,7 +2028,6 @@ mod tests {
                     },
                     op_name: Some("Delete".to_owned()),
                     kind: CallKind::PersistedCalls5,
-                    frames: Vec::new(),
                     partitions: Vec::new(),
                     partition_states: vec![(100, TouchState::UsedUp), (200, TouchState::UsedUp)],
                     record_entries: Vec::new(),
@@ -2115,7 +2062,6 @@ mod tests {
                     },
                     op_name: Some("Revive".to_owned()),
                     kind: CallKind::PersistedCalls6,
-                    frames: Vec::new(),
                     partitions: Vec::new(),
                     partition_states: Vec::new(),
                     record_entries: Vec::new(),
@@ -2138,7 +2084,6 @@ mod tests {
                     },
                     op_name: None,
                     kind: CallKind::Other,
-                    frames: Vec::new(),
                     partitions: Vec::new(),
                     partition_states: Vec::new(),
                     record_entries: Vec::new(),
@@ -2170,7 +2115,6 @@ mod tests {
                 },
                 op_name: None,
                 kind: CallKind::PersistedCalls3,
-                frames: Vec::new(),
                 partitions: vec![(500, 1), (500, 2), (600, i64::from(i32::MAX))],
                 partition_states: Vec::new(),
                 record_entries: vec![
