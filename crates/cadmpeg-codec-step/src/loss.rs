@@ -50,6 +50,8 @@ pub(crate) enum StepLossCode {
     UserAttributeUnread,
     UserAttributeCountDiffers,
     UserAttributeCountUnread,
+    DocumentLinkNotRepresented,
+    ExternalLinkBesideComponents,
     PlacementReferenceInferred,
     ConflictingRepresentationUnits,
     UncertaintyLengthAmbiguous,
@@ -155,6 +157,7 @@ pub(crate) enum StepLossCode {
     ProductNonPartKind,
     ProductBomPropertyOmitted,
     OccurrenceExternalProduct,
+    ExternalDocumentReduced,
     OccurrenceNoWritableProduct,
     OccurrenceMetadataOmitted,
     OccurrenceSuppressedOmitted,
@@ -244,6 +247,9 @@ pub(crate) enum StepLossCode {
     TorusSheetUnresolved,
     TorusSheetAssumed,
     CalloutTextApart,
+    PmiNoteUnread,
+    PmiDimensionTextUnread,
+    PmiNoteLineOrderAssumed,
     PmiAspectUnresolved,
     PmiAspectDirectionAssumed,
     PmiDatumFeatureItemsAssumed,
@@ -299,6 +305,8 @@ impl StepLossCode {
             Self::UserAttributeUnread => "user-attribute.unread",
             Self::UserAttributeCountDiffers => "user-attribute.count-differs",
             Self::UserAttributeCountUnread => "user-attribute.count-unread",
+            Self::DocumentLinkNotRepresented => "document.link-not-represented",
+            Self::ExternalLinkBesideComponents => "product.external-link-beside-components",
             Self::PlacementReferenceInferred => "geometry.placement-reference-inferred",
             Self::ConflictingRepresentationUnits => "geometry.conflicting-representation-units",
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
@@ -416,6 +424,7 @@ impl StepLossCode {
             Self::ProductNonPartKind => "product.non-part-kind",
             Self::ProductBomPropertyOmitted => "product.bom-property-omitted",
             Self::OccurrenceExternalProduct => "occurrence.external-product",
+            Self::ExternalDocumentReduced => "product.external-document-reduced",
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
             Self::OccurrenceMetadataOmitted => "occurrence.metadata-omitted",
             Self::OccurrenceSuppressedOmitted => "occurrence.suppressed-omitted",
@@ -497,6 +506,9 @@ impl StepLossCode {
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
             Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
+            Self::PmiNoteUnread => "pmi.note-unread",
+            Self::PmiDimensionTextUnread => "pmi.dimension-text-unread",
+            Self::PmiNoteLineOrderAssumed => "pmi.note-line-order-assumed",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
             Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
@@ -607,6 +619,9 @@ impl StepLossCode {
             | Self::UserAttributeUnread
             | Self::UserAttributeCountDiffers
             | Self::UserAttributeCountUnread
+            | Self::DocumentLinkNotRepresented
+            | Self::ExternalLinkBesideComponents
+            | Self::ExternalDocumentReduced
             | Self::TopologyAliasRootNameDropped
             | Self::SchemaObjectIdentifierOutOfRange
             | Self::PresentationAnnotationTextUnordered
@@ -784,6 +799,9 @@ impl StepLossCode {
             | Self::PmiDimensionKindQuantityMismatch
             | Self::DimensionalLimitsOmitted
             | Self::CalloutTextApart
+            | Self::PmiNoteUnread
+            | Self::PmiDimensionTextUnread
+            | Self::PmiNoteLineOrderAssumed
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
             | Self::PmiDatumFeatureItemsAssumed
@@ -884,6 +902,8 @@ mod tests {
                 "user-attribute.unread",
                 "user-attribute.count-differs",
                 "user-attribute.count-unread",
+                "document.link-not-represented",
+                "product.external-link-beside-components",
                 "geometry.placement-reference-inferred",
                 "geometry.conflicting-representation-units",
                 "geometry.uncertainty-length-ambiguous",
@@ -987,6 +1007,7 @@ mod tests {
                 "product.non-part-kind",
                 "product.bom-property-omitted",
                 "occurrence.external-product",
+                "product.external-document-reduced",
                 "occurrence.no-writable-product",
                 "occurrence.metadata-omitted",
                 "occurrence.suppressed-omitted",
@@ -1064,6 +1085,9 @@ mod tests {
                 "geometry.torus-sheet-unresolved",
                 "geometry.torus-sheet-assumed",
                 "pmi.callout-text-apart",
+                "pmi.note-unread",
+                "pmi.dimension-text-unread",
+                "pmi.note-line-order-assumed",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
                 "pmi.datum-feature-items-assumed",
