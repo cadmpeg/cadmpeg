@@ -30,7 +30,7 @@ use cadmpeg_f3d_native::history_records::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod added_cylinders;
-pub(crate) mod archive_pool;
+pub(crate) use crate::container::archive_pool;
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
 pub(crate) mod datum_inputs;

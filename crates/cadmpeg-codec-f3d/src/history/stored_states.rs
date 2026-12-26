@@ -43,8 +43,10 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use self::step::{HeadState, Refusals, WantRead};
 
 pub(crate) mod patch;
+#[cfg(test)]
 pub(crate) mod reach_witness;
 mod step;
+#[cfg(test)]
 pub(crate) mod subset_spring;
 mod table;
 #[cfg(test)]

@@ -17,8 +17,6 @@
 //!     newly added seeds and newly inserted edges from live nodes (even when the suspect set
 //!     is empty), and reports `gained` and `lost` separately.
 
-#![allow(dead_code)]
-
 use std::collections::VecDeque;
 
 use cadmpeg_core::decode::{id_from_index, index_from_u32};
@@ -26,8 +24,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 const NONE_POS: u32 = u32::MAX;
-const MAX_NODE_INDEX: u32 = u32::MAX - 1;
-const MAX_EDGE_INDEX: u32 = u32::MAX - 1;
+const NODE_INDEX_LIMIT: u32 = u32::MAX - 1;
+const EDGE_INDEX_LIMIT: u32 = u32::MAX - 1;
 
 /// Dense identifier for a node inside [`WitnessReachGraph`].
 ///
@@ -182,7 +180,7 @@ impl WitnessReachGraph {
     pub(crate) fn add_node(&mut self) -> Result<NodeId, CodecError> {
         let idx = self.state.len();
         let raw = id_from_index(idx)
-            .filter(|&n| n < MAX_NODE_INDEX)
+            .filter(|&n| n < NODE_INDEX_LIMIT)
             .ok_or_else(|| CodecError::malformed("an F3D retention graph holds too many nodes"))?;
         self.out_edges.push(Vec::new());
         self.in_edges.push(Vec::new());
@@ -213,7 +211,7 @@ impl WitnessReachGraph {
     /// Total number of non-root user nodes allocated in the graph.
     #[inline]
     pub(crate) fn node_count(&self) -> usize {
-        self.state.len().saturating_sub(1)
+        self.state.len().max(1) - 1
     }
 
     /// Whether `node` is currently reachable from the active seed set.
@@ -247,13 +245,13 @@ impl WitnessReachGraph {
 
         let (edge_id, gen) = if let Some(reused) = self.free_edges.pop() {
             let idx = reused.index();
-            let gen = self.edge_generations[idx].wrapping_add(1);
+            let gen = self.edge_generations[idx].checked_add(1).unwrap_or(1);
             self.edge_generations[idx] = gen;
             (reused, gen)
         } else {
             let idx = self.edges.len();
             let raw = id_from_index(idx)
-                .filter(|&e| e < MAX_EDGE_INDEX)
+                .filter(|&e| e < EDGE_INDEX_LIMIT)
                 .ok_or_else(|| {
                     CodecError::malformed("an F3D retention graph holds too many edges")
                 })?;
@@ -963,5 +961,19 @@ mod tests {
         assert_eq!(c.in_edge_scans, u64::try_from(REPARENTS).unwrap());
 
         graph.assert_invariants();
+    }
+
+    #[test]
+    fn raw_ids_find_and_node_count_reflect_interned_graph() {
+        let mut graph = WitnessReachGraph::new();
+        assert_eq!(graph.node_count(), 0);
+        assert_eq!(graph.find("n0"), None);
+        let n0 = graph.intern("n0").unwrap();
+        let n1 = graph.intern("n1").unwrap();
+        assert_eq!(graph.node_count(), 2);
+        assert_eq!(graph.find("n0"), Some(n0));
+        assert!(n0.raw() > 0 && n1.raw() > n0.raw());
+        let edge = graph.add_edge(n0, n1).unwrap();
+        assert_eq!(edge.raw(), 0);
     }
 }
