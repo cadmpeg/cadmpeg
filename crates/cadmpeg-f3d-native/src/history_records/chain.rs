@@ -1979,7 +1979,6 @@ impl AsmHistoricalRowsDelta {
         self.edge_envelopes = AsmHistoricalEnvelopeCache::default();
         self.surface_radii = AsmHistoricalRowDelta::default();
         self.surface_axes = AsmHistoricalRowDelta::default();
-        self.surface_cones = AsmHistoricalRowDelta::default();
         self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
         self.pick_tags = AsmHistoricalRowDelta::default();
         self.body_regions = AsmHistoricalRowDelta::default();
@@ -2510,19 +2509,6 @@ impl AsmHistory {
     pub fn states_oldest_first(&self) -> Option<Vec<usize>> {
         self.bound_chain_newest_first()
             .map(|order| order.iter().rev().copied().collect())
-    }
-
-    pub fn retain_topology(&mut self, index: usize) {
-        let cache = self
-            .materialized
-            .states
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        for ordinal in 0..cache.held.len() {
-            if ordinal != index {
-                cache.forget(ordinal);
-            }
-        }
     }
 
     pub fn retain_topology_and_checkpoints(&mut self, index: usize, position: usize) {

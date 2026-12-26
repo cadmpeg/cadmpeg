@@ -93,6 +93,7 @@ pub(super) fn parameters_with_records(
     .parameters(
         &ir.design.scopes[0].definition,
         &crate::design_v11::parameters::Readings {
+            turns: std::collections::HashSet::new(),
             decoded,
             length_unit: Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
             length_places: places,
