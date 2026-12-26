@@ -159,6 +159,14 @@ pub(super) struct Withdrawals {
 }
 
 impl Withdrawals {
+    pub(super) fn absorb(&mut self, other: Self) {
+        self.losses.extend(other.losses);
+        self.faces.extend(other.faces);
+        self.own_names.extend(other.own_names);
+        self.kept_readings.extend(other.kept_readings);
+        self.deleted_candidates.extend(other.deleted_candidates);
+    }
+
     pub(super) fn withdrew(&self, operand: &DesignFaceOperand) -> bool {
         self.faces.contains_key(&operand.id)
     }

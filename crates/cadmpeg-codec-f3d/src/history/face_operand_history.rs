@@ -20,6 +20,7 @@ use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
+use crate::design::decode::own_reference::precedes_closing_table;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
@@ -842,6 +843,20 @@ pub(super) fn direct_face_recipe_candidates(
     (!faces.is_empty()).then_some(faces)
 }
 
+/// The faces of `faces` that every nonnegative reference of a recipe names.
+fn faces_of_every_reference(
+    mut faces: Vec<cadmpeg_ir::ids::FaceId>,
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+) -> Option<Vec<cadmpeg_ir::ids::FaceId>> {
+    faces.retain(|face| {
+        references
+            .iter()
+            .filter(|reference| reference.design_reference >= 0)
+            .all(|reference| reference.candidate_faces.contains(face))
+    });
+    (!faces.is_empty()).then_some(faces)
+}
+
 pub(super) fn historical_face_id(
     slot: i64,
 ) -> Result<cadmpeg_ir::ids::FaceId, cadmpeg_core::CodecError> {
@@ -997,42 +1012,97 @@ impl FaceOperandPlan<'_> {
                 topology,
                 held: &held,
             };
-            if let Err(error) = bind_historical_face_operand_candidates(
-                operand,
-                &transition,
-                self.operand_groups,
-                &self.recipe_record_indices,
-                &mut caches,
-                &mut batch.withdrawals,
-            ) {
+            if let Err(error) =
+                self.bind_operand(operand, &transition, &mut caches, &mut batch.withdrawals)
+            {
                 keep_first_error(&mut batch.first_error, position, error);
-            } else {
-                let exhausted = super::face_recipe::bind_operation_operand(
-                    operand,
-                    &scope.kind(),
-                    topology,
-                    &mut caches.face_recipes,
-                );
-                let read = exhausted.is_none();
-                batch.withdrawals.losses.extend(exhausted);
-                drop_unmoved_face(operand, &transition, &mut caches.topology_queries);
-                bind_offset_face_motion(operand, &transition, self.operand_groups);
-                if read {
-                    bind_every_name_face(
-                        operand,
-                        &transition,
-                        self.operand_groups,
-                        &mut caches,
-                        &mut batch.withdrawals,
-                    );
-                }
-                if let Some(loss) =
-                    super::full_round_center::bind_full_round_center(operand, &transition)
-                {
-                    batch.withdrawals.losses.push(loss);
-                }
             }
         }
+    }
+
+    /// The persistent names of a recipe with a closing table select its faces
+    /// before its own Design reference does.
+    fn bind_operand<'a>(
+        &self,
+        operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+        transition: &FaceOperandTransition<'a>,
+        caches: &mut FaceOperandCaches<'a>,
+        withdrawals: &mut super::fallback_face::Withdrawals,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        if precedes_closing_table(&operand.recipe_prefix_bytes) {
+            let mut named = operand.clone();
+            named.candidate_faces.clear();
+            named.unreferenced_candidate_faces.clear();
+            named.alternate_selector_candidate_faces.clear();
+            let mut named_withdrawals = super::fallback_face::Withdrawals::default();
+            self.bind_operand_by(
+                &mut named,
+                &cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
+                transition,
+                caches,
+                &mut named_withdrawals,
+            )?;
+            let splits = crate::design::design_feature_family(&transition.scope.kind())
+                == Some(crate::design::DesignFeatureFamily::Split);
+            if splits
+                || !named.resolved_face_slots.is_empty()
+                || named.resolved_active_face.is_some()
+            {
+                *operand = named;
+                withdrawals.absorb(named_withdrawals);
+                return Ok(());
+            }
+        }
+        self.bind_operand_by(
+            operand,
+            &self.recipe_record_indices,
+            transition,
+            caches,
+            withdrawals,
+        )
+    }
+
+    fn bind_operand_by<'a>(
+        &self,
+        operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+        recipe_record_indices: &cadmpeg_f3d_native::history_records::fast_map::FastMap<&str, i32>,
+        transition: &FaceOperandTransition<'a>,
+        caches: &mut FaceOperandCaches<'a>,
+        withdrawals: &mut super::fallback_face::Withdrawals,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        bind_historical_face_operand_candidates(
+            operand,
+            transition,
+            self.operand_groups,
+            recipe_record_indices,
+            caches,
+            withdrawals,
+        )?;
+        let exhausted = super::face_recipe::bind_operation_operand(
+            operand,
+            &transition.scope.kind(),
+            transition.topology,
+            &mut caches.face_recipes,
+        );
+        let read = exhausted.is_none();
+        withdrawals.losses.extend(exhausted);
+        drop_unmoved_face(operand, transition, &mut caches.topology_queries);
+        bind_offset_face_motion(operand, transition, self.operand_groups);
+        if read {
+            bind_every_name_face(
+                operand,
+                transition,
+                self.operand_groups,
+                caches,
+                withdrawals,
+            );
+        }
+        withdrawals
+            .losses
+            .extend(super::full_round_center::bind_full_round_center(
+                operand, transition,
+            ));
+        Ok(())
     }
 
     pub(super) fn finish(
@@ -1047,15 +1117,7 @@ impl FaceOperandPlan<'_> {
         let mut first_error = None;
         let mut withdrawals = super::fallback_face::Withdrawals::default();
         for batch in results {
-            withdrawals.losses.extend(batch.withdrawals.losses);
-            withdrawals.faces.extend(batch.withdrawals.faces);
-            withdrawals.own_names.extend(batch.withdrawals.own_names);
-            withdrawals
-                .kept_readings
-                .extend(batch.withdrawals.kept_readings);
-            withdrawals
-                .deleted_candidates
-                .extend(batch.withdrawals.deleted_candidates);
+            withdrawals.absorb(batch.withdrawals);
             if let Some((position, error)) = batch.first_error {
                 keep_first_error(&mut first_error, position, error);
             }
@@ -1566,11 +1628,16 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     };
     let direct_face_candidates =
         if let Some(record_index) = recipe_record_indices.get(operand.recipe_id.as_str()) {
-            direct_face_recipe_candidates(
+            let faces = direct_face_recipe_candidates(
                 operand.recipe_kind,
                 &operand.recipe_references,
                 *record_index,
-            )
+            );
+            if precedes_closing_table(&operand.recipe_prefix_bytes) {
+                faces.and_then(|faces| faces_of_every_reference(faces, &operand.recipe_references))
+            } else {
+                faces
+            }
         } else {
             None
         };

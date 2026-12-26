@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The own Design reference of a construction recipe ([spec "§3.1"](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md)).
+
+use std::ops::RangeInclusive;
+
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+
+/// Ten zero bytes and the u32 values `1` and `3` before the operand count.
+const PROLOGUE: [u8; 18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0];
+/// An operand with one name of one digit and no reference.
+const MINIMUM_OPERAND_SIZE: usize = 21;
+const TOKEN_LENGTHS: RangeInclusive<usize> = 1..=2000;
+/// A name of the closing table can have an empty token.
+const TABLE_TOKEN_LENGTHS: RangeInclusive<usize> = 0..=2000;
+/// The last reference of a name, and the discriminator after it.
+const FROM_LAST_REFERENCE: usize = 8;
+/// The own reference, the discriminator, the zero entry count and the length
+/// of the family name.
+const FROM_OWN_REFERENCE_TO_NAME: usize = 16;
+
+/// The end of the operands of a recipe prefix.
+struct ClosingTable {
+    at: usize,
+    entries: u32,
+}
+
+/// Offset of the own Design reference of the recipe whose family name starts
+/// at `name_at`. The recipe record starts at or after `floor`.
+pub(super) fn offset(bytes: &[u8], floor: usize, name_at: usize) -> Option<usize> {
+    let before_table = || {
+        let prefix = bytes.get(floor..name_at.checked_sub(size_of::<u32>())?)?;
+        closing_table(prefix)?
+            .at
+            .checked_sub(FROM_LAST_REFERENCE)?
+            .checked_add(floor)
+    };
+    before_table().or_else(|| name_at.checked_sub(FROM_OWN_REFERENCE_TO_NAME))
+}
+
+/// Whether a closing table with entries follows the operands of the recipe
+/// prefix `prefix`.
+pub(crate) fn precedes_closing_table(prefix: &[u8]) -> bool {
+    closing_table(prefix).is_some_and(|table| table.entries != 0)
+}
+
+fn closing_table(prefix: &[u8]) -> Option<ClosingTable> {
+    let operands_at = memchr::memmem::rfind_iter(prefix, &PROLOGUE)
+        .filter_map(|at| at.checked_add(PROLOGUE.len()))
+        .find(|at| {
+            let operands =
+                View::u32_le_at(prefix, *at).and_then(|count| usize::try_from(count).ok());
+            operands.is_some_and(|count| {
+                (1..=(prefix.len() - *at) / MINIMUM_OPERAND_SIZE).contains(&count)
+            })
+        })?;
+    let mut view = View::over_retained(prefix);
+    view.seek(operands_at)?;
+    skip_operands(prefix, &mut view, TOKEN_LENGTHS)?;
+    let at = view.position();
+    let entries = View::u32_le_at(prefix, at)?;
+    let names = skip_operands(prefix, &mut view, TABLE_TOKEN_LENGTHS)?;
+    match prefix.get(view.position()..)? {
+        [] => {}
+        [0, 0] if names == 1 => {}
+        _ => return None,
+    }
+    Some(ClosingTable { at, entries })
+}
+
+/// Skip a counted list of operands, and return the number of their names.
+fn skip_operands(
+    prefix: &[u8],
+    view: &mut View<'_>,
+    token_lengths: RangeInclusive<usize>,
+) -> Option<usize> {
+    let mut total = 0usize;
+    for _ in 0..view.u32_le()? {
+        let names = view.u32_le()?;
+        if names == 0 {
+            return None;
+        }
+        for _ in 0..names {
+            let (_, integer_at) =
+                lp_ascii_filtered_view(prefix, view.position(), token_lengths.clone(), |byte| {
+                    byte.is_ascii_digit() || *byte == b'-'
+                })?;
+            view.seek(integer_at.checked_add(size_of::<u32>())?)?;
+            let references = usize::try_from(view.u32_le()?).ok()?;
+            view.skip(references.checked_mul(size_of::<u32>())?)?;
+            view.skip(size_of::<u32>())?;
+            total = total.checked_add(1)?;
+        }
+    }
+    Some(total)
+}
+
+#[cfg(test)]
+mod tests;
