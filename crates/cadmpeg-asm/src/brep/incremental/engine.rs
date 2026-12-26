@@ -14,7 +14,7 @@ use cadmpeg_core::graph::follow;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
-use cadmpeg_ir::ids::{CurveId, FaceId, RegionId, SurfaceId};
+use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, SurfaceId, VertexId};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceBoundary, Loop, Point, Region, Sense,
     Shell, ShellMember, Unstated, Vertex,
@@ -33,8 +33,8 @@ use super::subphases::{
     compute_pcurve_restate, compute_point_edge_carrier, compute_point_unit,
     compute_raw_pcurve_unit, compute_region_unit, compute_saved_edge_unit, compute_shell_unit,
     compute_surface_unit, compute_vertex_unit, is_edge_collapsed, BodyUnitResult, CoedgeUnitResult,
-    CurveUnitResult, EdgeUnitResult, FaceUnitResult, LoopUnitResult, PointUnitResult,
-    RawPcurveUnitResult, RegionUnitResult, SavedEdgeUnitResult, ShellUnitOutcome,
+    CurveUnitResult, EdgeUnitResult, FaceUnitResult, LoopUnitResult, PcurveRestateLookup,
+    PointUnitResult, RawPcurveUnitResult, RegionUnitResult, SavedEdgeUnitResult, ShellUnitOutcome,
     SurfaceUnitResult, UnknownSurfaceFaceStat, VertexUnitResult,
 };
 use super::types::{
@@ -821,7 +821,12 @@ impl AsmIncrementalEngine {
 
         let mut step_traces = Vec::with_capacity(steps.len());
         for (idx, (step_input, pre_s1)) in steps.iter().zip(precomputed_s1).enumerate() {
-            let step_u32 = u32::try_from(idx).unwrap_or(u32::MAX);
+            let Ok(step_u32) = u32::try_from(idx) else {
+                self.rewind(&wave_base_checkpoint);
+                return Err(AsmStepError::Codec(CodecError::malformed(
+                    "ASM wave step index exceeds the u32 range",
+                )));
+            };
             match self.execute_single_step(
                 ctx,
                 step_input,
@@ -2226,13 +2231,15 @@ impl AsmIncrementalEngine {
             }
         }
         if face_name_delta_bytes > 0 {
-            self.state
-                .unit_trace_totals
-                .add_retained_bytes(u64::try_from(face_name_delta_bytes).unwrap_or(u64::MAX));
+            let bytes = u64::try_from(face_name_delta_bytes).map_err(|_| {
+                CodecError::malformed("ASM face attribute name byte delta exceeds u64")
+            })?;
+            self.state.unit_trace_totals.add_retained_bytes(bytes);
         } else if face_name_delta_bytes < 0 {
-            self.state
-                .unit_trace_totals
-                .remove_retained_bytes(u64::try_from(-face_name_delta_bytes).unwrap_or(u64::MAX));
+            let bytes = u64::try_from(-face_name_delta_bytes).map_err(|_| {
+                CodecError::malformed("ASM face attribute name byte delta exceeds u64")
+            })?;
+            self.state.unit_trace_totals.remove_retained_bytes(bytes);
         }
 
         // -------------------------------------------------------------------
@@ -2546,13 +2553,15 @@ impl AsmIncrementalEngine {
             }
         }
         if body_name_delta_bytes > 0 {
-            self.state
-                .unit_trace_totals
-                .add_retained_bytes(u64::try_from(body_name_delta_bytes).unwrap_or(u64::MAX));
+            let bytes = u64::try_from(body_name_delta_bytes).map_err(|_| {
+                CodecError::malformed("ASM body attribute name byte delta exceeds u64")
+            })?;
+            self.state.unit_trace_totals.add_retained_bytes(bytes);
         } else if body_name_delta_bytes < 0 {
-            self.state
-                .unit_trace_totals
-                .remove_retained_bytes(u64::try_from(-body_name_delta_bytes).unwrap_or(u64::MAX));
+            let bytes = u64::try_from(-body_name_delta_bytes).map_err(|_| {
+                CodecError::malformed("ASM body attribute name byte delta exceeds u64")
+            })?;
+            self.state.unit_trace_totals.remove_retained_bytes(bytes);
         }
 
         // Subphase 3b sequential fold: update global `body_native_keys` ordinals
@@ -2654,12 +2663,14 @@ impl AsmIncrementalEngine {
             let graph = &self.state.graph;
             let raw_pcurve_units = &self.state.raw_pcurve_units;
             let coedge_units = &self.state.coedge_units;
-            let loop_units = &self.state.loop_units;
-            let face_units = &self.state.face_units;
-            let surface_units = &self.state.surface_units;
-            let edge_units = &self.state.edge_units;
-            let vertex_units = &self.state.vertex_units;
-            let point_units = &self.state.point_units;
+            let lookups = RestateUnitLookups {
+                loops: &self.state.loop_units,
+                faces: &self.state.face_units,
+                surfaces: &self.state.surface_units,
+                edges: &self.state.edge_units,
+                vertices: &self.state.vertex_units,
+                points: &self.state.point_units,
+            };
             parallel_map(
                 &dirty_restate_vec,
                 effective_workers,
@@ -2681,43 +2692,8 @@ impl AsmIncrementalEngine {
                             }
                         }
                     }
-                    let restate = compute_pcurve_restate(
-                        lctx,
-                        pc_slot,
-                        raw_pcurve,
-                        &ref_coedges,
-                        resabs,
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| loop_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| face_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| surface_units.get(&s))
-                                .and_then(|u| u.primary_surface.as_deref())
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| edge_units.get(&s))
-                                .and_then(|u| u.raw_edge.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| vertex_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                        |id| {
-                            parse_entity_slot(id.as_str())
-                                .and_then(|s| point_units.get(&s))
-                                .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
-                        },
-                    )?;
+                    let restate =
+                        compute_pcurve_restate(lctx, raw_pcurve, &ref_coedges, resabs, &lookups)?;
                     Ok(Some((pc_slot, *pc_order_key, restate)))
                 },
             )?
@@ -2765,8 +2741,7 @@ impl AsmIncrementalEngine {
             &minter,
             effective_workers,
             &checkpoint,
-            wave_step,
-            wave_tracker,
+            (wave_step, wave_tracker),
             &mut manifest,
         )?;
 
@@ -2966,17 +2941,16 @@ impl AsmIncrementalEngine {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_subphase4b_attributes(
         &mut self,
         delta: &Subphase0Delta,
         minter: &ScopeMinter,
         workers: usize,
         checkpoint: &DecodeCheckpoint,
-        wave_step: Option<u32>,
-        wave_tracker: &mut WaveProvenanceTracker,
+        wave: (Option<u32>, &mut WaveProvenanceTracker),
         manifest: &mut DirtyEditManifest,
     ) -> Result<(), CodecError> {
+        let (wave_step, wave_tracker) = wave;
         // Identify dirty eligible hosts (`Face` with `R_FACE`, `Edge|TEdge` with `R_EDGE`)
         // and dirty attributes.
         let mut dirty_hosts = BTreeSet::<i64>::new();
@@ -3015,7 +2989,9 @@ impl AsmIncrementalEngine {
             }
             if let Some(old_chain) = self.state.host_attr_chains.remove(&host_slot) {
                 for (ord, &attr_slot) in old_chain.iter().enumerate() {
-                    let ord_u32 = u32::try_from(ord).unwrap_or(u32::MAX);
+                    let ord_u32 = u32::try_from(ord).map_err(|_| {
+                        CodecError::malformed("ASM attribute chain ordinal exceeds the u32 range")
+                    })?;
                     Self::remove_from_pair_set(
                         &mut self.state.attr_claimants,
                         attr_slot,
@@ -3031,7 +3007,11 @@ impl AsmIncrementalEngine {
                             .map(|(idx, _)| idx)
                             .collect();
                     for (ord, &attr_slot) in chain.iter().enumerate() {
-                        let ord_u32 = u32::try_from(ord).unwrap_or(u32::MAX);
+                        let ord_u32 = u32::try_from(ord).map_err(|_| {
+                            CodecError::malformed(
+                                "ASM attribute chain ordinal exceeds the u32 range",
+                            )
+                        })?;
                         Self::insert_into_pair_set(
                             &mut self.state.attr_claimants,
                             attr_slot,
@@ -3225,7 +3205,9 @@ impl AsmIncrementalEngine {
         let (old_body, had_wires) = self.state.shell_body_contrib.remove(&shell_slot)?;
         if had_wires {
             self.update_body_acc(old_body, |acc| {
-                acc.wire_member_shells = acc.wire_member_shells.saturating_sub(1);
+                if let Some(next) = acc.wire_member_shells.checked_sub(1) {
+                    acc.wire_member_shells = next;
+                }
             });
         }
         dirty_bodies.insert(old_body);
@@ -3269,9 +3251,13 @@ impl AsmIncrementalEngine {
     ) -> Option<i64> {
         let (old_body, was_open) = self.state.face_body_contrib.remove(&face_slot)?;
         self.update_body_acc(old_body, |acc| {
-            acc.face_count = acc.face_count.saturating_sub(1);
+            if let Some(next) = acc.face_count.checked_sub(1) {
+                acc.face_count = next;
+            }
             if was_open {
-                acc.open_face_count = acc.open_face_count.saturating_sub(1);
+                if let Some(next) = acc.open_face_count.checked_sub(1) {
+                    acc.open_face_count = next;
+                }
             }
         });
         dirty_bodies.insert(old_body);
@@ -3476,8 +3462,11 @@ impl AsmIncrementalEngine {
             }
 
             // Validate `bytes_in(bytes)?` EVEN WHEN `keep == false` (`given_up.rs:175`, `T5`)!
-            let _ = rec.bytes_in(bytes)?;
-            let end_offset = rec.offset.saturating_add(rec.len);
+            let span = rec.bytes_in(bytes)?;
+            let end_offset = rec
+                .offset
+                .checked_add(span.len())
+                .ok_or_else(|| CodecError::malformed("ASM record byte span overflow"))?;
             self.state.withheld_end_offsets.insert(slot, end_offset);
             self.state.withheld_ends_ordered.insert((end_offset, slot));
 
@@ -3502,7 +3491,7 @@ impl AsmIncrementalEngine {
                 // `given_up.rs:161-164` (`face_children_dense`).
                 for (child_slot, child_rec) in face_children_in_graph(&self.state.graph, slot) {
                     if !self.is_entity_emitted(child_slot) {
-                        let _ = minter.unknown_record_id(child_rec)?;
+                        minter.unknown_record_id(child_rec)?;
                     }
                 }
             }
@@ -3514,7 +3503,7 @@ impl AsmIncrementalEngine {
         if let Some((max_end, failing_slot)) = self.state.withheld_ends_ordered.last() {
             if max_end > bytes.len() {
                 if let Some(rec) = self.state.graph.record(failing_slot) {
-                    let _ = rec.bytes_in(bytes)?;
+                    rec.bytes_in(bytes)?;
                 }
             }
         }
@@ -3670,6 +3659,53 @@ impl AsmIncrementalEngine {
     }
 }
 
+struct RestateUnitLookups<'a> {
+    loops: &'a PagedMap<i64, Arc<LoopUnitResult>>,
+    faces: &'a PagedMap<i64, Arc<FaceUnitResult>>,
+    surfaces: &'a PagedMap<i64, Arc<SurfaceUnitResult>>,
+    edges: &'a PagedMap<i64, Arc<EdgeUnitResult>>,
+    vertices: &'a PagedMap<i64, Arc<VertexUnitResult>>,
+    points: &'a PagedMap<i64, Arc<PointUnitResult>>,
+}
+
+impl PcurveRestateLookup for RestateUnitLookups<'_> {
+    fn loop_by_id(&self, id: &LoopId) -> Option<&Loop> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.loops.get(&s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn face_by_id(&self, id: &FaceId) -> Option<&Face> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.faces.get(&s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn surface_by_id(&self, id: &SurfaceId) -> Option<&Surface> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.surfaces.get(&s))
+            .and_then(|u| u.primary_surface.as_deref())
+    }
+
+    fn edge_by_id(&self, id: &EdgeId) -> Option<&Edge> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.edges.get(&s))
+            .and_then(|u| u.raw_edge.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn vertex_by_id(&self, id: &VertexId) -> Option<&Vertex> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.vertices.get(&s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+
+    fn point_by_id(&self, id: &PointId) -> Option<&Point> {
+        parse_entity_slot(id.as_str())
+            .and_then(|s| self.points.get(&s))
+            .and_then(|u| u.emitted.as_ref().map(|(_, v)| v.as_ref()))
+    }
+}
+
 /// Precomputed Subphase 1 results for one step in a multi-step parallel wave.
 #[derive(Default)]
 struct PrecomputedSubphase1 {
@@ -3755,6 +3791,7 @@ fn commit_traces_on_ctx(
                         probe_recursion_depth(&probe_ctx, peak)?;
                     }
                     if decompressed > 0 {
+                        // discarded-value: probing the decode context only to surface the ResourceLimit refusal
                         let _ = probe_ctx.begin_expand(ExpandSpec::Exact(decompressed))?;
                     }
                     if retained > 0 {
@@ -3897,8 +3934,10 @@ fn apply_unknown_face_stat(
         UnknownSurfaceFaceStat::MeshSentinel => {
             if add {
                 stats.mesh_surface_faces += count;
+            } else if let Some(next) = stats.mesh_surface_faces.checked_sub(count) {
+                stats.mesh_surface_faces = next;
             } else {
-                stats.mesh_surface_faces = stats.mesh_surface_faces.saturating_sub(count);
+                stats.mesh_surface_faces = 0;
             }
         }
         UnknownSurfaceFaceStat::Kind(kind) => {

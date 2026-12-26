@@ -272,3 +272,46 @@ fn a_zero_model_scale_suppresses_geometry_and_charges_one_length_loss() {
         1
     );
 }
+
+#[test]
+fn solidworks_states_its_minimum_resolution_in_metres() {
+    let system = "15HSolidWorks 2023";
+    let fields = |system: &str, unit: [&str; 2], resolution: &str, maximum: &str| {
+        let mut fields = valid_global_fields();
+        for (index, value) in [
+            (4, system),
+            (13, unit[0]),
+            (14, unit[1]),
+            (18, resolution),
+            (19, maximum),
+        ] {
+            fields[index] = value.into();
+        }
+        fields
+    };
+    let millimetres = ["2", "2HMM"];
+    let inches = ["1", "2HIN"];
+
+    for (unit, maximum) in [(millimetres, "499990."), (inches, "19684.6456692913")] {
+        let (parsed, losses) = resolve_global_fields(&fields(system, unit, "1E-008", maximum));
+        let resolution = parsed.length_context().unwrap().minimum_resolution_mm();
+        assert!((resolution - 1e-5).abs() < 1e-18, "{unit:?}: {resolution}");
+        assert_eq!(losses.len(), 1, "{unit:?}: {losses:#?}");
+        assert_eq!(
+            code_count(&losses, IgesLossCode::GlobalResolutionUnitAssumed),
+            1
+        );
+    }
+
+    for (system, unit, resolution, maximum, expected) in [
+        ("7Hcadmpeg", millimetres, "1E-008", "499990.", 1e-8),
+        (system, millimetres, "1E-007", "499990.", 1e-7),
+        (system, millimetres, "1E-008", "499991.", 1e-8),
+        (system, inches, "1E-008", "499990.", 25.4e-8),
+    ] {
+        let (parsed, losses) = resolve_global_fields(&fields(system, unit, resolution, maximum));
+        let stated = parsed.length_context().unwrap().minimum_resolution_mm();
+        assert!((stated - expected).abs() < 1e-18, "{maximum}: {stated}");
+        assert!(losses.is_empty(), "{losses:#?}");
+    }
+}

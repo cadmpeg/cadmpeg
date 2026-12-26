@@ -94,6 +94,36 @@ impl Records {
         let lookup = slot_table(&entries, ctx)?.unwrap_or_default();
         Ok(Self { entries, lookup })
     }
+
+    pub(super) fn withhold(
+        &mut self,
+        ids: &BTreeSet<u64>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<(u64, RawRecord)>, CodecError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (withheld, kept) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|(id, _)| ids.contains(id));
+        *self = Self::new(kept, ctx)?;
+        Ok(withheld)
+    }
+
+    pub(super) fn restore(
+        &mut self,
+        withheld: Vec<(u64, RawRecord)>,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(), CodecError> {
+        if withheld.is_empty() {
+            return Ok(());
+        }
+        let mut entries = std::mem::take(&mut self.entries);
+        entries.extend(withheld);
+        entries.sort_unstable_by_key(|(id, _)| *id);
+        *self = Self::new(entries, ctx)?;
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
