@@ -5644,6 +5644,10 @@ struct BesidePrereqs {
     material_assets: materials::DecodedMaterialAssets,
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The single-BREP fork creates one of each variant. Boxing both adds two allocations for just two slots."
+)]
 enum SingleBrepSlot {
     Stream(ModelStream),
     Beside(BesidePrereqs),
