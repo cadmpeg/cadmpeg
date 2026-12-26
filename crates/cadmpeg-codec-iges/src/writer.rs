@@ -5121,7 +5121,7 @@ fn directory_sequences(entities: &[Entity]) -> Result<Vec<u32>, CodecError> {
 /// `written` gives for the index it names.
 fn with_references(
     parameter_body: &[u8],
-    written: impl Fn(usize) -> Result<String, CodecError>,
+    mut written: impl FnMut(usize) -> Result<String, CodecError>,
 ) -> Result<Vec<u8>, CodecError> {
     let mut replaced = Vec::new();
     let mut index = 0;

@@ -19,7 +19,6 @@ use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -322,14 +321,13 @@ impl<'a> AssemblyWriter<'a, '_> {
             self.part.losses.append(&mut part.losses);
             append_part(&mut self.part.entities, &mut self.part.presentations, part)?;
         }
-        let named = RefCell::new(BTreeSet::new());
+        let mut named = BTreeSet::new();
         for entity in &self.part.entities[start..] {
             with_references(&entity.parameter_body, |index| {
-                named.borrow_mut().insert(index);
+                named.insert(index);
                 Ok(reference_marker(index))
             })?;
         }
-        let named = named.into_inner();
         Ok((start..self.part.entities.len())
             .filter(|index| {
                 !named.contains(index)
