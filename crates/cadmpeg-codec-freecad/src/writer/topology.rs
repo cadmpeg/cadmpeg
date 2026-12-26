@@ -403,10 +403,12 @@ impl Shapes<'_> {
             wires.push((self.add(loop_id.as_str(), "Wi\n".to_owned(), edges), sense));
         }
         let tolerance = face.tolerance.unwrap_or(ir.tolerances.linear).get();
+        // Open CASCADE reads the line after the location of the surface to look
+        // for a triangulation, so the flags do not start on it.
         Ok((
             self.add(
                 face.id.as_str(),
-                format!("Fa\n0 {tolerance} {surface_index} 0\n"),
+                format!("Fa\n0 {tolerance} {surface_index} 0\n\n"),
                 wires,
             ),
             sense,
