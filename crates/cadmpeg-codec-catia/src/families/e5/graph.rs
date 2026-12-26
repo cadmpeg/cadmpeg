@@ -1582,7 +1582,7 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
     let degree_index = usize::try_from(degree).ok()?;
     let domain_start = expanded_knots[degree_index].get();
     let domain_end = expanded_knots[control_count].get();
-    if !crate::nurbs::range_in_knots(range.map(FiniteReal::get), [domain_start, domain_end]) {
+    if !crate::math::range_in_knots(range.map(FiniteReal::get), [domain_start, domain_end]) {
         return None;
     }
     view.is_empty().then_some(E5Pcurve {
@@ -1659,10 +1659,7 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
             .iter()
             .try_fold(0_u32, |sum, multiplicity| sum.checked_add(*multiplicity))
             != expected_sum
-        || !crate::nurbs::range_in_knots(
-            range_values.map(FiniteReal::get),
-            [first_knot, final_knot],
-        )
+        || !crate::math::range_in_knots(range_values.map(FiniteReal::get), [first_knot, final_knot])
     {
         return None;
     }

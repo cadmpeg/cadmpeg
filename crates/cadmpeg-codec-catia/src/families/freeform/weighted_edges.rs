@@ -23,7 +23,8 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
-use super::{ConsolidatedCarrierChart, FamilyEntityAdmission};
+use super::ConsolidatedCarrierChart;
+use crate::admission::FamilyEntityAdmission;
 use crate::analytic::ChartMap;
 use crate::families::b2::records::{
     b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_edge_nodes_from_records,

@@ -121,7 +121,7 @@ pub(super) fn emit_vertices(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
     plan: &TransferPlan,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let used_vertices = &plan.used_vertices;
     for (index, coordinates) in graph.vertices.raw_points().iter().enumerate() {

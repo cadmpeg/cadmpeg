@@ -81,7 +81,7 @@ fn sheet(definition: &ProceduralSurfaceDefinition, v_min: f64) -> DecodedFace<'_
 }
 
 fn transfer(patch: Patch) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    use crate::families::FamilyEntityAdmission;
+    use crate::admission::FamilyEntityAdmission;
     use cadmpeg_ir::annotations::AnnotationBuilder;
     let mut ir = CadIr::empty();
     let mut notes = LaneRefusals::new();

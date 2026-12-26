@@ -22,8 +22,8 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::annotate;
-use crate::families::FamilyEntityAdmission;
 use crate::nurbs::canonical_model_curve_range;
 
 use super::allocation::AllocationTopology;
@@ -1300,7 +1300,7 @@ mod tests {
         let mut refused_ir = ir.clone();
         let refused = crate::test_support::with_service_context(|ctx| {
             transfer_closed_face_topology(
-                &mut crate::families::FamilyEntityAdmission::new(ctx),
+                &mut crate::admission::FamilyEntityAdmission::new(ctx),
                 &mut refused_ir,
                 &mut AnnotationBuilder::new(),
                 ZeroEntityClosedTopology {
@@ -1326,7 +1326,7 @@ mod tests {
         let mut no_root_ir = ir.clone();
         let mut no_root_annotations = AnnotationBuilder::new();
         let no_root_counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             transfer_closed_face_topology(
                 &mut admission,
                 &mut no_root_ir,
@@ -1396,7 +1396,7 @@ mod tests {
             body_pos: 3,
         };
         let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             transfer_closed_face_topology(
                 &mut admission,
                 &mut ir,
@@ -1514,7 +1514,7 @@ mod tests {
             .collect();
         crate::test_support::with_service_context(|ctx| {
             crate::assemble::try_topology(
-                &mut crate::families::FamilyEntityAdmission::new(ctx),
+                &mut crate::admission::FamilyEntityAdmission::new(ctx),
                 ir,
                 &mut AnnotationBuilder::new(),
                 &[],

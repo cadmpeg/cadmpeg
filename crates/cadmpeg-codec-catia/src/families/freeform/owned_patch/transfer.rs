@@ -27,8 +27,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::{annotate, cgm_source};
-use crate::families::FamilyEntityAdmission;
 use crate::loss::CatiaLossCode;
 use crate::nurbs::LaneRefusals;
 

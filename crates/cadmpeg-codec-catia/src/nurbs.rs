@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceP
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
@@ -22,17 +22,6 @@ use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
 
 const EPS_PERIODIC_SWEEP: f64 = EPS_NURBS_GEOMETRY;
-
-/// Whether a stored active range is increasing and inside the knots of its curve.
-pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
-    const ENDPOINT_RELATIVE: f64 = 1.0e-9;
-    let tolerance = ENDPOINT_RELATIVE * (1.0 + knots[0].abs().max(knots[1].abs()));
-    tolerance.is_finite()
-        && knots[0] < knots[1]
-        && range[0] < range[1]
-        && range[0] >= knots[0] - tolerance
-        && range[1] <= knots[1] + tolerance
-}
 
 pub(crate) fn bounded_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<RationalArc> {
     RationalArc::circular(angles, domain)
@@ -1500,18 +1489,28 @@ pub(crate) fn straight_pcurve_ends(
     pcurve: &PcurveGeometry,
     range: [f64; 2],
 ) -> Option<[[f64; 2]; 2]> {
-    let straight = match pcurve {
-        PcurveGeometry::Line(_) => true,
-        PcurveGeometry::Nurbs { nurbs } => {
-            nurbs.degree() == 1 && nurbs.knots().len() == 4 && nurbs.weights().is_none()
+    let (origin, step, [start, end]) = match pcurve {
+        PcurveGeometry::Line(line) => (
+            *line.origin().as_raw(),
+            *line.direction().as_raw(),
+            [0.0, 1.0],
+        ),
+        PcurveGeometry::Nurbs { nurbs } if nurbs.degree() == 1 && nurbs.weights().is_none() => {
+            let [_, start, end, _] = *nurbs.knots().as_ref() else {
+                return None;
+            };
+            let [first, last] = nurbs.pole_rows().raw_points()[..] else {
+                return None;
+            };
+            let step = Point2::new(last.u - first.u, last.v - first.v);
+            (first, step, [start, end])
         }
-        _ => false,
+        _ => return None,
     };
-    let at = |t| {
-        let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, pcurve, t);
-        uv.ok().map(|uv| uv.get().into())
-    };
-    straight.then(|| Some([at(range[0])?, at(range[1])?]))?
+    Some(range.map(|t| {
+        let turn = (t - start) / (end - start);
+        [origin.u + turn * step.u, origin.v + turn * step.v]
+    }))
 }
 
 /// The curve on `surface` over the straight chart segment `ends`, which runs

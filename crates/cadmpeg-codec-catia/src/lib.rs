@@ -33,6 +33,7 @@
 //! Format semantics live in
 //! [`docs/formats/catia.md`](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md).
 
+mod admission;
 mod analytic;
 mod appearance;
 mod assemble;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{attach, replaceable};
-use crate::families::FamilyEntityAdmission;
+use crate::admission::FamilyEntityAdmission;
 use crate::test_support::test_b2::b2_frame;
 use crate::test_support::test_geometry::{circle_curve, line_pcurve, sphere_surface, xy_plane};
 use crate::wire::records::consolidated_records;

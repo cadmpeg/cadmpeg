@@ -31,8 +31,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 
+use crate::admission::FamilyEntityAdmission;
 use crate::families::b2::records::{b2_edge_nodes_from_records, b2_parameter_points_from_records};
-use crate::families::FamilyEntityAdmission;
 use crate::nurbs::exact_isocurve;
 use crate::solve::closed_walk::link_directions;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};

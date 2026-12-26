@@ -168,7 +168,7 @@ fn parse_consolidated_pcurve(
 
     let sites = OrderedPcurveSites::try_from(sites).ok()?;
     let knots = [sites.first()?.knot.get(), sites.last()?.knot.get()];
-    if !crate::nurbs::range_in_knots([range.lower(), range.upper()], knots) {
+    if !crate::math::range_in_knots([range.lower(), range.upper()], knots) {
         return None;
     }
     Some(ConsolidatedPcurve {

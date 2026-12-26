@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::families::FamilyEntityAdmission;
+use crate::admission::FamilyEntityAdmission;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;

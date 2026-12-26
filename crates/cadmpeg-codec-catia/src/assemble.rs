@@ -82,12 +82,12 @@ pub(crate) fn annotate(
 }
 
 pub(crate) fn try_topology<T>(
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     pending_unknowns: &[UnknownRecord],
     transfer: impl FnOnce(
-        &mut crate::families::FamilyEntityAdmission<'_, '_>,
+        &mut crate::admission::FamilyEntityAdmission<'_, '_>,
         &mut CadIr,
         &mut AnnotationBuilder<cadmpeg_ir::annotations::TransactionStorage>,
     ) -> Result<Option<T>, cadmpeg_core::CodecError>,

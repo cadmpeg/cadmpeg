@@ -74,6 +74,7 @@ use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::cgm_source;
 use crate::assemble::{
     annotate, build_geometry_report, circle_parameter_range_from_surface_branch, give_up_faces,
@@ -90,7 +91,7 @@ use crate::families::freeform::{
     append_consolidated_revolutions, append_freeform_surface_pools, ConsolidatedRevolutionBinding,
 };
 use crate::families::standard::fbb;
-use crate::families::{FamilyEntityAdmission, FamilyOutput};
+use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
 use crate::nurbs::nurbs_surface_parameter_domain;

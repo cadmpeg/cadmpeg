@@ -1768,7 +1768,7 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
         at += 16;
         if data.get(at) != Some(&0x07)
             || mode % 4 != 1
-            || !crate::nurbs::range_in_knots(range.map(FiniteReal::get), knots)
+            || !crate::math::range_in_knots(range.map(FiniteReal::get), knots)
             || end != at + 1
         {
             return None;

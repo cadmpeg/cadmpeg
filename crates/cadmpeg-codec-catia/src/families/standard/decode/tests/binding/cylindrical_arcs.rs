@@ -157,7 +157,7 @@ fn emit_sampled_strip(
                 limit_curve_bindings: &[None; 7],
                 limit_curves: &[],
                 refusal: &mut crate::nurbs::LaneRefusals::new(),
-                admission: &mut crate::families::FamilyEntityAdmission::new(ctx),
+                admission: &mut crate::admission::FamilyEntityAdmission::new(ctx),
             },
         )
     })

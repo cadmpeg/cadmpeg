@@ -35,7 +35,7 @@ fn edge_curve_in(
         .enumerate()
         .map(|(index, surface)| (surface.id.clone(), index))
         .collect();
-    let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+    let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
     build_standard_edge_curve(
         ctx,
         BuildStandardEdgeCurveInputs {

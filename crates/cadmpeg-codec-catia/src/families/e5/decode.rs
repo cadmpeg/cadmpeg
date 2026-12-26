@@ -49,6 +49,7 @@ use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::{
     annotate, give_up_faces, link_payload_carriers, ordered_range, preserve_raw_payload,
     quintic_jet_pcurve, try_topology,
@@ -59,7 +60,7 @@ use crate::families::e5::graph::{
     E5Face, E5LoopMember, E5Pcurve, E5PcurveJetSite, E5PcurveKind, E5Topology,
 };
 use crate::families::e5::records::E5Surface;
-use crate::families::{FamilyEntityAdmission, FamilyOutput};
+use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 
 const EPS_E5_DECODE_COARSE_GEOMETRY: f64 = 1.0e-6;

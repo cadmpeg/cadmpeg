@@ -278,7 +278,7 @@ pub(super) fn emit_faces(
     plan: &TransferPlan,
     emitted: &EmittedFaceInputs<'_>,
     _refusal: &mut crate::nurbs::LaneRefusals,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let surface_ids = emitted.surface_ids;
     let pcurve_uses = emitted.pcurve_uses;

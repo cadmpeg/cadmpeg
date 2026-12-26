@@ -53,6 +53,7 @@ pub(crate) mod rolling_ball_patch;
 #[cfg(test)]
 mod standard_carriers_tests;
 
+use crate::admission::FamilyEntityAdmission;
 use crate::analytic::ChartMap;
 use crate::assemble::{
     annotate, give_up_faces, inadmissible_faces, link_payload_carriers,
@@ -68,7 +69,7 @@ use crate::families::b5::graph::{
     counted_references, parameter_incidence, parse_edge, parse_face_record, parse_loop_record,
     parse_vertex_incidence_link, spline_pcurve, typed_records,
 };
-use crate::families::{FamilyEntityAdmission, FamilyOutput};
+use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 
 const EPS_TORUS_FRAME: f64 = 1.0e-12;
@@ -796,7 +797,7 @@ pub(super) fn try_decode_freeform_surfaces(
                         let mut attempt_ir = CadIr::empty();
                         let mut attempt_annotations = payload_annotations()?;
                         let mut attempt_admission =
-                            crate::families::FamilyEntityAdmission::new(scratch);
+                            crate::admission::FamilyEntityAdmission::new(scratch);
                         let transfer = crate::families::b5::transfer::transfer_groups(
                             &mut attempt_ir,
                             &mut attempt_annotations,

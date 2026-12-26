@@ -145,3 +145,14 @@ mod tests {
         assert!(distance_at_most([limit, 0.0, 0.0], [0.0; 3], limit));
     }
 }
+
+/// Whether a stored active range is increasing and inside the knots of its curve.
+pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
+    const ENDPOINT_RELATIVE: f64 = 1.0e-9;
+    let tolerance = ENDPOINT_RELATIVE * (1.0 + knots[0].abs().max(knots[1].abs()));
+    tolerance.is_finite()
+        && knots[0] < knots[1]
+        && range[0] < range[1]
+        && range[0] >= knots[0] - tolerance
+        && range[1] <= knots[1] + tolerance
+}
