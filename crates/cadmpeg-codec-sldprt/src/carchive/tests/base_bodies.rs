@@ -157,7 +157,7 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
             &histories,
             &[lane],
             &mut bodies,
-            Some(17000),
+            |_| Some(17000),
             &mut losses,
         )
         .unwrap();
@@ -172,4 +172,43 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
         }
         assert!(ctx.resource_refusal().is_none());
     }
+}
+
+#[test]
+fn imported_recovery_reads_with_the_version_of_its_configuration_stream() {
+    use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+    use crate::test_support::parasolid::triangle_body;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let mut config = vec![0; 26];
+    config[22..].copy_from_slice(&12_000_u32.to_le_bytes());
+    let mut source = sldprt_with_body(&triangle_body());
+    for (name, payload) in [
+        (
+            "swXmlContents/KeyWords",
+            &br#"<Keywords Name="Part"><Feature Name="Base" id="42"/></Keywords>"#[..],
+        ),
+        (
+            "Contents/Config-0-ResolvedFeatures",
+            &base_body_stream_with_parts(true, &[], true),
+        ),
+        ("Contents/Config-0", &config),
+        ("_MO_VERSION_5300/History", &[0; 4]),
+    ] {
+        source.extend(make_block(0x42, name, payload));
+    }
+    let decoded = crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let native = crate::test_support::native::sldprt_native(decoded.ir());
+    let base = &native.feature_histories[0].features[0];
+    assert_eq!(base.properties["BaseBodyHead_h"], "1");
+    assert!(
+        !base.properties.contains_key("BaseBodyBlockTailData"),
+        "the header of version 12000 reads without a search for its tail: {:?}",
+        base.properties
+    );
 }

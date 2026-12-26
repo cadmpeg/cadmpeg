@@ -187,16 +187,12 @@ impl SldprtDialect {
         }
     }
 
-    pub(crate) const fn from_version(version: Option<std::num::NonZeroU32>) -> Self {
-        match version {
-            Some(version) if version.get() < 12_000 => Self::SwVersionPre12000,
+    pub(crate) fn from_declaration(sw_version: Option<&str>) -> Self {
+        match sw_version.and_then(crate::container::parse_sw_version) {
+            Some(..12_000) => Self::SwVersionPre12000,
             Some(_) => Self::SwVersion12000Plus,
             None => Self::Unknown,
         }
-    }
-
-    pub(crate) fn from_declaration(sw_version: Option<&str>) -> Self {
-        Self::from_version(sw_version.and_then(crate::container::parse_sw_version))
     }
 
     pub(crate) const fn form_code_padding(self) -> Option<usize> {
@@ -241,12 +237,10 @@ impl SldprtDialect {
     fn classify_host(scan: &ContainerScan<'_>) -> (Self, DialectMatch) {
         let declaration = crate::container::declared_sw_version(scan);
         let storage = crate::container::storage_sw_version(scan);
-        let version = if crate::container::solidworks_envelope(scan).is_some() {
-            declaration.and_then(crate::container::parse_sw_version)
-        } else {
-            crate::container::effective_sw_version(scan)
-        };
-        let host = Self::from_version(version);
+        let host =
+            Self::from_declaration(declaration.or_else(|| {
+                storage.filter(|_| crate::container::solidworks_envelope(scan).is_none())
+            }));
         (host, host.matched(declaration, storage))
     }
 
@@ -267,7 +261,7 @@ fn storage_disagreements(scan: &ContainerScan<'_>) -> Vec<LossNote> {
             }
         }
         if let Some(declaration) = crate::container::declared_sw_version(scan) {
-            if *version != declaration {
+            if *version != declaration.trim_ascii() {
                 losses.push(SldprtLossCode::SourceDialectUnverified.note(format!(
                     "storage name {name:?} declares {version}, which disagrees with swSolidWorks swVersion {declaration:?}; swVersion takes precedence")));
             }

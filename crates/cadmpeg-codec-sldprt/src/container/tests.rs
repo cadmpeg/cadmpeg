@@ -1215,15 +1215,12 @@ fn zero_sw_version_is_absent_in_part_and_walk_version() {
 }
 
 #[test]
-fn parse_and_effective_sw_version_cover_whitespace_zero_and_storage_fallback() {
+fn parse_and_part_version_cover_whitespace_zero_and_storage_fallback() {
     assert_eq!(container::parse_sw_version(""), None);
     assert_eq!(container::parse_sw_version("0"), None);
     assert_eq!(container::parse_sw_version(" 0 "), None);
     assert_eq!(container::parse_sw_version("SW2019"), None);
-    assert_eq!(
-        container::parse_sw_version(" \t15000\r\n").map(std::num::NonZeroU32::get),
-        Some(15_000)
-    );
+    assert_eq!(container::parse_sw_version(" \t15000\r\n"), Some(15_000));
 
     let mut storage_only = crate::test_support::container::outer_header();
     storage_only.extend(crate::test_support::container::make_block(
@@ -1232,8 +1229,7 @@ fn parse_and_effective_sw_version_cover_whitespace_zero_and_storage_fallback() {
         &[0; 4],
     ));
     assert_eq!(
-        container::effective_sw_version(&crate::test_support::container::scan(&storage_only))
-            .map(std::num::NonZeroU32::get),
+        container::part_version(&crate::test_support::container::scan(&storage_only)),
         Some(14_000)
     );
 
@@ -1244,9 +1240,7 @@ fn parse_and_effective_sw_version_cover_whitespace_zero_and_storage_fallback() {
         br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
     ));
     assert_eq!(
-        container::effective_sw_version(&crate::test_support::container::scan(
-            &invalid_over_storage
-        )),
+        container::part_version(&crate::test_support::container::scan(&invalid_over_storage)),
         None
     );
 }

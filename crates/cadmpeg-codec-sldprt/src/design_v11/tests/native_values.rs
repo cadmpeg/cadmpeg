@@ -231,6 +231,21 @@ fn net_blend_uses_storage_version_when_sw_version_is_absent() {
 }
 
 #[test]
+fn net_blend_uses_the_configuration_stream_version_before_the_storage_version() {
+    let extended_tail = crate::layout::feature_object_block_tail::LEN + 4;
+    let mut config = [0; 26];
+    config[22..].copy_from_slice(&14_000_u32.to_le_bytes());
+    let assumed = decode_net_blend_losses(
+        extended_tail,
+        &[
+            ("Contents/Config-0", &config),
+            ("_MO_VERSION_9000/Biography", &[0; 4]),
+        ],
+    );
+    assert!(assumed.is_empty(), "{assumed:?}");
+}
+
+#[test]
 fn net_blend_uses_whitespace_padded_and_rejects_zero_sw_version() {
     let default_tail = crate::layout::feature_object_block_tail::LEN;
     let extended_tail = default_tail + 4;

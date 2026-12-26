@@ -7,7 +7,7 @@ use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
-use crate::container::ContainerScan;
+use crate::container::{section_payload, walk_version, ContainerScan};
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
 use cadmpeg_core::collections::insert_consistent;
@@ -185,12 +185,7 @@ pub(crate) fn lanes(
             let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
             let mut lengths = super::setbacks::measured_lengths(source.payload());
             if let Some(config_name) = configuration_name(section) {
-                if let Some(config) = scan.sections().find_map(|other| {
-                    other
-                        .name()
-                        .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
-                        .map(|_| other.payload())
-                }) {
+                if let Some(config) = section_payload(scan, &config_name) {
                     lengths.extend(super::setbacks::measured_lengths(config));
                     if config.windows(9).any(|window| window == b"moScale_c") {
                         let readings = (
@@ -293,6 +288,15 @@ pub(crate) fn lanes(
     ))
 }
 
+/// The version that the archive walk of `lane` reads with.
+pub(crate) fn lane_version(scan: &ContainerScan<'_>, lane: &FeatureInputLane) -> Option<u32> {
+    let config = lane
+        .configuration
+        .as_deref()
+        .and_then(|index| section_payload(scan, &format!("Contents/Config-{index}")));
+    walk_version(scan, config.unwrap_or_default())
+}
+
 fn type_scalars_from_archive(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -314,12 +318,7 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let Some(config) = scan.sections().find_map(|other| {
-        other
-            .name()
-            .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
-            .map(|_| other.payload())
-    }) else {
+    let Some(config) = section_payload(scan, &config_name) else {
         return Ok((
             Vec::new(),
             None,
@@ -331,11 +330,7 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let version = crate::carchive::walk_version(
-        crate::container::declared_sw_version(scan),
-        config,
-        crate::container::storage_sw_version(scan),
-    );
+    let version = walk_version(scan, config);
     let (map, confirmed, count, compound) =
         if let Some(count) = crate::archive::resolved_count(resolved) {
             match crate::carchive::configuration_map(ctx, config, resolved, version)? {

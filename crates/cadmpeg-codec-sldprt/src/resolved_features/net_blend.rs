@@ -97,7 +97,7 @@ fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     found
 }
 
-/// The tail length the part's `swVersion` prefers.
+/// The tail length that the version of a feature stream prefers.
 fn preferred_tail(version: Option<u32>) -> usize {
     let Some(version) = version else {
         return tail::LEN;
@@ -114,23 +114,24 @@ fn preferred_tail(version: Option<u32>) -> usize {
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
-    version: Option<u32>,
+    version: impl Fn(&FeatureInputLane) -> Option<u32>,
 ) -> Vec<LossNote> {
-    let preferred = preferred_tail(version);
     let mut losses = Vec::new();
     let objects = LaneObjects::new(histories, lanes);
     let records = indexed_features(histories)
         .filter(|(_, feature)| feature.input_class.as_deref() == Some("moNetBlend_c"))
         .filter_map(|(key, feature)| {
             let read = |lane: &FeatureInputLane, object: Range<usize>| {
-                object_inputs(&lane.native_payload[object], preferred)
+                let preferred = preferred_tail(version(lane));
+                let (value, width) = object_inputs(&lane.native_payload[object], preferred)?;
+                Some((value, (width != preferred).then_some(width)))
             };
             Some((key, objects.agreed(feature, read)?))
         })
         .collect::<Vec<_>>();
-    for ((history, feature), (value, width)) in records {
+    for ((history, feature), (value, assumed_width)) in records {
         let feature = &mut histories[history].features[feature];
-        if width != preferred {
+        if let Some(width) = assumed_width {
             losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
                 "moNetBlend_c {}: assume feature block tail length {width}",
                 feature.id

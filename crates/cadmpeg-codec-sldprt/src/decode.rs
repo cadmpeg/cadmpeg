@@ -3039,18 +3039,20 @@ fn build_ir(
             &mut histories,
             &lanes,
         ));
-        let part_version = crate::container::part_version(scan);
+        let lane_version = |lane: &crate::records::FeatureInputLane| {
+            crate::resolved_features::assembly::lane_version(scan, lane)
+        };
         pmi_losses.extend(crate::resolved_features::net_blend::enrich(
             &mut histories,
             &lanes,
-            part_version,
+            lane_version,
         ));
         crate::resolved_features::imported::recover(
             ctx,
             &histories,
             &lanes,
             &mut base_bodies,
-            part_version,
+            lane_version,
             &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);

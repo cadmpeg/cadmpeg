@@ -12,7 +12,7 @@ use cadmpeg_parasolid::deltas::replay::{MainLineError, MarkLine};
 use cadmpeg_parasolid::records::DeltasRecords;
 
 use crate::carchive::reader::MarkOwner;
-use crate::container::{contains_ascii_case_insensitive, ContainerScan};
+use crate::container::{contains_ascii_case_insensitive, section_payload, ContainerScan};
 use crate::layout::pmark_record_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputLane;
@@ -296,18 +296,9 @@ fn site_marks<'s>(
     let Some(configuration) = configuration_stream(partition) else {
         return Ok(Err(Unread::NoFeatureStreams));
     };
-    let section = |name: &str| {
-        scan.sections()
-            .find(|section| {
-                section
-                    .name()
-                    .is_some_and(|other| other.replace('\\', "/").eq_ignore_ascii_case(name))
-            })
-            .map(crate::container::Section::payload)
-    };
     let (Some(config), Some(resolved)) = (
-        section(&configuration),
-        section(&format!("{configuration}{RESOLVED_FEATURES_SUFFIX}")),
+        section_payload(scan, &configuration),
+        section_payload(scan, &format!("{configuration}{RESOLVED_FEATURES_SUFFIX}")),
     ) else {
         return Ok(Err(Unread::NoFeatureStreams));
     };

@@ -806,12 +806,12 @@ pub(crate) fn walk_version(
     config: &[u8],
     storage: Option<&str>,
 ) -> Option<u32> {
-    let parse =
-        |value: &str| crate::container::parse_sw_version(value).map(std::num::NonZeroU32::get);
+    use crate::container::parse_sw_version;
+
     declared
-        .and_then(parse)
+        .and_then(parse_sw_version)
         .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
-        .or_else(|| storage.and_then(parse))
+        .or_else(|| storage.and_then(parse_sw_version))
 }
 
 #[derive(Debug, Default)]

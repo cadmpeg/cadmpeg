@@ -11,7 +11,8 @@
 
 use super::registry_ids::FORMAT;
 use super::{
-    host_loss, SldprtDialect, DECLARED_STORAGE_VERSION, DECLARED_SW_VERSION, PARASOLID_FORMAT,
+    host_loss, storage_disagreements, SldprtDialect, DECLARED_STORAGE_VERSION, DECLARED_SW_VERSION,
+    PARASOLID_FORMAT,
 };
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::add_solidworks_version;
@@ -572,6 +573,13 @@ fn whitespace_padded_sw_version_classifies_into_its_row() {
             .map(String::as_str),
         Some(" 15000 ")
     );
+}
+
+#[test]
+fn a_padded_sw_version_agrees_with_the_same_storage_version() {
+    let mut bytes = container_declaring(" 15000 ");
+    bytes.extend(make_block(0x44, "_MO_VERSION_15000/History", &[0; 4]));
+    assert!(storage_disagreements(&scan(&bytes)).is_empty());
 }
 
 fn outer_version_losses(version: u32) -> Vec<String> {

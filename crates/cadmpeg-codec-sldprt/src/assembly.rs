@@ -35,8 +35,8 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_core::bytes::contains;
 
 use crate::container::{
-    active_configuration_index, is_embedded_document, unwrapped_name, virtual_component_key,
-    xml_text, ContainerScan,
+    active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
+    virtual_component_key, walk_version, xml_text, ContainerScan,
 };
 use crate::loss::{named, SldprtLossCode};
 
@@ -689,29 +689,14 @@ fn walk_mate_list(
     index: u32,
     payload: &[u8],
 ) -> Result<Option<crate::carchive::MateWalk>, CodecError> {
-    let section = |wanted: &str| {
-        scan.sections().find_map(|other| {
-            other
-                .name()
-                .filter(|name| {
-                    unwrapped_name(name)
-                        .replace('\\', "/")
-                        .eq_ignore_ascii_case(wanted)
-                })
-                .map(|_| other.payload())
-        })
-    };
     let stem = format!("Contents/Config-{index}");
-    let (Some(config), Some(resolved)) =
-        (section(&stem), section(&format!("{stem}-ResolvedFeatures")))
-    else {
+    let (Some(config), Some(resolved)) = (
+        section_payload(scan, &stem),
+        section_payload(scan, &format!("{stem}-ResolvedFeatures")),
+    ) else {
         return Ok(None);
     };
-    let Some(version) = crate::carchive::walk_version(
-        crate::container::declared_sw_version(scan),
-        config,
-        crate::container::storage_sw_version(scan),
-    ) else {
+    let Some(version) = walk_version(scan, config) else {
         return Ok(None);
     };
     let Some(Ok((map, _))) =
