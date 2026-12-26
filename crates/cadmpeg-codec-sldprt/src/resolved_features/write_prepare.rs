@@ -14,10 +14,10 @@ use std::collections::HashMap;
 
 /// A generated object or parameter name: 1 to 128 UTF-16 code units behind
 /// a u8 count.
-pub(crate) const GENERATED_NAME: cadmpeg_ir::codec::write::capacity::TextCapacity =
-    cadmpeg_ir::codec::write::capacity::TextCapacity::new(
+pub(crate) const GENERATED_NAME: cadmpeg_lower::capacity::TextCapacity =
+    cadmpeg_lower::capacity::TextCapacity::new(
         "generated object name",
-        cadmpeg_ir::codec::write::capacity::TextUnit::Utf16CodeUnit,
+        cadmpeg_lower::capacity::TextUnit::Utf16CodeUnit,
         128,
     );
 

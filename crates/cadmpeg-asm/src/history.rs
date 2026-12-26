@@ -20,10 +20,10 @@ pub use archive::{
     ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, AttributeBase, BinderSubtypeMeta,
     BindingCensus, BoundRevisions, BoundedSubtypeLeaseCache, ByteSubtypeDef, ByteSubtypeTable,
     ChunkRef, ChunkSummary, EnclosingScopeNode, ExecutionAuthority, IntegerTag, MaterializeError,
-    MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive, RecordKindTag,
-    ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk, StoragePreference,
-    SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens, SymbolicVersions,
-    TokenCursor, MAX_MATERIALIZED_RECORD_BYTES, MAX_RECORD_DESCRIPTOR_BYTES,
+    MaterializedBatch, MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive,
+    RecordKindTag, ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk,
+    StoragePreference, SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens,
+    SymbolicVersions, TokenCursor, MAX_MATERIALIZED_RECORD_BYTES, MAX_RECORD_DESCRIPTOR_BYTES,
 };
 
 /// Classified entity change of a `BulletinBoard` entry.

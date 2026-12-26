@@ -12,13 +12,24 @@ use cadmpeg_f3d_native::history_records::{
 #[cfg(test)]
 use std::collections::BTreeSet;
 
+#[inline]
 pub(crate) fn stable_ref(id: &str) -> Option<i64> {
-    id.rsplit_once('#')?
-        .1
-        .split(':')
-        .next()?
-        .parse::<i64>()
-        .ok()
+    let bytes = id.as_bytes();
+    let mut i = bytes.len();
+    let tail = loop {
+        if i == 0 {
+            return None;
+        }
+        i -= 1;
+        if bytes[i] == b'#' {
+            break &bytes[i + 1..];
+        }
+    };
+    let mut end = 0;
+    while end < tail.len() && tail[end] != b':' {
+        end += 1;
+    }
+    cadmpeg_f3d_native::ids::parse_ascii_i64(&tail[..end])
 }
 
 pub(crate) fn changed_topology_family_refs(

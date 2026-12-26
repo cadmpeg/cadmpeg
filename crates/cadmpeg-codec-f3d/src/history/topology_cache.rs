@@ -76,6 +76,9 @@ impl BoundaryEdges {
             BoundaryEdgesInner::Lazy { source, slots } => {
                 let rank = source.faces.first_rank(face)?;
                 let slots = slots.get_or_init(|| {
+                    source.boundaries.face_loops.ensure_dense();
+                    source.boundaries.loop_coedges.ensure_dense();
+                    source.boundaries.coedges.ensure_dense();
                     (0..source.faces.rows().len())
                         .map(|_| OnceLock::new())
                         .collect()

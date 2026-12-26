@@ -117,6 +117,7 @@ struct RecipeSource {
     loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
     coedges: LazyKeyedRows<AsmHistoricalCoedge>,
     edge_vertices: LazyKeyedRows<AsmHistoricalEdge>,
+    edge_endpoint_values: OnceLock<Option<Vec<[i64; 2]>>>,
 }
 
 type BoundarySlots = Box<[OnceLock<Option<Box<FaceBoundaryData>>>]>;
@@ -129,6 +130,7 @@ impl RecipeSource {
             loop_coedges: LazyKeyedRows::new(&topology.loop_coedges),
             coedges: LazyKeyedRows::new(&topology.coedge_topology),
             edge_vertices: LazyKeyedRows::new(&topology.edge_vertices),
+            edge_endpoint_values: OnceLock::new(),
         }
     }
 
@@ -136,7 +138,15 @@ impl RecipeSource {
         self.face_loops.ensure_dense();
         self.loop_coedges.ensure_dense();
         self.coedges.ensure_dense();
-        self.edge_vertices.ensure_dense();
+        self.edge_endpoint_values.get_or_init(|| {
+            self.edge_vertices.ensure_dense().then(|| {
+                self.edge_vertices
+                    .rows()
+                    .iter()
+                    .map(|row| [row.start_vertex, row.end_vertex])
+                    .collect()
+            })
+        });
     }
 
     fn compute_face_boundary(
@@ -146,6 +156,7 @@ impl RecipeSource {
     ) -> Option<FaceBoundaryData> {
         let loops = self.face_loops.sole(face)?.member_refs.as_slice();
         let mut boundary = Vec::new();
+        let mut corners = Vec::new();
         let mut loop_boundaries = Vec::with_capacity(loops.len());
         let mut edges_buf = Vec::new();
         let mut ends_buf = Vec::new();
@@ -169,28 +180,21 @@ impl RecipeSource {
             }
             let start = boundary.len();
             boundary.extend_from_slice(&edges_buf);
+            corners.extend_from_slice(&vertices_buf);
             loop_boundaries.push(start..boundary.len());
         }
         (!boundary.is_empty()).then_some(FaceBoundaryData {
             edges: boundary,
             loops: loop_boundaries,
+            corners: corners.into_boxed_slice(),
         })
     }
 
-    fn compute_face_corners(
-        face: i64,
-        boundary: &FaceBoundaryData,
-        endpoints: &LazyEndpoints,
-        ends_buf: &mut Vec<[i64; 2]>,
-        vertices_buf: &mut Vec<CornerVertices>,
-        out: &mut Vec<(i64, Corner)>,
-    ) {
+    fn compute_face_corners(face: i64, boundary: &FaceBoundaryData, out: &mut Vec<(i64, Corner)>) {
         for range in &boundary.loops {
             let edges = &boundary.edges[range.clone()];
-            if !loop_corner_vertices_into(edges, endpoints, ends_buf, vertices_buf) {
-                continue;
-            }
-            for (ordinal, shared) in vertices_buf.iter().enumerate() {
+            let shared_vertices = &boundary.corners[range.clone()];
+            for (ordinal, shared) in shared_vertices.iter().enumerate() {
                 let edge = edges[ordinal];
                 let next = edges[(ordinal + 1) % edges.len()];
                 let ordered = edge != next && shared.len == 1;
@@ -212,6 +216,7 @@ impl RecipeSource {
 struct FaceBoundaryData {
     edges: Vec<i64>,
     loops: Vec<Range<usize>>,
+    corners: Box<[CornerVertices]>,
 }
 
 struct LazyEndpoints {
@@ -225,6 +230,10 @@ impl LazyEndpoints {
 
     #[inline]
     fn get(&self, edge: i64) -> Option<[i64; 2]> {
+        if let Some(Some(values)) = self.source.edge_endpoint_values.get() {
+            let rank = self.source.edge_vertices.dense_rank(edge)?;
+            return values.get(rank).copied();
+        }
         self.source
             .edge_vertices
             .sole(edge)
@@ -250,6 +259,7 @@ impl LazyBoundaries {
     #[inline]
     fn data_at(&self, rank: usize, face: i64) -> Option<&FaceBoundaryData> {
         let slots = self.slots.get_or_init(|| {
+            self.source.ensure_dense();
             (0..self.source.faces.rows().len())
                 .map(|_| OnceLock::new())
                 .collect()
@@ -373,11 +383,7 @@ struct VertexMaps {
 }
 
 impl VertexMaps {
-    fn build(
-        source: &RecipeSource,
-        boundaries: &LazyBoundaries,
-        endpoints: &LazyEndpoints,
-    ) -> Self {
+    fn build(source: &RecipeSource, boundaries: &LazyBoundaries) -> Self {
         source.ensure_dense();
         let mut ve_pairs = Vec::with_capacity(source.edge_vertices.rows().len() * 2);
         for row in source.edge_vertices.rows() {
@@ -405,8 +411,6 @@ impl VertexMaps {
         let vertex_edges = Csr::from_sorted_pairs(dedup_ve);
 
         let mut corner_pairs = Vec::with_capacity(source.coedges.rows().len());
-        let mut ends_buf = Vec::new();
-        let mut vertices_buf = Vec::new();
         if source.faces.rows().in_key_order() {
             let mut prev: Option<(i64, usize)> = None;
             for (rank, &face) in source.faces.rows().iter().enumerate() {
@@ -418,27 +422,13 @@ impl VertexMaps {
                     }
                 };
                 if let Some(data) = boundaries.data_at(first_rank, face) {
-                    RecipeSource::compute_face_corners(
-                        face,
-                        data,
-                        endpoints,
-                        &mut ends_buf,
-                        &mut vertices_buf,
-                        &mut corner_pairs,
-                    );
+                    RecipeSource::compute_face_corners(face, data, &mut corner_pairs);
                 }
             }
         } else {
             for &face in source.faces.rows() {
                 if let Some(data) = boundaries.data(face) {
-                    RecipeSource::compute_face_corners(
-                        face,
-                        data,
-                        endpoints,
-                        &mut ends_buf,
-                        &mut vertices_buf,
-                        &mut corner_pairs,
-                    );
+                    RecipeSource::compute_face_corners(face, data, &mut corner_pairs);
                 }
             }
         }
@@ -455,14 +445,13 @@ impl VertexMaps {
 struct LazyCorners {
     source: Arc<RecipeSource>,
     boundaries: Arc<LazyBoundaries>,
-    endpoints: Arc<LazyEndpoints>,
     maps: Arc<OnceLock<VertexMaps>>,
 }
 
 impl LazyCorners {
     fn maps(&self) -> &VertexMaps {
         self.maps
-            .get_or_init(|| VertexMaps::build(&self.source, &self.boundaries, &self.endpoints))
+            .get_or_init(|| VertexMaps::build(&self.source, &self.boundaries))
     }
 
     fn get<K: std::borrow::Borrow<i64> + ?Sized>(&self, vertex: &K) -> Option<&[Corner]> {
@@ -481,14 +470,13 @@ impl Index<&i64> for LazyCorners {
 struct LazyVertexEdges {
     source: Arc<RecipeSource>,
     boundaries: Arc<LazyBoundaries>,
-    endpoints: Arc<LazyEndpoints>,
     maps: Arc<OnceLock<VertexMaps>>,
 }
 
 impl LazyVertexEdges {
     fn maps(&self) -> &VertexMaps {
         self.maps
-            .get_or_init(|| VertexMaps::build(&self.source, &self.boundaries, &self.endpoints))
+            .get_or_init(|| VertexMaps::build(&self.source, &self.boundaries))
     }
 
     fn get<K: std::borrow::Borrow<i64> + ?Sized>(&self, vertex: &K) -> Option<&[i64]> {
@@ -605,13 +593,11 @@ impl FaceRecipeIndex {
         let corners = LazyCorners {
             source: Arc::clone(&source),
             boundaries: Arc::clone(&boundaries),
-            endpoints: Arc::clone(&endpoints),
             maps: Arc::clone(&vertex_maps),
         };
         let vertex_edges = LazyVertexEdges {
             source,
             boundaries: Arc::clone(&boundaries),
-            endpoints: Arc::clone(&endpoints),
             maps: vertex_maps,
         };
         Self {
@@ -1457,6 +1443,151 @@ mod prh16b_tests {
             assert_eq!(endpoints.get(1000), Some([0, 1]));
             assert_eq!(endpoints.get(1020), None);
             assert_eq!(endpoints.get(1021), None);
+        }
+    }
+
+    #[test]
+    fn face_boundary_data_cached_corners_and_dense_endpoints_match_fresh_computation() {
+        use super::{
+            loop_corner_vertices_into, LazyBoundaries, LazyEndpoints, RecipeSource, VertexMaps,
+        };
+        use cadmpeg_f3d_native::history_records::{
+            AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
+            SharedVec,
+        };
+        use std::sync::Arc;
+
+        // Build >= 64 edges so dense RankBlock + flat Vec<[i64; 2]> endpoints activate.
+        let mut edges = Vec::new();
+        let mut coedges = Vec::new();
+        let mut loop_coedges = Vec::new();
+
+        // Face 1: 4-edge outer loop (loop 100) + 2-edge inner bi-gon loop (loop 101).
+        let face_loops = vec![AsmHistoricalRelation {
+            owner_ref: 1,
+            member_refs: vec![100, 101],
+        }];
+        loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: 100,
+            member_refs: vec![200, 201, 202, 203],
+        });
+        for (i, (v0, v1)) in [(10, 11), (11, 12), (12, 13), (13, 10)]
+            .into_iter()
+            .enumerate()
+        {
+            let e = 1000 + i64::try_from(i).expect("fits");
+            let ce = 200 + i64::try_from(i).expect("fits");
+            edges.push(AsmHistoricalEdge {
+                edge: e,
+                start_vertex: v0,
+                end_vertex: v1,
+            });
+            coedges.push(AsmHistoricalCoedge {
+                coedge: ce,
+                owner_loop: 100,
+                edge: e,
+                next: 200 + i64::try_from((i + 1) % 4).expect("fits"),
+                previous: 200 + i64::try_from((i + 3) % 4).expect("fits"),
+                radial_next: ce,
+            });
+        }
+        // Inner 2-edge bi-gon loop sharing two vertices (20, 21).
+        loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: 101,
+            member_refs: vec![204, 205],
+        });
+        for (i, (v0, v1)) in [(20, 21), (21, 20)].into_iter().enumerate() {
+            let e = 1004 + i64::try_from(i).expect("fits");
+            let ce = 204 + i64::try_from(i).expect("fits");
+            edges.push(AsmHistoricalEdge {
+                edge: e,
+                start_vertex: v0,
+                end_vertex: v1,
+            });
+            coedges.push(AsmHistoricalCoedge {
+                coedge: ce,
+                owner_loop: 101,
+                edge: e,
+                next: 204 + i64::try_from((i + 1) % 2).expect("fits"),
+                previous: 204 + i64::try_from((i + 1) % 2).expect("fits"),
+                radial_next: ce,
+            });
+        }
+        // Pad remaining edges up to 80 so dense endpoints activate.
+        for i in 6..80_i64 {
+            edges.push(AsmHistoricalEdge {
+                edge: 1000 + i,
+                start_vertex: 100 + i,
+                end_vertex: 101 + i,
+            });
+        }
+
+        let topology = AsmHistoricalTopology {
+            faces: vec![1].into(),
+            face_loops: SharedVec::from(face_loops),
+            loop_coedges: SharedVec::from(loop_coedges),
+            coedge_topology: SharedVec::from(coedges),
+            edge_vertices: SharedVec::from(edges),
+            ..Default::default()
+        };
+
+        let source = Arc::new(RecipeSource::new(&topology));
+        let endpoints = Arc::new(LazyEndpoints::new(Arc::clone(&source)));
+        let boundaries = Arc::new(LazyBoundaries::new(
+            Arc::clone(&source),
+            Arc::clone(&endpoints),
+        ));
+
+        // LazyBoundaries triggers ensure_dense() on first access.
+        let data = boundaries.data(1).expect("face 1 boundary");
+        assert!(source.edge_vertices.ensure_dense());
+        assert!(source
+            .edge_endpoint_values
+            .get()
+            .is_some_and(Option::is_some));
+
+        // Verify dense flat endpoints match LazyKeyedRows::sole for present/absent/out-of-range keys.
+        for edge_id in [999, 1000, 1005, 1079, 1080, 9999] {
+            assert_eq!(
+                endpoints.get(edge_id),
+                source
+                    .edge_vertices
+                    .sole(edge_id)
+                    .map(|row| [row.start_vertex, row.end_vertex])
+            );
+        }
+
+        // Verify cached FaceBoundaryData.corners matches fresh loop_corner_vertices_into.
+        assert_eq!(data.corners.len(), data.edges.len());
+        let mut ends_buf = Vec::new();
+        let mut fresh_vertices = Vec::new();
+        for range in &data.loops {
+            assert!(loop_corner_vertices_into(
+                &data.edges[range.clone()],
+                &endpoints,
+                &mut ends_buf,
+                &mut fresh_vertices
+            ));
+            let cached = &data.corners[range.clone()];
+            assert_eq!(cached.len(), fresh_vertices.len());
+            for (c, f) in cached.iter().zip(&fresh_vertices) {
+                assert_eq!(c.as_slice(), f.as_slice());
+            }
+        }
+
+        // Verify VertexMaps::build produces exact expected corners using cached corners.
+        let maps = VertexMaps::build(&source, &boundaries);
+        for v in [10_i64, 11, 12, 13] {
+            let cs = maps.corners.slice(v).expect("outer vertex corners");
+            assert_eq!(cs.len(), 1);
+            assert!(cs[0].ordered);
+            assert_eq!(cs[0].face, 1);
+        }
+        for v in [20_i64, 21] {
+            let cs = maps.corners.slice(v).expect("bi-gon vertex corners");
+            assert_eq!(cs.len(), 1);
+            assert!(!cs[0].ordered);
+            assert_eq!(cs[0].face, 1);
         }
     }
 }

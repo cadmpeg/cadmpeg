@@ -588,7 +588,7 @@ fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
         cadmpeg_core::decode::DecodeDepth::Design,
     );
     let mut approximator =
-        cadmpeg_ir::codec::write::approximation::Approximator::new(result.ir(), &context);
+        cadmpeg_ir::eval::approximation::Approximator::new(result.ir(), &context);
     assert!(matches!(
         approximator.curve(carrier.id.as_str()),
         Some(SolvedCurveGeometry::Nurbs(_))

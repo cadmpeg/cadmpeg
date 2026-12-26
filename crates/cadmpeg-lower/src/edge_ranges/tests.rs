@@ -2,19 +2,23 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{unstated_edge_ranges, EdgeRangePlan};
-use crate::geometry::analytic::ParabolaCurve;
-use crate::geometry::curve_payloads::SubsetCurveConstruction;
-use crate::geometry::nurbs::NurbsCurve;
-use crate::geometry::procedural_curves::ProceduralCurveDefinition;
-use crate::geometry::{Curve, CurveGeometry, PlacedCurve, ProceduralCurve, SolvedCurveGeometry};
-use crate::ids::{CurveId, EdgeId, PointId, ProceduralCurveId, VertexId};
-use crate::index::ModelIndex;
-use crate::math::{Point3, Vector3};
-use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Point, Vertex};
-use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_ir::geometry::analytic::ParabolaCurve;
+use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, PlacedCurve, ProceduralCurve, SolvedCurveGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, ProceduralCurveId, VertexId};
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{
+    Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Point, Vertex,
+};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::CadIr;
 
 const EPS_PARAMETER: f64 = 1.0e-12;
 
@@ -106,7 +110,7 @@ fn on_circle(angle: f64) -> Point3 {
 }
 
 fn unit_circle() -> SolvedCurveGeometry {
-    crate::test_support::xy_circle(1.0)
+    cadmpeg_test_support::model::xy_circle(1.0)
 }
 
 fn path(poles: &[[f64; 2]], periodic: bool) -> SolvedCurveGeometry {
