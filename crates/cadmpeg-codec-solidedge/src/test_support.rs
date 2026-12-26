@@ -1438,9 +1438,8 @@ fn slotted_document(
                 direction,
                 length,
             } => {
-                let mut bytes = 1_u32.to_le_bytes().to_vec();
-                bytes.extend_from_slice(&[0_u8; 5]);
-                bytes.extend(proxy_geometry_prefix());
+                let mut bytes = proxy_geometry_prefix();
+                bytes[1..5].copy_from_slice(&1_u32.to_le_bytes());
                 bytes.push(3);
                 for value in start.iter().chain(direction.iter()) {
                     bytes.extend_from_slice(&value.to_le_bytes());

@@ -1200,7 +1200,7 @@ mod tests {
         assert_eq!(triangles(&result), [2]);
         assert_eq!(unread(&result), 1);
 
-        level[4 + face_length()] = 0;
+        level[4 + face_length() + crate::layout::display_cache_face_header::HDR_SIZE] = 0xff;
         let result = decode_levels(&[("Display/Cache0/L0-T1", &level)]);
         assert_eq!(triangles(&result), [1]);
         assert_eq!(unread(&result), 1);

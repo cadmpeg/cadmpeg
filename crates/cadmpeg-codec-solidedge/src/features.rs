@@ -1384,36 +1384,40 @@ fn members_through(
 }
 
 /// The position of the only feature that can change a body, when the timeline
-/// is built to its end. A suppressed feature changes none.
+/// is built to its end. A suppressed feature changes none, and a feature of
+/// another ordered container belongs to the assembly.
 pub(crate) fn sole_changing_feature(ir: &CadIr) -> Option<usize> {
     let timeline = container_id();
-    let members: BTreeSet<&FeatureId> =
-        ir.design
-            .containers
-            .iter()
-            .find_map(|container| match container {
-                Container::Ordered {
-                    id,
-                    members,
-                    rollback: Some(Rollback::End),
-                    ..
-                } if *id == timeline => Some(
-                    members
-                        .iter()
-                        .filter_map(|member| match member {
-                            Member::Feature(feature) => Some(feature),
-                            _ => None,
-                        })
-                        .collect(),
-                ),
+    let mut complete = false;
+    let mut others = BTreeSet::new();
+    for container in &ir.design.containers {
+        let Container::Ordered {
+            id,
+            members,
+            rollback,
+            ..
+        } = container
+        else {
+            continue;
+        };
+        if *id == timeline {
+            complete = *rollback == Some(Rollback::End);
+        } else {
+            others.extend(members.iter().filter_map(|member| match member {
+                Member::Feature(feature) => Some(feature),
                 _ => None,
-            })?;
+            }));
+        }
+    }
+    if !complete {
+        return None;
+    }
     let mut changing = ir
         .design
         .features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| members.contains(&feature.id) && !feature.is_stateless());
+        .filter(|(_, feature)| !others.contains(&feature.id) && !feature.is_stateless());
     match (changing.next(), changing.next()) {
         (Some((position, _)), None) => Some(position),
         _ => None,

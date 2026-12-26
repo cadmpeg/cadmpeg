@@ -384,7 +384,7 @@ fn a_counterbore_whose_depth_slot_names_another_class_keeps_the_rest() {
 fn a_variable_radius_edge_with_a_lost_record_leaves_the_radius_unread() {
     let two_stated: fn() -> Vec<u8> = || {
         let mut proxy = 2_u32.to_le_bytes().to_vec();
-        proxy.extend_from_slice(&[0; 21]);
+        proxy.extend_from_slice(&[0; 11]);
         proxy.extend_from_slice(&[
             0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02, 3,
         ]);
@@ -884,7 +884,9 @@ fn disagreeing_hole_2d_bores_state_no_diameter() {
     let mut body = part_body_with_profile("JMHoleFunction", 68, EXTENT_SET + 1);
     let end = body.len() - 68 - 4;
     body.resize(end + 268, 0);
-    body[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+    for (after, id) in [(96, 400_u32), (208, 401), (236, 402)] {
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+    }
 
     let mut prop = vec![0_u8; 100 - 8];
     prop[0..4].copy_from_slice(&0_u32.to_le_bytes());
