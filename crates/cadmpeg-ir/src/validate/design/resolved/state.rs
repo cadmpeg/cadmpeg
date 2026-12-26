@@ -19,7 +19,6 @@ use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
-use crate::report::check::Finding;
 use crate::transform::Transform;
 
 mod compared;
@@ -107,6 +106,11 @@ enum Entry<'a> {
     Open(&'a str, Option<String>),
     Unheld(&'a EntityRef, bool),
 }
+
+/// Receives each id that a record a delta inserts shares with a held record of
+/// another arena or with another inserted record, with the arena of the held
+/// record and that of the inserted one.
+pub(super) type Clash<'c> = dyn FnMut(&str, Arena, Arena) + 'c;
 
 pub(super) struct Applied {
     base: Vec<(u32, Option<u32>)>,
@@ -251,7 +255,7 @@ impl<'a> State<'a> {
         &mut self,
         checks: bool,
         delta: &'a StateDelta,
-        mut report: Option<(&str, &mut Vec<Finding>)>,
+        mut clash: Option<&mut Clash<'_>>,
     ) -> Result<Applied, CodecError> {
         let graph = self.graph;
         let first = graph.first_slot(&delta.records).ok_or_else(|| {
@@ -304,25 +308,18 @@ impl<'a> State<'a> {
                 self.set_record(id, None);
             }
         }
-        if report.is_some() {
+        if clash.is_some() {
             self.scratch.primary.reset(graph.len());
         }
         for ((arena, id, _), slot) in inserted.into_iter().zip(slots) {
             let own = graph.own(slot);
             let previous = self.set_record(own, Some(slot));
-            let repeated = report.is_some() && !self.scratch.primary.insert(own);
-            let clash = previous
+            let repeated = clash.is_some() && !self.scratch.primary.insert(own);
+            let shared = previous
                 .map(|previous| graph.located(previous))
                 .filter(|previous| repeated || previous.arena != arena);
-            if let (Some(previous), Some((evaluation, findings))) = (clash, report.as_mut()) {
-                super::super::error(
-                    findings,
-                    evaluation,
-                    crate::rule!("design.two-records-resolved-state-share-id",
-                        "two records of the resolved state share id {id}: a {} record and a {arena} record",
-                        previous.arena
-                    ),
-                );
+            if let (Some(previous), Some(clash)) = (shared, clash.as_mut()) {
+                clash(id, previous.arena, arena);
             }
         }
         if !checks {

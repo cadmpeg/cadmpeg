@@ -776,7 +776,13 @@ fn apply_evaluation<'a>(
 ) -> Result<state::Applied, CodecError> {
     let id = evaluation.id.as_str();
 
-    let applied = state.apply(true, delta, Some((id, &mut *findings)))?;
+    let applied = state.apply(
+        true,
+        delta,
+        Some(&mut |shared: &str, previous, arena| {
+            shared_id(findings, id, shared, previous, arena);
+        }),
+    )?;
     for body in unproduced {
         if state.holds(Arena::Body, body.as_str()) {
             super::error(
@@ -794,6 +800,18 @@ fn apply_evaluation<'a>(
     check_entries(index, state, root, index.moved_occurrences(), id, findings);
     check_closure(state, id, findings);
     Ok(applied)
+}
+
+fn shared_id(findings: &mut Vec<Finding>, holder: &str, id: &str, previous: Arena, arena: Arena) {
+    super::error(
+        findings,
+        holder,
+        crate::rule!(
+            "design.two-records-resolved-state-share-id",
+            "two records of the resolved state share id {id}: a {} record and a {arena} record",
+            previous
+        ),
+    );
 }
 
 fn check_current_names(
@@ -1012,7 +1030,13 @@ pub(in crate::validate) fn check_process_states<'a>(
                 };
                 let id = process.id.as_str();
                 let findings = &mut found[at - offset];
-                let applied = state.apply(true, delta, Some((id, &mut *findings)))?;
+                let applied = state.apply(
+                    true,
+                    delta,
+                    Some(&mut |shared: &str, previous, arena| {
+                        shared_id(findings, id, shared, previous, arena);
+                    }),
+                )?;
                 check_entries(index, state, scope(process), moved, id, findings);
                 check_closure(state, id, findings);
                 let caches = process.status == EvaluationStatus::Current;

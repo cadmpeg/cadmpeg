@@ -25,19 +25,20 @@ pub(crate) fn unreached_carriers(
     if ir.fragment {
         return Ok(std::collections::BTreeSet::new());
     }
-    let mut findings = Vec::new();
-    check_carrier_reachability(
+    Ok(unreached(
         ctx,
         crate::native::view::NativeView::new(ir, None),
         &ir.geometry,
-        &mut findings,
-    )?;
-    let orphan = crate::rule_name!("carriers_parameterization.orphan-carrier");
-    Ok(findings
-        .into_iter()
-        .filter(|finding| finding.rule == orphan)
-        .filter_map(|finding| finding.entity)
-        .collect())
+    )?
+    .into_iter()
+    .map(|carrier| {
+        let (CarrierUse::Surface(id)
+        | CarrierUse::Curve(id)
+        | CarrierUse::Pcurve(id)
+        | CarrierUse::Point(id)) = carrier;
+        id.to_owned()
+    })
+    .collect())
 }
 
 struct ReachedCarriers<'a> {
@@ -84,6 +85,35 @@ pub(super) fn check_carrier_reachability(
     geometry: &crate::document::Topology,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    for carrier in unreached(ctx, view, geometry)? {
+        let (id, kind) = match carrier {
+            CarrierUse::Surface(id) => (id, "surface"),
+            CarrierUse::Curve(id) => (id, "curve"),
+            CarrierUse::Pcurve(id) => (id, "pcurve"),
+            CarrierUse::Point(id) => (id, "point"),
+        };
+        super::record_finding(
+            findings,
+            Check::CarrierReachability,
+            Severity::Error,
+            Some(id),
+            crate::rule!(
+                "carriers_parameterization.orphan-carrier",
+                "orphan {} carrier",
+                kind
+            ),
+        );
+    }
+    Ok(())
+}
+
+/// The surfaces, curves, pcurves, and points of `geometry` that nothing
+/// reaches, in that order, each in arena order.
+fn unreached<'a>(
+    ctx: &DecodeContext<'_>,
+    view: crate::native::view::NativeView<'_>,
+    geometry: &'a crate::document::Topology,
+) -> Result<Vec<CarrierUse<'a>>, CodecError> {
     let mut carriers = ReachedCarriers {
         carriers: BorrowedIdentities::new(),
         pending: Vec::new(),
@@ -154,32 +184,23 @@ pub(super) fn check_carrier_reachability(
             Ok(())
         })?;
     }
-    macro_rules! check_orphans {
-        ($arena:ident, $kind:literal) => {
+    let mut unreached = Vec::new();
+    macro_rules! collect_unreached {
+        ($arena:ident, $use:ident) => {
             for entity in &geometry.$arena {
                 let id = entity.id.as_str();
                 if !carriers.is_reached(id) {
-                    super::record_finding(
-                        findings,
-                        Check::CarrierReachability,
-                        Severity::Error,
-                        Some(id),
-                        crate::rule!(
-                            "carriers_parameterization.orphan-carrier",
-                            "orphan {} carrier",
-                            $kind
-                        ),
-                    );
+                    unreached.push(CarrierUse::$use(id));
                 }
             }
         };
     }
-    check_orphans!(surfaces, "surface");
-    check_orphans!(curves, "curve");
-    check_orphans!(pcurves, "pcurve");
-    check_orphans!(points, "point");
+    collect_unreached!(surfaces, Surface);
+    collect_unreached!(curves, Curve);
+    collect_unreached!(pcurves, Pcurve);
+    collect_unreached!(points, Point);
 
-    Ok(())
+    Ok(unreached)
 }
 
 pub(super) fn check_parameter_domains(
