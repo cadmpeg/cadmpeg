@@ -2026,6 +2026,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
     let mut losses = Vec::new();
     let mut head_consumed = BTreeMap::new();
     let reader = Reader {
+        pose_gap: &mut None,
         workers: 2,
         projected_ends: 0,
         ctx: &ctx_par,
@@ -2073,6 +2074,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
     let mut losses_1t = Vec::new();
     let mut head_consumed_1t = BTreeMap::new();
     let reader_1t = Reader {
+        pose_gap: &mut None,
         workers: 1,
         projected_ends: 0,
         ctx: &ctx_1t,

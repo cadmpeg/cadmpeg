@@ -1168,6 +1168,7 @@ fn attempt_deferred(
                 projected_ends,
                 losses: found,
                 head_consumed,
+                pose_gap,
                 pairs,
             },
         },
@@ -1188,10 +1189,12 @@ fn attempt(
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
+    let mut pose_gap = None;
     let mut head_consumed = BTreeMap::new();
     let mut unread = BTreeMap::new();
     let ledger = active_ledger();
     let mut reader = Reader {
+        pose_gap: &mut pose_gap,
         workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
@@ -4223,11 +4226,9 @@ impl<'r> Reader<'r, '_> {
                 reason,
             ));
         }
-        self.losses.extend(poses_assumed(
-            &scope.definition,
-            &entries,
-            &planned[..emitted],
-        ));
+        let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
+        self.losses.extend(pose_gap.loss(|_| false));
+        *self.pose_gap = Some(pose_gap);
         self.losses
             .extend(holding(&scope.definition, &entries, &planned[..emitted]));
         self.losses.extend(removals_unread(

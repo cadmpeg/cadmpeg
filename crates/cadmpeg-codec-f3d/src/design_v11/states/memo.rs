@@ -24,8 +24,8 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use super::consumed::RankedWant;
 use super::steps::{Change, Source, Target};
 use super::{
-    attach_bound, merge, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
-    ScopeCurrentIndex, Walk,
+    attach_bound, merge, rewrite_unknown_references, sort, PoseGap, PreparedScope,
+    PreparedScopeProjection, ScopeCurrentIndex, Walk,
 };
 use crate::design_v11::stored::consumed as stored_consumed;
 use crate::geometry_admission::Note;
@@ -699,6 +699,7 @@ pub(crate) struct DeferredScopeProjection {
     pub(crate) projected_ends: usize,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) pairs: stored_consumed::PairBodies,
 }
 
@@ -853,6 +854,7 @@ impl DeferredScopeProjection {
             projected_ends: self.projected_ends,
             losses: self.losses,
             head_consumed: self.head_consumed,
+            pose_gap: self.pose_gap,
             pairs: self.pairs,
         })
     }
