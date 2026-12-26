@@ -1,5 +1,6 @@
 use super::shared_frames::zeros;
-use crate::bytes::{take_reference, Reference};
+use crate::design::decode::meta::StreamTypes;
+use crate::layout::edge_flange_full_edge_wrapper as full_layout;
 use crate::layout::edge_flange_reference_groups_short as short_groups;
 use crate::layout::edge_flange_reference_groups_wide as wide_groups;
 use crate::layout::edge_flange_reference_prologue as prologue;
@@ -7,22 +8,24 @@ use crate::layout::edge_flange_reference_side_short as short_side;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::edge_flange_reference_side_wide as wide_side;
 use crate::layout::edge_flange_two_offset_wrapper as wrapper_layout;
+use crate::layout::edge_flange_v7_prefix as v7_prefix;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::edge::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
     DesignReferenceFlangeResult,
 };
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::PositiveReal;
 
-type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
-const OFFSET_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
+const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
+const EXTENSION_LEN: usize = 4;
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Some(Located {
@@ -45,7 +48,7 @@ impl LocalReference {
     }
 }
 
-fn local(view: &mut View<'_>, types: &Types<'_>) -> Option<LocalReference> {
+fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference> {
     let offset = u64_from_index(view.position());
     let mut end = 0;
     let reference = take_reference(view.unread(), &mut end)?;
@@ -58,7 +61,7 @@ fn local(view: &mut View<'_>, types: &Types<'_>) -> Option<LocalReference> {
             let value = u32::try_from(target).ok()?;
             if inline_type_guid.is_some_and(|inline| {
                 types
-                    .get(&target)
+                    .get(target)
                     .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
             }) {
                 return None;
@@ -94,7 +97,7 @@ struct Candidate<'a> {
 fn candidate<'a>(
     mut view: View<'a>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     wide_radius: bool,
     wide_group: bool,
     version_seven: bool,
@@ -218,16 +221,16 @@ fn candidate<'a>(
     })
 }
 
-fn offset_wrapper(
+fn edge_wrapper(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     scope: &DesignParameterScope,
     edge: &DesignReferenceFlangeEdge,
 ) -> Option<DesignReferenceFlangeEdge> {
     let index = edge.wrapper.as_ref()?.value;
-    let (guid, version) = *types.get(&u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(OFFSET_WRAPPER_GUID) || version != 1 {
+    let (guid, version) = types.get(u64::from(index))?;
+    if !guid.eq_ignore_ascii_case(EDGE_WRAPPER_GUID) || version != 1 {
         return None;
     }
     let mut found = None;
@@ -240,11 +243,11 @@ fn offset_wrapper(
                 wrapper_layout::MEMBER_COUNT - wrapper_layout::ZERO_PREFIX,
             )?;
             let count = word(&mut view)?;
-            if count.value != wrapper_layout::MEMBER_COUNT_VALUE
-                || view.u32_le()? != wrapper_layout::CONTROL_VALUE
-            {
-                return None;
-            }
+            let full_edge = match (count.value, view.u32_le()?) {
+                (wrapper_layout::MEMBER_COUNT_VALUE, wrapper_layout::CONTROL_VALUE) => false,
+                (full_layout::MEMBER_COUNT_VALUE, full_layout::CONTROL_VALUE) => true,
+                _ => return None,
+            };
             let group = local(&mut view, types)?.into_target();
             if group.as_ref().map(|value| value.value)
                 != edge.group.as_ref().map(|value| value.value)
@@ -255,10 +258,21 @@ fn offset_wrapper(
             let second_boundary = local(&mut view, types)?.into_target();
             let first_owner = local(&mut view, types)?.into_target();
             let second_owner = local(&mut view, types)?.into_target();
-            zeros(
-                &mut view,
-                wrapper_layout::NESTED - wrapper_layout::MIDDLE_ZERO,
-            )?;
+            let bounds = [
+                &first_boundary,
+                &second_boundary,
+                &first_owner,
+                &second_owner,
+            ];
+            if full_edge && bounds.into_iter().any(Option::is_some) {
+                return None;
+            }
+            let padding = match view.u8()? {
+                0 => 1,
+                1 => 2,
+                _ => return None,
+            };
+            zeros(&mut view, padding)?;
             local(&mut view, types)?.into_target()?;
             if view.u8()? != wrapper_layout::CLOSING_ZERO_VALUE
                 || local(&mut view, types)?.into_target()?.value != scope.record_index
@@ -266,12 +280,7 @@ fn offset_wrapper(
             {
                 return None;
             }
-            for reference in [
-                &first_boundary,
-                &second_boundary,
-                &first_owner,
-                &second_owner,
-            ] {
+            for reference in bounds {
                 member(scope, reference.as_ref())?;
             }
             Some(DesignReferenceFlangeEdge {
@@ -292,11 +301,30 @@ fn offset_wrapper(
     found
 }
 
+/// Whether a version-7 scope miters the corners between its walls. `frame`
+/// starts at the indexed header of the scope.
+fn mitered(mut frame: View<'_>) -> Option<Located<bool>> {
+    frame.skip(v7_prefix::ZERO_RUN)?;
+    zeros(&mut frame, v7_prefix::EXTENSION - v7_prefix::ZERO_RUN)?;
+    match frame.u8()? {
+        0 => {}
+        1 => zeros(&mut frame, EXTENSION_LEN)?,
+        _ => return None,
+    }
+    let offset = u64_from_index(frame.position());
+    let value = match frame.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    Some(Located { value, offset })
+}
+
 pub(super) fn bind(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     scopes: &mut [DesignParameterScope],
 ) -> Result<(), CodecError> {
     for scope in scopes {
@@ -304,7 +332,7 @@ pub(super) fn bind(
         {
             continue;
         }
-        let Some((guid, version)) = types.get(&u64::from(scope.record_index)) else {
+        let Some((guid, version)) = types.get(u64::from(scope.record_index)) else {
             continue;
         };
         if !guid.eq_ignore_ascii_case(OPERATION_GUID) || !matches!(version, 4 | 6 | 7) {
@@ -329,11 +357,11 @@ pub(super) fn bind(
             for (wide_radius, wide_group) in
                 [(false, false), (false, true), (true, false), (true, true)]
             {
-                if *version == 7 && !wide_radius {
+                if version == 7 && !wide_radius {
                     continue;
                 }
                 if let Some(candidate) =
-                    candidate(view, scope, types, wide_radius, wide_group, *version == 7)
+                    candidate(view, scope, types, wide_radius, wide_group, version == 7)
                 {
                     if found.replace(candidate).is_some() {
                         ambiguous = true;
@@ -352,7 +380,7 @@ pub(super) fn bind(
         for edge in &mut edges {
             edge.wrapper = local(&mut found.wrappers, types).and_then(LocalReference::into_target);
             edge.group = local(&mut found.groups, types).and_then(LocalReference::into_target);
-            if let Some(width) = offset_wrapper(bytes, records, types, scope, edge) {
+            if let Some(width) = edge_wrapper(bytes, records, types, scope, edge) {
                 *edge = width;
             }
         }
@@ -365,6 +393,9 @@ pub(super) fn bind(
             result.record = local(&mut found.results, types).and_then(LocalReference::into_target);
             result.trailer = word(&mut found.results);
         }
+        if version == 7 {
+            found.operation.mitered = mitered(frame);
+        }
         found.operation.edges = edges;
         found.operation.results = results;
         if let DesignScopePayloadMut::EdgeFlange(slot) = scope.payload_mut() {
@@ -373,6 +404,3 @@ pub(super) fn bind(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

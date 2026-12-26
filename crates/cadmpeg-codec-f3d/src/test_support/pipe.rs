@@ -3,16 +3,15 @@
 
 use super::{indexed_header, lp_utf16, push_marked_reference};
 use crate::design::decode::meta;
-use crate::native::F3dNative;
 use crate::test_support::zip_fixture::manifest_archive;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
 
 pub(crate) const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
 const OTHER_META: &str = "FusionAssetName[Active]/Design2/MetaStream.dat";
 
-/// Offset of the paired header in the Hole point-data frame.
 const HOLE_POINT_DATA_PAIRED: usize = 197;
 
 const POINT_DATA_FRAME: [&str; 13] = [
@@ -31,9 +30,6 @@ const POINT_DATA_FRAME: [&str; 13] = [
     "00000000000000000000001a010000000000007600000000000000",
 ];
 
-/// A Hole point-data record (class tag 299) with its point and direction
-/// lanes, its paired header, and the records that follow it, as a version-3
-/// point-data record stores them, under record index `index`.
 pub(crate) fn hole_point_data_frame(index: u32) -> Vec<u8> {
     let hex = POINT_DATA_FRAME.concat();
     let mut frame = (0..hex.len())
@@ -46,32 +42,78 @@ pub(crate) fn hole_point_data_frame(index: u32) -> Vec<u8> {
     frame
 }
 
-/// Where the type row of the appended Hole point-data record sits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PointDataRow {
-    /// In the type table of the scope's own Design stream.
     InStream,
-    /// In no type table.
-    Absent,
-    /// In the type table of another Design stream.
     OtherStream,
 }
 
-/// Source-layout perturbations that keep the native relation intact or
-/// break it on purpose.
+/// The spelling of every reference of the stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum References {
+    /// Eleven bytes, without a type GUID.
+    #[default]
+    Plain,
+    /// 51 bytes, with the type GUID of the target.
+    Typed,
+}
+
+impl References {
+    fn push(self, bytes: &mut Vec<u8>, target: u32) {
+        use cadmpeg_f3d_native::records::feature::path_features::pipe;
+        const PARAMETER: &str = "7A6A3D31-BE74-4E19-9115-20642944C2E4";
+        const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
+        let guid = match target {
+            10 => pipe::PIPE_GUID,
+            100 | 103 | 106 | 109 => pipe::SCALAR_GUID,
+            101 | 104 | 107 | 110 => PARAMETER,
+            200 => pipe::SETTINGS_GUID,
+            300 | 310 => pipe::GROUP_GUID,
+            400 => pipe::BODY_GUID,
+            410 => pipe::PERSISTENT_GUID,
+            _ => PRESENTATION,
+        };
+        match self {
+            Self::Plain => push_marked_reference(bytes, target),
+            Self::Typed => super::typed_local_reference(bytes, u64::from(target), guid),
+        }
+    }
+
+    /// The scope tail after the kind, up to the paired header.
+    fn push_tail(self, bytes: &mut Vec<u8>) {
+        let tail = bytes.len();
+        match self {
+            Self::Plain => {
+                bytes.resize(tail + 72, 0);
+                bytes[tail..tail + 4].copy_from_slice(&1_u32.to_le_bytes());
+                bytes[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
+            }
+            Self::Typed => {
+                bytes.extend_from_slice(&1_u32.to_le_bytes());
+                bytes.extend_from_slice(&[0; 15]);
+                self.push(bytes, 13);
+                bytes.extend_from_slice(&6_u32.to_le_bytes());
+                bytes.extend_from_slice(&64_u32.to_le_bytes());
+                bytes.extend_from_slice(&0.25_f64.to_le_bytes());
+                bytes.extend_from_slice(&64_u32.to_le_bytes());
+                self.push(bytes, 12);
+                bytes.extend_from_slice(&[0; 2]);
+                self.push(bytes, 11);
+                bytes.extend_from_slice(&[0; 2]);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Layout {
-    /// Rotate the scope reference table so the scalar lanes do not lead it.
     pub(crate) shift_lanes: bool,
-    /// Renumber the dynamic class tags by rotating the type table.
     pub(crate) renumber: bool,
-    /// Append an indexed reference that no Pipe relation claims.
     pub(crate) extra_reference: bool,
-    /// The type version of a feature timeline whose one item is the Pipe.
     pub(crate) timeline: Option<u32>,
-    /// Append a reference to a Hole point-data record, index 700, with its
-    /// type row where the value says.
     pub(crate) hole_point_data: Option<PointDataRow>,
+    /// The spelling of the references.
+    pub(crate) references: References,
 }
 
 #[derive(Clone)]
@@ -100,7 +142,6 @@ pub(crate) struct SectionFrame {
 }
 
 impl SectionFrame {
-    /// A frame that names the fixture's owners, settings and path.
     pub(crate) const fn of(shape: u32) -> Self {
         Self {
             references: [103, 100, 200, 106, 109],
@@ -135,8 +176,6 @@ pub(crate) struct Fixture {
     pub(crate) other_meta: Option<Vec<u8>>,
     pub(crate) records: Vec<(u64, u64)>,
     pub(crate) secondary: Vec<(u64, u64)>,
-    pub(crate) lane_starts: [usize; 4],
-    pub(crate) table: usize,
 }
 
 fn header(bytes: &mut Vec<u8>, class: u32, id: u32) {
@@ -146,14 +185,15 @@ fn header(bytes: &mut Vec<u8>, class: u32, id: u32) {
 
 impl Fixture {
     pub(crate) fn new(config: Config) -> Self {
-        use crate::records::feature::path_features::pipe;
+        use cadmpeg_f3d_native::records::feature::path_features::pipe;
+        let references = config.layout.references;
         let tags = if config.layout.renumber {
             [261, 262, 263, 264, 256, 257, 258, 259, 260]
         } else {
             [256, 257, 258, 259, 260, 261, 262, 263, 264]
         };
         let mut refs = vec![100, 103, 106, 109, 200];
-        let body = config.operation == 1 || config.operation == 2;
+        let body = matches!(config.operation, 1..=3);
         let mut groups = Vec::new();
         if body {
             groups.push((300_u32, config.body_role, 400_u32));
@@ -184,56 +224,62 @@ impl Fixture {
         bulk.extend_from_slice(&config.operation.to_le_bytes());
         bulk.extend_from_slice(&config.raw);
         if config.point_version.is_some() {
-            push_marked_reference(&mut bulk, 500);
+            references.push(&mut bulk, 500);
         }
         if let Some(frame) = &config.section {
             for id in frame.references {
-                push_marked_reference(&mut bulk, id);
+                references.push(&mut bulk, id);
             }
             bulk.push(frame.separator);
-            push_marked_reference(&mut bulk, frame.path);
+            references.push(&mut bulk, frame.path);
             bulk.extend_from_slice(&frame.shape.to_le_bytes());
         }
         let table = bulk.len().max(64);
         bulk.resize(table, 0);
         bulk.extend_from_slice(&u32::try_from(refs.len()).unwrap().to_le_bytes());
         for id in &refs {
-            push_marked_reference(&mut bulk, *id);
+            references.push(&mut bulk, *id);
         }
-        bulk.extend_from_slice(&u32::MAX.to_le_bytes());
+        bulk.extend_from_slice(
+            &match references {
+                References::Plain => u32::MAX,
+                References::Typed => 7,
+            }
+            .to_le_bytes(),
+        );
         lp_utf16(&mut bulk, "Pipe");
-        let tail = bulk.len();
-        bulk.resize(tail + 72, 0);
-        bulk[tail..tail + 4].copy_from_slice(&1_u32.to_le_bytes());
-        bulk[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
+        references.push_tail(&mut bulk);
         let mut records = vec![(10, 0)];
         let mut secondary = vec![(10, u64_from_index(bulk.len()))];
         header(&mut bulk, tags[1], 10);
-        let mut lane_starts = [0; 4];
-        for (ordinal, lane_start) in lane_starts.iter_mut().enumerate() {
+        for ordinal in 0..4 {
             let id = 100 + 3 * u32::try_from(ordinal).unwrap();
             let start = bulk.len();
-            *lane_start = start;
             records.push((u64::from(id), u64_from_index(start)));
             header(&mut bulk, tags[2], id);
             bulk.extend_from_slice(&[1, 1, 0, 0, 0]);
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
             bulk.extend_from_slice(&u32::try_from(ordinal).unwrap().to_le_bytes());
             bulk.push(0);
             bulk.extend_from_slice(&config.values[ordinal].to_le_bytes());
-            push_marked_reference(&mut bulk, id + 1);
+            references.push(&mut bulk, id + 1);
             bulk.extend_from_slice(&u32::try_from(ordinal).unwrap().to_le_bytes());
             bulk.extend_from_slice(&[0; 4]);
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
             if config.variant {
                 bulk.extend_from_slice(&[1, 1, 0]);
             } else {
                 bulk.extend_from_slice(&[0, 0]);
             }
-            push_marked_reference(&mut bulk, id + 2);
+            references.push(&mut bulk, id + 2);
             bulk.push(0);
-            push_marked_reference(&mut bulk, 10);
-            assert_eq!(bulk.len() - start, if config.variant { 104 } else { 103 });
+            references.push(&mut bulk, 10);
+            let plain = if config.variant { 104 } else { 103 };
+            let growth = match references {
+                References::Plain => 0,
+                References::Typed => 5 * 40,
+            };
+            assert_eq!(bulk.len() - start, plain + growth);
             secondary.push((u64::from(id), u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], id);
         }
@@ -248,7 +294,7 @@ impl Fixture {
             header(&mut bulk, tags[4], *id);
             bulk.extend_from_slice(&[0, 0]);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, *member);
+            references.push(&mut bulk, *member);
             bulk.extend_from_slice(&[0, 0]);
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             bulk.extend_from_slice(&(u64::from(*role) << 32).to_le_bytes());
@@ -256,11 +302,11 @@ impl Fixture {
             bulk.extend_from_slice(&1_u32.to_le_bytes());
             bulk.extend_from_slice(&0.0_f64.to_le_bytes());
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, id + 2);
+            references.push(&mut bulk, id + 2);
             bulk.extend_from_slice(config.group_flags);
-            push_marked_reference(&mut bulk, id + 1);
+            references.push(&mut bulk, id + 1);
             bulk.push(0);
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
             secondary.push((u64::from(*id), u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], *id);
             records.push((u64::from(*member), u64_from_index(bulk.len())));
@@ -288,7 +334,7 @@ impl Fixture {
                 bulk.extend_from_slice(&[0; 24]);
             }
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, 510);
+            references.push(&mut bulk, 510);
             secondary.push((500, u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], 500);
             records.push((510, u64_from_index(bulk.len())));
@@ -307,9 +353,9 @@ impl Fixture {
             records.push((600, u64_from_index(bulk.len())));
             header(&mut bulk, 265, 600);
             bulk.extend_from_slice(&[0, 0]);
-            push_marked_reference(&mut bulk, 200);
+            references.push(&mut bulk, 200);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
         }
         let body_ids = if body { vec![400] } else { Vec::new() };
         let group_ids = groups
@@ -416,8 +462,6 @@ impl Fixture {
             other_meta,
             records,
             secondary,
-            lane_starts,
-            table,
         }
     }
 
@@ -446,7 +490,7 @@ impl Fixture {
             let ids = self
                 .records
                 .iter()
-                .map(|(id, _)| (crate::ids::native_scope(BULK), u32::try_from(*id).unwrap()))
+                .map(|(id, _)| (cadmpeg_f3d_native::ids::native_scope(BULK), u32::try_from(*id).unwrap()))
                 .collect::<Vec<_>>();
             native.design_record_headers =
                 crate::design::decode::sketch::decode_related_record_headers(scan, &ids)?;

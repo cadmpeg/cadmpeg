@@ -59,19 +59,22 @@ limits.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
 The side slot holds `1` or `2`, or names no object. The end reference plane
-can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2) where
+the final body does not confirm both planes. A later feature can remove or
+draft the face that lay on a limit plane.
 The meaning of the side for two planes that cross inside the profile is open;
 the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
 extent between crossing planes with side `1` and with side `2`, and compare the
 walls. The part of a picked body that ends the extent is open; the decoder
 charges `feature.limit-body-assumed`. Save an extent that ends at a
 construction surface which the profile sweep meets twice, with both sides.
-The feature that supplies a picked body is not stated: the decoder does not
-read the creator of the body record in §12.3.
+The body record of §12.3 names the feature that created a picked body; the
+decoder does not state it on the pick.
 Need the persistent reference from the end-face proxy to its upstream face
 under parameter edits and feature suppression.
 Hole extent kind `14` uses the §6.2 next-face reading with
-`feature.hole-extent-assumed`. Other unlisted kinds require their limiting
+`feature.hole-extent-assumed` where the final body does not confirm it (§7.2).
+Other unlisted kinds require their limiting
 operands. To locate them, save a base part with one finite hole and copies
 that change only its extent to next face, between two faces, and to a key
 point. Repeat for one protrusion and one cutout. For each limiting selection,
@@ -229,7 +232,7 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
 
-**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 4 links to `CLSID_JAssemblyCopyReference`; the word at relative offset 8 links to its `JAsmRefPlane` (§9.16). The plane link changes with the selected plane.
+**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 0 is the copy kind (`3` for mirror), the word at relative offset 4 links to `CLSID_JAssemblyCopyReference` (or `0`), and the word at relative offset 8 links to its mirror plane (`JAsmRefPlane` or `ReferencePlaneObject`) (§9.16). For `kind = 3` with a `ReferencePlaneObject` plane, the 80-byte mirror entries and their `CLSID_JExtRefObject` records (mode at offset 56: `5` rotated copy, `1` opposite-hand; axis reversal selector at offset 175: `0` Z, `1` X, `2` Y; basis vector at offset 203) are decoded and geometrically verified into typed `MirrorComponents` features. Copy definitions using `JAsmRefPlane` or non-mirror copy kinds remain native.
 
 **Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
 
@@ -358,7 +361,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
 
-**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one plane parent and a finite distance matches parallel-offset planes, and selector `12` with a finite angle matches angled planes (modulo half-turn). Selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`26` remain open. The decoder states a datum at its stored position, records the selector, value, side, option, parent identifiers, and verified method as native options, and charges `feature.plane-construction-assumed` because the plane does not follow its parents.
+**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one principal or earlier listed `ReferencePlaneObject` parent, side `1` (`-normal`) or `2` (`+normal`), and a finite distance verified against the stored plane now emits a typed `Relation::Offset` construction input (with `PostStep::Flip` when the stored normal opposes the neutral reference normal) and omits `feature.plane-construction-assumed`. Selector `12` with a finite angle (angled planes modulo half-turn), selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`25`/`26` remain open; those planes stay at their stored position with `feature.plane-construction-assumed`.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
 
@@ -472,9 +475,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are assembly or occurrence style overrides stored?
 
-**Known.** Body names are read from `PartsLiteData` entries (`body.name-assumed`), where the body name follows renames while the feature name does not (§12.2); kind-2 entries classify as construction bodies, and every body of a construction partition is classified as one (`body.construction`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read. Part and sheet-metal body and face styles are decoded from `Display/Styles/Library<n>`, `DefaultStyles`, `CLSID_JMPartOwner` (§12.3), and `Display/Cache<n>` (§16). Assemblies, parts with unstyled bodies, and documents with no style bindings retain `attributes.decode-pending`.
+**Known.** Body names are read from `PartsLiteData` entries, where the body name follows renames while the feature name does not (§12.2). The body record of §12.3 confirms a name that it stores as text, and a default name with the ordinal that it stores; other names charge `body.name-assumed`. Whether a renamed body always stores its name in the body record is open; kind-2 entries classify as construction bodies, and every body of a construction partition is classified as one (`body.construction`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read. Part and sheet-metal body and face styles are decoded from `Display/Styles/Library<n>`, `DefaultStyles`, `CLSID_JMPartOwner` (§12.3), and `Display/Cache<n>` (§16). Assemblies, parts with unstyled bodies, and documents with no style bindings retain `attributes.decode-pending`.
 
-**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and confirming whether a zero owner style always uses `DefaultStyles`. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed. Save an assembly with an occurrence colour override and diff the assembly streams.
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and confirming whether a zero owner style always uses `DefaultStyles` when the material names another face style or the body has no display cache. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed. Save an assembly with an occurrence colour override and diff the assembly streams.
 
 ### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
 
@@ -488,7 +491,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which values of `DefaultDistancePrecision` and `DefaultAnglePrecision` encode each precision selection? Which neutral fields can state the secondary, tertiary, and precision settings?
 
-**Known.** The property set with index `2` stores all six settings by name beside the primary unit codes (section 2.2 of [solidedge.md](solidedge.md)). The secondary and tertiary settings use the codes of the primary settings, and code `345` selects no unit. They add smaller units to a compound display. The decoder transfers the primary units and reports the six other settings as `settings.not-transferred`. Where no complete set with index `2` stores the length unit code, the decoder states no unit system and `units.unread` names what is absent. When only sets with other indexes store the code, the loss names those indexes; whether such a code is the document unit is open.
+**Known.** The property set with index `2` stores all six settings by name beside the primary unit codes (section 2.2 of [solidedge.md](solidedge.md)). The secondary and tertiary settings use the codes of the primary settings, and code `345` selects no unit. They add smaller units to a compound display. The decoder transfers the primary units, and states the two precision values as attributes with their stored values. It reports a selected secondary or tertiary unit as `settings.not-transferred`. Where no complete set with index `2` stores the length unit code, the decoder states no unit system and `units.unread` names what is absent. When only sets with other indexes store the code, the loss names those indexes; whether such a code is the document unit is open.
 
 **Need.** Save a part template and change only one of the six settings per copy. Save the template again in an earlier program version. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
 
@@ -576,8 +579,12 @@ and mechanical properties, and which appearance does the face style select?
 Properties 24 to 31 are `f64` values without a unit type. A document can store
 the value zero in all of them for a named material. The decoder keeps the
 values as attributes of the material and charges `material.property-untyped`.
-Property 20 is the name of a face style. The decoder does not bind that name to
-a colour.
+Stored values can agree with the published values of a standard material in SI
+units: 1/K, W/(m·K), J/(kg·K) and Pa. This does not establish the unit of each
+property. No neutral field
+holds these properties. Property 20 is the name of a face style in the style
+library. The decoder does not bind that name to a body; it compares the name with
+the style that the body shows (§2.3).
 
 **Need.** Save one part with a material whose thermal conductivity, specific
 heat, modulus of elasticity, yield stress, ultimate stress and elongation are
@@ -599,7 +606,10 @@ store, and when both `STREAM<n>.P_B` and `STREAM<n>.X_B` share one
 role string ends with `Type87`. `PARASOLID/REFERENCE.P_B` (`Type96`) and
 `PARASOLID/SVSKETCH.P_B` (wire body) also remain unread under
 `partition.other-unread`. `PARASOLID/SKETCH.P_B` and
-`PARASOLID/DESIGNREGIONS.P_B` are handled as caches under §10. When both
+`PARASOLID/DESIGNREGIONS.P_B` are handled as caches under §10. A display cache
+can name a body of `STREAM<n>FLAT<m>.P_B` or `DESIGNREGIONS.P_B` as its owner
+(§16.3). A body record (§12.3) with the tail byte `7` names the source body of a
+flat pattern. When both
 `STREAM<n>.P_B` and `STREAM<n>.X_B` share one `(content, index)`, the decoder
 admits `.P_B` regardless of directory order, reports only `.X_B` with
 `partition.other-unread`, and charges `partition.primary-state-assumed` stating
@@ -647,7 +657,7 @@ folded and flattened states.
 
 **Question.** Why do some packed streams carry bytes after their four closing `0xED` bytes, why do some `mv = 1` records with `(f1 & 0x02) != 0` overstate `mesh_size` by `4 * vertex_count`, and which body owns a cache whose `owner_id` differs from its cache number or is absent (`hdr_size = 57`)?
 
-**Known.** `solidedge.md` §16 stops reading at the four `0xED` bytes and charges `display.packed-trailer-extra`, accepts overstated `mv = 1` lengths and charges `display.mesh-size-overstated`, and leaves unmatched caches as `Meshed::Display` with `display.mesh-face-unbound`.
+**Known.** `solidedge.md` §16 stops reading at the four `0xED` bytes and charges `display.packed-trailer-extra`, accepts overstated `mv = 1` lengths and charges `display.mesh-size-overstated`, and leaves a cache that matches no transferred body as `Meshed::Display`. A cache whose `owner_id` is the identifier of one body in a partition that is not transferred states that owner. Other unmatched caches charge `display.mesh-face-unbound`.
 
 **Need.** Inspect files that write `hdr_size = 57` or overstated `mv = 1` sizes, and files whose packed streams retain trailing bytes after the closing trailer.
 
@@ -717,11 +727,21 @@ with centre, axis vector and ratio at offsets 10 through 42 and direction at
 offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
 evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
 relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
-`0x04 93 48 00` (reference planes in symmetry axes) and `0x0e 93 20 00`
-headers; `CLSID_JOffsetCns2d` pairs proxy sources with projected or offset
-sketch curves. The neutral IR `Operand::Model` carries no endpoint or keypoint
-selector, and edge monikers carry no structured `TopoName`, so proxy operands
-in sketch relations stay unread. Relations with a null (`0`) operand,
+`0x04 93 48 00` (reference planes), `0x06 93 C0 02` (coordinate systems and
+profile points), and `0x0e 93 20 00` headers; `CLSID_JOffsetCns2d` pairs proxy
+sources with projected or offset sketch curves. Coordinate-system proxies
+(`0x06 93 C0 02`, selector `0x40`) and perpendicular reference-plane proxies
+(`0x04 93 48 00`, selector `0x20`) whose origins project onto `(0, 0)` of the
+sketch frame resolve to `Operand::Frame(PrincipalEntity::Origin)` in
+`CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`, and `CLSID_JAlignVt2d` when
+geometrically confirmed. Perpendicular reference-plane proxies (`C8 04 93 48 00`
+at offset `16` or `20` with duplicated source-plane slots at `len - 176` and
+`len - 148`) referencing a principal plane or earlier listed datum plane also
+resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
+`CLSID_JColinear2d`, `CLSID_JPointOn2d`, `CLSID_JTangent2d`, and linear
+`CLSID_JDim` when geometrically confirmed. The neutral IR `Operand::Model` carries
+no endpoint or keypoint selector, and edge monikers carry no structured
+`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand,
 conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral IR
 `SketchOffset` carries one signed distance along each source's left normal),
 and shorter legacy `CLSID_JHoriz2d` / `CLSID_JVert2d` records (18 bytes) also

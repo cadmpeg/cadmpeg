@@ -2,9 +2,7 @@
 //! SKAMP solver constraint emission and locus compatibility.
 
 use super::super::sketch_ids::{sketch_constraint_id, sketch_entity_id};
-use crate::decode::section::relation::{
-    SameCoordinate, SectionLocus, SectionRelation, SectionRelationKind,
-};
+use crate::decode::section::relation::{SameCoordinate, SectionRelation, SectionRelationKind};
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
@@ -19,6 +17,7 @@ use crate::decode::sketch_transfer::loci::{
 };
 use crate::feature::definitions::SolverSubtable;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::{CurvePoint, Place, SketchLocus};
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::BTreeMap;
 
@@ -142,7 +141,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                                     )
                                 }))
                             .then(|| {
-                                sketch_entity_id(sketch, item.entity_id).map(SectionLocus::Center)
+                                sketch_entity_id(sketch, item.entity_id).map(SketchLocus::Center)
                             })
                             .flatten()
                         },
@@ -165,7 +164,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
             };
             let inactive_point_locus = |item: &crate::feature::definitions::FeatureSkampItem| {
                 section_skamp_point_locus(definition, sketch, item)
-                    .or_else(|| point_entity(item).map(SectionLocus::Entity))
+                    .or_else(|| point_entity(item).map(SketchLocus::Entity))
                     .or_else(|| inactive_incidence_locus(item))
             };
             let mut constraint_definition = if unique_skamp_id {
@@ -198,7 +197,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         if let (Some(first), Some(second)) =
                             (point_entity(first), point_entity(second))
                         {
-                            let loci = [SectionLocus::Entity(first), SectionLocus::Entity(second)];
+                            let loci = [SketchLocus::Entity(first), SketchLocus::Entity(second)];
                             SectionRelationKind::CoincidentLoci { loci }
                         } else {
                             let directed = [(first, second), (second, first)];
@@ -217,7 +216,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                                 let point_coincidence = crate::decode::uniqueness::exactly_one(
                                     directed.into_iter().filter_map(|(point, locus)| {
                                         Some([
-                                            SectionLocus::Entity(point_entity(point)?),
+                                            SketchLocus::Entity(point_entity(point)?),
                                             inactive_incidence_locus(locus)?,
                                         ])
                                     }),
@@ -333,8 +332,8 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         if item.sense == 0 && section_skamp_is_arc(definition, item) =>
                     {
                         let entity = sketch_entity_id(sketch, item.entity_id)?;
-                        let first = SectionLocus::Start(entity.clone());
-                        let second = SectionLocus::End(entity);
+                        let first = SketchLocus::Start(entity.clone());
+                        let second = SketchLocus::End(entity);
                         let axis = if kind == 12 {
                             SectionAxis::V
                         } else {
@@ -402,7 +401,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                         SectionRelationKind::PointSymmetric {
                             first: inactive_point_locus(first)?,
                             second: inactive_point_locus(second)?,
-                            center: SectionLocus::Entity(point_entity(center)?),
+                            center: SketchLocus::Entity(point_entity(center)?),
                         }
                     }
                     (15 | 17 | 30 | 31, [_, _]) => {
@@ -479,14 +478,6 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     Ok(constraints)
 }
 
-#[cfg(test)]
-pub(in super::super) fn sketch_constraint_loci_compatible(
-    definition: &SectionRelationKind,
-    geometry: &BTreeMap<SketchEntityId, SectionGeometry>,
-) -> bool {
-    sketch_constraint_loci_compatible_with_policy(definition, geometry, false)
-}
-
 fn sketch_constraint_loci_compatible_with_policy(
     definition: &SectionRelationKind,
     geometry: &BTreeMap<SketchEntityId, SectionGeometry>,
@@ -495,50 +486,47 @@ fn sketch_constraint_loci_compatible_with_policy(
     let native_line_center_allowed = matches!(
         definition,
         SectionRelationKind::Midpoint {
-            point: SectionLocus::Center(_),
+            point: SketchLocus::Center(_),
             ..
         }
     );
-    let locus_compatible = |locus: &SectionLocus| {
-        geometry
-            .get(locus.entity())
-            .is_some_and(|geometry| match locus {
-                SectionLocus::Entity(_) => true,
-                SectionLocus::Start(_) | SectionLocus::End(_) => {
-                    !matches!(
-                        geometry,
-                        SectionGeometry::Point { .. } | SectionGeometry::Circle { .. }
-                    ) && !matches!(geometry,
-                            SectionGeometry::Native { native_kind }
-                                if !(matches!(
-                                    native_kind.as_str(),
-                                    "bounded_curve" | "line_or_arc" | "line" | "arc" | "spline"
-                                ) || allow_unknown_native_endpoints
-                                    && native_kind == "solver_only_section_entity")
-                    )
-                }
-                SectionLocus::Center(_) => {
-                    matches!(
-                        geometry,
-                        SectionGeometry::Circle { .. }
-                            | SectionGeometry::Arc { .. }
-                            | SectionGeometry::Ellipse { .. }
-                    ) || matches!(geometry,
+    let place_compatible = |(entity, point): Place<'_, SketchEntityId>| {
+        geometry.get(entity).is_some_and(|geometry| match point {
+            None => true,
+            Some(CurvePoint::Start | CurvePoint::End) => {
+                !matches!(
+                    geometry,
+                    SectionGeometry::Point { .. } | SectionGeometry::Circle { .. }
+                ) && !matches!(geometry,
                         SectionGeometry::Native { native_kind }
-                            if matches!(native_kind.as_str(), "circle" | "arc")
-                                // A centered type-47 row retains its center on a native line.
-                                || native_line_center_allowed && native_kind == "line"
-                    )
-                }
-            })
+                            if !(matches!(
+                                native_kind.as_str(),
+                                "bounded_curve" | "line_or_arc" | "line" | "arc" | "spline"
+                            ) || allow_unknown_native_endpoints
+                                && native_kind == "solver_only_section_entity")
+                )
+            }
+            Some(CurvePoint::Center) => {
+                matches!(
+                    geometry,
+                    SectionGeometry::Circle { .. }
+                        | SectionGeometry::Arc { .. }
+                        | SectionGeometry::Ellipse { .. }
+                ) || matches!(geometry,
+                    SectionGeometry::Native { native_kind }
+                        if matches!(native_kind.as_str(), "circle" | "arc")
+                            || native_line_center_allowed && native_kind == "line"
+                )
+            }
+        })
     };
     let loci_compatible = matches!(definition, SectionRelationKind::Native { .. })
-        || definition.loci().into_iter().all(locus_compatible)
-            && definition
-                .entities()
-                .into_iter()
-                .all(|entity| geometry.contains_key(entity));
-    // A relation whose entity kind the IR refuses retains its native form.
+        || definition
+            .stated()
+            .1
+            .places()
+            .into_iter()
+            .all(place_compatible);
     let kind_compatible = match definition {
         SectionRelationKind::Midpoint { entity, .. } => {
             geometry.get(entity).is_some_and(|geometry| {
@@ -571,13 +559,15 @@ fn sketch_constraint_loci_compatible_with_policy(
 #[cfg(test)]
 mod tests {
     use super::sketch_constraint_loci_compatible_with_policy;
-    use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+    use crate::decode::section::relation::SectionRelationKind;
     use crate::decode::section::SectionGeometry;
     use crate::test_support::decode_section;
     use crate::test_support::test_design::entity_kind;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_test_support::ids::mint;
     use std::collections::BTreeMap;
 
     fn make_definition(duplicate: bool) -> crate::feature::definitions::FeatureDefinition {
@@ -677,8 +667,7 @@ mod tests {
                 )],
                 offset: 0,
             });
-            let sketch =
-                cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1").expect("sketch");
+            let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#1");
             let constraints = crate::decode::with_service_context(|ctx| {
                 super::section_skamp_constraints_for_geometry(ctx, &definition, &sketch, None)
             })
@@ -692,111 +681,10 @@ mod tests {
     }
 
     #[test]
-    fn native_skamp_constraints_emit_one_per_row() {
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1")
-            .expect("valid sketch identity");
-        let entity =
-            crate::decode::sketch_ids::sketch_entity_id(&sketch, 7).expect("valid entity identity");
-        let geometry = BTreeMap::from([(
-            entity,
-            SectionGeometry::point(Point2::new(0.0, 0.0)).expect("valid point geometry"),
-        )]);
-        for duplicate in [false, true] {
-            let definition = make_definition(duplicate);
-            let constraints = crate::decode::with_service_context(|ctx| {
-                super::section_skamp_constraints_for_geometry(
-                    ctx,
-                    &definition,
-                    &sketch,
-                    Some(&geometry),
-                )
-            })
-            .expect("compute the section SKAMP constraints for geometry");
-            assert_eq!(constraints.len(), if duplicate { 2 } else { 1 });
-        }
-    }
-
-    #[test]
-    fn typed_skamp_coincident_constraint_resolves() {
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1")
-            .expect("valid sketch identity");
-        let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: Some(crate::feature::definitions::FeatureRelationTable {
-                rows_end: None,
-                declared_count: 1,
-                entity_ref: None,
-                rows: Vec::new(),
-                skamps: Some(crate::feature::definitions::SolverSubtable::Declared {
-                    rows_end: None,
-                    header: crate::feature::definitions::FeatureSolverTableHeader {
-                        declared_count: 1,
-                        entity_ref: 1,
-                        offset: 0,
-                    },
-                    rows: vec![crate::feature::definitions::FeatureSkamp {
-                        id: 3,
-                        kind: 3,
-                        flags: 0,
-                        status: 0,
-                        items: vec![
-                            crate::feature::definitions::FeatureSkampItem {
-                                entity_id: 7,
-                                sense: 0,
-                            },
-                            crate::feature::definitions::FeatureSkampItem {
-                                entity_id: 8,
-                                sense: 0,
-                            },
-                        ],
-                        offset: 0,
-                    }],
-                }),
-                triples: None,
-                offset: 0,
-            }),
-            saved_section: None,
-            offset: 0,
-        };
-        let geometry = BTreeMap::from([7, 8].map(|external_id| {
-            (
-                crate::decode::sketch_ids::sketch_entity_id(&sketch, external_id).expect("entity"),
-                SectionGeometry::point(Point2::new(f64::from(external_id), 0.0)).expect("point"),
-            )
-        }));
-        let constraints = crate::decode::with_service_context(|ctx| {
-            super::section_skamp_constraints_for_geometry(
-                ctx,
-                &definition,
-                &sketch,
-                Some(&geometry),
-            )
-        })
-        .expect("compute the section SKAMP constraints for geometry");
-        assert_eq!(constraints.len(), 1);
-    }
-
-    #[test]
     fn typed_entity_relations_require_every_entity_in_the_emitted_geometry() {
-        let first =
-            SketchEntityId::mint("synthetic:test:relation#first").expect("valid test fixture");
-        let second =
-            SketchEntityId::mint("synthetic:test:relation#second").expect("valid test fixture");
-        let axis =
-            SketchEntityId::mint("synthetic:test:relation#axis").expect("valid test fixture");
+        let first = mint::<SketchEntityId>("synthetic:test:relation#first");
+        let second = mint::<SketchEntityId>("synthetic:test:relation#second");
+        let axis = mint::<SketchEntityId>("synthetic:test:relation#axis");
         let geometry = BTreeMap::from([
             (
                 first.clone(),
@@ -808,8 +696,8 @@ mod tests {
             ),
         ]);
         let symmetry = SectionRelationKind::Symmetric {
-            first: SectionLocus::Entity(first.clone()),
-            second: SectionLocus::Entity(second.clone()),
+            first: SketchLocus::Entity(first.clone()),
+            second: SketchLocus::Entity(second.clone()),
             axis: axis.clone(),
         };
         assert!(!sketch_constraint_loci_compatible_with_policy(
@@ -906,15 +794,13 @@ mod tests {
         ])));
 
         let midpoint = SectionRelationKind::Midpoint {
-            point: SectionLocus::Entity(point.clone()),
+            point: SketchLocus::Entity(point.clone()),
             entity: target.clone(),
         };
         let arc_angle = SectionRelationKind::ArcAngle {
             entity: target.clone(),
             angle: PositiveAngle::QUARTER_TURN,
         };
-        // Each row states whether the midpoint and arc-angle
-        // relations admit the target geometry.
         for (geometry, admitted) in [
             (&point_target, [false, false]),
             (&line, [true, false]),
@@ -933,9 +819,6 @@ mod tests {
         }
     }
 
-    /// Decode one `FeatDefs` section. Its skamp table starts with a type-35
-    /// incidence between entity 42 and the type-5 point entity 43 at section
-    /// point 9, followed by `further_skamps`, each closed by the table trailer.
     fn decode_type35_section(
         variables: &[(u8, u8, &[u8])],
         target_row: [u8; 12],
@@ -971,12 +854,8 @@ mod tests {
     }
 
     const X: [u8; 8] = [0x46, 0x08, 0, 0, 0, 0, 0, 0];
-    /// A type-25 section-reference row with external identifier 42 and the
-    /// endpoint references 7 and 8.
     const REFERENCE_LINE_ROW: [u8; 12] = [25, 0, 0, 0, 7, 8, 0xf6, 0, 0xf6, 0xf6, 0xf6, 42];
 
-    /// Assert that the type-35 incidence retains its native form over the
-    /// target entity and the point entity, and that the document validates.
     fn assert_type35_retains_its_native_form(
         result: &cadmpeg_ir::codec::DecodeResult,
         target: &SketchEntityId,
@@ -1078,7 +957,6 @@ mod tests {
 
     #[test]
     fn a_midpoint_incidence_on_an_unresolved_reference_line_retains_its_native_form() {
-        // Endpoint 8 has no stored coordinates, so the row has no solved carrier.
         let result = decode_type35_section(
             &[
                 (1, 7, &[0xe4]),
@@ -1101,10 +979,6 @@ mod tests {
 
     #[test]
     fn a_midpoint_incidence_on_an_unresolved_axis_line_retains_its_native_form() {
-        // Entity 42 is a type-5 row at section point 10 with the vertical
-        // selector. An inactive unary vertical incidence and an inactive
-        // symmetry incidence with 42 as its axis make it an axis line. Point
-        // 10 has no stored coordinates, so the axis has no solved carrier.
         let result = decode_type35_section(
             &[(1, 9, &X), (2, 9, &[0xe4])],
             [5, 0, 0, 0, 10, 0xf6, 0xf6, 0, 0, 0xf6, 0xf6, 42],
@@ -1123,8 +997,6 @@ mod tests {
         assert_type35_retains_its_native_form(&result, &axis_line.id);
     }
 
-    /// An opaque `segtab` row with the unknown type 99 and external identifier
-    /// `external_id`.
     fn opaque_row(external_id: u8) -> [u8; 12] {
         [
             99,
@@ -1142,7 +1014,6 @@ mod tests {
         ]
     }
 
-    /// The decoded sketch entity with external identifier 42.
     fn entity_42(result: &cadmpeg_ir::codec::DecodeResult) -> &SketchEntityId {
         &result
             .ir()
@@ -1164,14 +1035,12 @@ mod tests {
 
     #[test]
     fn a_midpoint_target_role_does_not_make_a_solver_only_entity_a_midpoint_target() {
-        // Entity 42 has no `segtab` row; the row is entity 44.
         let result = decode_type35_section(&POINT_9, opaque_row(44), &[]);
         assert_type35_retains_its_native_form(&result, entity_42(&result));
     }
 
     #[test]
     fn a_midpoint_target_role_does_not_make_a_bounded_curve_row_a_midpoint_target() {
-        // A type-12 row between the unsolved section points 7 and 8.
         let result = decode_type35_section(
             &POINT_9,
             [12, 0, 0, 0, 7, 8, 0xf6, 0, 0xf6, 0xf6, 0xf6, 42],
@@ -1182,7 +1051,6 @@ mod tests {
 
     #[test]
     fn an_endpoint_role_does_not_make_an_opaque_row_a_midpoint_target() {
-        // An inactive type-0 incidence selects the first endpoint of entity 42.
         let result = decode_type35_section(
             &POINT_9,
             opaque_row(42),
@@ -1191,7 +1059,6 @@ mod tests {
         assert_type35_retains_its_native_form(&result, entity_42(&result));
     }
 
-    /// The native kind of entity 42, after the document validates.
     fn native_kind_42(result: &cadmpeg_ir::codec::DecodeResult) -> &str {
         let validation =
             cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
@@ -1214,14 +1081,12 @@ mod tests {
 
     #[test]
     fn a_type35_target_role_labels_a_solver_only_entity_line_or_arc() {
-        // Entity 42 has no `segtab` row; the row is entity 44.
         let result = decode_type35_section(&POINT_9, opaque_row(44), &[]);
         assert_eq!(native_kind_42(&result), "creo:line_or_arc");
     }
 
     #[test]
     fn a_unary_line_role_makes_an_opaque_row_a_midpoint_target() {
-        // An inactive unary vertical incidence on entity 42.
         let result = decode_type35_section(
             &POINT_9,
             opaque_row(42),

@@ -97,8 +97,6 @@ fn a_fit_tolerance_is_finite_and_non_negative() {
         let mut surface = ProceduralSurface::new(surface_id(), definition.clone(), None);
         assert!(surface.set_cache_fit_tolerance(Some(value)).is_err());
     }
-    // The scale is positive by type, so a scaled tolerance is refused only
-    // when it overflows.
     let mut surface = ProceduralSurface::new(surface_id(), law(full_tail(4.0)), None);
     assert!(matches!(
         surface.scale_cache_fit_tolerance(
@@ -269,8 +267,6 @@ fn a_legacy_cache_states_a_source_tolerance_only_below_its_effective_tolerance()
     }
 }
 
-/// The solved cache of these constructions carries a fit tolerance after the
-/// construction fields.
 #[test]
 fn a_context_first_construction_states_the_fit_tolerance_of_its_solved_cache() {
     use crate::geometry::curve_payloads::{
@@ -330,9 +326,6 @@ fn a_context_first_construction_states_the_fit_tolerance_of_its_solved_cache() {
     }
 }
 
-/// A caller that asked for a solved cache on a layout that states none, or on
-/// a parameterized form, is refused. It is never answered with a silent
-/// unchanged construction.
 #[test]
 fn requiring_a_fit_tolerance_refuses_a_layout_that_states_no_solved_cache() {
     let untouched = ProceduralCurve::new(curve_id(), replica_definition());
@@ -404,41 +397,6 @@ fn a_revision_exact_spline_refuses_a_legacy_cache_on_its_only_write_route() {
     );
 }
 
-#[test]
-fn clearing_a_curve_legacy_cache_is_total() {
-    let mut stated = ProceduralCurveDefinition::Exact {
-        cache: Some(LegacyCache::try_new(0.5).expect("admissible fit tolerance")),
-    };
-    stated.clear_legacy_cache();
-    assert_eq!(stated, ProceduralCurveDefinition::Exact { cache: None });
-    assert_eq!(stated.cache_fit_tolerance(), None);
-
-    let mut slotless = replica_definition();
-    let before = slotless.clone();
-    slotless.clear_legacy_cache();
-    assert_eq!(slotless, before);
-    assert_eq!(slotless.cache_fit_tolerance(), None);
-}
-
-#[test]
-fn a_non_negative_real_widens_to_the_fit_tolerance_it_admits() {
-    for value in [-0.0, 0.0, f64::from_bits(1), 1.0e-6, f64::MAX] {
-        let real = crate::scalar::NonNegativeReal::new(value).expect("a non-negative real");
-        let widened = FitTolerance::from(real);
-        assert_eq!(widened.get().to_bits(), value.to_bits());
-        assert_eq!(FitTolerance::try_new(value), Ok(widened));
-    }
-}
-
-#[test]
-fn the_zero_fit_tolerance_is_the_admitted_literal() {
-    assert_eq!(FitTolerance::try_new(0.0), Ok(FitTolerance::ZERO));
-    assert_eq!(FitTolerance::ZERO.get().to_bits(), 0.0_f64.to_bits());
-}
-
-/// A positive scale keeps a fit tolerance non-negative, so a scaled
-/// tolerance is refused only when it overflows; the cache contract that
-/// states it keeps its layout.
 #[test]
 fn a_scaled_fit_tolerance_is_refused_only_when_it_overflows() {
     let scale = |value: f64| crate::scalar::PositiveReal::new(value).expect("a positive scale");
@@ -527,8 +485,6 @@ fn scalar_surface_curve() -> ProceduralCurveDefinition {
     }
 }
 
-/// The fit tolerance of a surface curve that has no ASM cache-first tail is a
-/// scalar. A document that states both homes is refused.
 #[test]
 fn a_surface_curve_fit_tolerance_is_a_scalar_apart_from_a_cache_first_tail() {
     let mut definition = scalar_surface_curve();

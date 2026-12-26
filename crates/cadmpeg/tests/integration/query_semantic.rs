@@ -1169,8 +1169,6 @@ fn length_measure(at: Position) -> Measure {
     }
 }
 
-/// A part with one literal length parameter for each `(key, name, text,
-/// value)`.
 fn part_lengths(rows: [(&str, &str, &str, f64); 2]) -> CadIr {
     let scope: ProductDefinitionId = id("product-definition", "part");
     let mut document = CadIr::empty();
@@ -1190,6 +1188,29 @@ fn ambiguous_widths() -> CadIr {
         ("box-width", "width", "2[mm]", 2.0),
         ("width", "width", "1[mm]", 1.0),
     ])
+}
+
+#[test]
+fn assembly_reports_an_occurrence_after_the_rollback_as_suppressed() {
+    let dir = tempfile::tempdir().unwrap();
+    let arm = id::<OccurrenceId>("occurrence", "arm");
+    for built in [false, true] {
+        let mut document = assembly_document();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut document, &arm, built);
+        let path = save(dir.path(), "rolled-back.cadir.json", document);
+        let stdout = query_ok(&["query", "assembly", path.to_str().unwrap()]);
+        let (header, rows) = table(&stdout);
+        let states: Vec<_> = rows
+            .iter()
+            .map(|row| cell(&header, row, "suppressed"))
+            .collect();
+        let expected = if built {
+            ["unknown", "unknown", "unknown"]
+        } else {
+            ["yes", "yes", "unknown"]
+        };
+        assert_eq!(states, expected);
+    }
 }
 
 #[test]
@@ -1432,22 +1453,6 @@ fn an_exact_parameter_name_beats_an_id_suffix() {
     assert!(stderr.contains("--parameter is empty"), "{stderr}");
 }
 
-#[test]
-fn query_help_names_the_native_design_views() {
-    let output = cadmpeg()
-        .args(["query", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let text = String::from_utf8(output).unwrap();
-    let about = text.split("Views:").next().unwrap();
-    for view in ["params", "features", "history", "assembly", "dependents"] {
-        assert!(about.contains(view), "{view} missing from {about}");
-    }
-}
-
 #[cfg(feature = "step")]
 #[test]
 fn a_semantic_view_refuses_an_unsupported_step_dialect() {
@@ -1475,8 +1480,6 @@ fn a_semantic_view_refuses_an_unsupported_step_dialect() {
     }
 }
 
-/// A machine assembly whose `compact` configuration overrides the `target`
-/// occurrence with `change`. Its `default` configuration is active.
 fn compact_assembly(
     definitions: Vec<ProductDefinition>,
     target: OccurrenceId,

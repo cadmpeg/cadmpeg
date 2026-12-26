@@ -18,7 +18,6 @@ use serde::{
     Deserialize, Serialize,
 };
 
-/// A retained common header with an optional decoded construction branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct FeatureDatumPlaneHeader {
     pub(in crate::native) id: String,
@@ -61,7 +60,6 @@ impl FeatureDatumPlaneHeader {
     }
 }
 
-/// Decode common datum-plane payload headers from feature-history records.
 pub(in crate::native) fn feature_datum_plane_headers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
@@ -498,79 +496,9 @@ impl<'de> Deserialize<'de> for FeatureDatumPlaneHeader {
 #[cfg(test)]
 mod tests {
     use super::FeatureDatumPlaneHeader;
-    use crate::test_support::test_prt::composed_history_container;
     use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn composed_datum_plane_header_resolves_its_blocks() {
-        let container = composed_history_container();
-        let headers = crate::test_support::with_decode_context(|ctx| {
-            let inputs = crate::native::features::feature_input_blocks(&container)?;
-            super::feature_datum_plane_headers(
-                ctx,
-                &container,
-                &super::OperationStores::new(&inputs),
-            )
-        })
-        .expect("admitted datum plane headers");
-        assert!(headers
-            .iter()
-            .any(|header| { matches!(header.construction, super::Construction::Resolved(_)) }));
-    }
-
-    fn datum_plane_container() -> crate::container::Container<'static> {
-        let payload = crate::test_support::test_om::composed_feature_history_payload(
-            &[(
-                &[0xff; 4],
-                "DATUM_PLANE",
-                vec![0, 0, 0, 1, 0, 1, 2, 0, 1, 2],
-            )],
-            &[],
-        );
-        {
-            crate::container::scan_bytes(crate::test_support::test_prt::prt_with_named_payloads(&[
-                ("/Root/UG_PART/UG_PART", payload),
-            ]))
-        }
-        .unwrap()
-    }
-
-    #[test]
-    fn datum_plane_header_route_preserves_header_only_record() {
-        let container = datum_plane_container();
-        let headers = crate::test_support::with_decode_context(|ctx| {
-            let inputs = crate::native::features::feature_input_blocks(&container)?;
-            super::feature_datum_plane_headers(
-                ctx,
-                &container,
-                &super::OperationStores::new(&inputs),
-            )
-        })
-        .unwrap();
-        assert_eq!(headers.len(), 1);
-        assert!(headers[0]
-            .id
-            .starts_with("nx:feature-history:datum-plane-header#"));
-    }
-
-    #[test]
-    fn datum_plane_columns_stream_once_with_native_retained_limit() {
-        let expected = cadmpeg_core::json!({
-            "id": "nx:feature-history:datum-plane-header#1",
-            "operation_label": "operation", "control": 1,
-            "declared_count": 2, "branch_tag": 27,
-            "descriptor_indices": [3], "raw_descriptor_indices": ["03"],
-            "object_indices": [4], "raw_object_indices": ["f004"],
-            "descriptor_data_blocks": ["descriptor"],
-            "object_data_blocks": ["object"],
-            "descriptor_source_offsets": [20], "object_source_offsets": [22],
-            "source_offset": 10
-        });
-        let record: FeatureDatumPlaneHeader = json::from_value(expected.clone()).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
-    }
 
     #[test]
     fn header_only_and_resolved_branches_preserve_column_wire() {

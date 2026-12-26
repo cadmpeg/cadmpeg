@@ -75,12 +75,9 @@ pub(crate) struct Operands {
     op: BodyBoolean,
 }
 
-/// The type value of the orientation enumeration at a segment major: type 1
-/// at majors 19 and 23, type 2 at majors 25 and 29 through 31. No other major
-/// has an evidenced form.
 fn orientation_type(major: u8) -> Option<i16> {
     match major {
-        19 | 23 => Some(1),
+        19 | 23 | 28 => Some(1),
         25 | 29..=31 => Some(2),
         _ => None,
     }
@@ -115,7 +112,6 @@ pub(crate) fn operands<'a>(
                 == type_id_string(crate::feature::PART_OPERATION_TYPE)
         })
         .ok_or(NativeReason::Slot(2))?;
-    // The face proof has no intersect case.
     let op = match BodyBoolean::from_code(code) {
         Some(op @ (BodyBoolean::NewBody | BodyBoolean::Cut | BodyBoolean::Join)) => op,
         Some(BodyBoolean::Intersect) | None => return Err(NativeReason::Operation),
@@ -216,14 +212,6 @@ fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
     }
 }
 
-/// Check the generator-owned faces of the result against the section and the
-/// path.
-///
-/// A new body of one whole circle section keeps its own form: the path can
-/// stay a native reference, and the faces are checked against the circle
-/// radius and the path curves that the keyed wire joins. The line and arc
-/// partition needs the model-space span of every path edge and tangent
-/// continuity between them.
 fn prove(
     result: &cadmpeg_ir::CadIr,
     generator: u32,
@@ -270,20 +258,11 @@ fn prove(
     .ok_or(NativeReason::ResultTopology)
 }
 
-/// The loss of the slot 9 orientation law for a typed sweep whose section is
-/// not one whole circle.
-pub(super) fn orientation_law_loss() -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.note(
-        "Typed Inventor sweep leaves its orientation law unstated: slot 9 value 0 turns the section with the path, and the neutral sweep carries no orientation for a non-circular section."
-            .to_owned(),
-    )
-}
-
 pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, NativeReason> {
+) -> Result<(), NativeReason> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
@@ -318,8 +297,6 @@ pub(super) fn project(
         )
         .ok_or(NativeReason::Path)?;
     let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
-    // A section of one whole circle keeps its form for a new body or a join,
-    // whatever the path.
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });
@@ -360,7 +337,6 @@ pub(super) fn project(
         &path,
         section.as_ref(),
     )?;
-    let law_loss = circle.is_none().then(orientation_law_loss);
     index.note_operation(
         &source.id(),
         super::super::operation::Operation::Sweep {
@@ -369,7 +345,7 @@ pub(super) fn project(
             op: links.op,
         },
     );
-    Ok(law_loss)
+    Ok(())
 }
 
 #[cfg(test)]

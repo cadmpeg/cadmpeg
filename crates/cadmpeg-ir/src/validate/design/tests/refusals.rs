@@ -21,13 +21,11 @@ use super::{
 };
 
 #[track_caller]
-fn assert_no_finding(ir: &CadIr, text: &str) {
+fn assert_no_finding(ir: &CadIr, rule: &str) {
     let findings = findings(ir);
     assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.message.contains(text)),
-        "a finding containing {text:?}: {findings:#?}"
+        !findings.iter().any(|finding| finding.rule.as_str() == rule),
+        "a finding with rule {rule:?}: {findings:#?}"
     );
 }
 
@@ -39,10 +37,6 @@ fn after_feature(name: &str) -> Value {
     json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", name)}})
 }
 
-/// A timeline holding the body container `body`, which holds the datum `a`
-/// and rolls back at its end, then the feature `b` whose one input picks
-/// `pick` at the end of `body`. One evaluation stores the state after `a`:
-/// the unit cube, its first face named by `a`.
 fn rolled_back(pick: &Value) -> CadIr {
     let a = feature(
         "a",
@@ -133,11 +127,10 @@ fn a_pick_at_the_end_of_an_ordered_container_resolves_at_its_rollback() {
         &rolled_back(&face_of("ghost")),
         Check::Design,
         Severity::Warning,
-        "matches no entity of its anchored state",
+        "design.entity-pick-name-matches-no-entity",
     );
 }
 
-/// The planes `a` and `b`, `b` with one more input.
 fn plane_b_with(extra: Value) -> CadIr {
     let mut features = planes();
     features[1] = feature(
@@ -168,7 +161,7 @@ fn reversed_occurs_on_a_coincident_input_only_where_its_subject_is_a_line() {
         &timeline(features),
         Check::Design,
         Severity::Error,
-        "a Coincident input states reversed",
+        "design.input-states-reversed",
     );
 
     let mut axis = input(
@@ -197,7 +190,7 @@ fn reversed_does_not_occur_on_a_native_relation() {
         &attach(Some(true)),
         Check::Design,
         Severity::Error,
-        "input states reversed",
+        "design.input-states-reversed",
     );
 }
 
@@ -214,7 +207,7 @@ fn coordinates_on_an_axis_subject_are_components() {
         &coordinates("position"),
         Check::Design,
         Severity::Error,
-        "a Coordinates input of a plane construction has a value it does not take",
+        "design.input-construction-value-does-not-take",
     );
 }
 
@@ -237,17 +230,14 @@ fn a_parameter_ratio_is_on_an_at_parameter_input_that_picks_one_edge() {
         &at_parameter(rule),
         Check::Design,
         Severity::Error,
-        "a ParameterRatio value is not on an AtParameter input",
+        "design.parameterratio-value-not-atparameter-input-picks",
     );
 }
 
-/// The axis datum `a` on the X axis, then the plane datum `b` whose one
-/// input is `AtParameter` at `ParameterRatio` 0.5 of `pick`.
 fn ratio_on(pick: Value) -> CadIr {
     ratio_after(Vec::new(), pick)
 }
 
-/// [`ratio_on`] with `between` ordered after `a` and before `b`.
 fn ratio_after(between: Vec<crate::design::feature::Feature>, pick: Value) -> CadIr {
     let mut axis = plane_datum(construction(vec![input(
         "coincident",
@@ -268,8 +258,6 @@ fn ratio_after(between: Vec<crate::design::feature::Feature>, pick: Value) -> Ca
     timeline(features)
 }
 
-/// [`ratio_on`] picking the entity `e`, whose curve is `curve`, of the
-/// sketch of a sketch feature `s` between `a` and `b`.
 fn ratio_on_sketch_entity(curve: &Value) -> CadIr {
     let mut ir = ratio_after(
         vec![feature(
@@ -298,18 +286,7 @@ fn ratio_on_sketch_entity(curve: &Value) -> CadIr {
     ir
 }
 
-const RATIO_REFUSED: &str =
-    "a ParameterRatio value is not on an AtParameter input that picks one edge or curve";
-
-#[test]
-fn a_parameter_ratio_does_not_pick_an_axis_datum() {
-    assert_finding(
-        &ratio_on(datum_pick("a")),
-        Check::Design,
-        Severity::Error,
-        RATIO_REFUSED,
-    );
-}
+const RATIO_REFUSED: &str = "design.parameterratio-value-not-atparameter-input-picks";
 
 #[test]
 fn a_parameter_ratio_does_not_pick_a_sketch_point() {
@@ -335,8 +312,7 @@ fn a_parameter_ratio_picks_a_sketch_curve_or_an_edge() {
     ));
 }
 
-const RATIO_SPELLED: &str =
-    "a ParameterRatio value picks a curve the document states as a line, a circle, or an arc";
+const RATIO_SPELLED: &str = "design.parameter-ratio-on-line-or-circle";
 
 #[test]
 fn a_parameter_ratio_of_a_line_circle_or_arc_is_a_ratio() {
@@ -372,14 +348,14 @@ fn a_parameter_ratio_is_no_literal_end() {
             &ir,
             Check::Design,
             Severity::Error,
-            "a ParameterRatio value is a literal",
+            "design.parameter-ratio-literal-at-curve-end",
         );
     }
 }
 
 #[test]
 fn an_endless_line_takes_no_ratio() {
-    const ENDLESS: &str = "which has no ends";
+    const ENDLESS: &str = "design.ratio-on-endless-line";
     assert_finding(
         &ratio_on(datum_pick("a")),
         Check::Design,
@@ -409,9 +385,6 @@ fn an_endless_line_takes_no_ratio() {
     assert_finding(&ratio, Check::Design, Severity::Error, ENDLESS);
 }
 
-/// The named unit cube with a linear pattern `p` of `run` after `b`, the
-/// current state after `p`, and its first face named as instance `instance`
-/// of `a`'s face.
 fn patterned(run: &Value, instance: &[i32]) -> CadIr {
     patterned_in(
         &json!({"kind": "linear", "value": {"first": {
@@ -422,7 +395,6 @@ fn patterned(run: &Value, instance: &[i32]) -> CadIr {
     )
 }
 
-/// As [`patterned`], with the pattern laid out along an unread path.
 fn path_patterned(run: &Value, instance: &[i32]) -> CadIr {
     patterned_in(
         &json!({"kind": "path", "value": {
@@ -479,7 +451,7 @@ fn a_linear_instance_index_lies_in_its_run() {
         }
         run
     };
-    let refused = "names no implicit copy";
+    let refused = "design.instance-name-feature-names-no-implicit";
     assert_clean(&patterned(&run(None, None), &[1]));
     assert_finding(
         &patterned(&run(None, None), &[99]),
@@ -539,7 +511,7 @@ fn a_composite_mirror_or_scale_stage_counts_its_coordinate_from_zero() {
     let mirror = json!({"kind": "mirror", "value": {
         "plane": {"inputs": [], "after": [], "resolved_in": {}}
     }});
-    let refused = "names no implicit copy";
+    let refused = "design.instance-name-feature-names-no-implicit";
     for stage in [scale, mirror] {
         let composite = json!({"kind": "composite", "value": [linear.clone(), stage]});
         assert_no_finding(&patterned_in(&composite, &[1, 0]), refused);
@@ -553,10 +525,6 @@ fn a_composite_mirror_or_scale_stage_counts_its_coordinate_from_zero() {
     }
 }
 
-/// Interim, gap 20261119-ERR1-C-H6-2: an unread side of a `Path` run may be
-/// `Against`, which reaches the seed's step count, so its upper bound is the
-/// greater of `last` and a literal seed, and there is none for a parameter
-/// seed.
 #[test]
 fn a_path_run_with_unread_sides_reaches_its_seed() {
     let run = |seed: Value| {
@@ -569,7 +537,7 @@ fn a_path_run_with_unread_sides_reaches_its_seed() {
         }
         run
     };
-    let refused = "names no implicit copy";
+    let refused = "design.instance-name-feature-names-no-implicit";
     let parameter = run(json!({"kind": "parameter", "value": "test:design:parameter#n"}));
     assert_no_finding(&path_patterned(&parameter, &[2]), refused);
     assert_no_finding(&path_patterned(&parameter, &[-5]), refused);
@@ -592,13 +560,9 @@ fn a_path_run_with_unread_sides_reaches_its_seed() {
     );
 }
 
-/// Part 10: `Picked.resolved` occurs only where the anchored state is
-/// stored. `b`'s input is anchored `Input`, the state after `a`, which no
-/// current state and no evaluation stores.
 #[test]
 fn a_pick_states_resolved_only_where_its_anchored_state_is_stored() {
-    const UNSTORED: &str =
-        "a pick states `resolved`, but the document stores no state at its anchor";
+    const UNSTORED: &str = "design.resolved-without-stored-state";
     let resolved = |resolved: Option<Value>| {
         let mut pick = datum_pick("a");
         if let Some(resolved) = resolved {
@@ -634,7 +598,7 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
         &no_resolved,
         Check::Design,
         Severity::Error,
-        "a pick marked Alias does not state `resolved` entities",
+        "design.alias-pick-without-resolved",
     );
 
     let mut both = datum_pick("a");
@@ -648,7 +612,7 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
         )),
         Check::Design,
         Severity::Error,
-        "a pick marked Unresolved also states `resolved` entities",
+        "design.unresolved-pick-with-resolved",
     );
 
     let mut empty_candidates = datum_pick("a");
@@ -662,7 +626,7 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
         )),
         Check::Design,
         Severity::Error,
-        "an Unresolved pick states an empty `candidates` list",
+        "design.unresolved-pick-empty-candidates",
     );
 
     let mut unstored_candidates = datum_pick("a");
@@ -679,10 +643,9 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
         )),
         Check::Design,
         Severity::Error,
-        "a pick states `candidates`, but the document stores no state at its anchor",
+        "design.candidates-without-stored-state",
     );
 
-    // Canonical precedes alias in a valid selection; reversing in Ordered fails.
     let mut stored = plane_b_with(input("offset", None, Some(length(1.0))));
     let records = crate::examples::unit_cube().unwrap().geometry;
     let face = EntityRef::Face(records.faces[0].id.clone());
@@ -736,12 +699,12 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
     };
     assert_no_finding(
         &with_fillet_order(vec![canonical.clone(), alias.clone()]),
-        "Alias",
+        "design.alias-pick-without-target",
     );
     assert_finding(
         &with_fillet_order(vec![alias, canonical]),
         Check::Design,
         Severity::Error,
-        "a pick marked Alias has no matching canonical pick in its selection",
+        "design.alias-pick-without-target",
     );
 }

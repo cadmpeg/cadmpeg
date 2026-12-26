@@ -15,32 +15,25 @@ use crate::design::feature_project::revolve::{
 };
 use crate::design::profile_select::named_curves::named_curves;
 use crate::design::profile_select::SketchProfileResolution;
-use crate::ids::native_stream;
-use crate::records::feature::path_features::DesignRevolveConstruction;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::DesignAxisSense;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
-/// One revolution. The resolvers fill its profile and direct its axis.
 pub(crate) struct Revolution<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) stored: &'a DesignRevolveConstruction,
-    /// The group that selects the profile.
     pub(crate) group: String,
     pub(crate) profile: Option<PlanarProfileRef>,
-    /// Whether a resolver filled the profile under an assumption.
     pub(crate) inferred: bool,
     pub(crate) axis: Option<AxisValue>,
-    /// What the direction of the axis is assumed from.
     pub(crate) axis_sense: Option<DesignAxisSense>,
-    /// Whether the axis runs against the turn, as the plane and the boundary
-    /// of a planar face profile show.
     pub(crate) face_against: Option<bool>,
 }
 
-/// The records of the revolutions of a design.
 pub(crate) struct Sources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
@@ -48,7 +41,6 @@ pub(crate) struct Sources<'a> {
     pub(crate) body: (&'a [Face], &'a [Surface]),
 }
 
-/// The revolutions among `scopes` that one group gives a profile.
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     sources: &Sources<'_>,
@@ -102,8 +94,6 @@ fn axis(
     }
 }
 
-/// Give each revolution that has no profile yet the planar faces of its
-/// preceding state that its profile group selects.
 pub(crate) fn bind_face_profiles(
     revolutions: &mut [Revolution<'_>],
     groups: &[DesignConstructionOperandGroup],
@@ -125,9 +115,6 @@ pub(crate) fn bind_face_profiles(
     }
 }
 
-/// Direct each axis along the turn. A full turn from the profile has no
-/// direction. Where the profile shows no side of the axis, the direction is
-/// assumed.
 pub(crate) fn orient(
     revolutions: &mut [Revolution<'_>],
     groups: &[DesignConstructionOperandGroup],
@@ -175,8 +162,6 @@ pub(crate) fn orient(
     }
 }
 
-/// Whether `line` most likely runs against the turn of `revolution`, whose
-/// profile shows no side of it, and what this follows.
 fn assumed_sense(
     revolution: &Revolution<'_>,
     line: (Point3, Vector3),

@@ -18,8 +18,8 @@ use super::nurbs::{
 };
 use super::pcurves::{add_extrusion_pcurve, PcurveAdmission};
 use super::profiles::{
-    extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve, ordered_extrusion_profiles,
-    oriented_arc_parameterization, resolved_sketch_profiles, ProfileGeometry,
+    arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
+    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileGeometry,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -37,8 +37,8 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
-    Vertex,
+    Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop as IrLoop, PcurveUse,
+    Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
@@ -256,8 +256,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         let mut cap_refusal = crate::lane_refusal::LaneRefusals::new();
         let mut missing_cap = None;
         let mut unprojectable = false;
-        // Both caps of this body use each entity with the same orientation and
-        // endpoints, so one cap pcurve per entity, in profile order, serves both.
         let mut cap_pcurves = Vec::new();
         let mut entity_index = 0;
         'probe: for profile in &profiles {
@@ -308,9 +306,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         }
         let records = refusal.take_records();
         if !records.is_empty() {
-            // The probe states every side before the first record of this body
-            // reaches the model, so a refused lane leaves no partial body and
-            // the model carries the absence of this one extrusion.
             push_rejected_extrusion(
                 diagnostics,
                 copy_id!(body_id),
@@ -326,8 +321,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         }
         let cap_records = cap_refusal.take_records();
         if !cap_records.is_empty() {
-            // The probe states every cap before the first record of this body
-            // reaches the model, so a refused cap leaves no partial body.
             push_rejected_extrusion(
                 diagnostics,
                 copy_id!(body_id),
@@ -502,7 +495,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         ProfileGeometry::Arc { center, radius, .. }
                         | ProfileGeometry::Circle { center, radius } => {
                             let center = section_point_in_model(transform, [center.u, center.v]);
-                            let (axis_sign, _) = oriented_arc_parameterization(reversed, 0.0, 0.0);
+                            let axis_sign = arc_axis_sign(reversed);
                             CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                                     Point3::new(
@@ -562,17 +555,10 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             start_angle,
                             end_angle,
                             ..
-                        } => Some(
-                            oriented_arc_parameterization(
-                                reversed,
-                                start_angle.get(),
-                                end_angle.get(),
-                            )
-                            .1,
-                        ),
-                        ProfileGeometry::Circle { .. } => Some(
-                            oriented_arc_parameterization(reversed, 0.0, std::f64::consts::TAU).1,
-                        ),
+                        } => oriented_arc_range(reversed, start_angle.get(), end_angle.get()),
+                        ProfileGeometry::Circle { .. } => {
+                            Some(IncreasingParameterInterval::TURN.endpoints())
+                        }
                         ProfileGeometry::Nurbs { .. } => {
                             oriented_sketch_nurbs_curve(&sketch_geometry, reversed)
                                 .and_then(|nurbs| nurbs_intrinsic_parameter_range(&nurbs))
@@ -776,8 +762,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 );
                 let records = refusal.take_records();
                 if !records.is_empty() {
-                    // The shell of this body already declares this side face,
-                    // so the model cannot omit the surface.
                     return Err(cadmpeg_core::CodecError::malformed(refused_lane_message(
                         &record, &records,
                     )));

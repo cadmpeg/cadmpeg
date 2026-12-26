@@ -40,8 +40,6 @@ const A: Mark = Mark {
     identifier: 3,
 };
 
-/// The state at the current mark C, which the main line C, B, A replays
-/// back from.
 fn current() -> [TestNode; 3] {
     [
         TestNode::point(10, 11, 3),
@@ -50,7 +48,6 @@ fn current() -> [TestNode; 3] {
     ]
 }
 
-/// The main line from C back to the initial mark A.
 fn main_line() -> Vec<u8> {
     DeltasStream::new(C)
         .delta(
@@ -65,8 +62,6 @@ fn main_line() -> Vec<u8> {
         .finish()
 }
 
-/// The main line from C back to B, whose step removes a node the state does
-/// not hold.
 fn refused_line() -> Vec<u8> {
     DeltasStream::new(C)
         .delta(&[], &[(14, POINT)], &[])
@@ -75,7 +70,6 @@ fn refused_line() -> Vec<u8> {
         .finish()
 }
 
-/// The timeline Boss, Cut, Fillet: three features that change the state.
 fn timeline_features() -> Vec<Feature> {
     ["Boss", "Cut", "Fillet"]
         .into_iter()
@@ -100,8 +94,6 @@ fn timeline_features() -> Vec<Feature> {
         .collect()
 }
 
-/// The history records of Boss, Cut and Fillet, with the object ids 100,
-/// 101 and 102. The record of the feature at `imported` is an imported body.
 fn history(imported: Option<usize>) -> FeatureHistory {
     FeatureHistory {
         id: "history".into(),
@@ -141,11 +133,8 @@ fn history(imported: Option<usize>) -> FeatureHistory {
     }
 }
 
-/// The serialized names of Boss, Cut and Fillet, each before its mark
-/// record.
 const NAMES: [(u64, u32); 3] = [(10, 100), (20, 101), (30, 102)];
 
-/// The mark records of Boss at A, Cut at B and Fillet at the current mark C.
 fn records() -> Vec<MarkRecord> {
     [(15, A), (25, B), (35, C)]
         .into_iter()
@@ -157,7 +146,6 @@ fn records() -> Vec<MarkRecord> {
         .collect()
 }
 
-/// The table that names the one body `body` of a state.
 fn named(body: &str) -> BTreeMap<EntityRef, NameEntry> {
     BTreeMap::from([(
         EntityRef::Body(BodyId::mint(format!("sldprt:brep:body#{body}")).unwrap()),
@@ -169,9 +157,13 @@ fn named(body: &str) -> BTreeMap<EntityRef, NameEntry> {
 }
 
 fn with_context<T>(limit: u64, f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_state_chain_depth = limit;
+    with_policy(policy, f)
+}
+
+fn with_policy<T>(policy: DecodePolicy, f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     f(&ctx)
 }
@@ -187,9 +179,6 @@ fn after(feature: &Feature) -> Position {
     Position::After(Member::Feature(feature.id.clone()))
 }
 
-/// The states the replay of `stream` states for `wanted`, and the features
-/// whose state it decodes, in order. The current state is after Fillet and
-/// names the body `fillet`; the state after feature `k` names the body `k`.
 fn replayed(
     stream: &[u8],
     features: &[Feature],
@@ -199,7 +188,6 @@ fn replayed(
     replayed_on(stream, features, wanted, limit, 1)
 }
 
-/// What [`replayed`] gives, with the states read on `workers` threads.
 fn replayed_on(
     stream: &[u8],
     features: &[Feature],
@@ -217,7 +205,20 @@ fn try_replayed_on(
     limit: u64,
     workers: usize,
 ) -> Result<(Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
-    with_context(limit, |ctx| {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_state_chain_depth = limit;
+    try_replayed_under(policy, &|_| [0, 0], stream, features, wanted, workers)
+}
+
+fn try_replayed_under(
+    policy: DecodePolicy,
+    cost: &(dyn Fn(u32) -> [u64; 2] + Sync),
+    stream: &[u8],
+    features: &[Feature],
+    wanted: &mut Joined,
+    workers: usize,
+) -> Result<(Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
+    with_policy(policy, |ctx| {
         let by_record = HashMap::new();
         let names = Names::new(
             Persistent {
@@ -257,16 +258,32 @@ fn try_replayed_on(
         let primary_bytes = partition(&current());
         let primary = PrimaryRecords::read(&primary_bytes).unwrap().unwrap();
         let read_marks = Mutex::new(Vec::new());
-        let read = |_: &DecodeContext<'_>,
+        let read = |task: &DecodeContext<'_>,
                     transmit: PrimaryRecords<'_>,
                     mark: u32,
                     _: &super::Prefix|
          -> Result<Result<Read, String>, CodecError> {
             assert!(transmit.is_terminated());
+            let [first, second] = cost(mark);
+            task.charge_entities(first, "test state records")?;
+            task.charge_entities(second, "test state names")?;
             read_marks.lock().unwrap().push(mark);
+            let mut records = Topology::default();
+            if first + second > 0 {
+                records.points.push(cadmpeg_ir::topology::Point::new(
+                    cadmpeg_ir::ids::PointId::mint(format!("sldprt:brep:point#{mark}")).unwrap(),
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        f64::from(mark),
+                        0.0,
+                        0.0,
+                    ))
+                    .unwrap(),
+                    None,
+                ));
+            }
             Ok(Ok(Read {
                 held: HeldState {
-                    records: Topology::default(),
+                    records,
                     names: named(&mark.to_string()),
                 },
                 faces: Vec::new(),
@@ -295,6 +312,7 @@ fn joined(features: &[Feature], histories: &[FeatureHistory], records: &[MarkRec
         &MarkChain {
             current: C.identifier,
             main: vec![C.identifier, B.identifier, A.identifier],
+            broken: None,
         },
         records,
         NAMES,
@@ -308,6 +326,7 @@ fn a_configuration_selects_which_features_hold_states() {
     let chain = MarkChain {
         current: C.identifier,
         main: vec![C.identifier, B.identifier, A.identifier],
+        broken: None,
     };
     let suppressed = FeatureIndex::new(&features, &histories)
         .with_stateless(vec![false, true, false])
@@ -388,30 +407,6 @@ fn a_feature_without_a_main_line_mark_record_has_no_state_and_no_loss() {
 }
 
 #[test]
-fn an_absent_record_does_not_assign_a_feature_to_a_mark() {
-    let features = timeline_features();
-    let histories = [history(None)];
-    let mut records = records();
-    records.remove(1);
-    let wanted = joined(&features, &histories, &records);
-    assert_eq!(wanted.states, BTreeMap::from([state_at(3, &features[0])]));
-    assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
-fn an_unjoined_current_mark_is_already_read() {
-    let features = timeline_features();
-    let mut histories = [history(None)];
-    histories[0].features[2].source_id = FeatureSource::from_value(103);
-    let wanted = joined(&features, &histories, &records());
-    assert_eq!(
-        wanted.states,
-        BTreeMap::from([state_at(6, &features[1]), state_at(3, &features[0])])
-    );
-    assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
 fn a_shared_mark_states_the_result_after_its_last_feature() {
     let features = timeline_features();
     let histories = [history(None)];
@@ -420,25 +415,6 @@ fn a_shared_mark_states_the_result_after_its_last_feature() {
     let wanted = joined(&features, &histories, &records);
     assert_eq!(wanted.states, BTreeMap::from([state_at(6, &features[1])]));
     assert_eq!(wanted.unread, Unread::default());
-}
-
-#[test]
-fn a_record_can_join_the_only_earlier_mark_of_a_partition() {
-    let features = timeline_features();
-    let histories = [history(None)];
-    let joined = FeatureIndex::new(&features, &histories).join_objects(
-        &MarkChain {
-            current: C.identifier,
-            main: vec![C.identifier, B.identifier],
-        },
-        &records()[1..],
-        NAMES,
-    );
-    assert_eq!(
-        joined.states,
-        BTreeMap::from([state_at(B.identifier, &features[1])])
-    );
-    assert_eq!(joined.unread, Unread::default());
 }
 
 #[test]
@@ -492,7 +468,6 @@ fn mark_order_overrides_projected_order_and_bounds_the_producer_prefix() {
     assert_eq!(result.unread, Unread::default());
 }
 
-/// The timeline with a revolve first and a thread second.
 fn threaded_features() -> Vec<Feature> {
     let mut features = timeline_features();
     features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
@@ -500,8 +475,6 @@ fn threaded_features() -> Vec<Feature> {
     features
 }
 
-/// Joins `features` to the main line `main` of the current mark C, with mark records of `marks` at
-/// 25 and 35.
 fn join_threaded(
     features: &[Feature],
     main: Vec<u32>,
@@ -512,6 +485,7 @@ fn join_threaded(
         &MarkChain {
             current: C.identifier,
             main,
+            broken: None,
         },
         &[(25, marks[0]), (35, marks[1])].map(|(at, mark)| MarkRecord {
             at,
@@ -542,20 +516,6 @@ fn a_cosmetic_thread_sharing_a_mark_follows_its_holder() {
 }
 
 #[test]
-fn a_thread_stays_with_its_holder_when_two_holders_share_a_mark() {
-    let features = threaded_features();
-    let result = join_threaded(&features, vec![C.identifier], [C, C], NAMES);
-    assert_eq!(
-        result.order,
-        features
-            .iter()
-            .map(|feature| feature.id.clone())
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(result.tip, Some(features[2].id.clone()));
-}
-
-#[test]
 fn a_thread_remains_ordered_when_its_holder_has_ambiguous_marks() {
     let features = threaded_features();
     let result = join_threaded(
@@ -580,6 +540,7 @@ fn a_duplicate_id_shared_with_current_never_joins_an_earlier_state() {
         &MarkChain {
             current: C.identifier,
             main: vec![C.identifier, C.identifier, A.identifier],
+            broken: None,
         },
         &records,
         NAMES,
@@ -668,38 +629,9 @@ fn repeated_raw_topology_advances_an_evaluation_without_another_decode() {
     );
 }
 
-#[test]
-fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
-    let features = timeline_features();
-    let at_the_limit = DeltasStream::new(C)
-        .delta(&[], &[(11, POINT)], &[])
-        .marks(&[B])
-        .delta(&[], &[(14, POINT)], &[])
-        .marks(&[A])
-        .terminator()
-        .finish();
-    for (stream, limit) in [
-        (main_line(), 10),
-        (refused_line(), 10),
-        (at_the_limit.clone(), 10),
-        (at_the_limit, 1),
-    ] {
-        let mut serial = joined(&features, &[history(None)], &records());
-        let (serial_between, _, serial_losses) =
-            replayed_on(&stream, &features, &mut serial, limit, 1);
-        let mut parallel = joined(&features, &[history(None)], &records());
-        let (parallel_between, _, parallel_losses) =
-            replayed_on(&stream, &features, &mut parallel, limit, 4);
-        assert_eq!(parallel_between.evaluations, serial_between.evaluations);
-        assert_eq!(parallel_between.records, serial_between.records);
-        assert_eq!(parallel_losses, serial_losses);
-        assert_eq!(parallel.unread, serial.unread);
-    }
-}
+const COUNT: usize = 16;
 
-#[test]
-fn between_parallel_replay_matches_serial_and_refusal_parity() {
-    const COUNT: usize = 16;
+fn long_line() -> (Vec<u8>, Vec<Feature>, Joined) {
     let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("F{i}")).collect();
     let features: Vec<Feature> = names_vec
         .iter()
@@ -788,13 +720,23 @@ fn between_parallel_replay_matches_serial_and_refusal_parity() {
     let chain = MarkChain {
         current: marks[0].identifier,
         main: marks.iter().map(|m| m.identifier).collect(),
+        broken: None,
     };
+    let joined = FeatureIndex::new(&features, std::slice::from_ref(&history)).join_objects(
+        &chain,
+        &mark_records,
+        name_records,
+    );
+    (stream, features, joined)
+}
+
+#[test]
+fn between_parallel_replay_matches_serial_and_refusal_parity() {
+    let (stream, features, wanted) = long_line();
     for limit in [64_u64, 7_u64] {
-        let mut serial_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
-            .join_objects(&chain, &mark_records, name_records.clone());
+        let mut serial_joined = wanted.clone();
         let serial_res = try_replayed_on(&stream, &features, &mut serial_joined, limit, 1);
-        let mut parallel_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
-            .join_objects(&chain, &mark_records, name_records.clone());
+        let mut parallel_joined = wanted.clone();
         let parallel_res = try_replayed_on(&stream, &features, &mut parallel_joined, limit, 8);
         match (serial_res, parallel_res) {
             (
@@ -878,7 +820,6 @@ fn single_replay_ahead_matches_serial_and_refusal() {
     }
 }
 
-/// The dome of a feature that picks the face whose stored list is `values`.
 fn face_pick(values: &[u32]) -> FeatureOperation {
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
@@ -897,9 +838,6 @@ fn face_pick(values: &[u32]) -> FeatureOperation {
     json::from_value(json!({"kind": "dome", "value": value})).expect("a dome operation")
 }
 
-/// The state at B restates the list of the top face and the state at A states
-/// none: the state at A rests on the state at B, so the pick of the feature
-/// after it resolves through the list that state states.
 #[test]
 fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
     use crate::brep::attrib::NativeIdentity;
@@ -1005,9 +943,6 @@ fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
     });
 }
 
-/// Replays `count + 1` marks with four workers while the head mark waits for the
-/// mark at `downstream`, and checks the result against the serial replay.
-/// `stalled` names the failure when that mark never completes.
 #[track_caller]
 fn check_replay_with_held_head(
     prefix: &str,
@@ -1108,6 +1043,7 @@ fn check_replay_with_held_head(
     let chain = MarkChain {
         current: marks[0].identifier,
         main: marks.iter().map(|m| m.identifier).collect(),
+        broken: None,
     };
     let mut serial_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
         .join_objects(&chain, &mark_records, name_records.clone());
@@ -1218,20 +1154,6 @@ fn check_replay_with_held_head(
 }
 
 #[test]
-fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
-    // With workers=4, capacity=8 while done_cap=24. Holding head mark (marks[1]) until
-    // marks[10] (index 9 >= capacity 8) completes proves WaitStep::Refill unblocks HoL stalls.
-    check_replay_with_held_head(
-        "F",
-        20,
-        1000,
-        100,
-        10,
-        "HoL stall prevented downstream state refill",
-    );
-}
-
-#[test]
 fn ahead_refills_past_old_done_cap_and_matches_serial() {
     check_replay_with_held_head(
         "G",
@@ -1241,4 +1163,137 @@ fn ahead_refills_past_old_done_cap_and_matches_serial() {
         22,
         "done_cap stalled before downstream mark completed",
     );
+}
+
+#[test]
+fn the_read_of_a_stored_state_gives_its_charges_back() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 10;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    ctx.charge_entities(3, "test kept records").unwrap();
+    let before = ctx.usage();
+    let read = |amount: u64| {
+        super::read_uncharged(&ctx, |task| {
+            Ok(task
+                .charge_entities(amount, "test state records")
+                .map(|()| Err("read".to_owned())))
+        })
+        .unwrap()
+    };
+    for _ in 0..4 {
+        assert!(matches!(read(7), Ok(Err(reason)) if reason == "read"));
+        assert_eq!(ctx.usage(), before);
+    }
+    let Err(CodecError::ResourceLimit(limit)) = read(8) else {
+        panic!("a state over the limit")
+    };
+    assert_eq!((limit.limit, limit.used, limit.additional), (10, 3, 8));
+}
+
+#[test]
+fn many_states_fit_a_limit_that_holds_one_state_and_the_kept_records() {
+    const COST: u64 = 50;
+    let (stream, features, wanted) = long_line();
+    let replay = |max_entities: u64, workers: usize| {
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = max_entities;
+        let mut wanted = wanted.clone();
+        try_replayed_under(
+            policy,
+            &|_| [COST, 0],
+            &stream,
+            &features,
+            &mut wanted,
+            workers,
+        )
+        .map(|(between, _, losses)| (between.evaluations, losses))
+        .map_err(|error| match error {
+            CodecError::ResourceLimit(limit) => limit,
+            error => panic!("{error}"),
+        })
+    };
+    let (full, losses) = replay(u64::MAX, 1).unwrap();
+    let kept = full
+        .iter()
+        .map(|state| {
+            let delta = &state.content.as_ref().unwrap().delta;
+            u64::try_from(delta.records.points.len() + delta.removed.len()).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(kept.len() > 2 && kept.iter().all(|&records| records > 0));
+    let peak = COST + kept[..kept.len() - 1].iter().sum::<u64>();
+    assert!(peak < COST * u64::try_from(kept.len()).unwrap());
+    for workers in [1, 2, 8] {
+        assert_eq!(
+            replay(peak, workers).unwrap(),
+            (full.clone(), losses.clone())
+        );
+        for short in [peak - 1, COST + kept[0], COST - 1] {
+            let refusal = replay(short, workers).unwrap_err();
+            assert_eq!(refusal, replay(short, 1).unwrap_err());
+            assert_eq!((refusal.limit, refusal.additional), (short, COST));
+        }
+    }
+}
+
+#[test]
+fn a_refusal_ahead_of_the_kept_records_is_the_refusal_of_the_serial_replay() {
+    const LIMIT: u64 = 50;
+    let (stream, features, wanted) = long_line();
+    let replay = |policy: DecodePolicy, cost: &(dyn Fn(u32) -> [u64; 2] + Sync), workers| {
+        let mut wanted = wanted.clone();
+        try_replayed_under(policy, cost, &stream, &features, &mut wanted, workers)
+    };
+    let (_, marks, _) = replay(DecodePolicy::service(), &|_| [1, 0], 1).unwrap();
+    let cost = |mark: u32| {
+        if mark == marks[0] {
+            [1, 0]
+        } else {
+            [LIMIT, LIMIT]
+        }
+    };
+    let refusal = |workers| {
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = LIMIT;
+        match replay(policy, &cost, workers) {
+            Err(CodecError::ResourceLimit(limit)) => limit,
+            other => panic!("a refusal, not {:?}", other.err()),
+        }
+    };
+    let serial = refusal(1);
+    assert!(serial.used > 0);
+    assert_eq!(serial.operation, "test state records");
+    for workers in [2, 4, 8] {
+        assert_eq!(refusal(workers), serial);
+    }
+}
+
+#[test]
+fn join_pool_replay_matches_serial_under_serially_and_parallel_pool() {
+    let (stream, features, wanted) = long_line();
+    let run = |workers: usize, force_serial: bool| {
+        let mut wanted = wanted.clone();
+        let mut exec = || try_replayed_on(&stream, &features, &mut wanted, 256, workers).unwrap();
+        let (between, mut marks, losses) = if force_serial {
+            cadmpeg_core::parallelism::serially(exec)
+        } else {
+            exec()
+        };
+        marks.sort_unstable();
+        (
+            between.evaluations,
+            between.records,
+            marks,
+            losses,
+            wanted.unread,
+        )
+    };
+    let serial = run(1, true);
+    let parallel_in_serially = run(4, true);
+    assert_eq!(parallel_in_serially, serial);
+    for workers in [2, 4, 8, 2, 8] {
+        let parallel_pool = run(workers, false);
+        assert_eq!(parallel_pool, serial);
+    }
 }

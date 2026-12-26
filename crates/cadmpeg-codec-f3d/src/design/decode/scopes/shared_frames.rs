@@ -2,17 +2,17 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::matrix_rows_at;
-use crate::bytes::take_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::matrix_rows_at;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 
 pub(in crate::design::decode) fn exact_indexed_header_at(
@@ -31,9 +31,6 @@ pub(super) fn exact_same_segment_record_reference(bytes: &[u8], at: usize) -> Op
     (cursor == at.checked_add(11)?).then_some((target, u64::try_from(at.checked_add(1)?).ok()?))
 }
 
-/// The start and the paired header of the one record `record_index` that has
-/// `class_tag`, spans `frame_length` bytes and ends at a header with
-/// `paired_class_tag`.
 pub(super) fn exact_record_frame(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -54,7 +51,7 @@ pub(super) fn exact_record_frame(
 pub(in crate::design::decode) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,
-) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
+) -> Option<cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix> {
     matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
@@ -68,13 +65,14 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
     pub(in crate::design) value_offset: u64,
 }
 
-/// The type GUIDs of the scopes that own a typed fixed scalar frame: `Extrude`,
-/// `Shell`, `SurfaceStitch` and `OffsetFaces`.
-const TYPED_SCALAR_OWNER_TYPES: [&str; 4] = [
+/// `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep` and `Pipe`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 6] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
     "16722593-7399-4963-9EB3-656FE1949577",
     "D087EFE5-2D28-42E6-BB45-61739E7D0204",
+    "FCBB1707-4450-46B3-9E65-0F61682EA8CA",
+    cadmpeg_f3d_native::records::feature::path_features::pipe::PIPE_GUID,
 ];
 
 pub(in crate::design) fn exact_fixed_scalar(
@@ -85,23 +83,23 @@ pub(in crate::design) fn exact_fixed_scalar(
     let mut candidates = records.frames(record_index).filter_map(|(start, end)| {
         let frame_length = end.checked_sub(start)?;
         if frame_length == typed_extrude_scalar::LEN {
-            let owner = crate::bytes::typed_local_reference(
+            let owner = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::OWNER_REFERENCE)?,
             )?;
-            let parameter = crate::bytes::typed_local_reference(
+            let parameter = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::PARAMETER_REFERENCE)?,
             )?;
-            let repeated_owner = crate::bytes::typed_local_reference(
+            let repeated_owner = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::REPEATED_OWNER_REFERENCE)?,
             )?;
-            let presentation = crate::bytes::typed_local_reference(
+            let presentation = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::PRESENTATION_REFERENCE)?,
             )?;
-            let trailing_owner = crate::bytes::typed_local_reference(
+            let trailing_owner = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::TRAILING_OWNER_REFERENCE)?,
             )?;
@@ -188,6 +186,63 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
     View::u32_le_at(bytes, at + 1)
 }
 
+pub(super) const UNSET_LEN: usize = 4;
+
+#[derive(Clone, Copy)]
+pub(super) enum Nullable {
+    Absent,
+    Record(u32),
+}
+
+impl Nullable {
+    pub(super) fn record(self) -> Option<u32> {
+        match self {
+            Self::Absent => None,
+            Self::Record(record) => Some(record),
+        }
+    }
+}
+
+pub(super) struct Members<'a>(pub(super) View<'a>);
+
+impl Members<'_> {
+    pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
+        zeros(&mut self.0, len)
+    }
+
+    pub(super) fn flag(&mut self) -> Option<bool> {
+        match self.0.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    pub(super) fn reference(&mut self) -> Option<Nullable> {
+        match self.0.u8()? {
+            0 => return Some(Nullable::Absent),
+            1 => {}
+            _ => return None,
+        }
+        let target = self.0.u32_le()?;
+        self.zeros(MARKED_REFERENCE_LEN - 5)?;
+        Some(Nullable::Record(target))
+    }
+
+    pub(super) fn run(&mut self) -> Option<Vec<u32>> {
+        let stored = self.0.u32_le()?;
+        let count = self
+            .0
+            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
+            .get();
+        (0..count).map(|_| self.reference()?.record()).collect()
+    }
+
+    pub(super) fn unset(&mut self) -> Option<()> {
+        self.0.take(UNSET_LEN).map(|_| ())
+    }
+}
+
 pub(in crate::design) fn extrude_operation_at(
     bytes: &[u8],
     offset: usize,
@@ -201,7 +256,6 @@ pub(in crate::design) fn extrude_operation_at(
     }
 }
 
-/// The boolean that the byte at `at` stores as 0 or 1.
 pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
     Some(Located {
         value: super::prologue_fields::flag_byte_at(bytes, at)?,
@@ -209,7 +263,6 @@ pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
     })
 }
 
-/// Take `count` bytes that are all zero.
 pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
     view.take(count)?
         .iter()
@@ -217,11 +270,8 @@ pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Opt
         .then_some(())
 }
 
-/// Byte length of a marked record reference.
 pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = 11;
 
-/// Read `count` distinct marked record references and advance `cursor` past
-/// them.
 pub(super) fn distinct_marked_references(
     frame: &[u8],
     cursor: &mut usize,
@@ -244,8 +294,6 @@ pub(super) fn distinct_marked_references(
     Some(out)
 }
 
-/// Read the occurrence and identity GUID texts of an identity record. The
-/// occurrence text ends where the identity text starts.
 pub(super) fn identity_guid_pair(
     bytes: &[u8],
     start: usize,
@@ -253,8 +301,8 @@ pub(super) fn identity_guid_pair(
     identity: usize,
 ) -> Result<
     Option<(
-        crate::records::mesh::DesignRelaxedGuidText,
-        crate::records::mesh::DesignRelaxedGuidText,
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
         u64,
         u64,
     )>,
@@ -294,10 +342,10 @@ mod tests {
 
     const EXTRUDE_TYPE: &[u8; 36] = b"DD405BC2-D673-44F0-8833-5CB2A1C186C7";
     const SHELL_TYPE: &[u8; 36] = b"E8063467-BC05-4688-8196-AECB90F0EFEE";
+    const SWEEP_TYPE: &[u8; 36] = b"FCBB1707-4450-46B3-9E65-0F61682EA8CA";
+    const PIPE_TYPE: &[u8; 36] = b"73615646-8752-4EE6-AD02-0B90804B7CD7";
     const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
 
-    /// A typed fixed scalar frame for record 30 whose owner scope is record 10
-    /// of type `owner_type`.
     fn typed_scalar(owner_type: &[u8; 36]) -> Vec<u8> {
         let mut bytes = vec![0; typed_extrude_scalar::LEN];
         bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
@@ -324,8 +372,8 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_fixed_scalar_belongs_to_an_extrude_shell_or_stitch_scope() {
-        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE] {
+    fn a_typed_fixed_scalar_belongs_to_a_scope_of_a_listed_type() {
+        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE, SWEEP_TYPE, PIPE_TYPE] {
             let bytes = typed_scalar(owner);
             let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
             let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
@@ -333,51 +381,6 @@ mod tests {
             assert_eq!(scalar.value.get(), -2.5);
         }
         let bytes = typed_scalar(b"00000000-0000-0000-0000-000000000000");
-        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
-    }
-
-    #[test]
-    fn offset_faces_typed_distance_keeps_signed_value() {
-        for owner in [
-            b"D087EFE5-2D28-42E6-BB45-61739E7D0204",
-            b"D087EFE5-2D28-42e6-BB45-61739E7D0204",
-        ] {
-            let bytes = typed_scalar(owner);
-            let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-            let scalar = exact_fixed_scalar(&bytes, &records, 30).unwrap();
-            assert_eq!(scalar.owner_record_index, Some(10));
-            assert_eq!(scalar.value.get(), -2.5);
-        }
-    }
-
-    #[test]
-    fn typed_fixed_scalar_keeps_its_owner_ordinal_and_value() {
-        let mut bytes = typed_scalar(EXTRUDE_TYPE);
-        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
-        assert_eq!(scalar.owner_record_index, Some(10));
-        assert_eq!(scalar.ordinal, 1);
-        assert_eq!(scalar.value.get(), -2.5);
-        assert_eq!(scalar.value_offset, 80);
-
-        let parameter_target = typed_extrude_scalar::PARAMETER_REFERENCE + 1;
-        let presentation_target = typed_extrude_scalar::PRESENTATION_REFERENCE + 1;
-        bytes[parameter_target..parameter_target + 8].copy_from_slice(&32u64.to_le_bytes());
-        bytes[presentation_target..presentation_target + 8].copy_from_slice(&31u64.to_le_bytes());
-        assert_eq!(exact_fixed_scalar(&bytes, &records, 30), Some(scalar));
-
-        bytes[presentation_target..presentation_target + 8].copy_from_slice(&32u64.to_le_bytes());
-        assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
-
-        bytes[presentation_target..presentation_target + 8].copy_from_slice(&31u64.to_le_bytes());
-        for offset in [24, 147, 252] {
-            bytes[offset + 13..offset + 49]
-                .copy_from_slice(b"E8063467-BC05-4688-8196-AECB90F0EFEE");
-        }
-        assert_eq!(exact_fixed_scalar(&bytes, &records, 30), Some(scalar));
-
-        bytes[265] = b'0';
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
     }

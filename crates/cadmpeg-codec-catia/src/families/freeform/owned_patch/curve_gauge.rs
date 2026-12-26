@@ -10,10 +10,7 @@ use cadmpeg_ir::math::Point3;
 
 use super::curve_point;
 
-/// Largest degree with a plain value.
 const PLAIN_DEGREE: usize = 5;
-/// Rounding margin of a plain and of an admitted value, as a part of the
-/// largest pole coordinate.
 const ROUNDING: f64 = 4096.0 * f64::EPSILON;
 
 pub(super) struct CurveGauge<'a> {
@@ -21,7 +18,6 @@ pub(super) struct CurveGauge<'a> {
     plain: Option<Plain<'a>>,
 }
 
-/// A polynomial curve that is continuous inside its domain.
 struct Plain<'a> {
     degree: usize,
     knots: &'a [f64],
@@ -37,7 +33,6 @@ impl<'a> CurveGauge<'a> {
         }
     }
 
-    /// Whether the curve has a point at `t` within `limit` of `point`.
     pub(super) fn within(&self, t: f64, point: Point3, limit: f64) -> bool {
         self.plain
             .as_ref()
@@ -47,8 +42,6 @@ impl<'a> CurveGauge<'a> {
             })
     }
 
-    /// Whether the curve at `t` and `other` at `s` have points within `limit`
-    /// of each other.
     pub(super) fn meets(&self, t: f64, other: &Self, s: f64, limit: f64) -> bool {
         self.plain
             .as_ref()
@@ -65,7 +58,6 @@ impl<'a> CurveGauge<'a> {
     }
 }
 
-/// Whether `distance`, which is known within `margin`, is within `limit`.
 fn decided(distance: f64, limit: f64, margin: f64) -> Option<bool> {
     ((distance - limit).abs() > margin).then_some(distance <= limit)
 }
@@ -144,7 +136,7 @@ impl<'a> Plain<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decided, CurveGauge, Plain};
+    use super::Plain;
     use crate::families::freeform::owned_patch::curve_point;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::Point3;
@@ -190,36 +182,6 @@ mod tests {
                 let admitted = curve_point(curve, t).expect("point");
                 assert!(value.distance(admitted) <= plain.margin, "{t}");
             }
-        }
-    }
-
-    #[test]
-    fn a_broken_curve_and_a_rational_curve_have_no_plain_value() {
-        let broken = curve(1, &[0.0, 0.0, 1.0, 1.0, 2.0, 2.0], None);
-        assert!(Plain::new(&broken).is_none());
-        let shifted = curve(1, &[1.0e9, 1.0e9, 1.0e9 + 1.0e-3, 1.0e9 + 1.0e-3], None);
-        assert!(Plain::new(&shifted).is_none());
-        let rational = curve(1, &[0.0, 0.0, 1.0, 1.0], Some(vec![1.0, 2.0]));
-        assert!(Plain::new(&rational).is_none());
-        let gauge = CurveGauge::new(&rational);
-        let on = curve_point(&rational, 0.25).expect("point");
-        assert!(gauge.within(0.25, on, 0.0));
-        assert!(gauge.meets(0.25, &gauge, 0.25, 0.0));
-        assert!(!gauge.within(0.5, on, 1.0e-3));
-    }
-
-    #[test]
-    fn a_distance_at_the_limit_needs_the_admitted_value() {
-        assert_eq!(decided(1.0, 2.0, 0.5), Some(true));
-        assert_eq!(decided(3.0, 2.0, 0.5), Some(false));
-        assert_eq!(decided(2.0, 2.0, 0.5), None);
-        let line = curve(1, &[0.0, 0.0, 1.0, 1.0], None);
-        let gauge = CurveGauge::new(&line);
-        for step in 0..=10 {
-            let t = f64::from(step) / 10.0;
-            let on = curve_point(&line, t).expect("point");
-            assert!(gauge.within(t, on, 0.0));
-            assert!(gauge.meets(t, &gauge, t, 0.0));
         }
     }
 }

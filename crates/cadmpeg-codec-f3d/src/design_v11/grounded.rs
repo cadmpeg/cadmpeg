@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, PathStep, PickContext, PickTarget, Picked, SetSelection, StepRef,
 };
@@ -19,31 +18,19 @@ use super::joint::{codec_name, native_name, Places};
 use super::records::Records;
 use super::timeline::{container_id, item_feature_id};
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::PIN_TYPE_GUID;
 use crate::tree::operand_keys::OperandKeys;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
 
-/// The native option of a pin that selects the occurrence it fixes.
 const PINNED_OCCURRENCE: &str = "occurrence";
 
-/// The pins of every merged document.
 #[derive(Default)]
 struct Pins {
-    /// The occurrences of the pins' own documents that a pin fixes. An
-    /// occurrence that the root component does not hold has the features of
-    /// its pins.
     fixed: BTreeMap<OccurrenceId, Vec<FeatureId>>,
-    /// The number of pins in each document whose occurrence is not known, by
-    /// document prefix.
     unread: BTreeMap<String, usize>,
 }
 
-/// State in each design scope whether its occurrences are grounded, and in
-/// each pin feature the occurrence it fixes. An occurrence is grounded by its
-/// own record or by a pin that is in force. In a document with a pin whose
-/// occurrence is not known, an occurrence that neither grounds has no stated
-/// grounding. The arenas hold the records of every merged document.
 pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) {
     let pins = pins(ir, records, losses);
     let fixed = ir
@@ -55,20 +42,25 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<BTreeSet<_>>();
     let mut unstated = BTreeMap::<&str, usize>::new();
-    let stored = records
+    let local = records
         .design_component_occurrences
         .iter()
-        .filter_map(|carrier| {
-            let to_parent = carrier.grounded_to_parent()?;
-            let document = document_prefix(&carrier.id);
-            if !to_parent
-                && !fixed.contains(carrier.id.as_str())
-                && pins.unread.contains_key(document)
-            {
+        .filter_map(|carrier| Some((carrier.id.as_str(), carrier.grounded_to_parent()?)));
+    let linked = records.xref_references.iter().filter_map(|reference| {
+        Some((
+            reference.id.as_str(),
+            crate::xref::grounded_to_parent(reference)?,
+        ))
+    });
+    let stored = local
+        .chain(linked)
+        .filter_map(|(id, to_parent)| {
+            let document = document_prefix(id);
+            if !to_parent && !fixed.contains(id) && pins.unread.contains_key(document) {
                 *unstated.entry(document).or_default() += 1;
                 return None;
             }
-            Some((carrier.id.as_str(), to_parent))
+            Some((id, to_parent))
         })
         .collect::<HashMap<_, _>>();
     for (document, unread) in &pins.unread {
@@ -133,20 +125,12 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
             scope
                 .occurrences
                 .entry(occurrence.clone())
-                .or_insert_with(|| OccurrenceDesign {
-                    configuration: None,
-                    arrangements: Vec::new(),
-                    grounded: None,
-                    flexible: None,
-                    parameters: BTreeMap::new(),
-                })
+                .or_default()
                 .grounded = Some(*grounded);
         }
     }
 }
 
-/// Read the pins, and state in the feature of each the occurrence it names. A
-/// suppressed or rolled-back pin fixes nothing.
 fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let mut pins = Pins::default();
     for registered in &records.design_types {
@@ -275,21 +259,14 @@ fn list(features: &[FeatureId]) -> String {
         .join(", ")
 }
 
-/// What the occurrence keys of a pin name.
 struct Target<'k> {
-    /// The last occurrence of the model that a key names.
     occurrence: OccurrenceId,
-    /// The path to `occurrence` from the root component of the design. `None`
-    /// where the keys start inside a component that is placed more than once.
     path: Option<OccurrencePath>,
-    /// The keys below `occurrence`, which a linked design holds.
     below: &'k [String],
-    /// Whether the keys name an occurrence inside a linked design.
     linked: bool,
 }
 
 impl<'k> Target<'k> {
-    /// `None` where a key names no occurrence of the design of `stream`.
     fn of(
         paths: &LocalOccurrencePaths,
         places: &Places<'_>,
@@ -334,9 +311,6 @@ impl<'k> Target<'k> {
     }
 }
 
-/// The pick of the occurrence at the end of `path`, or below it in the
-/// occurrences that the native keys `below` name and the document does not
-/// hold.
 fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
     for key in below {
         path.0.push(PathStep {

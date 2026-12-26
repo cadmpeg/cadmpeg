@@ -3,6 +3,7 @@
 
 use super::{
     line_circle_intersections, line_projection_parameter, orientation, point_segment_distance,
+    ray_crosses,
 };
 use crate::math::portable::Portable;
 use crate::math::{interpolate, Point2};
@@ -11,13 +12,16 @@ use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-/// Angle in radians below a full turn at which an arc still bounds as its
-/// whole circle.
 const EPS_FULL_TURN: f64 = 1.0e-9;
 
-/// Relative distance from the segment and from the circle within which a
-/// computed crossing of a line and an arc lies on both.
+/// The error of a crossing in units of the radius, and the depth of a chord
+/// that counts as a tangent in units of the distance from the origin.
 const EPS_CROSSING: f64 = 128.0 * f64::EPSILON;
+
+/// The error of a crossing in units of the distance of its circle from the
+/// origin. A coordinate of a crossing is the coordinate of the center plus two
+/// offsets, and each of the two sums rounds by half a unit in the last place.
+const EPS_COORDINATE_SUM: f64 = f64::EPSILON;
 
 /// A bounded line, or a circular arc from one angle to another. An arc whose
 /// end angle is below its start angle runs clockwise.
@@ -60,6 +64,126 @@ impl PlanarSegment {
         }
     }
 
+    /// The point halfway along the segment.
+    pub fn middle(&self) -> Point2 {
+        match self {
+            Self::Line { start, end } => {
+                Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v))
+            }
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => on_circle(*center, radius.get(), start_angle.midpoint(*end_angle)),
+        }
+    }
+
+    /// The segment from its last end to its first.
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        match self {
+            Self::Line { start, end } => Self::Line {
+                start: end,
+                end: start,
+            },
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => Self::Arc {
+                center,
+                radius,
+                start_angle: end_angle,
+                end_angle: start_angle,
+            },
+        }
+    }
+
+    /// Whether two lines or two arcs run through the same points, in either
+    /// direction. `close` compares a point of this segment with a point of
+    /// `other`; a caller that moves or mirrors this segment maps the first
+    /// point there. A full turn is compared from its seam.
+    pub fn same_points(&self, other: &Self, close: impl Fn(Point2, Point2) -> bool) -> bool {
+        if std::mem::discriminant(self) != std::mem::discriminant(other)
+            || !close(self.middle(), other.middle())
+        {
+            return false;
+        }
+        let ((start, end), (other_start, other_end)) = (self.ends(), other.ends());
+        close(start, other_start) && close(end, other_end)
+            || close(start, other_end) && close(end, other_start)
+    }
+
+    /// Whether the segments of `others` that lie on the line or the circle of
+    /// this segment cover it together, without a gap above `tolerance`. A
+    /// segment not longer than `tolerance` has no extent to cover.
+    pub fn covered_by<'a>(
+        &self,
+        others: impl IntoIterator<Item = &'a Self>,
+        tolerance: f64,
+    ) -> bool {
+        match *self {
+            Self::Line { start, end } => {
+                let length = gap(start, end);
+                if length <= tolerance {
+                    return false;
+                }
+                let (du, dv) = ((end.u - start.u) / length, (end.v - start.v) / length);
+                let along = |point: Point2| (point.u - start.u) * du + (point.v - start.v) * dv;
+                let across =
+                    |point: Point2| ((point.u - start.u) * dv - (point.v - start.v) * du).abs();
+                let mut spans: Vec<_> = others
+                    .into_iter()
+                    .filter_map(|other| match *other {
+                        Self::Line { start: a, end: b }
+                            if across(a) <= tolerance && across(b) <= tolerance =>
+                        {
+                            let (a, b) = (along(a), along(b));
+                            Some([a.min(b), a.max(b)])
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                spans_cover(&mut spans, [0.0, length], tolerance)
+            }
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let low = start_angle.min(end_angle);
+                let length = (end_angle - start_angle).abs();
+                if length * radius.get() <= tolerance {
+                    return false;
+                }
+                let mut spans = Vec::new();
+                for other in others {
+                    let Self::Arc {
+                        center: other_center,
+                        radius: other_radius,
+                        start_angle: from,
+                        end_angle: to,
+                    } = *other
+                    else {
+                        continue;
+                    };
+                    if gap(center, other_center) <= tolerance
+                        && (radius.get() - other_radius.get()).abs() <= tolerance
+                    {
+                        let offset = (from.min(to) - low).rem_euclid(TAU);
+                        let extent = (to - from).abs();
+                        spans.push([offset, offset + extent]);
+                        spans.push([offset - TAU, offset - TAU + extent]);
+                    }
+                }
+                spans_cover(&mut spans, [0.0, length], tolerance / radius.get())
+            }
+        }
+    }
+
     /// The low and the high corner of a box that holds the segment.
     pub fn bounds(&self) -> [Point2; 2] {
         let (first, last) = self.ends();
@@ -73,14 +197,14 @@ impl PlanarSegment {
         } = self
         {
             let radius = radius.get();
-            if (end_angle - start_angle).abs() >= TAU - EPS_FULL_TURN {
+            if is_full_turn(end_angle - start_angle) {
                 return [
                     Point2::new(center.u - radius, center.v - radius),
                     Point2::new(center.u + radius, center.v + radius),
                 ];
             }
             for angle in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
-                if directed_angle_parameter(angle, *start_angle, *end_angle).is_some() {
+                if passes_angle(angle, *start_angle, *end_angle) {
                     let point = on_circle(*center, radius, angle);
                     low = Point2::new(low.u.min(point.u), low.v.min(point.v));
                     high = Point2::new(high.u.max(point.u), high.v.max(point.v));
@@ -100,13 +224,12 @@ impl PlanarSegment {
                 start_angle,
                 end_angle,
             } => {
-                let (first, last) = self.ends();
-                let to_end = gap(point, first).min(gap(point, last));
                 let angle = (point.v - center.v).portable_atan2(point.u - center.u);
-                if directed_angle_parameter(angle, *start_angle, *end_angle).is_some() {
-                    to_end.min((gap(point, *center) - radius.get()).abs())
+                if passes_angle(angle, *start_angle, *end_angle) {
+                    (gap(point, *center) - radius.get()).abs()
                 } else {
-                    to_end
+                    let (first, last) = self.ends();
+                    gap(point, first).min(gap(point, last))
                 }
             }
         }
@@ -130,8 +253,6 @@ impl PlanarSegment {
         else {
             return chord_distance(chord, self.ends());
         };
-        // A chord wholly outside or wholly inside the circle cannot meet the
-        // arc; only a chord across it needs the exact intersection test.
         let farthest = gap(center, chord.0).max(gap(center, chord.1));
         if point_chord_distance(center, chord) <= radius.get()
             && radius.get() <= farthest
@@ -158,7 +279,7 @@ impl PlanarSegment {
         });
         if let Some(foot) = foot {
             let angle = (foot.v - center.v).portable_atan2(foot.u - center.u);
-            if directed_angle_parameter(angle, start_angle, end_angle).is_some() {
+            if passes_angle(angle, start_angle, end_angle) {
                 let nearest = on_circle(center, radius.get(), angle);
                 distance = distance.min(point_chord_distance(nearest, chord));
             }
@@ -181,7 +302,7 @@ impl PlanarSegment {
         let radius = radius.get();
         let on_arc = |point: Point2| {
             let angle = (point.v - center.v).portable_atan2(point.u - center.u);
-            directed_angle_parameter(angle, *start_angle, *end_angle).is_some()
+            passes_angle(angle, *start_angle, *end_angle)
         };
         if start == end {
             let meets = gap(start, *center) == radius && on_arc(start);
@@ -192,13 +313,14 @@ impl PlanarSegment {
         let Some(crossings) = line_circle_intersections(start, end, *center, radius) else {
             return Some(points);
         };
-        // A chord end that is not finite has no distance to measure.
+        let crossings = crossings.map(|(_, crossing)| crossing);
+        let allowance = crossing_allowance(*center, radius, crossings.map(FinitePoint2::get));
         let chord = FinitePoint2::new(start).zip(FinitePoint2::new(end));
-        for (_, crossing) in crossings {
+        for crossing in crossings {
             let point = crossing.get();
             if chord.is_some_and(|(start, end)| {
-                point_segment_distance(crossing, start, end) <= EPS_CROSSING * radius
-            }) && (gap(point, *center) - radius).abs() <= EPS_CROSSING * radius
+                point_segment_distance(crossing, start, end) <= allowance
+            }) && (gap(point, *center) - radius).abs() <= allowance
                 && on_arc(point)
                 && !points.contains(&Some(point))
             {
@@ -208,13 +330,125 @@ impl PlanarSegment {
         }
         Some(points)
     }
+
+    /// Twice the signed area between the segment and `about`, positive where
+    /// the segment runs counterclockwise about it. The sum over a loop is
+    /// twice its area. In a loop that closes within a tolerance, a point of
+    /// the loop keeps the gaps from counting by their distance from the
+    /// origin.
+    pub fn doubled_area(&self, about: Point2) -> f64 {
+        match self {
+            Self::Line { start, end } => {
+                (start.u - about.u) * (end.v - about.v) - (end.u - about.u) * (start.v - about.v)
+            }
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let radius = radius.get();
+                let (from_sin, from_cos) = start_angle.portable_sin_cos();
+                let (to_sin, to_cos) = end_angle.portable_sin_cos();
+                radius * radius * (end_angle - start_angle)
+                    + radius
+                        * ((center.u - about.u) * (to_sin - from_sin)
+                            - (center.v - about.v) * (to_cos - from_cos))
+            }
+        }
+    }
+
+    fn ray_winding(&self, point: Point2) -> i32 {
+        let (start, end) = self.ends();
+        let Self::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = self
+        else {
+            return chord_ray_winding(point, start, end);
+        };
+        let sweep = end_angle - start_angle;
+        let turn = if sweep > 0.0 { 1 } else { -1 };
+        if gap(point, *center) >= radius.get() {
+            return chord_ray_winding(point, start, end);
+        }
+        if is_full_turn(sweep) {
+            return chord_ray_winding(point, start, end) + turn;
+        }
+        if start.v <= point.v && point.v < end.v {
+            return turn.max(0);
+        }
+        if end.v <= point.v && point.v < start.v {
+            return turn.min(0);
+        }
+        let left_of_chord = match orientation(start, end, point) {
+            Some(Ordering::Greater) => true,
+            Some(Ordering::Less) => false,
+            Some(Ordering::Equal) | None => end.u > start.u,
+        };
+        if left_of_chord == (turn < 0) {
+            turn
+        } else {
+            0
+        }
+    }
+}
+
+/// The number of counterclockwise turns that the closed loop of `segments`
+/// makes about `point`; not zero for a point inside a simple loop. Adjacent
+/// segments can evaluate their common end differently; a line closes the gap.
+/// A point on the loop has no answer: the caller tests its distance first.
+pub fn loop_winding(point: Point2, segments: impl IntoIterator<Item = PlanarSegment>) -> i32 {
+    let mut winding = 0;
+    let mut first = None;
+    let mut previous = None;
+    for segment in segments {
+        let (start, end) = segment.ends();
+        first.get_or_insert(start);
+        if let Some(previous) = previous.replace(end) {
+            winding += chord_ray_winding(point, previous, start);
+        }
+        winding += segment.ray_winding(point);
+    }
+    if let (Some(first), Some(last)) = (first, previous) {
+        winding += chord_ray_winding(point, last, first);
+    }
+    winding
+}
+
+fn chord_ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
+    if !ray_crosses(point, start, end) {
+        0
+    } else if end.v > start.v {
+        1
+    } else {
+        -1
+    }
+}
+
+/// The distance from a line and from a circle within which their computed
+/// `crossings` lie on both.
+///
+/// The rounding of the coordinates counts only where the line enters the circle
+/// deeper than a tangent can by the rounding of its inputs. The square of the
+/// half chord is at most twice the product of the radius and that depth.
+fn crossing_allowance(center: Point2, radius: f64, [first, second]: [Point2; 2]) -> f64 {
+    let own = EPS_CROSSING * radius;
+    let from_origin = center.u.portable_hypot(center.v);
+    let half_chord = 0.5 * gap(first, second) / radius;
+    if half_chord * half_chord > 2.0 * EPS_CROSSING * (from_origin / radius) {
+        EPS_COORDINATE_SUM.mul_add(from_origin, own)
+    } else {
+        own
+    }
 }
 
 fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-/// The point of a circle at an angle.
 pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
     let (sin, cos) = angle.portable_sin_cos();
     Point2::new(center.u + radius * cos, center.v + radius * sin)
@@ -233,6 +467,58 @@ pub fn directed_angle_parameter(angle: f64, start: f64, end: f64) -> Option<f64>
         -(start - angle).rem_euclid(TAU)
     };
     (displacement.abs() <= sweep.abs()).then_some(displacement / sweep)
+}
+
+/// Whether `spans`, each from its low to its high end, reach from `from` to
+/// `to` without a gap above `slack`. The call sorts them.
+pub fn spans_cover(spans: &mut [[f64; 2]], [from, to]: [f64; 2], slack: f64) -> bool {
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut reach = from;
+    for [low, high] in spans {
+        if reach >= to - slack {
+            break;
+        }
+        if *low > reach + slack {
+            return false;
+        }
+        reach = reach.max(*high);
+    }
+    reach >= to - slack
+}
+
+fn is_full_turn(sweep: f64) -> bool {
+    sweep.abs() >= TAU - EPS_FULL_TURN
+}
+
+fn passes_angle(angle: f64, start: f64, end: f64) -> bool {
+    is_full_turn(end - start) || directed_angle_parameter(angle, start, end).is_some()
+}
+
+/// Whether `angle` lies in the sweep from `start` to `end`, or within `slack`
+/// of either end. An `end` below `start` is a clockwise sweep.
+pub fn angle_in_sweep(angle: f64, start: f64, end: f64, slack: f64) -> bool {
+    let sweep = (end - start).abs();
+    if sweep >= TAU - slack {
+        return true;
+    }
+    let from_start = if end >= start {
+        angle - start
+    } else {
+        start - angle
+    };
+    (from_start + slack).rem_euclid(TAU) <= sweep + 2.0 * slack
+}
+
+/// The sweep in `[0, 2π]` of the arc that runs counterclockwise from the angle
+/// `start` to the angle `end`. Equal angles give zero; angles that differ by a
+/// whole turn, up to rounding, give the whole turn.
+pub fn counterclockwise_sweep(start: f64, end: f64) -> f64 {
+    let sweep = end - start;
+    if sweep > 0.0 && sweep <= TAU + EPS_FULL_TURN {
+        sweep.min(TAU)
+    } else {
+        sweep.rem_euclid(TAU)
+    }
 }
 
 /// The distance from `point` to the line between two points, by binary64

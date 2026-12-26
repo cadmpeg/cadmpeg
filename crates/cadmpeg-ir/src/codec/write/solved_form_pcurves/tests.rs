@@ -11,13 +11,13 @@ use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use crate::geometry::pcurve::{CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::{
-    ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction,
+    ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction, SubsetSurfaceConstruction,
 };
 use crate::geometry::{
     Curve, CurveGeometry, ProceduralSurface, RecordBounds, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SurfaceGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use crate::ids::{CurveId, PcurveId, ProceduralSurfaceId};
+use crate::ids::{CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
 use crate::index::ModelIndex;
 use crate::math::{Point2, Point3, Vector3};
 use crate::topology::{AnchoredVertexUse, EdgeCarrier, PcurveUse};
@@ -46,8 +46,6 @@ fn line(origin: [f64; 2], direction: [f64; 2]) -> PcurveGeometry {
     PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("a line"))
 }
 
-/// A cube of which the first face lies on the swept surface and has `pcurve` on
-/// its first coedge over `range`.
 fn swept_face(
     curve: SolvedCurveGeometry,
     definition: ProceduralSurfaceDefinition,
@@ -83,7 +81,12 @@ fn swept_face(
         construction,
         cache: Some(SolvedSurfaceGeometry::Nurbs(solved)),
     };
-    let owner = face.loops.stated().next().expect("a loop");
+    with_first_pcurve(ir, pcurve, range)
+}
+
+fn with_first_pcurve(mut ir: CadIr, pcurve: PcurveGeometry, range: [f64; 2]) -> CadIr {
+    let model = &mut ir.geometry;
+    let owner = model.faces[0].loops.stated().next().expect("a loop");
     let coedge = model
         .coedges
         .iter_mut()
@@ -103,8 +106,6 @@ fn swept_face(
     ir
 }
 
-/// The largest distance between the curve on the construction and its redrawn
-/// image on the solved form, at equal parameters.
 fn largest_gap(ir: &CadIr) -> f64 {
     let redrawn = redrawn_pcurves(Standard, ir, |_, _| true).expect("no resource limit");
     let ([redrawn], []) = (redrawn.curves.as_slice(), redrawn.undrawn.as_slice()) else {
@@ -140,8 +141,6 @@ fn largest_gap(ir: &CadIr) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// A half cylinder that a line of 30 mm sweeps, with the height as `u` from 0 to
-/// 30 on the construction and from 0 to 1 on the solved form.
 fn revolved_line(pcurve: PcurveGeometry, range: [f64; 2]) -> CadIr {
     let start = Point3::new(RADIUS, 0.0, 0.0);
     let profile = NurbsCurve::new(
@@ -243,8 +242,6 @@ fn a_transposed_turn_in_degrees_keeps_its_points() {
     assert!(largest_gap(&ir) < ON_CURVE);
 }
 
-/// A cylinder that an arc about the origin sweeps along its axis, with the angle
-/// as `u`.
 fn extruded_arc(solved_arc: &NurbsCurve, angles: [f64; 2]) -> CadIr {
     let circle = CircleCurve::try_new(
         origin(),
@@ -279,6 +276,117 @@ fn a_curve_along_an_extruded_arc_keeps_its_points() {
         )
         .expect("an arc");
     assert!(largest_gap(&extruded_arc(&arc, angles)) < ON_CURVE);
+}
+
+fn over_the_face_surface(
+    mut ir: CadIr,
+    definition: impl FnOnce(SurfaceId) -> ProceduralSurfaceDefinition,
+) -> CadIr {
+    let support = SurfaceId::mint("test:model:surface#support").expect("identity grammar");
+    let construction =
+        ProceduralSurfaceId::mint("test:model:construction#over").expect("identity grammar");
+    let model = &mut ir.geometry;
+    let face_surface = model.faces[0].surface.clone();
+    let surface = model
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == face_surface)
+        .expect("the face surface");
+    let over = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: surface.geometry.solved().cloned(),
+    };
+    let geometry = std::mem::replace(&mut surface.geometry, over);
+    model.surfaces.push(Surface {
+        id: support.clone(),
+        geometry,
+        source_object: None,
+    });
+    model.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        definition(support),
+        None,
+    ));
+    ir
+}
+
+fn subset(support: SurfaceId, u: [f64; 2], v: [f64; 2]) -> ProceduralSurfaceDefinition {
+    ProceduralSurfaceDefinition::Subset(
+        SubsetSurfaceConstruction::try_new(support, [u, v], None, None, None).expect("a subset"),
+    )
+}
+
+#[test]
+fn a_curve_on_a_part_of_a_swept_surface_keeps_its_points() {
+    let ir = over_the_face_surface(
+        revolved_line(line([2.0, 0.1], [4.0, 0.55]), [0.0, 4.0]),
+        |support| subset(support, [25.0, 5.0], [PI / 8.0, 0.9 * PI]),
+    );
+    assert!(largest_gap(&ir) < ON_CURVE);
+}
+
+#[test]
+fn a_curve_within_boundary_curves_on_a_swept_surface_keeps_its_points() {
+    let ir = over_the_face_surface(
+        revolved_line(line([12.0, 0.0], [0.0, 1.0]), [PI / 8.0, 0.9 * PI]),
+        |support| ProceduralSurfaceDefinition::CurveBounded {
+            support,
+            boundaries: Vec::new(),
+            boundary_pcurves: Vec::new(),
+            implicit_outer: true,
+        },
+    );
+    assert!(largest_gap(&ir) < ON_CURVE);
+}
+
+#[test]
+fn a_circle_on_a_part_of_a_plane_stays_a_circle() {
+    let ir = over_the_face_surface(crate::examples::unit_cube().expect("a cube"), |support| {
+        subset(support, [2.0, 8.0], [3.0, 9.0])
+    });
+    let drawn = |center| {
+        let [center, x, y] = [center, [1.0, 0.0], [0.0, 1.0]].map(|[u, v]| Point2::new(u, v));
+        PcurveGeometry::Circle(CirclePcurve::try_new(center, x, y, 1.25).expect("a circle"))
+    };
+    let ir = with_first_pcurve(ir, drawn([3.0, 3.0]), [0.0, 2.0 * PI]);
+    let redrawn = redrawn_pcurves(Standard, &ir, |_, _| true).expect("no resource limit");
+    assert_eq!(redrawn.curves[0].geometry, drawn([5.0, 6.0]));
+}
+
+#[test]
+fn a_part_that_is_written_over_a_solved_form_keeps_its_place() {
+    let ir = over_the_face_surface(
+        revolved_line(line([2.0, 0.1], [4.0, 0.55]), [0.0, 4.0]),
+        |support| subset(support, [25.0, 5.0], [PI / 8.0, 0.9 * PI]),
+    );
+    let redrawn = redrawn_pcurves(Standard, &ir, |_, definition| {
+        !matches!(definition, ProceduralSurfaceDefinition::Subset(_))
+    })
+    .expect("no resource limit");
+    let mut written = ir.clone();
+    assert!(redrawn.apply(&mut written).is_empty());
+    let support = written
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id.as_str() == "test:model:surface#support")
+        .expect("the support");
+    let solved = support.geometry.solved().cloned().expect("a solved form");
+    support.geometry = SurfaceGeometry::Solved(solved);
+    let at = |ir: &CadIr, parameter: f64| {
+        let drawn = pcurve_uv(Standard, &ir.geometry.pcurves[0].geometry, parameter)
+            .expect("a pcurve point")
+            .get();
+        let surface = &ir.geometry.faces[0].surface;
+        model_surface_point_by_id(Standard, &ModelIndex::build(ir), surface, drawn.u, drawn.v)
+            .expect("a point of the subset")
+            .get()
+    };
+    for step in 0..=40 {
+        let parameter = 0.1 * f64::from(step);
+        let gap = at(&ir, parameter).distance(at(&written, parameter));
+        assert!(gap < ON_CURVE, "{gap} mm at {parameter}");
+    }
 }
 
 #[test]
@@ -351,8 +459,6 @@ fn bounds_beside_a_cache_contract_trim_and_keep_the_parameter() {
     assert_eq!(extrusion(None), (origin(), 1));
 }
 
-/// `ir` with the curve on its swept face as the image of a vertex of the loop, as
-/// a pole has it.
 fn at_a_pole(mut ir: CadIr) -> CadIr {
     let model = &mut ir.geometry;
     let coedge = model

@@ -63,7 +63,6 @@ pub(crate) enum Value {
 }
 
 impl Value {
-    /// The stored type code.
     const fn type_code(&self) -> i32 {
         match self {
             Self::None => 0,
@@ -94,7 +93,6 @@ pub(crate) struct EmbeddedGeometry {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SubdEdgeChain {
     subd_id: Uuid,
-    /// `None` where the redundant counts of the chain disagree.
     edges: Option<Vec<SubdEdge>>,
 }
 
@@ -183,12 +181,9 @@ pub(crate) struct HistoryRecord {
     copy_on_replace: Option<bool>,
 }
 
-/// Result of scanning the history-record table.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HistoryScan {
-    /// Valid history records in source order.
     pub(crate) records: Vec<HistoryRecord>,
-    /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
@@ -249,8 +244,6 @@ fn array<'a, T>(
     Ok(values)
 }
 
-/// Reads the counted list that fills the chunk `list`, then moves `parent` to
-/// `next`, the offset after the chunk.
 fn chunk_list<'a, T>(
     parent: &mut BoundedReader<'_>,
     mut list: BoundedReader<'a>,
@@ -706,7 +699,6 @@ fn parse_record(
     })
 }
 
-/// Decodes valid built-in records and isolates malformed records at table boundaries.
 pub(crate) fn parse_records(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -744,8 +736,6 @@ pub(crate) enum ProjectionError {
     Codec(CodecError),
 }
 
-/// The identity key of each record: its UUID where no earlier record holds
-/// it and it is not nil, else its source offset.
 fn record_keys(records: &[HistoryRecord]) -> Vec<String> {
     let mut seen = HashSet::new();
     records
@@ -768,10 +758,6 @@ fn native_record_id(key: &str) -> String {
     format!("rhino:history:record#{key}")
 }
 
-/// Fills the native `history_records` arena. Design features are stated by
-/// [`v11::project`].
-///
-/// Returns the count of antecedents that several records produce.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

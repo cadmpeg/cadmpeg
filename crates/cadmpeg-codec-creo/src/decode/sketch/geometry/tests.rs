@@ -7,11 +7,10 @@ use crate::test_support::blank_definition;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-
-mod missing_line;
+use cadmpeg_test_support::ids::mint;
 
 fn saved_profile_fixture() -> (SketchId, Vec<(u32, SectionGeometry)>) {
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch identity");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
     let mut geometries = Vec::new();
     geometries.push((
         30,
@@ -127,6 +126,32 @@ const UNIT_ENDPOINTS: [[Option<f64>; 3]; 2] = [
     [Some(1.0), Some(0.0), Some(0.0)],
     [Some(0.0), Some(1.0), Some(0.0)],
 ];
+
+#[test]
+fn a_saved_arc_entity_takes_a_missing_radius_or_center_coordinate_from_its_ends() {
+    use crate::feature::definitions::{FeatureSavedArc, FeatureSavedEntity};
+    let geometry = |center, radius| {
+        super::saved_section_entity_geometry(&FeatureSavedEntity::Arc(FeatureSavedArc {
+            entity_id: 30,
+            center,
+            radius,
+            endpoints: UNIT_ENDPOINTS,
+            parameters: [None; 2],
+            body: Vec::new(),
+            offset: 0,
+        }))
+    };
+    let complete = geometry([Some(0.0); 3], Some(1.0));
+    assert!(complete.is_some());
+    for (center, radius) in [
+        ([Some(0.0); 3], None),
+        ([None, Some(0.0), None], None),
+        ([Some(0.0), None, None], Some(1.0)),
+    ] {
+        assert_eq!(geometry(center, radius), complete);
+    }
+    assert_eq!(geometry([None; 3], Some(1.0)), None);
+}
 
 fn saved_arc_carrier_definition(
     center: [Option<f64>; 3],

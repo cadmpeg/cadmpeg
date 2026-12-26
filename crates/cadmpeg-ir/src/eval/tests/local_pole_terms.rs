@@ -32,10 +32,8 @@ fn rational_grid() -> NurbsSurface {
 
 type Term = Option<([f64; 2], f64, crate::units::FinitePoint3)>;
 
-/// A draw's bounds before it, and the term it drew.
 type Draw = ((usize, Option<usize>), Option<Term>);
 
-/// Each draw, until the traversal ends.
 fn draws(mut terms: impl Iterator<Item = Term>) -> Vec<Draw> {
     let mut draws = Vec::new();
     loop {
@@ -53,8 +51,6 @@ fn draws(mut terms: impl Iterator<Item = Term>) -> Vec<Draw> {
 fn local_pole_terms_draw_as_the_row_by_row_traversal() {
     let surface = &rational_grid();
     let values = [0.25, -0.5, 2.0];
-    // The `u` window starting at row 2 reaches past the last row, whose
-    // poles are missing.
     for first in [[0, 0], [1, 1], [2, 0]] {
         for rows in 0..=3 {
             for columns in 0..=3 {

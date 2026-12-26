@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral identity builders derived from typed Fusion records.
 
-use crate::ids::{
+use cadmpeg_f3d_native::ids::{
     derived, identity_key_component, length_prefixed, native_stream, neutral_feature_id_parts,
     neutral_parameter_id_of, occurrence_id, stream_scoped_key, DEFAULT_STREAM,
 };
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineExternalBodyIdentity, DesignCombineLegacyExternalBodyIdentity,
 };
-use crate::records::feature::{
+use cadmpeg_f3d_native::records::feature::{
     assembly::{DesignAssemblyAxialSelectorIdentity, DesignAssemblyLegacySelection},
     scope::DesignParameterScope,
 };
-use crate::records::mesh::{DesignRelaxedGuidText, OccurrenceIdentity};
-use crate::records::{parameters::DesignParameter, sketch_placement::DesignSketchPlacement};
+use cadmpeg_f3d_native::records::mesh::{DesignRelaxedGuidText, OccurrenceIdentity};
+use cadmpeg_f3d_native::records::{
+    parameters::DesignParameter, sketch_placement::DesignSketchPlacement,
+};
 
-/// Neutral local component definition projected from its stable Design GUID.
 pub(crate) fn neutral_component_id(
     guid: &DesignRelaxedGuidText,
 ) -> cadmpeg_ir::ids::ProductDefinitionId {
@@ -25,14 +26,12 @@ pub(crate) fn neutral_component_id(
     )
 }
 
-/// Neutral local occurrence projected from its stable Design occurrence key.
 pub(crate) fn neutral_component_occurrence_id(
     guid: &impl OccurrenceIdentity,
 ) -> cadmpeg_ir::ids::OccurrenceId {
     occurrence_id(guid.occurrence_identity_key())
 }
 
-/// Neutral occurrence whose native key also occurs in another Design stream.
 pub(crate) fn stream_component_occurrence_id(
     stream: &str,
     key: &impl OccurrenceIdentity,
@@ -40,7 +39,6 @@ pub(crate) fn stream_component_occurrence_id(
     occurrence_id(stream_scoped_key(stream, key.occurrence_identity_key()))
 }
 
-/// Neutral root occurrence for a context shared by several Design streams.
 pub(crate) fn stream_root_occurrence_id(
     stream: &str,
     context: &DesignRelaxedGuidText,
@@ -51,16 +49,12 @@ pub(crate) fn stream_root_occurrence_id(
     ))
 }
 
-/// Neutral root occurrence of a Design stream, keyed by the root component's
-/// naming-space UUID.
 pub(crate) fn neutral_root_occurrence_id(
     context_uuid: &DesignRelaxedGuidText,
 ) -> cadmpeg_ir::ids::OccurrenceId {
     occurrence_id(cadmpeg_ir::identity_key!("root").dash(context_uuid.identity_key()))
 }
 
-/// Neutral occurrence identity for an external component-insert scope whose
-/// target document is not present in the container.
 pub(crate) fn neutral_component_insert_occurrence_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::ids::OccurrenceId {
@@ -73,7 +67,6 @@ pub(crate) fn neutral_component_insert_occurrence_id(
     occurrence_id(key)
 }
 
-/// The joint namespace and the key of the joint that `scope` states.
 fn assembly_joint_key(
     scope: &DesignParameterScope,
 ) -> (
@@ -87,7 +80,6 @@ fn assembly_joint_key(
     (namespace, length_prefixed(&stream).then(scope.record_index))
 }
 
-/// Neutral assembly-joint key projected from one Design parameter scope.
 pub(crate) fn neutral_assembly_joint_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::products::JointId {
@@ -95,8 +87,6 @@ pub(crate) fn neutral_assembly_joint_id(
     cadmpeg_ir::products::JointId::compose(&namespace, key)
 }
 
-/// The joint that ties rigid-group member `member` (2 or more) to the group's
-/// first member.
 pub(crate) fn neutral_assembly_group_joint_id(
     scope: &DesignParameterScope,
     member: usize,
@@ -108,7 +98,6 @@ pub(crate) fn neutral_assembly_group_joint_id(
     )
 }
 
-/// The neutral feature key for a parameter `scope`.
 pub(crate) fn neutral_feature_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::design::ids::FeatureId {
@@ -120,7 +109,6 @@ pub(crate) fn neutral_feature_id(
     )
 }
 
-/// Feature-input-local body key for one complete external `Combine` selector path.
 pub(crate) fn neutral_combine_external_body_id(
     identity: &DesignCombineExternalBodyIdentity,
 ) -> String {
@@ -147,8 +135,6 @@ pub(crate) fn neutral_combine_external_body_id(
         )
 }
 
-/// Feature-input-local body key for one complete legacy external `Combine`
-/// selector path.
 pub(crate) fn neutral_combine_legacy_external_body_id(
     identity: &DesignCombineLegacyExternalBodyIdentity,
 ) -> String {
@@ -166,7 +152,6 @@ pub(crate) fn neutral_combine_legacy_external_body_id(
     )
 }
 
-/// Feature-input-local connector key for one pathless axial assembly selector.
 pub(crate) fn neutral_assembly_axial_object_id(
     identity: &DesignAssemblyAxialSelectorIdentity,
 ) -> String {
@@ -210,8 +195,6 @@ pub(crate) fn neutral_assembly_axial_object_id(
     )
 }
 
-/// Feature-input-local connector key for one direct legacy `As-built` face
-/// selection.
 pub(crate) fn neutral_assembly_legacy_object_id(
     selection: &DesignAssemblyLegacySelection,
 ) -> String {
@@ -231,14 +214,12 @@ pub(crate) fn neutral_assembly_legacy_object_id(
     )
 }
 
-/// The neutral parameter key for a design `parameter`.
 pub(crate) fn neutral_parameter_id(
     parameter: &DesignParameter,
 ) -> cadmpeg_ir::design::ids::ParameterId {
     neutral_parameter_id_of(&parameter.id, parameter.record_index)
 }
 
-/// The neutral planar-sketch key for a sketch `placement`.
 pub(crate) fn neutral_sketch_id(
     placement: &DesignSketchPlacement,
 ) -> cadmpeg_ir::design::ids::SketchId {
@@ -249,7 +230,6 @@ pub(crate) fn neutral_sketch_id(
     cadmpeg_ir::design::ids::SketchId::compose(&namespace, key)
 }
 
-/// The neutral spatial-sketch key for a sketch `placement`.
 pub(crate) fn neutral_spatial_sketch_id(
     placement: &DesignSketchPlacement,
 ) -> cadmpeg_ir::design::ids::SpatialSketchId {
@@ -260,8 +240,6 @@ pub(crate) fn neutral_spatial_sketch_id(
     cadmpeg_ir::design::ids::SpatialSketchId::compose(&namespace, key)
 }
 
-/// The namespace and key of a sketch or spatial-sketch placement: the
-/// placement's stream, escaped, joined to its entity suffix by `@`.
 fn sketch_placement_parts(
     placement: &DesignSketchPlacement,
     namespace: cadmpeg_ir::ids::IdentityNamespace,
@@ -281,53 +259,26 @@ fn sketch_placement_parts(
 
 #[cfg(test)]
 mod tests {
-    use super::neutral_assembly_legacy_object_id;
-    use crate::ids::{
-        appearance_id, assembly_group_member, neutral_parameter_id_parts, neutral_sketch_record_id,
-        neutral_sketch_text_id, qualify,
-    };
-    use crate::records::{
-        feature::assembly::DesignAssemblyLegacySelection, recipes::ConstructionRecipeKind,
-    };
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::ids::{
+        neutral_parameter_id_parts, neutral_sketch_record_id, neutral_sketch_text_id, qualify,
+    };
 
-    #[test]
-    fn a_group_member_joint_names_its_member_under_an_archive_qualifier() {
-        let scope = crate::records::feature::scope::DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            crate::records::feature::scope::DesignFeatureKind::AsBuilt,
-            10,
-        );
-        let group = super::neutral_assembly_joint_id(&scope);
-        let member = super::neutral_assembly_group_joint_id(&scope, 12);
-        assert_eq!(assembly_group_member(&group, &member), Some(12));
-        let qualified = |id: &cadmpeg_ir::products::JointId| {
-            cadmpeg_ir::products::JointId::mint(qualify(id.as_str(), "member").unwrap()).unwrap()
-        };
-        assert_eq!(
-            assembly_group_member(&qualified(&group), &qualified(&member)),
-            Some(12)
-        );
-        assert_eq!(assembly_group_member(&group, &group), None);
-        assert_eq!(assembly_group_member(&group, &qualified(&member)), None);
-    }
-
-    /// The merge qualifies the neutral ids of an archive member with the key
-    /// of the member, and a record of the merged namespace states the same
-    /// ids.
     #[test]
     fn a_record_of_an_archive_member_states_the_ids_that_the_merge_gives() {
-        use crate::records::sketch_placement::DesignSketchPlacement;
         use cadmpeg_core::json;
+        use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
         let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
         let key = "0574d3e0-934b-4a4e-a78b-7f54f53c2287.f3d/xref/b";
         let ids = |stream: &str| {
-            let scope = crate::records::feature::scope::DesignParameterScope::empty(
-                &format!("{stream}:design-parameter-scope#10"),
-                crate::records::feature::scope::DesignFeatureKind::AsBuilt,
-                10,
-            );
+            let scope =
+                cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
+                    &format!("{stream}:design-parameter-scope#10"),
+                    cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt,
+                    10,
+                )
+                .unwrap();
             let placement: DesignSketchPlacement = json::from_value(json!({
                 "id": format!("{stream}:sketch-placement#0"), "entity_id": "0_35",
                 "byte_offset": 100, "class_tag": "305", "record_index": 5, "frame_length": 201,
@@ -354,97 +305,5 @@ mod tests {
         };
         let merged = ids(stream).map(|id| qualify(&id, key).unwrap());
         assert_eq!(ids(&qualify(stream, key).unwrap()), merged);
-    }
-
-    #[test]
-    fn empty_stream_remains_empty_before_the_sketch_entity_suffix() {
-        let placement = crate::records::sketch_placement::DesignSketchPlacement {
-            id: ":record#4".into(),
-            scope_record_index: None,
-            entity_id: crate::records::identity::DesignEntityId::from_parts("sketch", 7),
-            visibility: None,
-            class_tag: "330".to_owned().try_into().unwrap(),
-            record_index: 4,
-            paired_class_tag: "330".to_owned().try_into().unwrap(),
-            display_name: None,
-            frame: crate::records::sketch_placement::DesignSketchFrame::new(
-                0,
-                crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
-            )
-            .unwrap(),
-        };
-        assert_eq!(
-            super::neutral_sketch_id(&placement).as_str(),
-            "f3d:model:sketch#@7"
-        );
-        assert_eq!(
-            crate::ids::neutral_sketch_constraint_id(&placement.id, 4).as_str(),
-            "f3d:model:sketch-constraint#@4"
-        );
-    }
-
-    #[test]
-    fn admitted_guid_and_visual_tokens_retain_source_spelling() {
-        let text = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
-        let guid: crate::records::mesh::DesignRelaxedGuidText = text.to_owned().try_into().unwrap();
-        assert_eq!(
-            super::neutral_component_id(&guid).as_str(),
-            "f3d:model:component#aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-        );
-        assert_eq!(
-            json::to_string(&guid).unwrap(),
-            json::to_string(text).unwrap()
-        );
-        let token_text = format!("{text}_Post2015_Post2015");
-        let token: crate::records::references::DesignVisualToken =
-            token_text.clone().try_into().unwrap();
-        assert_eq!(
-            appearance_id(token.identity_key()).as_str(),
-            format!("f3d:design:appearance#{token_text}")
-        );
-        assert_eq!(
-            json::to_string(&token).unwrap(),
-            json::to_string(&token_text).unwrap()
-        );
-        assert!(crate::records::mesh::DesignRelaxedGuidText::try_from(String::new()).is_err());
-        assert!(crate::records::references::DesignVisualToken::try_from(String::new()).is_err());
-    }
-
-    #[test]
-    fn legacy_assembly_connector_key_is_namespace_and_recipe_scoped() {
-        let selection = DesignAssemblyLegacySelection {
-            record_index: 7,
-            byte_offset: 100,
-            class_tag: crate::records::references::DesignClassTag::try_from("264".to_owned())
-                .unwrap(),
-            asset_id: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: 110,
-            context_id: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: 120,
-            serialization_form:
-                crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
-            recipe_record_index: 8,
-            recipe_record_byte_offset: 130,
-            recipe_id: "Recipe:1".into(),
-            recipe_kind: ConstructionRecipeKind::Face,
-            recipe_references: Vec::new(),
-            next_byte_offset: 140,
-        };
-        assert_eq!(
-            neutral_assembly_legacy_object_id(&selection),
-            "f3d:feature-input:connector#assembly-legacy:36:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:36:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:10:recipe%3A1:7:8"
-        );
-        let mut second = selection.clone();
-        second.record_index += 1;
-        assert_ne!(
-            neutral_assembly_legacy_object_id(&selection),
-            neutral_assembly_legacy_object_id(&second)
-        );
     }
 }

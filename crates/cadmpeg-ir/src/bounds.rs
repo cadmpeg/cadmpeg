@@ -25,18 +25,8 @@ pub const MAX_DOCUMENT_DEPTH: usize = 128;
 // resource-cap: MAX_EXPRESSION_DEPTH = 1
 pub const MAX_EXPRESSION_DEPTH: usize = 64;
 
-/// The least nesting the decode wrapper's digest walk admits: twice
-/// [`MAX_DOCUMENT_DEPTH`], for the nesting a value adds beside its level of
-/// JSON (an option, a newtype, a scalar), so that the walk reaches the first
-/// container past the bound.
 pub(crate) const DIGEST_WALK_DEPTH: u64 = 256;
 
-/// Reads `text` as one JSON value of `T`, as [`deserializer`] admits it.
-///
-/// # Errors
-///
-/// Refuses text past the bound, and returns the error of `T` or of trailing
-/// text.
 pub(crate) fn read_json<'a, T: serde::Deserialize<'a>>(
     text: &'a str,
 ) -> Result<T, serde_json::Error> {
@@ -63,8 +53,6 @@ pub(crate) fn deserializer(
     Ok(deserializer)
 }
 
-/// Refuses JSON text that nests deeper than [`MAX_DOCUMENT_DEPTH`]. Text that
-/// is not JSON passes, for the parser to refuse.
 fn admit_text(text: &str) -> Result<(), String> {
     if text_depth(text) > MAX_DOCUMENT_DEPTH {
         return Err(format!(
@@ -86,19 +74,12 @@ const fn build_delim_table(comma: bool, line: bool) -> [bool; 256] {
     table
 }
 
-/// Byte lookup for JSON structural delimiters outside a string when commas do
-/// not matter (`"`, `{`, `[`, `}`, `]`).
 const DEEP_DELIM: [bool; 256] = build_delim_table(false, false);
 
-/// [`DEEP_DELIM`] and the line break, for [`Measure`].
 const DEEP_LINE_DELIM: [bool; 256] = build_delim_table(false, true);
 
-/// Byte lookup for JSON structural delimiters outside a string when commas
-/// advance followed container members, and the line break
-/// (`"`, `{`, `[`, `}`, `]`, `,`, `\n`).
 const SHALLOW_DELIM: [bool; 256] = build_delim_table(true, true);
 
-/// The number of spaces that start `bytes`.
 fn leading_spaces(bytes: &[u8]) -> usize {
     bytes.iter().position(|&b| b != b' ').unwrap_or(bytes.len())
 }
@@ -156,7 +137,6 @@ pub(crate) fn text_depth(text: &str) -> usize {
     deepest
 }
 
-/// The nesting of JSON text read one byte at a time.
 #[derive(Debug, Default)]
 struct Scan {
     depth: usize,
@@ -193,9 +173,6 @@ thread_local! {
     static EXPRESSION_PAST: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Notes that an expression deeper than [`MAX_EXPRESSION_DEPTH`] was
-/// written. An expression writes as text, so its depth is not in the JSON;
-/// [`Measure`] charges the note to the record being written.
 pub(crate) fn note_expression_past() {
     EXPRESSION_PAST.with(|past| past.set(true));
 }
@@ -209,16 +186,9 @@ fn expression_noted() -> bool {
     EXPRESSION_PAST.with(Cell::get)
 }
 
-/// Whole JSON text that a writer states before it writes it, so that
-/// [`Measure`] passes it through without reading it.
 #[derive(Debug, Clone, Copy)]
 enum Balanced {
-    /// One value, a stored native record's text, that nests `depth`
-    /// containers.
     Value { depth: usize },
-    /// `count` whole records of the arena being written, separated as the
-    /// pretty writer separates them, none of which nests more than `depth`
-    /// containers.
     Records { depth: usize, count: usize },
 }
 
@@ -226,19 +196,10 @@ thread_local! {
     static BALANCED: Cell<Option<(usize, Balanced)>> = const { Cell::new(None) };
 }
 
-/// States that the next write of `len` bytes is one whole JSON value, a
-/// stored native record's text, that nests `depth` containers, so that
-/// [`Measure`] passes it through without reading it. The writer clears the
-/// statement with [`clear_balanced`] once the value is written.
 pub(crate) fn note_balanced(len: usize, depth: usize) {
     BALANCED.with(|balanced| balanced.set(Some((len, Balanced::Value { depth }))));
 }
 
-/// States that the next write of `len` bytes is `count` whole records of
-/// the arena being written, none of which nests more than `depth`
-/// containers. [`Measure`] passes them through without reading them where
-/// it would find nothing in them. The writer clears the statement with
-/// [`clear_balanced`] once the records are written.
 pub(crate) fn note_records(len: usize, depth: usize, count: usize) {
     BALANCED.with(|balanced| balanced.set(Some((len, Balanced::Records { depth, count }))));
 }
@@ -252,8 +213,6 @@ fn balanced_noted() -> bool {
     BALANCED.with(|balanced| balanced.get().is_some())
 }
 
-/// What [`note_balanced`] or [`note_records`] stated for a write of `len`
-/// bytes.
 fn take_balanced(len: usize) -> Option<Balanced> {
     BALANCED.with(|balanced| match balanced.get() {
         Some((noted, stated)) if noted == len => {
@@ -289,7 +248,6 @@ pub enum Bound {
 }
 
 impl Bound {
-    /// The bound as a report names it.
     pub(crate) fn describe(self) -> String {
         match self {
             Self::Document => {
@@ -302,18 +260,13 @@ impl Bound {
     }
 }
 
-/// Where a record sits in a document: the home or native namespace, the
-/// arena, and the record's position in the arena as written.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Place {
-    /// `home.arena[index]`, `home` being `geometry`, `model`, `design` or
-    /// `process`.
     Home {
         home: String,
         arena: String,
         index: usize,
     },
-    /// `native.codec.arena[index]`.
     Native {
         codec: String,
         arena: String,
@@ -321,30 +274,20 @@ pub(crate) enum Place {
     },
 }
 
-/// Where a value outside every record sits: `field` is the root member, or
-/// `home.field` for a member of a home or of `native`, and `entry` is the
-/// position in that member's array.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Outside {
     pub(crate) field: String,
     pub(crate) entry: Option<usize>,
 }
 
-/// What [`Measure`] found past a bound.
 #[derive(Debug, Default)]
 pub(crate) struct Measured {
-    /// Each record past a bound, with the first bound it passes.
     pub(crate) records: BTreeMap<Place, Bound>,
-    /// Each value outside every record past a bound, with the first bound it
-    /// passes.
     pub(crate) outside: BTreeMap<Outside, Bound>,
 }
 
 const HOMES: [&str; 4] = ["geometry", "model", "design", "process"];
 
-/// One container of the first levels of a document, down to a record's
-/// arena: an object with the key of its member being written, or an array
-/// with the position of its element being written.
 #[derive(Debug)]
 struct Level {
     array: bool,
@@ -353,27 +296,17 @@ struct Level {
     expect_key: bool,
 }
 
-/// The containers [`Measure`] follows: the root, a home or `native`, a
-/// home's arena or a codec namespace, and a native arena.
 const FOLLOWED: usize = 4;
 
-/// The objects whose keys [`Measure`] reads: the root, a home or `native`,
-/// and a codec namespace.
 const KEYED: usize = 3;
 
-/// The followed containers of a document being walked, and what the walk
-/// found past a bound in them. [`Measure`] reads them from pretty JSON text
-/// and [`probe`] from the serializer calls that write it.
 #[derive(Debug, Default)]
 struct Places {
-    /// The containers of the first [`FOLLOWED`] levels open at this point.
     levels: Vec<Level>,
     found: Measured,
 }
 
 impl Places {
-    /// The level of the arena array whose elements are records, for the
-    /// record being written: 3 in a home, 4 in a native namespace.
     fn record_level(&self) -> Option<usize> {
         let root = self.levels.first()?;
         if HOMES.iter().any(|home| home.as_bytes() == root.key) {
@@ -385,7 +318,6 @@ impl Places {
         }
     }
 
-    /// The record being written, if JSON is inside one.
     fn place(&self) -> Option<Place> {
         let level = self.record_level()?;
         let array = self.levels.get(level - 1).filter(|array| array.array)?;
@@ -419,7 +351,6 @@ impl Places {
         }
     }
 
-    /// Where the value being written sits, outside every record.
     fn outside(&self) -> Outside {
         let key = |at: usize| {
             self.levels
@@ -447,8 +378,6 @@ impl Places {
         }
     }
 
-    /// Charges a noted expression to the value outside every record that
-    /// ends here, when a member of the root or of a home ends at `depth`.
     fn member_ends(&mut self, depth: usize) {
         if (1..=2).contains(&depth)
             && self.levels.get(depth - 1).is_some_and(|level| !level.array)
@@ -458,8 +387,6 @@ impl Places {
         }
     }
 
-    /// Charges a noted expression to the record that ends here, when an
-    /// element of the array at `depth` ends and the array is a record arena.
     fn element_ends(&mut self, depth: usize) {
         if self.record_level() == Some(depth)
             && self.levels.len() == depth
@@ -470,10 +397,8 @@ impl Places {
     }
 }
 
-/// The bytes [`Measure`] holds before it reads them.
 const PENDING_BYTES: usize = 64 * 1024;
 
-/// What keeps the bytes [`Measure`] passes on, in memory.
 pub(crate) trait Sink {
     fn take(&mut self, bytes: &[u8]);
 }
@@ -494,46 +419,24 @@ impl<S: Sink + ?Sized> Sink for &mut S {
     }
 }
 
-/// Where [`Measure`] is in the lines of pretty JSON.
 #[derive(Debug, Clone, Copy)]
 enum Line {
-    /// Reading each delimiter of the line.
     Read,
-    /// Passing over the rest of a line in which nothing the measure finds
-    /// can show.
     Skip,
-    /// Counting the indentation that starts a line: the spaces so far.
     Indent(usize),
 }
 
-/// A writer that passes a document's JSON on to a sink and finds the
-/// records past a bound in it.
-///
-/// A pretty JSON writer writes a few bytes at a time, so the measure holds
-/// what it is given and reads and passes it on in batches. A batch is read
-/// before an expression noted past its bound is charged, so each record is
-/// charged as a read of each write would charge it, and a stored native
-/// record's text, which [`note_balanced`] states, passes on unread.
-///
-/// Pretty JSON breaks a line only outside a string, and indents each line two
-/// spaces for each container open at its start, a closing bracket's own
-/// container excluded. The measure therefore reads the depth of each line
-/// from its indentation, and passes over a line that a record past a bound,
-/// the place of a record, or the end of an element or member cannot show in.
 pub(crate) struct Measure<S> {
     inner: S,
-    /// Bytes written and not yet read and passed on: the first `held`.
     pending: Box<[u8]>,
     held: usize,
     scan: Scan,
     line: Line,
     places: Places,
-    /// The string being written is a key of the innermost level.
     in_key: bool,
 }
 
 impl<S: Sink> Measure<S> {
-    /// Measures the JSON written to it and passes it on to `inner`.
     pub(crate) fn new(inner: S) -> Self {
         take_expression_past();
         clear_balanced();
@@ -551,7 +454,6 @@ impl<S: Sink> Measure<S> {
         }
     }
 
-    /// What the measure found.
     pub(crate) fn finish(mut self) -> Measured {
         self.pass_pending();
         if take_expression_past() {
@@ -583,7 +485,6 @@ impl<S: Sink> Measure<S> {
         self.places.element_ends(depth);
     }
 
-    /// Reads the bytes written and not yet read, and passes them on.
     fn pass_pending(&mut self) {
         if self.held == 0 {
             return;
@@ -595,9 +496,6 @@ impl<S: Sink> Measure<S> {
         self.held = 0;
     }
 
-    /// Whether a line indented to `level` shows nothing [`Measure`] finds: it
-    /// stays within the document bound, and deeper than the followed levels
-    /// or, outside `native`, inside a record.
     fn passes_over(&self, level: usize) -> bool {
         level < MAX_DOCUMENT_DEPTH
             && (level > FOLLOWED || (level == FOLLOWED && self.record_level() != Some(FOLLOWED)))
@@ -805,10 +703,6 @@ impl<S: Sink> Measure<S> {
 }
 
 impl<S: Sink> Measure<S> {
-    /// Whether `count` records that nest at most `depth` containers, written
-    /// next as the elements of the record arena open here, show nothing the
-    /// measure finds. If so, the arena's position moves past all but the
-    /// last of them, as a read of their separators moves it.
     fn passes_records(&mut self, depth: usize, count: usize) -> bool {
         let level = self.scan.depth;
         if count == 0 || level + depth > MAX_DOCUMENT_DEPTH || expression_noted() {
@@ -829,11 +723,8 @@ impl<S: Sink> Measure<S> {
         true
     }
 
-    /// Takes a write that is large, or that a note precedes.
     #[inline(never)]
     fn take(&mut self, buf: &[u8]) {
-        // Each pending byte was written before the expression was noted, so
-        // it is read without the note, as a read of each write read it.
         let noted = expression_noted();
         if noted && self.held > 0 {
             take_expression_past();
@@ -877,12 +768,10 @@ impl<S: Sink> Measure<S> {
         }
     }
 
-    /// Holds `buf`, which the batch has room for.
     #[inline]
     fn hold(&mut self, buf: &[u8]) {
         let end = self.held + buf.len();
         let held = &mut self.pending[self.held..end];
-        // A call to `memcpy` costs more than copying a separator.
         if buf.len() <= 8 {
             for (held, &byte) in held.iter_mut().zip(buf) {
                 *held = byte;
@@ -899,9 +788,6 @@ impl<S: Sink> Write for Measure<S> {
         self.write_all(buf).map(|()| buf.len())
     }
 
-    /// The pretty writer writes mostly line breaks, separators and short
-    /// tokens, so a write that the batch holds and that no note precedes is
-    /// held without a call.
     #[inline]
     fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
         if buf.len() <= PENDING_BYTES - self.held && !expression_noted() && !balanced_noted() {
@@ -917,8 +803,6 @@ impl<S: Sink> Write for Measure<S> {
     }
 }
 
-/// A value outside every record that [`unstate_outside`] stated in its
-/// unstated form: its field, and what the document states in its place.
 #[derive(Debug)]
 pub(crate) struct Unstated {
     pub(crate) field: String,
@@ -988,9 +872,6 @@ pub(crate) fn unstate_outside(
     Ok(unstated)
 }
 
-/// Replaces each of `fields` of `ir`, a root member or `home.field`, by its
-/// value in the empty document, or removes it where the empty document omits
-/// it, in one pass through the document's JSON.
 fn unstate(
     ir: &mut crate::document::CadIr,
     fields: &[&str],

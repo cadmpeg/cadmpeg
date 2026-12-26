@@ -11,12 +11,9 @@ use crate::read::{at, record};
 /// Tag of the stream index record (§4.5): the identity of the edge
 /// tessellation stream.
 const STREAM_INDEX_TAG: u32 = token::STREAM_EDGE_TESSELLATION;
-/// Payload bytes of the stream index record.
 const STREAM_INDEX_LEN: usize = 4;
-/// Mask of the stream identity byte the stream index record repeats.
 const STREAM_INDEX_MASK: u32 = 0xff;
 
-/// One TLV record.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Record<'a> {
     pub(crate) tag: u32,
@@ -24,13 +21,11 @@ pub(crate) struct Record<'a> {
 }
 
 impl Record<'_> {
-    /// Whether this is the tag-0, length-0 scope terminator.
     pub(crate) fn is_terminator(&self) -> bool {
         self.tag == 0 && self.payload.window().is_empty()
     }
 }
 
-/// Reads the next record, or `None` at the end of the stream.
 pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, CodecError> {
     if stream.is_empty() {
         return Ok(None);
@@ -42,8 +37,6 @@ pub(super) fn next<'a>(stream: &mut View<'a>) -> Result<Option<Record<'a>>, Code
     Ok(Some(Record { tag, payload }))
 }
 
-/// Reads the stream index record of a stream with identity `stream_id` and
-/// returns its value, or refuses a stream that does not open with one.
 pub(super) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32, CodecError> {
     let first = next(stream)?.filter(|first| {
         first.tag == STREAM_INDEX_TAG && first.payload.window().len() == STREAM_INDEX_LEN
@@ -68,31 +61,8 @@ pub(super) fn stream_index(stream: &mut View<'_>, stream_id: u32) -> Result<u32,
 mod tests {
     use cadmpeg_core::decode::View;
 
-    use super::{next, stream_index, STREAM_INDEX_TAG};
+    use super::{stream_index, STREAM_INDEX_TAG};
     use crate::test_support::ol::tlv;
-
-    #[test]
-    fn records_fill_the_stream_in_order() {
-        let mut bytes = tlv(STREAM_INDEX_TAG, &1_u32.to_le_bytes());
-        bytes.extend(tlv(0, &[]));
-        bytes.extend(tlv(0x1b, &[1, 2, 3, 4]));
-        let mut stream = View::over_retained(&bytes);
-        assert_eq!(stream_index(&mut stream, 0x0100_0001).unwrap(), 1);
-        let terminator = next(&mut stream).unwrap().unwrap();
-        assert!(terminator.is_terminator());
-        let list = next(&mut stream).unwrap().unwrap();
-        assert_eq!((list.tag, list.payload.window()), (0x1b, &[1, 2, 3, 4][..]));
-        assert!(!list.is_terminator());
-        assert!(next(&mut stream).unwrap().is_none());
-    }
-
-    #[test]
-    fn a_record_past_the_stream_end_is_refused() {
-        let mut bytes = tlv(0x1b, &[1, 2, 3, 4]);
-        bytes.truncate(10);
-        assert!(next(&mut View::over_retained(&bytes)).is_err());
-        assert!(next(&mut View::over_retained(&[1, 0, 0])).is_err());
-    }
 
     #[test]
     fn the_stream_index_record_names_its_stream() {

@@ -3,6 +3,8 @@
 //! the patch, or the four sides of its parameter range.
 
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::planar::{bounds, encloses};
 use cadmpeg_ir::math::portable::Portable;
 
 use super::lift::lifted;
@@ -13,48 +15,29 @@ use super::{
 };
 use crate::schema::patch::{PatchData, TrimCurve};
 
-/// The largest gap between consecutive trim curves of a loop, as a fraction
-/// of the larger side of the parameter range.
 const LOOP_CLOSURE: f64 = 1e-6;
-/// How far a trim curve may leave the parameter range, as a fraction of the
-/// larger side of the range.
 const RANGE_SLACK: f64 = 1e-9;
-/// Samples of each knot span of a trim curve that outline its loop.
 const SPAN_SAMPLES: usize = 16;
-/// Samples that compare two edge curves.
 const SEAM_SAMPLES: usize = 8;
-/// The most trim curves of one patch.
 // resource-cap: MAX_TRIM_CURVES = 2
 const MAX_TRIM_CURVES: usize = 4096;
 
 type Uv = [f64; 2];
 
-/// The faces of one patch.
 #[derive(Debug)]
 pub(crate) struct Bounded {
-    /// One shell; one face for each outer trim loop, or one face bounded by
-    /// the sides of the parameter range.
     pub(crate) brep: Brep,
     pub(crate) trims: Trims,
-    /// An authored `uRange` or `vRange` does not lie in the knot domain.
     pub(crate) range_ignored: bool,
 }
 
-/// What became of the trim curves of a patch.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Trims {
     Absent,
-    /// The trim loops bound the faces. `region_assumed` states that an
-    /// authored loop direction disagrees with its nesting depth.
-    Read {
-        region_assumed: bool,
-    },
-    /// The trim loops do not bound a face, for the reason given; the face
-    /// is bounded by the sides of the parameter range.
+    Read { region_assumed: bool },
     Dropped(String),
 }
 
-/// The surface record of `patch`.
 fn surface(patch: &PatchData) -> Result<NurbsSurfaceRecord, String> {
     let u_count = patch.rows.len();
     let v_count = patch.rows.first().map_or(0, Vec::len);
@@ -92,7 +75,6 @@ fn surface(patch: &PatchData) -> Result<NurbsSurfaceRecord, String> {
     })
 }
 
-/// A straight parameter-space segment from `a` to `b` on `[0, 1]`.
 fn segment(a: Uv, b: Uv) -> Nurbs<2> {
     Nurbs {
         degree: 1,
@@ -110,12 +92,10 @@ fn natural_loop([u, v]: [Uv; 2]) -> Vec<Nurbs<2>> {
         .collect()
 }
 
-/// The larger side of `range`.
 fn size([u, v]: [Uv; 2]) -> f64 {
     (u[1] - u[0]).max(v[1] - v[0])
 }
 
-/// The trim curve `curve` restricted to its range.
 fn trim_curve(curve: &TrimCurve, range: [Uv; 2]) -> Result<Nurbs<2>, String> {
     let degree = usize::try_from(curve.degree).map_err(|_| "a trim degree overflows")?;
     if degree == 0 {
@@ -171,7 +151,6 @@ fn trim_curve(curve: &TrimCurve, range: [Uv; 2]) -> Result<Nurbs<2>, String> {
     Ok(nurbs)
 }
 
-/// Points along `curve` from its start, excluding its end.
 fn samples(curve: &Nurbs<2>) -> Vec<Uv> {
     let Some([low, high]) = curve.domain() else {
         return Vec::new();
@@ -204,7 +183,6 @@ fn end(curve: &Nurbs<2>) -> Option<Uv> {
     curve.point_at(curve.domain()?[1])
 }
 
-/// The trim loops of `patch`, each a closed chain of curves.
 fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, String> {
     if patch.trims.iter().map(Vec::len).sum::<usize>() > MAX_TRIM_CURVES {
         return Err(format!(
@@ -238,7 +216,6 @@ fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, S
     Ok(loops)
 }
 
-/// Twice the signed area of a closed polygon.
 fn area(polygon: &[Uv]) -> f64 {
     (0..polygon.len())
         .map(|index| {
@@ -248,41 +225,6 @@ fn area(polygon: &[Uv]) -> f64 {
         .sum()
 }
 
-/// The rounding of a crossing that [`inside`] computes, as a fraction of the
-/// largest `u` magnitude of its polygon.
-const CROSSING_ROUNDING: f64 = 16.0 * f64::EPSILON;
-
-/// Whether `point` is inside `polygon` by the even-odd rule.
-fn inside(polygon: &[Uv], point: Uv) -> bool {
-    let mut odd = false;
-    for index in 0..polygon.len() {
-        let [a, b] = [polygon[index], polygon[(index + 1) % polygon.len()]];
-        if (a[1] > point[1]) != (b[1] > point[1]) {
-            let x = a[0] + (point[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-            if point[0] < x {
-                odd = !odd;
-            }
-        }
-    }
-    odd
-}
-
-/// The box outside which [`inside`] is false for every point of the plane:
-/// the bounds of `polygon`, widened in `u` by the rounding of a crossing.
-fn reach(polygon: &[Uv]) -> [Uv; 2] {
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for point in polygon {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    let rounding = CROSSING_ROUNDING * low[0].abs().max(high[0].abs());
-    [[low[0] - rounding, low[1]], [high[0] + rounding, high[1]]]
-}
-
-/// Whether `point` is outside the box from `low` to `high`.
 fn outside([low, high]: [Uv; 2], point: Uv) -> bool {
     (0..2).any(|axis| point[axis] < low[axis] || point[axis] > high[axis])
 }
@@ -294,12 +236,10 @@ pub(crate) fn winding(curves: &[Nurbs<2>]) -> f64 {
     area(&polygon)
 }
 
-/// `curves` traversed the other way.
 pub(crate) fn reversed_loop(curves: &[Nurbs<2>]) -> Option<Vec<Nurbs<2>>> {
     curves.iter().rev().map(Nurbs::reversed).collect()
 }
 
-/// The loops of one face: the outer loop, then the inner loops.
 type FaceLoops = Vec<Vec<Nurbs<2>>>;
 
 /// The faces that `loops` bound by the even-odd rule: each loop at an even
@@ -323,19 +263,12 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
         .iter()
         .map(|polygon| polygon[SPAN_SAMPLES / 2 % polygon.len()])
         .collect();
-    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| reach(polygon)).collect();
-    let holders: Vec<Vec<usize>> = (0..loops.len())
-        .map(|index| {
-            (0..loops.len())
-                .filter(|other| {
-                    *other != index
-                        && !outside(reaches[*other], probes[index])
-                        && inside(&polygons[*other], probes[index])
-                })
-                .collect()
-        })
-        .collect();
-    let depth = |index: usize| holders[index].len();
+    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| bounds(polygon)).collect();
+    let nesting = Nesting::new(loops.len(), |outer, inner| {
+        !outside(reaches[outer], probes[inner])
+            && encloses(polygons[outer].iter().copied(), probes[inner])
+    });
+    let depth = |index: usize| nesting.around(index).len();
     let mut assumed = false;
     let mut oriented = Vec::with_capacity(loops.len());
     for (index, curves) in loops.into_iter().enumerate() {
@@ -349,7 +282,6 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
         });
     }
     let mut faces: Vec<FaceLoops> = Vec::new();
-    // The face of each outer loop.
     let mut slots: Vec<Option<usize>> = vec![None; oriented.len()];
     for (index, curves) in oriented.iter().enumerate() {
         if depth(index) % 2 == 0 {
@@ -357,21 +289,21 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             faces.push(vec![curves.clone()]);
         }
     }
-    for index in 0..oriented.len() {
+    for (index, curves) in oriented.iter().enumerate() {
         if depth(index) % 2 == 1 {
-            let parent = holders[index]
+            let parent = nesting
+                .around(index)
                 .iter()
                 .find(|holder| depth(**holder) + 1 == depth(index))
                 .ok_or_else(|| format!("trim loop {index} has no holding loop"))?;
             if let Some(slot) = slots[*parent] {
-                faces[slot].push(oriented[index].clone());
+                faces[slot].push(curves.clone());
             }
         }
     }
     Ok((faces, assumed))
 }
 
-/// Builds the B-rep records of the faces of one surface.
 struct Builder<'a> {
     surface: &'a NurbsSurfaceRecord,
     brep: Brep,
@@ -421,19 +353,6 @@ impl Builder<'_> {
         self.brep.vertices.len() - 1
     }
 
-    /// Whether every control point of `curve` lies within the tolerance of
-    /// its first.
-    fn collapsed(&self, curve: &NurbsCurveRecord<3>) -> bool {
-        curve
-            .points
-            .iter()
-            .all(|point| distance(*point, curve.points[0]) <= self.brep.tolerance)
-    }
-
-    /// Whether edge curve `known` runs along `curve` the other way: each
-    /// interior sample of either curve lies within the tolerance of the
-    /// other, and the nearest parameters on `known` of the samples of
-    /// `curve` decrease.
     fn opposite(&self, known: &NurbsCurveRecord<3>, curve: &NurbsCurveRecord<3>) -> bool {
         let (Some(known), Some(curve)) = (Nurbs::from_record(known), Nurbs::from_record(curve))
         else {
@@ -458,8 +377,6 @@ impl Builder<'_> {
         along.windows(2).all(|pair| pair[1] < pair[0])
     }
 
-    /// Adds the loop of parameter-space curves `curves` and returns its
-    /// index. `edges` holds the edges of the face so far.
     fn add_loop(
         &mut self,
         curves: &[Nurbs<2>],
@@ -485,7 +402,7 @@ impl Builder<'_> {
             self.brep.nurbs_pcurves.push(record(curve));
             let pcurve = (Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1);
             let [from, to] = [joints[index], joints[(index + 1) % count]];
-            if self.collapsed(space) {
+            if space.collapsed(self.brep.tolerance) {
                 poles.push((oriented.len().checked_sub(1), from, pcurve.1));
                 continue;
             }
@@ -557,7 +474,6 @@ impl Builder<'_> {
     }
 }
 
-/// The B-rep of the faces `faces` on `surface`.
 fn topology(
     surface: &NurbsSurfaceRecord,
     faces: &[FaceLoops],
@@ -593,9 +509,6 @@ fn topology(
     Ok(builder.brep)
 }
 
-/// The parameter range of `patch` and whether an authored range was set
-/// aside: the authored `uRange` and `vRange` where they lie in the knot
-/// domain, else the knot domain.
 fn parameter_range(
     patch: &PatchData,
     surface: &NurbsSurfaceRecord,
@@ -618,7 +531,6 @@ fn parameter_range(
     Ok((range, ignored))
 }
 
-/// The bounded faces of `patch`, in scene units.
 pub(crate) fn bounded(patch: &PatchData) -> Result<Bounded, String> {
     let surface = surface(patch)?;
     let (range, range_ignored) = parameter_range(patch, &surface)?;

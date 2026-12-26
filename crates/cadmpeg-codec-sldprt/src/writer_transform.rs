@@ -1,124 +1,189 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bake IR body placements into SLDPRT model-space geometry.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsError, sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SurfaceGeometry,
+    sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::tessellation::{MeshPlacementError, Meshed, Tessellation};
+use cadmpeg_ir::topology::body_placement::{placed_records, BodyCopies};
+use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
-/// Whether a body of `ir` states a placement other than the identity.
-pub(crate) fn places_bodies(ir: &CadIr) -> bool {
-    ir.geometry.bodies.iter().any(|body| {
-        body.transform
-            .is_some_and(|value| value != Transform::identity())
-    })
+fn placement(body: &Body) -> Option<Transform> {
+    body.transform
+        .filter(|value| *value != Transform::identity())
 }
 
-pub(crate) fn bake(ir: &mut CadIr) -> Result<(), CodecError> {
-    if !places_bodies(ir) {
-        return Ok(());
-    }
+pub(crate) fn places_bodies(ir: &CadIr) -> bool {
+    ir.geometry
+        .bodies
+        .iter()
+        .any(|body| placement(body).is_some())
+}
 
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .map(|value| (value.id.as_str(), value))
-        .collect::<HashMap<_, _>>();
-    let loops = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|value| (value.id.as_str(), value))
-        .collect::<HashMap<_, _>>();
-    let coedges = ir
-        .geometry
-        .coedges
-        .iter()
-        .map(|value| (value.id.as_str(), value))
-        .collect::<HashMap<_, _>>();
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|value| (value.id.as_str(), value))
-        .collect::<HashMap<_, _>>();
-    let vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|value| (value.id.as_str(), value))
-        .collect::<HashMap<_, _>>();
+struct Moves {
+    points: Vec<Option<Transform>>,
+    surfaces: Vec<Option<Transform>>,
+    curves: Vec<Option<Transform>>,
+}
 
-    let mut point_transforms = HashMap::new();
-    let mut surface_transforms = HashMap::new();
-    let mut curve_transforms = HashMap::new();
-    for body in &ir.geometry.bodies {
-        let transform = body.transform.unwrap_or_default();
-        check_rigid(transform).map_err(|error| naming(body.id.as_str(), error))?;
-        for region in ir.geometry.stated_body_regions(&body.id) {
-            for shell_id in region.stated_shells() {
-                let shell = shells.get(shell_id.as_str()).ok_or_else(|| {
-                    CodecError::Malformed("region references missing shell".into())
-                })?;
-                for face in ir.geometry.stated_shell_faces(&shell.id) {
-                    assign(&mut surface_transforms, face.surface.as_str(), transform)?;
-                    for loop_id in face.loops.stated() {
-                        let lp = loops.get(loop_id.as_str()).ok_or_else(|| {
-                            CodecError::Malformed("face references missing loop".into())
-                        })?;
-                        for coedge_id in lp.coedges() {
-                            let coedge = coedges.get(coedge_id.as_str()).ok_or_else(|| {
-                                CodecError::Malformed("loop references missing coedge".into())
-                            })?;
-                            let edge = edges.get(coedge.edge.as_str()).ok_or_else(|| {
-                                CodecError::Malformed("coedge references missing edge".into())
-                            })?;
-                            if let Some(curve) = edge.curve() {
-                                assign(&mut curve_transforms, curve.as_str(), transform)?;
-                            }
-                            for vertex_id in edge.vertices() {
-                                let vertex = vertices.get(vertex_id.as_str()).ok_or_else(|| {
-                                    CodecError::Malformed("edge references missing vertex".into())
-                                })?;
-                                assign(&mut point_transforms, vertex.point.as_str(), transform)?;
-                            }
-                        }
+#[derive(Debug, Default)]
+pub(crate) struct Restated {
+    pub(crate) fit_tolerances: HashMap<String, FitTolerance>,
+    pub(crate) coedges: Vec<String>,
+}
+
+impl Moves {
+    fn apply(
+        self,
+        geometry: &mut Topology,
+    ) -> Result<(Restated, HashSet<String>), (String, CodecError)> {
+        let mut restated = Restated::default();
+        let mut released = HashSet::new();
+        for (point, transform) in geometry.points.iter_mut().zip(self.points) {
+            if let Some(transform) = transform {
+                let placed = transform
+                    .apply_point(point.position().get())
+                    .ok_or_else(|| (point.id.as_str().to_owned(), non_finite_point()))?;
+                point.set_position(placed);
+            }
+        }
+        let fits = (geometry.procedural_surfaces.iter())
+            .map(|surface| (surface.id.as_str(), surface.cache_fit_tolerance()))
+            .chain(
+                (geometry.procedural_curves.iter())
+                    .map(|curve| (curve.id.as_str(), curve.cache_fit_tolerance())),
+            )
+            .collect::<HashMap<_, _>>();
+        let mut release = |carrier: &str, construction: String| {
+            if let Some(fit) = fits.get(construction.as_str()).copied().flatten() {
+                restated.fit_tolerances.insert(carrier.to_owned(), fit);
+            }
+            released.insert(construction);
+        };
+        let of_faces: HashSet<_> = geometry.faces.iter().map(|face| &face.surface).collect();
+        for (surface, transform) in geometry.surfaces.iter_mut().zip(self.surfaces) {
+            let Some(transform) = transform else {
+                continue;
+            };
+            let construction = (surface.geometry.procedural_construction())
+                .map(|construction| construction.as_str().to_owned());
+            match transform_surface(&mut surface.geometry, transform) {
+                Ok(()) => {
+                    if let Some(construction) = construction {
+                        release(surface.id.as_str(), construction);
                     }
+                }
+                Err(_) if !of_faces.contains(&surface.id) => {}
+                Err(error) => return Err((surface.id.as_str().to_owned(), error)),
+            }
+        }
+        let of_edges: HashSet<_> = (geometry.edges.iter())
+            .filter_map(|edge| edge.curve())
+            .collect();
+        let of_coedges: HashSet<_> = (geometry.coedges.iter())
+            .filter_map(|coedge| Some(&coedge.use_curve.as_ref()?.curve))
+            .collect();
+        let mut unplaced = HashSet::new();
+        for (curve, transform) in geometry.curves.iter_mut().zip(self.curves) {
+            let Some(transform) = transform else {
+                continue;
+            };
+            let construction = (curve.geometry.procedural_construction())
+                .map(|construction| construction.as_str().to_owned());
+            match transform_curve(&mut curve.geometry, transform) {
+                Ok(()) => {
+                    if let Some(construction) = construction {
+                        release(curve.id.as_str(), construction);
+                    }
+                }
+                Err(_) if of_coedges.contains(&curve.id) && !of_edges.contains(&curve.id) => {
+                    unplaced.insert(curve.id.clone());
+                }
+                Err(error) => return Err((curve.id.as_str().to_owned(), error)),
+            }
+        }
+        if !unplaced.is_empty() {
+            for coedge in &mut geometry.coedges {
+                if (coedge.use_curve.as_ref()).is_some_and(|use_| unplaced.contains(&use_.curve)) {
+                    coedge.use_curve = None;
+                    restated.coedges.push(coedge.id.as_str().to_owned());
                 }
             }
         }
+        released.extend(unplaced.iter().map(|curve| curve.as_str().to_owned()));
+        Ok((restated, released))
     }
+}
 
-    for point in &mut ir.geometry.points {
-        if let Some(transform) = point_transforms.get(point.id.as_str()) {
-            let placed = placed_point(*transform, point.position())
-                .map_err(|error| naming(point.id.as_str(), error))?;
-            point.set_position(placed);
+pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, CodecError> {
+    if !places_bodies(ir) {
+        return Ok(Restated::default());
+    }
+    for body in &ir.geometry.bodies {
+        if placement(body).is_some_and(|transform| !transform.is_proper_rigid()) {
+            return Err(naming(
+                body.id.as_str(),
+                CodecError::NotImplemented(
+                    "SLDPRT body transform must be a right-handed rigid transform".into(),
+                ),
+            ));
         }
     }
-    for surface in &mut ir.geometry.surfaces {
-        let Some(transform) = surface_transforms.get(surface.id.as_str()).copied() else {
-            continue;
-        };
-        transform_surface(&mut surface.geometry, transform)
-            .map_err(|error| naming(surface.id.as_str(), error))?;
+    let copies = BodyCopies::plan(&ir.geometry, "sldprt:writer", placement).map_err(|shared| {
+        CodecError::NotImplemented(format!(
+            "entity {} is shared by bodies with different transforms",
+            shared.id
+        ))
+    })?;
+    if let Some(copies) = copies {
+        copies.make(ctx, &mut ir.geometry)?;
     }
-    for curve in &mut ir.geometry.curves {
-        let Some(transform) = curve_transforms.get(curve.id.as_str()).copied() else {
-            continue;
-        };
-        transform_curve(&mut curve.geometry, transform)
-            .map_err(|error| naming(curve.id.as_str(), error))?;
+
+    let transforms = {
+        let moved = placed_records(&ir.geometry, placement);
+        let transform = |id: &str| moved.get(id).map(|(transform, _)| *transform);
+        let geometry = &ir.geometry;
+        Moves {
+            points: (geometry.points.iter())
+                .map(|point| transform(point.id.as_str()))
+                .collect(),
+            surfaces: (geometry.surfaces.iter())
+                .map(|surface| transform(surface.id.as_str()))
+                .collect(),
+            curves: (geometry.curves.iter())
+                .map(|curve| transform(curve.id.as_str()))
+                .collect(),
+        }
+    };
+    let (restated, released) = transforms
+        .apply(&mut ir.geometry)
+        .map_err(|(record, error)| {
+            let error = naming(&record, error);
+            match placed_records(&ir.geometry, placement).get(record.as_str()) {
+                Some((_, body)) => naming(body.as_str(), error),
+                None => error,
+            }
+        })?;
+    if !released.is_empty() {
+        drop_unused_carriers(ctx, ir, &[], |carrier| {
+            released.contains(match carrier {
+                Carrier::Surface(_) => return false,
+                Carrier::Curve(curve) => curve.id.as_str(),
+                Carrier::ProceduralSurface(surface) => surface.id.as_str(),
+                Carrier::ProceduralCurve(curve) => curve.id.as_str(),
+            })
+        })?;
     }
     if !ir.model.tessellations.is_empty() {
         let transforms = ir
@@ -164,11 +229,9 @@ pub(crate) fn bake(ir: &mut CadIr) -> Result<(), CodecError> {
         .bodies
         .iter_mut()
         .for_each(|body| body.transform = None);
-    Ok(())
+    Ok(restated)
 }
 
-/// `error` with its message opened by `id`, the record whose bake it
-/// refuses, so that the body-drop pass leaves out the body that owns it.
 fn naming(id: &str, error: CodecError) -> CodecError {
     match error {
         CodecError::NotImplemented(message) => {
@@ -179,29 +242,11 @@ fn naming(id: &str, error: CodecError) -> CodecError {
     }
 }
 
-/// `error` naming the body `owner` of the tessellation whose bake it
-/// refuses.
 fn naming_owner(owner: Option<&cadmpeg_ir::ids::BodyId>, error: CodecError) -> CodecError {
     match owner {
         Some(body) => naming(body.as_str(), error),
         None => error,
     }
-}
-
-fn assign(
-    assignments: &mut HashMap<String, Transform>,
-    id: &str,
-    transform: Transform,
-) -> Result<(), CodecError> {
-    if assignments
-        .insert(id.to_string(), transform)
-        .is_some_and(|current| current != transform)
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "entity {id} is shared by bodies with different transforms"
-        )));
-    }
-    Ok(())
 }
 
 const NON_FINITE_POINT: &str = "baked body placement produced a non-finite point";
@@ -223,125 +268,22 @@ fn sampled_edit_error(error: GeometryLayoutError) -> CodecError {
     }
 }
 
-/// Places a point, refusing a placement that leaves the finite range.
-fn placed_point(transform: Transform, point: FinitePoint3) -> Result<FinitePoint3, CodecError> {
-    transform
-        .apply_point(point.get())
-        .ok_or_else(non_finite_point)
-}
-
-/// Places a direction, refusing a placement that leaves the finite range.
-fn placed_vector(transform: Transform, vector: Vector3) -> Result<Vector3, CodecError> {
-    transform
-        .apply_vector(vector)
-        .map(cadmpeg_ir::units::FiniteVector3::get)
-        .ok_or_else(non_finite_vector)
-}
-
-fn placed_frame(
-    transform: Transform,
-    frame: OrthonormalFrame3,
-    refusal: &'static str,
-) -> Result<OrthonormalFrame3, CodecError> {
-    let axis = placed_vector(transform, *frame.axis().as_raw())?;
-    let reference = placed_vector(transform, *frame.reference().as_raw())?;
-    OrthonormalFrame3::new(axis, reference).ok_or_else(|| CodecError::malformed(refusal))
-}
-
-fn check_rigid(transform: Transform) -> Result<(), CodecError> {
-    if !transform.is_proper_rigid() {
-        return Err(CodecError::NotImplemented(
-            "SLDPRT body transform must be a right-handed rigid transform".into(),
-        ));
-    }
-    Ok(())
+fn composed(transform: Transform, placed: &Transform) -> Result<Transform, CodecError> {
+    transform.compose(*placed).map_err(|error| {
+        CodecError::NotImplemented(format!("invalid transformed carrier: {error}"))
+    })
 }
 
 fn transform_surface(
     geometry: &mut SurfaceGeometry,
     transform: Transform,
 ) -> Result<(), CodecError> {
+    if let SurfaceGeometry::Procedural { cache, .. } = geometry {
+        if let Some(solved) = cache.take() {
+            *geometry = SurfaceGeometry::Solved(solved);
+        }
+    }
     match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = placed_point(transform, plane_surface.origin())?;
-            let frame = placed_frame(
-                transform,
-                *plane_surface.frame(),
-                "PlaneSurface.normal/u_axis must form an orthonormal frame",
-            )?;
-            *plane_surface = cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame);
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = placed_point(transform, cylinder_surface.origin())?;
-            let frame = placed_frame(
-                transform,
-                *cylinder_surface.frame(),
-                "CylinderSurface.axis/ref_direction must form an orthonormal frame",
-            )?;
-            *cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::new(
-                origin,
-                frame,
-                cylinder_surface.radius(),
-            );
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let origin = placed_point(transform, cone_surface.origin())?;
-            let frame = placed_frame(
-                transform,
-                *cone_surface.frame(),
-                "ConeSurface.axis/ref_direction must form an orthonormal frame",
-            )?;
-            *cone_surface = cadmpeg_ir::geometry::analytic::ConeSurface::new(
-                origin,
-                frame,
-                cone_surface.radius(),
-                cone_surface.ratio(),
-                cone_surface.half_angle(),
-            );
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) => {
-            let center = placed_point(transform, sphere_surface.center())?;
-            let frame = placed_frame(
-                transform,
-                *sphere_surface.frame(),
-                "SphereSurface.axis/ref_direction must form an orthonormal frame",
-            )?;
-            *sphere_surface = cadmpeg_ir::geometry::analytic::SphereSurface::new(
-                center,
-                frame,
-                sphere_surface.radius(),
-            );
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = placed_point(transform, torus_surface.center())?;
-            let frame = placed_frame(
-                transform,
-                *torus_surface.frame(),
-                "TorusSurface.axis/ref_direction must form an orthonormal frame",
-            )?;
-            *torus_surface =
-                cadmpeg_ir::geometry::analytic::TorusSurface::with_parameter_frame_reversed(
-                    center,
-                    frame,
-                    torus_surface.major_radius(),
-                    torus_surface.minor_radius(),
-                    torus_surface.parameter_frame_reversed(),
-                );
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-            nurbs
-                .try_map_control_points(|_, point| {
-                    transform
-                        .apply_point(point.get())
-                        .ok_or_else(|| NurbsError::EditRefused(NON_FINITE_POINT.to_string()))
-                })
-                .map_err(|error| match error {
-                    NurbsError::EditRefused(message) => CodecError::NotImplemented(message),
-                    error => {
-                        CodecError::malformed(format_args!("invalid transformed NURBS: {error}"))
-                    }
-                })?;
-        }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(surface)) => {
             surface
                 .edit_vertices(|points| {
@@ -357,133 +299,48 @@ fn transform_surface(
                 })
                 .map_err(sampled_edit_error)?;
         }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed)) => {
+            placed.set_transform(composed(transform, placed.transform())?);
+        }
         SurfaceGeometry::Procedural { .. }
         | SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => {
             return Err(CodecError::NotImplemented(
                 "SLDPRT cannot transform a non-explicit surface".into(),
             ))
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed)) => {
-            let composed = transform.compose(*placed.transform()).map_err(|error| {
-                CodecError::NotImplemented(format!("invalid transformed carrier: {error}"))
-            })?;
-            placed.set_transform(composed);
+        SurfaceGeometry::Solved(solved) => {
+            *solved = placed_surface(transform, solved).ok_or_else(non_finite_point)?;
         }
     }
     Ok(())
 }
 
 fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result<(), CodecError> {
+    if let CurveGeometry::Procedural { cache, .. } = geometry {
+        if let Some(solved) = cache.take() {
+            *geometry = CurveGeometry::Solved(solved);
+        }
+    }
     match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let origin = placed_point(transform, line_curve.origin())?;
-            let direction =
-                UnitVector3::new(placed_vector(transform, *line_curve.direction().as_raw())?)
-                    .ok_or_else(|| {
-                        CodecError::malformed("LineCurve.direction must have unit length")
-                    })?;
-            *line_curve = cadmpeg_ir::geometry::analytic::LineCurve::new(origin, direction);
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let center = placed_point(transform, circle_curve.center())?;
-            let frame = placed_frame(
-                transform,
-                *circle_curve.frame(),
-                "CircleCurve.axis/ref_direction must form an orthonormal frame",
-            )?;
-            *circle_curve = cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                center,
-                frame,
-                circle_curve.radius(),
-            );
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let center = placed_point(transform, ellipse_curve.center())?;
-            let frame = placed_frame(
-                transform,
-                *ellipse_curve.frame(),
-                "EllipseCurve.axis/major_direction must form an orthonormal frame",
-            )?;
-            *ellipse_curve = cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                center,
-                frame,
-                ellipse_curve.major_radius(),
-                ellipse_curve.minor_radius(),
-            )
-            .map_err(CodecError::malformed)?;
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            nurbs
-                .try_map_control_points(|_, point| {
-                    transform
-                        .apply_point(point.get())
-                        .ok_or_else(|| NurbsError::EditRefused(NON_FINITE_POINT.to_string()))
-                })
-                .map_err(|error| match error {
-                    NurbsError::EditRefused(message) => CodecError::NotImplemented(message),
-                    error => {
-                        CodecError::malformed(format_args!("invalid transformed NURBS: {error}"))
-                    }
-                })?;
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)) => {
-            polyline
-                .edit_samples(|samples| {
-                    samples.edit_points(|point| {
-                        *point = transform
-                            .apply_point(*point)
-                            .ok_or_else(|| {
-                                GeometryLayoutError::EditRefused(NON_FINITE_POINT.to_string())
-                            })?
-                            .get();
-                        Ok(())
-                    })
-                })
-                .map_err(sampled_edit_error)?;
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola_curve)) => {
-            let vertex = placed_point(transform, parabola_curve.vertex())?;
-            let frame = placed_frame(
-                transform,
-                *parabola_curve.frame(),
-                "ParabolaCurve.axis/major_direction must form an orthonormal frame",
-            )?;
-            *parabola_curve = cadmpeg_ir::geometry::analytic::ParabolaCurve::new(
-                vertex,
-                frame,
-                parabola_curve.focal_distance(),
-            );
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) => {
-            let center = placed_point(transform, hyperbola_curve.center())?;
-            let frame = placed_frame(
-                transform,
-                *hyperbola_curve.frame(),
-                "HyperbolaCurve.axis/major_direction must form an orthonormal frame",
-            )?;
-            *hyperbola_curve = cadmpeg_ir::geometry::analytic::HyperbolaCurve::new(
-                center,
-                frame,
-                hyperbola_curve.major_radius(),
-                hyperbola_curve.minor_radius(),
-            );
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate_curve)) => {
-            let point = placed_point(transform, degenerate_curve.point())?;
-            *degenerate_curve = cadmpeg_ir::geometry::analytic::DegenerateCurve::new(point);
-        }
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. }) => {}
-        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed)) => {
-            let composed = transform.compose(*placed.transform()).map_err(|error| {
-                CodecError::NotImplemented(format!("invalid transformed carrier: {error}"))
-            })?;
-            placed.set_transform(composed);
+        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed))
+            if !matches!(
+                placed.basis().unplaced(),
+                SolvedCurveGeometry::Composite { .. }
+            ) =>
+        {
+            placed.set_transform(composed(transform, placed.transform())?);
         }
         CurveGeometry::Procedural { .. }
-        | CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => {
+        | CurveGeometry::Solved(
+            SolvedCurveGeometry::Unknown { .. } | SolvedCurveGeometry::Transformed(_),
+        ) => {
             return Err(CodecError::NotImplemented(
                 "cannot bake a transform into a non-explicit curve".into(),
             ));
+        }
+        CurveGeometry::Solved(solved) => {
+            *solved = placed_curve(transform, solved).ok_or_else(non_finite_point)?;
         }
     }
     Ok(())
@@ -491,45 +348,37 @@ fn transform_curve(geometry: &mut CurveGeometry, transform: Transform) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{placed_point, placed_vector, transform_curve, transform_surface};
+    use super::{bake, transform_curve, transform_surface};
+    use cadmpeg_core::decode::test_support::service_decode_context;
     use cadmpeg_core::CodecError;
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::curve_point;
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::sampled::{PolygonalSurface, PolylineCurve, PolylineSamples};
     use cadmpeg_ir::geometry::{
         CurveGeometry, PlacedCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
+    use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{
+        BodyKind, CoedgeUseCurve, EdgeCarrier, FaceLoops, Loop, LoopBoundary, ParameterInterval,
+        Region, Shell, ShellMember,
+    };
     use cadmpeg_ir::transform::Transform;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::CadIr;
+    use cadmpeg_test_support::model::{id, push_vertex};
 
     fn maximum_translation() -> Transform {
-        Transform::affine([
-            [1.0, 0.0, 0.0, f64::MAX],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("a finite translation is admitted")
+        cadmpeg_test_support::model::translate(f64::MAX, 0.0, 0.0)
     }
 
     #[test]
     fn admitted_point_overflow_is_not_implemented() {
-        let error = placed_point(
-            maximum_translation(),
-            FinitePoint3::new(Point3::new(f64::MAX, 0.0, 0.0)).expect("a finite point"),
-        )
-        .expect_err("the admitted operands overflow");
-        assert!(matches!(error, CodecError::NotImplemented(_)));
-    }
-
-    #[test]
-    fn admitted_direction_overflow_is_not_implemented() {
-        let rotation = Transform::affine([
-            [0.8, 0.6, 0.0, 0.0],
-            [-0.6, 0.8, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("a finite rotation is admitted");
-        let error = placed_vector(rotation, Vector3::new(f64::MAX, f64::MAX, 0.0))
+        let mut curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(f64::MAX, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                .expect("a finite line is admitted"),
+        ));
+        let error = transform_curve(&mut curve, maximum_translation())
             .expect_err("the admitted operands overflow");
         assert!(matches!(error, CodecError::NotImplemented(_)));
     }
@@ -584,7 +433,6 @@ mod tests {
 
     #[test]
     fn a_placed_torus_keeps_its_reversed_parameter_frame() {
-        use cadmpeg_ir::eval::admission::EvaluationAdmission;
         use cadmpeg_ir::eval::decode::surface_point;
         use cadmpeg_ir::geometry::analytic::TorusSurface;
 
@@ -663,13 +511,133 @@ mod tests {
         .unwrap();
         transform_curve(&mut geometry, rotation).unwrap();
         assert_eq!(
-            cadmpeg_ir::eval::decode::curve_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &geometry,
-                0.0
-            )
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            curve_point(EvaluationAdmission::Standard, &geometry, 0.0)
+                .map(cadmpeg_ir::units::FinitePoint3::get),
             Ok(Point3::new(0.0, 0.0, -2.0))
         );
+    }
+
+    fn shifted() -> Transform {
+        Transform::affine([
+            [1.0, 0.0, 0.0, 25.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap()
+    }
+
+    fn positions(ir: &CadIr) -> (Vec<Point3>, Vec<Point3>) {
+        let starts = ir.geometry.curves.iter().map(|curve| {
+            curve_point(EvaluationAdmission::Standard, &curve.geometry, 0.0)
+                .unwrap()
+                .get()
+        });
+        let points = ir.geometry.points.iter();
+        (
+            points.map(|point| point.position().get()).collect(),
+            starts.collect(),
+        )
+    }
+
+    fn baked(mut ir: CadIr) -> CadIr {
+        bake(&service_decode_context(), &mut ir).unwrap();
+        ir
+    }
+
+    #[test]
+    fn a_placed_body_moves_each_point_and_curve_that_it_uses() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let geometry = &mut ir.geometry;
+        let mut curve = |key: &str| {
+            let mut curve = geometry.curves[0].clone();
+            curve.id = id(CurveId::mint, "curve", key);
+            geometry.curves.push(curve);
+            id(CurveId::mint, "curve", key)
+        };
+        let [beside, wire] = [curve("beside"), curve("wire")];
+        geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
+            curve: beside,
+            parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+        });
+        let mut edge = geometry.edges[0].clone();
+        edge.id = id(EdgeId::mint, "edge", "wire");
+        edge.carrier = EdgeCarrier::unbounded(Some(wire));
+        geometry.edges.push(edge);
+        geometry.shells[0].members = vec![
+            ShellMember::WireEdge {
+                id: id(EdgeId::mint, "edge", "wire"),
+            },
+            ShellMember::FreeVertex {
+                id: id(VertexId::mint, "vertex", "free"),
+            },
+        ];
+        let mut loops: Vec<_> = geometry.faces[0].loops.stated().cloned().collect();
+        loops.push(id(LoopId::mint, "loop", "tip"));
+        geometry.faces[0].loops = FaceLoops::unspecified(loops);
+        geometry.loops.push(Loop {
+            id: id(LoopId::mint, "loop", "tip"),
+            face: geometry.faces[0].id.clone(),
+            boundary: LoopBoundary::Vertex {
+                vertex: id(VertexId::mint, "vertex", "tip"),
+                pcurves: Vec::new(),
+            },
+        });
+        for key in ["free", "tip"] {
+            push_vertex(&mut ir, key, Point3::new(1.0, 2.0, 0.0));
+        }
+
+        let (points, curves) = positions(&ir);
+        ir.geometry.bodies[0].transform = Some(shifted());
+        let shift = |position: Point3| shifted().apply_point(position).unwrap().get();
+        assert_eq!(
+            positions(&baked(ir)),
+            (
+                points.into_iter().map(shift).collect(),
+                curves.into_iter().map(shift).collect()
+            )
+        );
+    }
+
+    #[test]
+    fn a_body_under_another_placement_moves_its_own_copy_of_a_shared_edge() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let body = id(BodyId::mint, "body", "wire");
+        let region = id(RegionId::mint, "region", "wire");
+        let shell = id(ShellId::mint, "shell", "wire");
+        let mut members = Shell::new(shell.clone(), region.clone());
+        members.members = vec![ShellMember::WireEdge {
+            id: ir.geometry.edges[0].id.clone(),
+        }];
+        ir.geometry.shells.push(members);
+        ir.geometry
+            .regions
+            .push(Region::new(region, body.clone(), vec![shell]));
+        let mut wire = ir.geometry.bodies[0].clone();
+        wire.id = body;
+        wire.kind = BodyKind::Wire;
+        wire.transform = Some(shifted());
+        ir.geometry.bodies.push(wire);
+
+        let (points, curves) = positions(&ir);
+        let ends = ir.geometry.edges[0].vertices().cloned().collect::<Vec<_>>();
+        let moved = [0, 1].map(|end| {
+            let vertex = &ir.geometry.vertices;
+            let vertex = vertex.iter().position(|vertex| vertex.id == ends[end]);
+            shifted()
+                .apply_point(points[vertex.unwrap()])
+                .unwrap()
+                .get()
+        });
+        let baked = baked(ir);
+        let (placed_points, placed_curves) = positions(&baked);
+        assert_eq!(placed_points[..points.len()], points);
+        assert_eq!(placed_points[points.len()..], moved);
+        assert_eq!(placed_curves[..curves.len()], curves);
+        let start = shifted().apply_point(curves[0]).unwrap().get();
+        assert_eq!(placed_curves[curves.len()..], [start]);
+        let [ShellMember::WireEdge { id }] = &baked.geometry.shells[1].members[..] else {
+            panic!("the wire body holds one edge");
+        };
+        assert_eq!(*id, baked.geometry.edges.last().unwrap().id);
     }
 }

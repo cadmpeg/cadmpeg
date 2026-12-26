@@ -8,19 +8,17 @@
 //! Relation, decode, and projection unit tests for the design modules.
 
 use crate::design::constraints::project_sketch_constraints;
-use crate::design::decode::operands::face_operand_frames::has_typed_edge_treatment_group;
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::decode::sketch::bind_sketch_graph;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::test_support::parameter_record;
 use crate::design::test_support::project_sketch_design;
-use crate::design::{design_feature_family, is_localized_edge_treatment, DesignFeatureFamily};
-use crate::ids::feature_input_topology_id;
-use crate::ids::{
+use cadmpeg_f3d_native::ids::feature_input_topology_id;
+use cadmpeg_f3d_native::ids::{
     neutral_dimension_constraint_id, neutral_feature_id_parts, neutral_parameter_id_parts,
     neutral_sketch_curve_id, neutral_sketch_point_id,
 };
-use crate::records::{
+use cadmpeg_f3d_native::records::{
     entity_header::{DesignEntityHeader, DESIGN_MODULE_SKETCH},
     sketch_geometry::SketchPoint,
     sketch_placement::DesignSketchPlacement,
@@ -28,147 +26,6 @@ use crate::records::{
 };
 use cadmpeg_ir::math::Point2;
 use std::collections::HashSet;
-
-#[test]
-fn feature_family_tokens_select_canonical_families() {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let family = |token: &str| {
-        design_feature_family(
-            &DesignFeatureKind::try_from(token.to_owned()).expect("nonempty family name"),
-        )
-    };
-    let localized = |kind: DesignFeatureKind, stored: Option<&str>| {
-        let mut scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#1", kind, 1);
-        scope.source_kind = stored.map(str::to_owned);
-        is_localized_edge_treatment(&scope)
-    };
-    assert_eq!(family("As-built"), Some(DesignFeatureFamily::Assemble));
-    assert_eq!(family("Fillet"), Some(DesignFeatureFamily::Fillet));
-    assert_eq!(family("Chamfer"), Some(DesignFeatureFamily::Chamfer));
-    assert!(has_typed_edge_treatment_group(&DesignFeatureKind::Fillet));
-    assert!(has_typed_edge_treatment_group(&DesignFeatureKind::Chamfer));
-    for stored in [
-        "Congé",
-        "Abrundung",
-        "Arredondamento",
-        "Empalme",
-        "フィレット",
-    ] {
-        assert!(localized(DesignFeatureKind::Fillet, Some(stored)));
-    }
-    for stored in ["Chanfrein", "Chaflán", "面取り"] {
-        assert!(localized(DesignFeatureKind::Chamfer, Some(stored)));
-    }
-    assert!(!localized(DesignFeatureKind::Fillet, None));
-    assert!(!localized(DesignFeatureKind::Chamfer, None));
-    assert!(!localized(
-        DesignFeatureKind::try_from("unknown".to_owned()).expect("native family name"),
-        None
-    ));
-    assert_eq!(
-        family("C-Pattern"),
-        Some(DesignFeatureFamily::CircularPattern)
-    );
-    assert_eq!(
-        family("ReplaceFace"),
-        Some(DesignFeatureFamily::ReplaceFace)
-    );
-    assert_eq!(family("SpirePrimitive"), Some(DesignFeatureFamily::Coil));
-    assert_eq!(family("Hem"), Some(DesignFeatureFamily::SheetMetalHem));
-    assert_eq!(family("Bend"), Some(DesignFeatureFamily::SheetMetalBend));
-    assert_eq!(
-        family("ConvertToSheetMetal"),
-        Some(DesignFeatureFamily::SheetMetalConvert)
-    );
-    assert!(
-        crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
-            &DesignFeatureKind::Hem
-        )
-    );
-    assert_eq!(
-        family("SurfacePatch"),
-        Some(DesignFeatureFamily::SurfacePatch)
-    );
-    assert!(
-        crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
-            &DesignFeatureKind::SurfacePatch
-        )
-    );
-    assert!(
-        crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
-            &DesignFeatureKind::WorkPoint
-        )
-    );
-    assert_eq!(
-        family("SurfaceRuled"),
-        Some(DesignFeatureFamily::SurfaceRuled)
-    );
-    assert_eq!(
-        family("BoundaryFill"),
-        Some(DesignFeatureFamily::BoundaryFill)
-    );
-    assert_eq!(
-        family("SurfaceTrim"),
-        Some(DesignFeatureFamily::SurfaceTrim)
-    );
-    assert_eq!(family("Hole"), Some(DesignFeatureFamily::Hole));
-    assert!(
-        crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
-            &DesignFeatureKind::Hole
-        )
-    );
-    assert!(
-        crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
-            &DesignFeatureKind::RPattern
-        )
-    );
-    assert!(
-        crate::design::decode::operands::edge_operands::has_edge_recipe_operands(
-            &DesignFeatureKind::RectangularPattern
-        )
-    );
-    assert_eq!(
-        crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta(
-            &DesignFeatureKind::Hole
-        ),
-        5
-    );
-    assert_eq!(
-        crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta(
-            &DesignFeatureKind::RPattern
-        ),
-        5
-    );
-    assert_eq!(
-        crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta(
-            &DesignFeatureKind::RectangularPattern
-        ),
-        5
-    );
-    assert!(
-        !crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
-            &DesignFeatureKind::Hole,
-            4
-        )
-    );
-    assert!(
-        !crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
-            &DesignFeatureKind::RPattern,
-            4
-        )
-    );
-    assert!(
-        !crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
-            &DesignFeatureKind::RectangularPattern,
-            4
-        )
-    );
-    assert_eq!(family("Emboss"), Some(DesignFeatureFamily::Emboss));
-    assert_eq!(family("Split"), Some(DesignFeatureFamily::Split));
-    assert_eq!(family("Loft"), Some(DesignFeatureFamily::Loft));
-    assert_eq!(family("Sweep"), Some(DesignFeatureFamily::Sweep));
-    assert_eq!(family("Pipe"), Some(DesignFeatureFamily::Pipe));
-}
 
 #[test]
 fn feature_identity_uses_stream_family_ordinal_and_scope_record() {
@@ -252,12 +109,12 @@ fn sketch_geometry_identity_uses_owner_and_native_persistent_ids() {
     let spatial = SpatialSketchId::mint("f3d:model:spatial-sketch#Design/A@10").unwrap();
     let other_spatial = SpatialSketchId::mint("f3d:model:spatial-sketch#Design/A@11").unwrap();
     assert_ne!(
-        crate::ids::neutral_spatial_sketch_point_id(&spatial, 42),
-        crate::ids::neutral_spatial_sketch_point_id(&other_spatial, 42)
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&spatial, 42),
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&other_spatial, 42)
     );
     assert_ne!(
-        crate::ids::neutral_spatial_sketch_curve_id(&spatial, 42, 0),
-        crate::ids::neutral_spatial_sketch_curve_id(&other_spatial, 42, 0)
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&spatial, 42, 0),
+        cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&other_spatial, 42, 0)
     );
 }
 
@@ -284,64 +141,82 @@ fn governing_dimension_identity_uses_parameter_identity() {
 fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
     let placement = |stream: &str| DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
 
         id: format!("f3d:{stream}:design-sketch-placement#0"),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("{stream}_100"))
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "{stream}_100"
+        ))
+        .expect("valid entity ID"),
 
         visibility: None,
 
-        class_tag: crate::records::references::DesignClassTag::try_from("356".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "356".to_owned(),
+        )
+        .unwrap(),
         record_index: 11,
 
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
-    };
-    let header = |stream: &str| DesignEntityHeader {
-        id: format!("f3d:{stream}:design-entity-header#0"),
-        byte_offset: 0,
-
-        entity_id: crate::records::identity::DesignEntityId::try_from(format!("{stream}_100"))
-            .expect("valid entity ID"),
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
-        optional_slot_present: true,
-        registration: crate::records::entity_header::DesignEntityRegistration::new(
-            Some(DESIGN_MODULE_SKETCH.to_owned()),
-            Some(crate::records::entity_header::SketchHeaderReferences {
-                record_reference: None,
-                record_reference_offset: 0,
-                references: vec![30]
-                    .into_iter()
-                    .zip(vec![0])
-                    .map(|(value, offset)| crate::records::identity::Located { value, offset })
-                    .collect(),
-            }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
         )
-        .expect("valid module registration"),
+        .unwrap(),
     };
+    let header =
+        |stream: &str| DesignEntityHeader {
+            id: format!("f3d:{stream}:design-entity-header#0"),
+            byte_offset: 0,
+
+            entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+                "{stream}_100"
+            ))
+            .expect("valid entity ID"),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            optional_slot_present: true,
+            registration:
+                cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+                    Some(DESIGN_MODULE_SKETCH.to_owned()),
+                    Some(
+                        cadmpeg_f3d_native::records::entity_header::SketchHeaderReferences {
+                            record_reference: None,
+                            record_reference_offset: 0,
+                            references: vec![30]
+                                .into_iter()
+                                .zip(vec![0])
+                                .map(|(value, offset)| {
+                                    cadmpeg_f3d_native::records::identity::Located { value, offset }
+                                })
+                                .collect(),
+                        },
+                    ),
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
+                )
+                .expect("valid module registration"),
+        };
     let point = |stream: &str| {
-        SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: format!("f3d:{stream}:sketch-point#0"),
             record_index: 20,
             owner_reference: None,
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("301".to_owned())
                 .unwrap(),
             byte_offset: 0,
             coordinate_offset: 89,
-            companion: crate::records::sketch_geometry::SketchPointCompanion {
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                 incident_curves: Vec::new(),
             },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                20,
-                crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+                std::num::NonZeroU64::new(20).unwrap(),
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,
             ),
@@ -351,29 +226,38 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
         .unwrap()
     };
     let relation = |stream: &str| {
-        SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-            id: format!("f3d:{stream}:sketch-relation#30"),
-            record_index: 30,
-            class_tag: crate::records::references::DesignClassTag::try_from("302".to_owned())
+        SketchRelation::try_new(
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+                id: format!("f3d:{stream}:sketch-relation#30"),
+                record_index: 30,
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "302".to_owned(),
+                )
                 .unwrap(),
-            byte_offset: 0,
-            state_offset: 0,
-            owner_reference: 100,
-            owner_entity_id: None,
-            auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
-            rectangular_counted_reference_count: None,
-            members: (vec![SketchRelationMember::from_index(20)])
-                .try_into()
-                .expect("uniform member resolution"),
-            owner_reference_offset: 0,
-            definition: crate::records::sketch_relations::SketchRelationDefinition::new(0, None)
-                .expect("valid relation definition"),
-            entity_genesis: None,
-            return_members: (vec![SketchRelationReturnMember::from_index(20)])
-                .try_into()
-                .expect("uniform member resolution"),
-            raw_bytes: vec![0; 160],
-        })
+                byte_offset: 0,
+                state_offset: 0,
+                owner_reference: 100,
+                owner_entity_id: None,
+                auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                    Vec::new(),
+                ),
+                rectangular_counted_reference_count: None,
+                members: (vec![SketchRelationMember::from_index(20)])
+                    .try_into()
+                    .expect("uniform member resolution"),
+                owner_reference_offset: 0,
+                definition:
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                        0, None,
+                    )
+                    .expect("valid relation definition"),
+                entity_genesis: None,
+                return_members: (vec![SketchRelationReturnMember::from_index(20)])
+                    .try_into()
+                    .expect("uniform member resolution"),
+                raw_bytes: vec![0; 160],
+            },
+        )
         .unwrap()
     };
 
@@ -406,7 +290,10 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
 
     let mut overflowing_header = header("A");
     overflowing_header.entity_id =
-        crate::records::identity::DesignEntityId::from_parts("A", u64::from(u32::MAX) + 101);
+        cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
+            "A",
+            u64::from(u32::MAX) + 101,
+        );
     let mut losses = Vec::new();
     bind_sketch_graph(
         &[overflowing_header],
@@ -439,6 +326,7 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
             (&points, &[], &[]),
             &relations,
             &entities,
+            1.0e-6,
         )
     })
     .unwrap();
@@ -517,83 +405,4 @@ fn design_streams_scope_sketch_graphs_identities_and_parameter_names() {
             .len(),
         3
     );
-}
-
-#[test]
-fn spanish_and_japanese_feature_labels_resolve_via_their_class_guids() {
-    use crate::design::decode::scopes::parameter_scope::{
-        family::from_type_guid, scope_feature_kind,
-    };
-    use crate::records::feature::scope::DesignFeatureKind;
-
-    for (guid, label, expected) in [
-        (
-            "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
-            "押し出し",
-            DesignFeatureKind::Extrude,
-        ),
-        (
-            "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
-            "Extruir",
-            DesignFeatureKind::Extrude,
-        ),
-        (
-            "A07D5F17-68CB-464D-9935-BF68E98A865F",
-            "Empalme",
-            DesignFeatureKind::Fillet,
-        ),
-        (
-            "A07D5F17-68CB-464D-9935-BF68E98A865F",
-            "フィレット",
-            DesignFeatureKind::Fillet,
-        ),
-        (
-            "8DA771B7-52ED-42FC-94E2-2353FE141373",
-            "スケッチ",
-            DesignFeatureKind::Sketch,
-        ),
-        (
-            "8DA771B7-52ED-42FC-94E2-2353FE141373",
-            "Boceto",
-            DesignFeatureKind::Sketch,
-        ),
-        (
-            "D869265F-F339-4751-A066-91D30F81FF08",
-            "PlanoDeObra",
-            DesignFeatureKind::WorkPlane,
-        ),
-        (
-            "B6678572-C095-4DD1-9348-614677DD0B4A",
-            "Solevación",
-            DesignFeatureKind::Loft,
-        ),
-        (
-            "04A353F2-AA37-4163-9D4D-A07A7AA9AFA5",
-            "EsferaPrimitiva",
-            DesignFeatureKind::SpherePrimitive,
-        ),
-        (
-            "548B7CBE-2184-4DB5-8B56-24418E5005DF",
-            "Escala",
-            DesignFeatureKind::Scale,
-        ),
-        (
-            "E8063467-BC05-4688-8196-AECB90F0EFEE",
-            "Vaciado",
-            DesignFeatureKind::Shell,
-        ),
-        (
-            "F757D611-217B-4B72-9C41-B617BDCE43DA",
-            "Chaflán",
-            DesignFeatureKind::Chamfer,
-        ),
-    ] {
-        let family = from_type_guid(guid);
-        assert_eq!(family, Some(expected.clone()), "{label}");
-        assert_eq!(
-            scope_feature_kind(label, family.as_ref()),
-            Some(expected),
-            "{label}"
-        );
-    }
 }

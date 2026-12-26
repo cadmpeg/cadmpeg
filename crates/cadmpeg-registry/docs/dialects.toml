@@ -310,9 +310,9 @@ witness = "code:crates/cadmpeg-codec-iges/src/dialect.rs"
 # dialect". Code disagrees in one direction: it is not a read *dispatch* axis,
 # but the encoder's targets name dialect ids, so the schema rows must exist.
 # The RFC's `part21-clear-text` / `zip-packaged` /
-# `part28-xml` triple is not a partition: ZIP packaging is a container fact
-# whose `ISO-10303.p21` root still carries a FILE_SCHEMA and classifies into a
-# schema row (archive.rs:11, codec.rs:224-226), so it is not an identity row.
+# `part28-xml` triple is not a partition: ZIP or GZIP packaging is a container
+# fact whose root exchange still carries a FILE_SCHEMA and classifies into a
+# schema row (`archive::open`), so it is not an identity row.
 [format.step]
 complete = false
 aliases = ["stp"]
@@ -420,7 +420,7 @@ witness = "code:crates/cadmpeg-codec-step/src/options.rs:100"
 # mis-decode it. Structurally identified, semantic decode refused. The refusal
 # returns before any exchange structure or report exists. The error carries
 # this row's `DialectMatch` with `Admission::Refused`;
-# `AlternateEncoding` (dialect.rs) is where the three
+# `AlternateEncoding` (dialect.rs) is where the four
 # rows and their refusal messages are named.
 id = "step:part28-xml"
 title = "ISO 10303-28 edition 2 XML encoding"
@@ -435,6 +435,15 @@ id = "step:ap242-bo-model-xml"
 title = "AP242 Business Object Model XML sidecar"
 discriminants = { xml_root_namespace = "http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model | .../-ed-2/..." }
 witness = "code:crates/cadmpeg-codec-step/src/codec.rs:605"
+
+[[dialect]]
+# `is_ap242_domain_model_xml` (codec.rs), namespaces at
+# `DOMAIN_MODEL_NAMESPACES`. Refused by `refuse_alternate_encoding`
+# (dialect.rs).
+id = "step:ap242-domain-model-xml"
+title = "AP242 Domain Model XML encoding"
+discriminants = { xml_root_namespace = "http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model | http://.../-4442/ed-3/... | https://.../-4442/ed-4/... | https://.../-4442/ed-5/..." }
+witness = "code:crates/cadmpeg-codec-step/src/codec.rs:705"
 
 [[dialect]]
 # HDF5 signature at offset 0 or at doubling offsets from 512
@@ -1315,19 +1324,19 @@ id = "pvz:unknown"
 unknown_kind = "recovered-residual"
 title = "Creo View package with an unrecognized structure-member signature"
 discriminants = { pvs_signature = "any other leading ten bytes", pvs_xml_version = "absent or any other value" }
-witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:66"
+witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:49"
 
 # --------------------------------------------------------------------------
-# eDrawings .eprt and .easm packages
+# eDrawings .eprt, .easm, and .edrw packages
 # --------------------------------------------------------------------------
-# An eDrawings part (`.eprt`) or assembly (`.easm`) is a ZIP package. Its
-# `eModel` member opens with the ASCII comment line `;; HSF V<major>.<minor> `
-# and holds a HOOPS Stream Format model (docs/formats/edrawings.md section 2).
-# The discriminant is the stream version the comment line declares
-# (`stream::parse`, crates/cadmpeg-codec-edrawings/src/stream.rs). Only the
-# versions 19.10 (streams re-saved by the eDrawings viewer), 18.00, and 19.00
-# (streams written directly by SolidWorks) were observed; the writer and the declared
-# version are confounded. `dialect::classify`
+# An eDrawings part (`.eprt`), assembly (`.easm`), or drawing (`.edrw`) is a
+# ZIP package (optionally preceded by a 92-byte archive prefix), or a bare HSF
+# model stream. Its `eModel` member opens with the ASCII comment line
+# `;; HSF V<major>.<minor> ` and holds a HOOPS Stream Format model
+# (docs/formats/edrawings.md section 2). The discriminant is the stream version
+# the comment line declares (`stream::parse`,
+# crates/cadmpeg-codec-edrawings/src/stream.rs). Only the versions 18.00,
+# 19.00, 19.10, and 20.90 are admitted; `dialect::classify`
 # (crates/cadmpeg-codec-edrawings/src/dialect.rs) is the codec's single
 # construction path for a `DialectMatch`.
 #
@@ -1351,6 +1360,12 @@ witness = "spec:docs/formats/edrawings.md section 2"
 id = "edrawings:hsf-19-00"
 title = "eDrawings package, HSF V19.00 model stream written directly by SolidWorks"
 discriminants = { hsf_version = "19.00" }
+witness = "spec:docs/formats/edrawings.md section 2"
+
+[[dialect]]
+id = "edrawings:hsf-20-90"
+title = "eDrawings package, HSF V20.90 model stream"
+discriminants = { hsf_version = "20.90" }
 witness = "spec:docs/formats/edrawings.md section 2"
 
 [[dialect]]
@@ -1509,14 +1524,14 @@ witness = "spec:docs/formats/usd.md section 1"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A text layer whose header names no declared
-# version is read on the residual path with the USDA 1.3 grammar, and decode
-# charges `usd/source.dialect-unverified`. A `PXR-USDC` header with an
+# version is read unverified with the USDA 1.3 grammar, and decode charges
+# `usd/source.dialect-unverified`. A `PXR-USDC` header with an
 # undeclared version is classified here and refused.
 id = "usd:unknown"
 unknown_kind = "recovered-residual"
 title = "OpenUSD layer with an undeclared header version"
 discriminants = { header = "#usda or #sdf with any other version", version = "any other PXR-USDC version" }
-witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:87"
+witness = "code:crates/cadmpeg-codec-usd/src/dialect.rs:72"
 
 # --------------------------------------------------------------------------
 # SolidCraft designs (.sc, .solidcraft)
@@ -1608,16 +1623,16 @@ discriminants = { encoding = "zip", container_format = "solidcraft-container/1",
 witness = "spec:docs/formats/solidcraft.md section 2"
 
 [[dialect]]
-# Mandatory `unknown` row (B4). A file with any other container marker, a
-# design format past 87, a nonempty `format_pending`, or no readable design
-# document is admitted on the residual path: decode charges
-# `solidcraft/source.dialect-unverified` and reads the document with the
-# format 87 grammar.
+# Mandatory `unknown` row (B4). A design format past 87 is read unverified
+# with the format 87 grammar, and a design with an unknown `format_pending`
+# change with the grammar of its format. A file with any other container
+# marker, or without a readable design document, is admitted on the residual
+# path. Decode charges `solidcraft/source.dialect-unverified` for each.
 id = "solidcraft:unknown"
 unknown_kind = "recovered-residual"
 title = "SolidCraft design with an undeclared container marker or design format"
 discriminants = { container_format = "any other marker", document_format = "past 87 or not a design tag", format_pending = "nonempty" }
-witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:72"
+witness = "code:crates/cadmpeg-codec-solidcraft/src/dialect.rs:157"
 
 # --------------------------------------------------------------------------
 # ACIS / ASM kernel namespace (embedded layer)
@@ -1903,3 +1918,186 @@ unknown_kind = "refused-residual"
 title = "Transmit file with an undeclared stream form"
 discriminants = { preamble_format = "none, and no PS stream signature" }
 witness = "spec:docs/formats/parasolid.md §3.1"
+
+# --------------------------------------------------------------------------
+# Shapr3D (.shapr)
+# --------------------------------------------------------------------------
+# A Shapr3D archive is a ZIP container whose `workspace` member is a SQLite 3
+# database, optionally paired with a `.metadata` JSON sidecar.
+[format.shapr3d]
+complete = false
+aliases = ["shapr"]
+
+[[dialect]]
+id = "shapr3d:workspace"
+title = "Shapr3D SQLite workspace archive"
+discriminants = { container = "ZIP", member = "workspace (SQLite format 3)" }
+witness = "spec:docs/formats/shapr3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `shapr3d:workspace`.
+id = "shapr3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Shapr3D workspace archive identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-shapr3d/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Vectorworks (.vwx)
+# --------------------------------------------------------------------------
+# A Vectorworks binary document opens with a 148-byte big-endian outer header
+# carrying the `VectorWorks\0` marker at offset 0x3a, followed by a
+# length-prefixed document header record and either an uncompressed or
+# Snappy-framed body stream of 64-bit length-prefixed records.
+[format.vwx]
+complete = false
+aliases = ["vectorworks"]
+
+[[dialect]]
+id = "vwx:document"
+title = "Vectorworks binary document"
+discriminants = { header = "0x94-byte big-endian outer header with VectorWorks marker", compression = "uncompressed (0) or Snappy-framed blocks (1)" }
+witness = "spec:docs/formats/vwx.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `vwx:document`.
+id = "vwx:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Vectorworks binary document identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-vwx/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Dassault Systemes 3DXML (.3dxml)
+# --------------------------------------------------------------------------
+# A 3DXML file is either a ZIP package carrying `Manifest.xml` (whose
+# `<Manifest>/<Root>` element names the root `Model_3dxml` member) paired with
+# `.3DRep` representation members, or a standalone UTF-8 XML document whose
+# root element is `<Model_3dxml>`.
+[format.3dxml]
+complete = false
+
+[[dialect]]
+id = "3dxml:archive"
+title = "Dassault Systemes 3DXML ZIP archive"
+discriminants = { container = "ZIP", member = "Manifest.xml (<Manifest>/<Root>)" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:xml"
+title = "Dassault Systemes 3DXML standalone XML document"
+discriminants = { container = "flat-xml", root_element = "Model_3dxml" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `3dxml:archive` and `3dxml:xml`.
+id = "3dxml:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the 3DXML archive and standalone XML identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
+
+# --------------------------------------------------------------------------
+# SketchUp (.skp, .skb)
+# --------------------------------------------------------------------------
+# A SketchUp model opens with the MFC UTF-16LE `SketchUp Model` signature and
+# `{major.minor.build}` version string, followed by either a classic MFC
+# `CArchive` stream (`CVersionMap`) or a VFF header and embedded ZIP archive.
+[format.skp]
+complete = false
+aliases = ["sketchup"]
+
+[[dialect]]
+id = "skp:classic"
+title = "SketchUp classic MFC binary model"
+discriminants = { container = "flat MFC CArchive stream", marker = "SketchUp Model + {version} + CVersionMap" }
+witness = "spec:docs/formats/skp.md §2"
+
+[[dialect]]
+id = "skp:vff"
+title = "SketchUp VFF ZIP archive"
+discriminants = { container = "VFF-prefixed embedded ZIP", marker = "SketchUp Model + {version} + VFF" }
+witness = "spec:docs/formats/skp.md §3"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `skp:classic` and `skp:vff`.
+id = "skp:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SketchUp classic and VFF model identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-skp/src/container.rs"
+
+# --------------------------------------------------------------------------
+# PRC and 3D PDF (.prc, .pdf)
+# --------------------------------------------------------------------------
+# ISO 14739-1 Product Representation Compact streams appear either standalone
+# (opening with `PRC`) or embedded inside a PDF container (`%PDF-`) as a
+# `/Subtype /PRC` 3D stream or embedded-file PRC payload.
+[format.prc]
+complete = false
+aliases = ["3dpdf"]
+
+[[dialect]]
+id = "prc:stream"
+title = "Standalone ISO 14739-1 PRC binary stream"
+discriminants = { magic = "PRC", header = "valid FileHeader with minimal_version_for_read <= authoring_version and >= 1 FileStructure" }
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+id = "prc:pdf-3d"
+title = "3D PDF container carrying embedded PRC stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /PRC or embedded stream opening with a valid PRC FileHeader" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ISO 14739-1 PRC streams"
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and U3D-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `prc:stream` and `prc:pdf-3d`.
+id = "prc:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the PRC stream and 3D PDF PRC identities"
+discriminants = { container = "any other input, including 2D PDFs and non-PRC 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-prc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk Revit (.rvt, .rfa)
+# --------------------------------------------------------------------------
+# An Autodesk Revit file is a Microsoft Compound File Binary (CFB) container
+# holding `BasicFileInfo` alongside Revit storages (`Global`, `Formats`,
+# `Partitions`) and streams (`Contents`, `RevitPreview4.0`,
+# `TransmissionData`), with `ProjectInformation` for projects (`.rvt`) and
+# `PartAtom` for families (`.rfa`).
+[format.rvt]
+complete = false
+aliases = ["revit", "rfa"]
+
+[[dialect]]
+id = "rvt:project"
+title = "Autodesk Revit project compound file (.rvt)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with ProjectInformation or without PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+id = "rvt:family"
+title = "Autodesk Revit family compound file (.rfa)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `rvt:project` and `rvt:family`.
+id = "rvt:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Autodesk Revit compound file identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-rvt/src/container.rs"

@@ -29,8 +29,6 @@ const DOCUMENT_TAIL_STATED_BELOW_SW_VERSION: u32 = 17_000;
 const ENTRY_TRAILER: usize = 8;
 const FEATURE_RECORD_WORDS: usize = 8;
 
-/// The persistent identity a face reference's first hop names: the producing
-/// feature, its feature-local face identity, and the ordered path fields.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::swift) struct FaceIdentity {
     pub(in crate::swift) feature: u32,
@@ -38,8 +36,6 @@ pub(in crate::swift) struct FaceIdentity {
     pub(in crate::swift) tail: Vec<u32>,
 }
 
-/// One identity reference: its header offset and, for a resolved face
-/// reference, the identity of the face it selects.
 #[derive(Debug)]
 pub(super) struct IdentityReference {
     pub(super) offset: usize,
@@ -47,11 +43,8 @@ pub(super) struct IdentityReference {
     pub(super) document: DocumentLayout,
 }
 
-/// How a face reference's first hop reads a document written in place.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct DocumentLayout {
-    /// The hop reads a document written in place, with the 12-byte tail
-    /// after its configuration name.
     pub(super) in_place: bool,
     /// That document holds one or two strings, a count that `sldprt.md` §2.3
     /// does not state (open item EV-14).
@@ -73,16 +66,12 @@ impl DocumentLayout {
     }
 }
 
-/// One reading of a `moFR_c` object's document: the offset after it and the
-/// number of strings an in-place document holds.
 #[derive(Clone, Copy)]
 struct DocumentReading {
     end: usize,
     strings: Option<usize>,
 }
 
-/// Own `u32` words after the feature record for identity classes whose hop
-/// names one face directly.
 fn own_words(class: &str) -> Option<usize> {
     Some(match class {
         "moSimpleSurfIdRep_c"
@@ -99,7 +88,6 @@ fn own_words(class: &str) -> Option<usize> {
     })
 }
 
-/// Every identity reference of the archive, in stream order.
 pub(super) fn identity_references(archive: &[u8]) -> Vec<IdentityReference> {
     let headers = headers(archive);
     let Some(reader) = Reader::new(archive, &headers) else {
@@ -149,7 +137,6 @@ fn headers(archive: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// The body of the object that `declared` opens at `offset`.
 fn body_at(declared: Option<Declaration<'_>>, offset: usize) -> Option<usize> {
     declared
         .filter(|declared| declared.offset == offset)
@@ -208,8 +195,6 @@ impl<'a> Reader<'a> {
         value & OBJECT_TAG != 0 && value != u16::MAX
     }
 
-    /// The values that follow a tagged first hop and its zero word; the one
-    /// such value is the class tag of tagged `moFR_c` objects.
     fn feature_record_tags(&self, headers: &[usize]) -> BTreeSet<u16> {
         let mut tags = BTreeSet::new();
         for &offset in headers {
@@ -236,8 +221,6 @@ impl<'a> Reader<'a> {
             || (self.feature_record_tag.is_some() && self.u16_at(offset) == self.feature_record_tag)
     }
 
-    /// A tag opens an identity hop when a zero word and a `moFR_c` object
-    /// follow it.
     fn hop_tag_at(&self, offset: usize) -> Option<u16> {
         let tag = self.u16_at(offset).filter(|tag| Self::is_tag(*tag))?;
         (self.u16_at(offset.checked_add(2)?) == Some(0)
@@ -245,9 +228,6 @@ impl<'a> Reader<'a> {
         .then_some(tag)
     }
 
-    /// Class map indices rise in declaration order, so the sorted hop tags
-    /// name the declared identity classes in order when both sets have the
-    /// same size.
     fn hop_classes(&self) -> Option<BTreeMap<u16, &'a str>> {
         let tags = (0..self.archive.len())
             .filter_map(|offset| self.hop_tag_at(offset))
@@ -265,10 +245,6 @@ impl<'a> Reader<'a> {
             .filter(|declared| declared.name.ends_with(IDENTITY_CLASS_SUFFIX))
     }
 
-    /// The tags of tagged `moFaceRef_c` objects. Sorted reference tags name
-    /// the declared reference classes in order when the counts agree;
-    /// otherwise a tag names the one class whose declaration lies between the
-    /// identity classes with the next lower and next higher map indices.
     fn face_reference_tags(&self, headers: &[usize]) -> BTreeSet<u16> {
         let declared = self
             .declarations
@@ -315,7 +291,6 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// Declaration offsets with known class map indices.
     fn anchors(&self) -> Vec<(usize, u16)> {
         let mut anchors = self
             .hop_classes
@@ -350,8 +325,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The identity that the first hop of the face reference at `header`
-    /// names.
     fn face(&self, header_offset: usize) -> Option<(FaceIdentity, DocumentLayout)> {
         if !self.is_face_reference(header_offset) {
             return None;
@@ -404,8 +377,6 @@ impl<'a> Reader<'a> {
         Some((identity, layout))
     }
 
-    /// The identity a hop's feature record and own words name when the next
-    /// entry, or the reference trailer after the last hop, follows them.
     fn closed_identity(&self, identity: usize, words: usize, hops: u32) -> Option<FaceIdentity> {
         let feature = self.u32_at(identity).filter(|feature| *feature != 0)?;
         let own = identity.checked_add(FEATURE_RECORD_WORDS)?;
@@ -438,10 +409,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The readings of a `moFR_c` object's document pointer. A document
-    /// written in place holds one to three Unicode strings, then 17 or 18
-    /// bytes, its configuration string, and 12 bytes; each string count and
-    /// gap that frames a configuration string gives a reading.
     fn document_readings(&self, pointer: usize) -> Option<Vec<DocumentReading>> {
         let value = self.u16_at(pointer)?;
         let body = if let Some(body) = body_at(self.document, pointer) {

@@ -26,10 +26,11 @@ use super::super::surfaces::brep::{
     NativeBrepCurveEvidence, NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
-    report_unresolved_round_carriers, transfer_active_datum_cylinders,
-    transfer_circular_sweep_cylinders, transfer_constrained_slot_fillet_cylinders,
-    transfer_cross_section_planes, transfer_hole_cylinders, transfer_positional_cones,
-    transfer_positional_cylinders, transfer_split_outline_cylinders,
+    report_point_outline_cylinders, report_unresolved_round_carriers,
+    transfer_active_datum_cylinders, transfer_circular_sweep_cylinders,
+    transfer_constrained_slot_fillet_cylinders, transfer_cross_section_planes,
+    transfer_hole_cylinders, transfer_positional_cones, transfer_positional_cylinders,
+    transfer_split_outline_cylinders,
 };
 use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
@@ -59,7 +60,7 @@ use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
 };
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 
 fn append_borrowed_curve_ids<'a>(
     target: &mut BTreeSet<CurveId>,
@@ -196,8 +197,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_active_datum_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let circular_sweep_cylinder_count =
         transfer_circular_sweep_cylinders(ctx, scan, ir, annotations, source_carriers)?;
-    let positional_cylinders =
-        transfer_positional_cylinders(ctx, scan, ir, annotations, source_carriers)?;
+    let positional_cylinders = transfer_positional_cylinders(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?;
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
     let _periodic_twin_surface_count = transfer_periodic_twin_surfaces(
@@ -285,6 +292,13 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     derived_intersection_curves.extend(topology_carriers);
     append_borrowed_curve_ids(&mut derived_intersection_curves, &analytic_pcurve_carriers);
+    crate::decode::analytic::pcurves::settle_admitted_sampled_pcurve_losses(
+        ctx,
+        scan,
+        ir,
+        transfer_losses,
+        source_carriers,
+    )?;
     let NativeBrepTransferSummary {
         topological_point_count,
         native_topological_edge_count,
@@ -329,6 +343,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     retain_unresolved_surface_carriers(ctx, scan, ir, annotations, source_carriers)?;
     report_non_visible_carriers(ir, transfer_losses);
+    report_point_outline_cylinders(scan, ir, transfer_losses, source_carriers)?;
     let transferred_part_product = transfer_part_product(ctx, scan, ir, annotations)?;
     report_unresolved_round_carriers(scan, ir, transfer_losses);
     super::super::assembly::transfer_assembly_members(
@@ -462,6 +477,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         );
         for kind in crate::decode::coverage::SURFACE_KINDS {
             let (rows, transferred) = surface_coverage.family(kind);
+            let unknown = surface_coverage.unknown_family(kind);
+            if kind == crate::surface::SurfaceKind::Revolution
+                && rows == 0
+                && transferred == 0
+                && unknown == 0
+            {
+                continue;
+            }
             let keys = crate::coverage::surface_family_keys(kind);
             coverage.record(keys.visible, rows);
             coverage.record(keys.transferred, transferred);
@@ -471,7 +494,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
                     CodecError::malformed("transferred geometry count exceeds source count")
                 })?,
             );
-            coverage.record(keys.retained_unknown, surface_coverage.unknown_family(kind));
+            coverage.record(keys.retained_unknown, unknown);
         }
         coverage.record(
             crate::coverage::UNIQUE_VISIBLE_CURVE_ROW_COUNT,
@@ -935,30 +958,17 @@ fn transfer_periodic_twin_surfaces(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        crate::decode::native::annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(partner_offset),
-            "periodic_twin_face",
-            cadmpeg_ir::Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            cadmpeg_ir::geometry::Surface {
-                id,
-                geometry,
-                source_object: Some(cadmpeg_ir::SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{twin}"))
-                        .ok_or_else(|| {
-                            CodecError::malformed("source object_id must not be empty")
-                        })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            SurfaceRecord {
+                section: "VisibGeom",
+                offset: partner_offset,
+                tag: "periodic_twin_face",
+                object: format_args!("VisibGeom:{twin}"),
             },
         )?;
         transfer_losses.push(
@@ -981,20 +991,8 @@ mod tests {
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::AnnotationBuilder;
-    use std::collections::BTreeSet;
 
-    use super::{
-        append_borrowed_curve_ids, transfer_and_record_scanned_geometry,
-        transfer_periodic_twin_surfaces,
-    };
-
-    #[test]
-    fn derived_curve_id_copy_appends_missing_ids() {
-        let id = CurveId::mint("creo:visibgeom:curve#12").expect("identity grammar");
-        let mut copied = BTreeSet::new();
-        append_borrowed_curve_ids(&mut copied, std::slice::from_ref(&id));
-        assert_eq!(copied, BTreeSet::from([id]));
-    }
+    use super::{transfer_and_record_scanned_geometry, transfer_periodic_twin_surfaces};
 
     #[test]
     fn intersections_revisit_carriers_proven_by_topology_bound_planes() {

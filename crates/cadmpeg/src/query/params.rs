@@ -53,7 +53,6 @@ pub(crate) struct ParamsArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query params`.
 pub(super) fn run(inputs: &InputCatalog, args: &ParamsArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "params")?;
     render(&ir, args).map_err(ApplicationError::from)

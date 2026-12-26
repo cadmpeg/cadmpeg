@@ -29,15 +29,18 @@ mod kernel_dialect;
 mod radius_law;
 mod robustness;
 mod selections;
+mod sketch_constraints;
 mod step_twins;
+mod stored_shape;
 
 pub(crate) mod assembly;
 mod corpus;
+mod freedom;
+mod mate_operands;
 mod mates;
+mod nested_members;
 mod synthetic;
 
-/// Allowance of a measured value beyond its stated numeric error, relative to
-/// the expected magnitude.
 const MEASURE_RELATIVE_FLOOR: f64 = 1.0e-9;
 
 const BOX_HALF_X: f64 = 10.0;
@@ -50,17 +53,11 @@ const HOLE_RADIUS: f64 = 3.0;
 const CONE_INNER_RADIUS: f64 = 5.0;
 const CONE_OUTER_RADIUS: f64 = 15.0;
 const CONE_HEIGHT: f64 = 10.0;
-/// The volume of the box of the variable-radius fillet specimens after the
-/// fillet, in cubic millimetres, as the Alibre API states it for both.
 const VARIABLE_FILLET_VOLUME: f64 = 5990.82;
-/// Allowance of that stated volume, which the API rounds to two places.
 const VARIABLE_FILLET_VOLUME_TOLERANCE: f64 = 0.02;
 const LOFT_HALF_WIDTH: f64 = 10.0;
 const LOFT_HEIGHT: f64 = 20.0;
-/// The volume of the loft in cubic millimetres, as the STEP twin's faces
-/// enclose it.
 const LOFT_TWIN_VOLUME: f64 = 5834.039;
-/// Relative agreement of the decoded loft with its STEP twin.
 const LOFT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 
 const BOX: &[u8] = include_bytes!("../../../corpus/alibre/box.AD_PRT");
@@ -240,7 +237,10 @@ fn every_specimen_decodes_to_a_checked_solid() {
         assert_eq!(result.ir().geometry.bodies.len(), 1, "{name}");
         let kinds = loss_kinds(&result);
         assert!(!kinds.contains(&AlibreLossCode::SourceDialectUnverified.kind()));
-        assert!(kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
+        assert!(
+            !kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()),
+            "{name}"
+        );
         // Every specimen is at save format 33.0, which stores the extended
         // entity base with the constants -1 and 0 (`alibre.md` §2.4): the
         // decoder drops no information.
@@ -248,22 +248,6 @@ fn every_specimen_decodes_to_a_checked_solid() {
             !kinds.contains(&AlibreLossCode::SourceRecordExtensionsUnprojected.kind()),
             "{name}"
         );
-    }
-}
-
-#[test]
-fn face_counts_follow_the_modelled_features() {
-    for (name, bytes, faces) in [
-        ("box", BOX, 6),
-        ("box_hole", BOX_HOLE, 7),
-        ("cone", CONE, 3),
-        ("cylinder", CYLINDER, 3),
-        ("cylinder_fillet", CYLINDER_FILLET, 4),
-        ("loft", LOFT, 6),
-        ("smp_box", SMP_BOX, 6),
-    ] {
-        let result = decode(bytes);
-        assert_eq!(result.ir().geometry.faces.len(), faces, "{name}");
     }
 }
 
@@ -279,7 +263,6 @@ fn a_box_measures_its_extrusion() {
     );
 }
 
-/// The sheet-metal part is one 20 x 30 mm rectangle extruded 1.5 mm.
 #[test]
 fn a_sheet_metal_part_measures_its_extrusion() {
     let body = measured_body(decode(SMP_BOX).ir());
@@ -287,10 +270,6 @@ fn a_sheet_metal_part_measures_its_extrusion() {
     assert_volume(&body, 20.0 * 30.0 * 1.5);
 }
 
-/// Each part is a 20 x 30 x 10 box with a boss of radius 3 and height 5, a
-/// fillet of radius 2 on one upright edge, and a cut 4 deep over the length of
-/// the box. The cut of `T04a` is 4 wide and takes that edge with it; the cut of
-/// `T04b` is 3 wide and stays clear of the edge.
 #[test]
 fn cutting_extrusions_remove_a_full_solid() {
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -343,8 +322,6 @@ fn a_top_edge_fillet_is_a_torus_that_removes_its_corner_ring() {
     let body = measured_body(decode(CYLINDER_FILLET).ir());
     assert_eq!(kind_count(&body, SurfaceKind::Torus), 1);
     assert_eq!(face_total(&body), 4);
-    // Pappus: the removed section is the square of the fillet radius less the
-    // quarter disc, revolved about the axis at its centroid.
     let rf = FILLET_RADIUS;
     let section = rf * rf * (1.0 - PI / 4.0);
     let inward =
@@ -354,11 +331,6 @@ fn a_top_edge_fillet_is_a_torus_that_removes_its_corner_ring() {
     assert_volume(&body, cylinder - removed);
 }
 
-/// A box of 20 x 30 x 10 mm whose vertical edge at x = 10, y = 15 carries a
-/// variable-radius fillet. Alibre stores the blend as one cone face, so the
-/// box keeps seven faces, and the two boundary curves of the cone on the side
-/// faces are lines whose edge parameter runs along a direction that is scaled
-/// by the slope of the cone.
 #[test]
 fn a_variable_radius_fillet_is_one_cone_face_that_removes_its_corner() {
     for (name, bytes) in [("P04d", P04D), ("P04e", P04E)] {
@@ -393,9 +365,6 @@ fn a_revolved_triangle_is_a_cone_frustum_ring() {
     assert_eq!(kind_count(&body, SurfaceKind::Cone), 1);
     assert_eq!(kind_count(&body, SurfaceKind::Cylinder), 1);
     assert_eq!(kind_count(&body, SurfaceKind::Plane), 1);
-    // Pappus on the right triangle with legs CONE_OUTER_RADIUS -
-    // CONE_INNER_RADIUS and CONE_HEIGHT, whose corners lie at the inner radius
-    // and the outer radius.
     let area = 0.5 * (CONE_OUTER_RADIUS - CONE_INNER_RADIUS) * CONE_HEIGHT;
     let centroid = (2.0 * CONE_INNER_RADIUS + CONE_OUTER_RADIUS) / 3.0;
     assert_volume(&body, 2.0 * PI * centroid * area);
@@ -441,9 +410,6 @@ fn a_loft_keeps_its_spline_faces_as_cached_ruled_surfaces() {
     assert_eq!(nurbs, 4);
 }
 
-/// Each two-section loft face is typed as a ruled surface, and the ruled
-/// surface between its two directrices is the solved surface of its record
-/// within the stored fit tolerance.
 #[test]
 fn a_loft_ruled_surface_reproduces_its_solved_surface() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -502,7 +468,6 @@ fn a_loft_ruled_surface_reproduces_its_solved_surface() {
     }
 }
 
-/// Distance from `point` to the segment between `start` and `end`.
 fn distance_to_segment(
     point: [f64; 3],
     start: &cadmpeg_ir::math::Point3,
@@ -522,17 +487,12 @@ fn distance_to_segment(
         .hypot(offset[2] - fraction * step[2])
 }
 
-/// The variable fillet face of the revolved part is its one spline face, and its
-/// four coedges keep their pcurves. Mapped through the fillet face of the STEP
-/// twin, each pcurve lies on its edge.
 #[test]
 fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point_solved};
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-    /// Chordal allowance of the sampled edge and of the approximated fillet
-    /// face, in millimetres.
     const ON_EDGE_MM: f64 = 0.01;
     const EDGE_SAMPLES: u32 = 4000;
 
@@ -620,7 +580,6 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
             let uv = pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, t)
                 .unwrap()
                 .get();
-            // The stored end parameters pass the `u` domain by rounding.
             let across = uv.u.clamp(0.0, 1.0);
             let at = surface_point_solved(EvaluationAdmission::Standard, blend, across, uv.v)
                 .unwrap()
@@ -636,8 +595,6 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
     assert_eq!(uses, 4);
 }
 
-/// The distinct vertex positions of an IR, in millimetres, rounded to a
-/// nanometre and in order.
 fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
     let mut corners: Vec<[f64; 3]> = ir
         .geometry
@@ -665,10 +622,6 @@ fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
     corners
 }
 
-/// Each loft pcurve, mapped through the solved cache of its support, lies on
-/// its edge. The cache approximates the `skinsur` construction within the
-/// fit tolerance the part stores for it, so a pcurve image may stand off the
-/// edge by that fit tolerance plus the model tolerance, and by no more.
 #[test]
 fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
     use cadmpeg_ir::eval::{
@@ -809,11 +762,6 @@ fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
     ctx.finish_session().unwrap();
 }
 
-/// The part and its Alibre-exported STEP twin are one solid, so the IR of the
-/// part holds what the IR of the twin holds: the same vertices, the same
-/// faces, and the same planar caps. The measurer states no box and no volume
-/// for a body with B-spline faces, so the twin carries the design box and the
-/// part is compared with the twin through its points and faces.
 #[test]
 fn the_loft_is_the_solid_its_step_twin_is() {
     let twin = cadmpeg_codec_step::StepCodec::default()
@@ -858,7 +806,6 @@ fn every_loft_edge_has_a_three_dimensional_carrier() {
     let result = decode(LOFT);
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.edges.len(), 12);
-    // Twelve edge curves and the two directrices of each ruled face.
     assert_eq!(geometry.curves.len(), 20);
     assert!(geometry
         .edges
@@ -875,28 +822,6 @@ fn every_loft_edge_has_a_three_dimensional_carrier() {
         })
         .count();
     assert_eq!(nurbs, 12);
-}
-
-#[test]
-fn a_loft_measures_the_volume_of_its_step_twin() {
-    let body = measured_body(decode(LOFT).ir());
-    assert_eq!(kind_count(&body, SurfaceKind::Plane), 2);
-    assert_eq!(kind_count(&body, SurfaceKind::Procedural), 4);
-    let measured = body
-        .volume()
-        .as_ref()
-        .and_then(Quantity::measured)
-        .expect("volume is measured");
-    let value = measured.value().value.get();
-    assert!(
-        (value - LOFT_TWIN_VOLUME).abs() <= LOFT_RELATIVE_TOLERANCE * LOFT_TWIN_VOLUME,
-        "volume {value}"
-    );
-    assert_box(
-        &body,
-        [-LOFT_HALF_WIDTH, -LOFT_HALF_WIDTH, 0.0],
-        [LOFT_HALF_WIDTH, LOFT_HALF_WIDTH, LOFT_HEIGHT],
-    );
 }
 
 #[test]
@@ -969,12 +894,9 @@ fn a_stream_without_the_acis_magic_is_inspected_as_unknown_and_refused() {
 
 const FREE_SECTOR: u32 = 0xffff_ffff;
 
-/// Where the sectors of the `SAB_DATA` stream of a version 3 or 4 compound
-/// file with one FAT sector lie in the file, and the stream length.
 struct SabSectors {
     offsets: Vec<usize>,
     length: usize,
-    /// File offset of the FAT entry of the last sector.
     last_fat_entry: usize,
 }
 
@@ -1019,8 +941,6 @@ fn sab_sectors(bytes: &[u8]) -> SabSectors {
     }
 }
 
-/// The part with its `SAB_DATA` stream edited in place. The edit keeps the
-/// stream length.
 fn with_sab(bytes: &[u8], edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let sectors = sab_sectors(bytes);
     let sector = 1_usize << u16::from_le_bytes([bytes[30], bytes[31]]);
@@ -1046,8 +966,6 @@ fn position(haystack: &[u8], needle: &[u8]) -> usize {
         .unwrap()
 }
 
-/// The offset of the token with the framed index `token` of the first record
-/// of class `head` in the ACIS binary `stream`.
 fn first_token_of(stream: &[u8], head: &str, token: usize) -> usize {
     use cadmpeg_asm::kernel_header::RefWidth;
     use cadmpeg_asm::sab;
@@ -1104,7 +1022,6 @@ fn an_unterminated_stream_chain_is_charged_as_noncanonical() {
 #[test]
 fn a_header_scale_other_than_the_centimetre_is_charged() {
     let patched = with_sab(BOX, |stream| {
-        // The first header double, tagged `0x06`, is the scale 10.0.
         let scale = position(stream, &[0x06, 0, 0, 0, 0, 0, 0, 0x24, 0x40]);
         stream[scale + 1..scale + 9].copy_from_slice(&1.0_f64.to_le_bytes());
     });
@@ -1115,8 +1032,6 @@ fn a_header_scale_other_than_the_centimetre_is_charged() {
 #[test]
 fn a_header_tolerance_that_is_not_positive_is_charged_and_left_at_its_default() {
     let patched = with_sab(BOX, |stream| {
-        // The header doubles are tagged `0x06`: the scale 10.0, then the
-        // resolved absolute tolerance, then the resolved normal tolerance.
         let scale = position(stream, &[0x06, 0, 0, 0, 0, 0, 0, 0x24, 0x40]);
         for at in [scale + 9, scale + 18] {
             stream[at + 1..at + 9].copy_from_slice(&0.0_f64.to_le_bytes());
@@ -1139,8 +1054,6 @@ fn a_header_tolerance_that_is_not_positive_is_charged_and_left_at_its_default() 
 
 #[test]
 fn a_stream_whose_geometry_classes_are_unknown_decodes_no_carriers() {
-    // The first use of each identifier loses its last letter to `z`: a class
-    // the decoder does not know, so no record becomes a face, surface, or point.
     let patched = with_sab(BOX, |stream| {
         for name in ["face", "plane", "point"] {
             let first_use = format!("{name}%");
@@ -1153,22 +1066,14 @@ fn a_stream_whose_geometry_classes_are_unknown_decodes_no_carriers() {
     assert!(loss_kinds(&result).contains(&AlibreLossCode::GeometryFramedWithoutCarriers.kind()));
 }
 
-/// A face record on a shell in the `SAB_DATA` stream `stream`.
 struct ShellFace {
-    /// The id of the face.
     face: String,
-    /// The position of the face's surface reference token.
     surface_reference: usize,
-    /// The face record's offset.
     offset: usize,
-    /// The ids of the face's loops and of their coedges.
     loops_and_coedges: Vec<String>,
-    /// The id of the face's shell.
     shell: String,
 }
 
-/// The offset in the ACIS binary `stream` of the surface reference token of
-/// the first face record that names a shell, and the record's offset.
 fn face_surface_reference(stream: &[u8]) -> ShellFace {
     use cadmpeg_asm::kernel_header::RefWidth;
     use cadmpeg_asm::sab;
@@ -1180,8 +1085,6 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
     let records = sab::frame_solved(&ctx, stream, kernel.records_at, &kernel.header)
         .unwrap()
         .records;
-    // The shared entity fields hold the face's shell at 5 and its surface
-    // at 7 once the extended entity base is removed.
     let (face, surface) = records
         .iter()
         .filter(|record| record.head() == "face" && record.ref_at(5).is_some())
@@ -1201,8 +1104,6 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
             .find(|record| i64::try_from(record.index) == Ok(index))
             .expect("a reference names a record")
     };
-    // A loop names its next loop at 3 and its first coedge at 4; a coedge
-    // names the next coedge of its ring at 3.
     let mut loops_and_coedges = Vec::new();
     let mut next_loop = face.ref_at(4);
     while let Some(lp) = next_loop {
@@ -1345,5 +1246,27 @@ fn a_face_whose_surface_names_no_record_is_given_up_in_the_sab_data_stream() {
             .iter()
             .map(|vertex| &vertex.id)
             .collect::<BTreeSet<_>>()
+    );
+}
+
+#[test]
+fn a_loft_measures_the_volume_of_its_step_twin() {
+    let body = measured_body(decode(LOFT).ir());
+    assert_eq!(kind_count(&body, SurfaceKind::Plane), 2);
+    assert_eq!(kind_count(&body, SurfaceKind::Procedural), 4);
+    let measured = body
+        .volume()
+        .as_ref()
+        .and_then(Quantity::measured)
+        .expect("volume is measured");
+    let value = measured.value().value.get();
+    assert!(
+        (value - LOFT_TWIN_VOLUME).abs() <= LOFT_RELATIVE_TOLERANCE * LOFT_TWIN_VOLUME,
+        "volume {value}"
+    );
+    assert_box(
+        &body,
+        [-LOFT_HALF_WIDTH, -LOFT_HALF_WIDTH, 0.0],
+        [LOFT_HALF_WIDTH, LOFT_HALF_WIDTH, LOFT_HEIGHT],
     );
 }

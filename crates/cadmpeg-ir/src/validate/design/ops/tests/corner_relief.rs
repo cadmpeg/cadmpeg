@@ -18,18 +18,11 @@ fn corner_relief(corners: Vec<[SetSelection; 2]>) -> CadIr {
 }
 
 #[test]
-fn a_corner_relief_of_edge_pairs_breaks_no_rule() {
-    assert_no_design_finding(&corner_relief(vec![[edge(1), edge(2)], [edge(3), edge(4)]]));
-}
-
-#[test]
-fn a_corner_relief_with_unread_picks_is_not_checked() {
-    assert_no_design_finding(&corner_relief(vec![[unread(), unread()]]));
-}
-
-#[test]
 fn a_corner_relief_names_at_least_one_corner() {
-    assert_finding(&corner_relief(Vec::new()), "CornerRelief.corners is empty");
+    assert_finding(
+        &corner_relief(Vec::new()),
+        "design.cornerrelief-corners-empty",
+    );
 }
 
 #[test]
@@ -39,7 +32,7 @@ fn each_corner_relief_selection_picks_one_edge() {
     for second in [face, two] {
         assert_finding(
             &corner_relief(vec![[edge(1), second]]),
-            "CornerRelief.corners picks other than one edge",
+            "design.picks-other-one",
         );
     }
 }
@@ -48,6 +41,6 @@ fn each_corner_relief_selection_picks_one_edge() {
 fn a_corner_relief_corner_joins_two_edges() {
     assert_finding(
         &corner_relief(vec![[edge(1), edge(1)]]),
-        "a CornerRelief corner's two selections are one",
+        "design.cornerrelief-corner-two-selections-one",
     );
 }

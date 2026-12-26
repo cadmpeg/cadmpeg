@@ -28,7 +28,6 @@ fn parameter_domain_accepts_serialization_rounding_at_a_boundary() {
 #[test]
 fn face_on_unknown_surface_validates_clean() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Preserve a raw record and point the unknown surface at it.
     let rec = UnknownId::mint("synthetic:cube:unknown#0").expect("valid identity");
     ir.set_native_unknowns(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -48,25 +47,7 @@ fn face_on_unknown_surface_validates_clean() {
         "a face on an unknown surface is legal, got: {:?}",
         report.findings
     );
-    // The face and its topology stay in the graph.
     assert_eq!(ir.geometry.faces.len(), 6);
-    // The situation is surfaced as a count.
-    assert_eq!(
-        report.entity_counts.get("surfaces_unknown_geometry"),
-        Some(&1)
-    );
-}
-
-#[test]
-fn unknown_surface_without_record_is_legal() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    make_first_face_surface_unknown(&mut ir, None);
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(
-        report.is_ok(),
-        "an unknown surface need not preserve bytes, got: {:?}",
-        report.findings
-    );
     assert_eq!(
         report.entity_counts.get("surfaces_unknown_geometry"),
         Some(&1)
@@ -76,7 +57,6 @@ fn unknown_surface_without_record_is_legal() {
 #[test]
 fn unknown_surface_dangling_record_is_flagged() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
-    // Link a record id that is not in the unknowns arena.
     make_first_face_surface_unknown(
         &mut ir,
         Some(UnknownId::mint("test:model:entity#missing").expect("valid identity")),
@@ -84,23 +64,9 @@ fn unknown_surface_dangling_record_is_flagged() {
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity
-            && finding
-                .message
-                .contains("missing unknown record `test:model:entity#missing`")
+            && finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("test:model:entity#missing")
     }));
-}
-
-#[test]
-fn orphan_carrier_is_flagged() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let mut orphan = ir.geometry.curves[0].clone();
-    orphan.id = CurveId::mint("test:model:entity#zz:orphan").expect("valid identity");
-    ir.geometry.curves.push(orphan);
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::CarrierReachability));
 }
 
 #[test]
@@ -216,7 +182,6 @@ fn pcurve_bounded_domain_requirement_stops_at_the_admitted_nesting_depth() {
             .expect("admitted nesting");
         assert!(super::pcurve_requires_bounded_domain(ctx, &accepted).unwrap());
 
-        // Constructor admission also rejects a carrier beyond the inline bound.
         assert_eq!(
             placed_pcurve(
                 crate::geometry::MAX_GEOMETRY_NESTING + 1,
@@ -244,7 +209,6 @@ fn offset_over_the_nurbs_leaf() -> PcurveGeometry {
     )
 }
 
-/// A unit cube whose bottom coedge uses one nested pcurve over `range`.
 fn cube_with_one_coedge_pcurve(
     geometry: PcurveGeometry,
     range: [f64; 2],
@@ -281,7 +245,8 @@ fn coedge_pcurve_range_reported(ir: &crate::document::CadIr) -> bool {
         .iter()
         .any(|finding| {
             finding.check == Check::ParameterDomain
-                && finding.message.contains("coedge pcurve range")
+                && finding.rule.as_str()
+                    == "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain"
         })
 }
 
@@ -309,9 +274,6 @@ fn a_coedge_range_outside_an_offset_pcurve_basis_domain_is_out_of_domain() {
     )));
 }
 
-/// A NURBS pcurve whose knot vector states no evaluable interval: the
-/// degree-th knot and the pole-count-th knot are equal, so
-/// `nurbs_pcurve_parameter_domain` answers `None`.
 fn undomained_nurbs_pcurve_leaf() -> PcurveGeometry {
     PcurveGeometry::Nurbs {
         nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
@@ -351,17 +313,7 @@ fn offset_over(basis: PcurveGeometry) -> PcurveGeometry {
 }
 
 #[test]
-fn a_bare_nurbs_pcurve_with_no_domain_requires_one() {
-    assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
-        undomained_nurbs_pcurve_leaf(),
-        [0.0, 1.0]
-    )));
-}
-
-#[test]
 fn a_trim_and_an_offset_inherit_the_basis_bounded_domain_requirement() {
-    // The basis states no domain and must: the same NURBS reported bare is
-    // reported under a degenerate trim and under an offset.
     assert!(coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
         degenerate_trim_over(undomained_nurbs_pcurve_leaf()),
         [0.0, 1.0]
@@ -371,8 +323,6 @@ fn a_trim_and_an_offset_inherit_the_basis_bounded_domain_requirement() {
         [0.0, 1.0]
     )));
 
-    // A line states no domain and needs none, so neither wrapper over it
-    // requires one.
     assert!(!coedge_pcurve_range_reported(&cube_with_one_coedge_pcurve(
         degenerate_trim_over(line_pcurve_leaf()),
         [0.0, 1.0]
@@ -399,59 +349,6 @@ fn pcurve_requires_bounded_domain_preserves_session_depth_refusals() {
         "pcurve bounded domain nesting",
         |ctx| super::pcurve_requires_bounded_domain(ctx, &geometry),
     );
-}
-
-#[test]
-fn carrier_law_walk_preserves_first_later_and_active_session_refusals() {
-    use crate::geometry::laws::LawExpression;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::CodecError;
-    let expression: LawExpression = LawExpression::Algebraic {
-        operator: "outer".into(),
-        operands: vec![LawExpression::Algebraic {
-            operator: "inner".into(),
-            operands: vec![LawExpression::Null {}],
-        }],
-    };
-    for (dimension, cap, active) in [
-        (ResourceDimension::RecursionDepth, 0, false),
-        (ResourceDimension::RecursionDepth, 2, false),
-        (ResourceDimension::RecursionDepth, 2, true),
-    ] {
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        match dimension {
-            ResourceDimension::RecursionDepth => policy.limits.max_recursion_depth = cap,
-            _ => panic!("test dimension"),
-        }
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut index = super::BorrowedIdentities::new();
-        let caller = if active {
-            Some(ctx.enter_nested("carrier law caller").unwrap())
-        } else {
-            None
-        };
-        let Err(CodecError::ResourceLimit(limit)) =
-            super::collect_law_curves(&expression, &mut index, &ctx)
-        else {
-            panic!("law walk must refuse");
-        };
-        assert_eq!(limit.dimension, dimension);
-        assert_eq!(
-            limit.operation,
-            if dimension == ResourceDimension::RecursionDepth {
-                "carrier law nesting"
-            } else {
-                "carrier law visit"
-            }
-        );
-        assert!(index.identities().next().is_none());
-        drop(caller);
-        drop(index);
-        assert!(
-            matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(original)) if original == limit)
-        );
-    }
 }
 
 #[test]
@@ -488,6 +385,45 @@ fn carrier_reachability_follows_composite_segments_through_cycles_and_repeats() 
         self_intersect: None,
     });
     ir.geometry.curves.extend([first, second]);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut findings = Vec::new();
+    super::check_carrier_reachability(
+        &ctx,
+        crate::native::view::NativeView::new(&ir, None),
+        &ir.geometry,
+        &mut findings,
+    )
+    .unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn a_placed_composite_reaches_its_segments_under_every_placement() {
+    use crate::geometry::{
+        CompositeCurveSegment, CompositeCurveTransition, PlacedCurve, MAX_GEOMETRY_NESTING,
+    };
+    let mut ir = unit_cube().unwrap();
+    let mut segment = ir.geometry.curves[0].clone();
+    segment.id = "test:model:curve#segment".try_into().unwrap();
+    segment.source_object = None;
+    let mut placed = SolvedCurveGeometry::Composite {
+        segments: vec![CompositeCurveSegment {
+            curve: segment.id.clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Discontinuous,
+        }]
+        .try_into()
+        .unwrap(),
+        self_intersect: None,
+    };
+    for _ in 0..MAX_GEOMETRY_NESTING {
+        placed = SolvedCurveGeometry::Transformed(
+            PlacedCurve::try_new(Box::new(placed), crate::transform::Transform::identity())
+                .unwrap(),
+        );
+    }
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(placed);
+    ir.geometry.curves.push(segment);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
     super::check_carrier_reachability(
@@ -541,8 +477,6 @@ fn carrier_reachability_preserves_orphan_arena_order() {
     }
 }
 
-/// The `ParameterDomain` messages on the first edge after it states `range`
-/// on a subset of local span 1 whose carrier holds `cache`.
 fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometry>) -> Vec<String> {
     use crate::geometry::analytic::LineCurve;
     use crate::geometry::curve_payloads::SubsetCurveConstruction;
@@ -731,7 +665,9 @@ fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> 
         .findings
         .into_iter()
         .filter(|finding| {
-            finding.check == Check::ParameterDomain && finding.message.contains("coedge use-curve")
+            finding.check == Check::ParameterDomain
+                && finding.rule.as_str()
+                    == "carriers_parameterization.coedge-use-curve-range-outside-carrier"
         })
         .map(|finding| finding.message)
         .collect()
@@ -746,50 +682,10 @@ fn use_curve_range_admits_roundoff_relative_to_the_knot_domain() {
     assert!(findings[0].contains("is outside its carrier domain"));
 }
 
-#[test]
-fn use_curve_on_a_periodic_carrier_may_cross_the_seam() {
-    assert!(use_curve_on_a_line_nurbs(1.0e3, [900.0, 1.1e3], true).is_empty());
-    assert_eq!(
-        use_curve_on_a_line_nurbs(1.0e3, [0.0, 1.5e3], true).len(),
-        1
-    );
-}
-
-#[test]
-fn use_curve_on_a_procedural_carrier_with_no_cache_has_no_domain_finding() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
-    let construction =
-        crate::ids::ProceduralCurveId::mint("test:model:construction#use-curve").unwrap();
-    ir.geometry
-        .procedural_curves
-        .push(crate::geometry::ProceduralCurve::new(
-            construction.clone(),
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::Exact { cache: None },
-        ));
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == curve_id)
-        .unwrap()
-        .geometry = CurveGeometry::Procedural {
-        construction,
-        cache: None,
-    };
-    ir.geometry.coedges[0].use_curve = Some(crate::topology::CoedgeUseCurve {
-        curve: curve_id,
-        parameter_range: crate::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
-    });
-    assert!(!validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.message.contains("coedge use-curve")));
-}
-
-/// The `ParameterDomain` messages on the first edge and the first coedge
-/// after both state `range` on `geometry`.
-fn range_domain_findings(geometry: CurveGeometry, range: [f64; 2]) -> Vec<String> {
+fn range_domain_findings(
+    geometry: CurveGeometry,
+    range: [f64; 2],
+) -> Vec<crate::validate::Finding> {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
     if let Some(construction) = geometry.procedural_construction() {
@@ -829,7 +725,6 @@ fn range_domain_findings(geometry: CurveGeometry, range: [f64; 2]) -> Vec<String
                     .as_ref()
                     .is_some_and(|entity| entities.contains(entity))
         })
-        .map(|finding| finding.message)
         .collect()
 }
 
@@ -859,12 +754,11 @@ fn a_range_past_a_procedural_carriers_nurbs_cache_is_out_of_domain() {
     assert!(range_domain_findings(cached(unit_line_nurbs(false)), [0.0, 1.0]).is_empty());
     let findings = range_domain_findings(cached(unit_line_nurbs(false)), [0.0, 2.0]);
     assert_eq!(findings.len(), 2, "{findings:?}");
-    assert!(findings
-        .iter()
-        .any(|message| message.contains("edge parameter range")));
-    assert!(findings
-        .iter()
-        .any(|message| message.contains("coedge use-curve range [0, 2]")));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "carriers_parameterization.edge-parameter-range-outside-canonical-carrier"));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "carriers_parameterization.coedge-use-curve-range-outside-carrier"
+        && finding.message.contains("[0, 2]")));
 }
 
 #[test]

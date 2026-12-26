@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::analytic::{
     PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+    index_knots, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, LinePcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -27,32 +27,23 @@ use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry,
 
 /// Neutral length unit per metre (§8.21).
 pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
-/// Relative tolerance for the perpendicular and equal-length conditions of
-/// an analytic frame.
 const EPS_FRAME_RELATIVE: f64 = 1.0e-5;
 
-/// Why a native record has no neutral carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CarrierRefusal {
-    /// The record type has no neutral form here.
     Untyped,
-    /// The vectors violate the frame conditions of the record type.
     Frame(&'static str),
-    /// The neutral constructor refused the values.
     Admission(&'static str),
 }
 
-/// Affine map `x' = L·x + o` between two parameter domains.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct UvMap {
     /// Linear part, row-major.
     pub(crate) linear: [[f64; 2]; 2],
-    /// Translation.
     pub(crate) offset: Vec2,
 }
 
 impl UvMap {
-    /// The identity map.
     pub(crate) const IDENTITY: Self = Self {
         linear: [[1.0, 0.0], [0.0, 1.0]],
         offset: [0.0, 0.0],
@@ -65,7 +56,6 @@ impl UvMap {
         }
     }
 
-    /// Image of a vector.
     pub(crate) fn vector(&self, x: Vec2) -> Vec2 {
         [
             self.linear[0][0] * x[0] + self.linear[0][1] * x[1],
@@ -73,22 +63,16 @@ impl UvMap {
         ]
     }
 
-    /// Image of a point.
     pub(crate) fn point(&self, x: Vec2) -> Vec2 {
         let [u, v] = self.vector(x);
         [u + self.offset[0], v + self.offset[1]]
     }
 }
 
-/// A neutral surface carrier and the map from the native domain into its
-/// domain.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SurfaceChart {
-    /// Neutral surface carrier, in millimetres.
     pub(crate) geometry: SolvedSurfaceGeometry,
-    /// Native `(u, v)` to neutral `(u', v')`.
     pub(crate) map: UvMap,
-    /// Neutral periods of `u'` and `v'`.
     pub(crate) periods: [Option<f64>; 2],
 }
 
@@ -110,22 +94,18 @@ fn unit(value: Vec3) -> Result<Vec3, CarrierRefusal> {
     }
 }
 
-/// `value` without its component along the unit vector `axis`, normalised.
 fn unit_across(value: Vec3, axis: Vec3) -> Result<Vec3, CarrierRefusal> {
     unit(sub(value, scale(axis, dot(value, axis))))
 }
 
-/// Whether `a` and `b` are perpendicular within the frame tolerance.
 fn perpendicular(a: Vec3, b: Vec3) -> bool {
     dot(a, b).abs() <= EPS_FRAME_RELATIVE * norm(a) * norm(b)
 }
 
-/// Whether `a` and `b` have equal lengths within the frame tolerance.
 fn equal_length(a: Vec3, b: Vec3) -> bool {
     (norm(a) - norm(b)).abs() <= EPS_FRAME_RELATIVE * norm(a).max(norm(b))
 }
 
-/// Whether `a` equals `b` within the frame tolerance relative to `size`.
 fn coincident(a: Vec3, b: Vec3, size: f64) -> bool {
     norm(sub(a, b)) <= EPS_FRAME_RELATIVE * size
 }
@@ -217,8 +197,6 @@ pub(crate) fn analytic_chart(surface: &SurfaceGeometry) -> Result<SurfaceChart, 
     }
 }
 
-/// `O + u·U + v·V` maps to the neutral plane through `O` with normal `N`
-/// and u-axis along `U`; `M` is the projection of `U` and `V` onto that frame.
 fn plane_chart(
     origin: Vec3,
     u_axis: Vec3,
@@ -248,10 +226,6 @@ fn plane_chart(
     })
 }
 
-/// `O + v·A + (a + b·v)·(cos(u)·X + sin(u)·Y)`. The neutral axial coordinate
-/// is `v·|A|`, the neutral radius at the origin is `|a·X|`, and the radial
-/// slope is `±b·|X| / |A|`. A negative `a` turns the reference direction to
-/// `−X`, which keeps the native angle.
 fn cone_chart(
     origin: Vec3,
     x: Vec3,
@@ -328,8 +302,6 @@ fn torus_chart(torus: &super::model::Torus) -> Result<SurfaceChart, CarrierRefus
     })
 }
 
-/// The neutral NURBS carrier of a B-spline surface; its domain is the
-/// native domain.
 pub(crate) fn bspline_chart(surface: &BsplineSurface) -> Result<SurfaceChart, CarrierRefusal> {
     let mut rows = Vec::new();
     let mut weights = Vec::new();
@@ -373,25 +345,17 @@ pub(crate) fn bspline_chart(surface: &BsplineSurface) -> Result<SurfaceChart, Ca
     })
 }
 
-/// A neutral 3D curve carrier and the affine map `t' = scale·t + shift` from
-/// the native curve parameter to the carrier parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveChart {
-    /// Neutral curve carrier, in millimetres.
     pub(crate) geometry: SolvedCurveGeometry,
-    /// `scale` and `shift` of the parameter map.
     pub(crate) parameter: [f64; 2],
 }
 
 impl CurveChart {
-    /// Carrier parameter of native parameter `t`.
     pub(crate) fn map(&self, t: f64) -> f64 {
         self.parameter[0] * t + self.parameter[1]
     }
 
-    /// Carrier interval of the native interval `[low, high]`. A circle or
-    /// ellipse interval moves by whole turns so that it starts in
-    /// `[0, 2π)`.
     pub(crate) fn interval(&self, [low, high]: Vec2) -> Vec2 {
         let [start, end] = [self.map(low), self.map(high)];
         match self.geometry {
@@ -483,25 +447,14 @@ pub(crate) fn edge_curve(curve: &CurveGeometry<3>) -> Result<CurveChart, Carrier
     }
 }
 
-/// Degree-1 knots `0, 0, 1, …, n − 1, n − 1` that parameterise a polyline
-/// of `count` points by point index.
+/// The knots that parameterise a polyline of `count` points by point index.
 fn polyline_knots(count: usize) -> Result<Vec<f64>, CarrierRefusal> {
-    let last = count
-        .checked_sub(1)
-        .filter(|last| *last > 0)
-        .ok_or(CarrierRefusal::Frame(
+    if count < 2 {
+        return Err(CarrierRefusal::Frame(
             "a polyline has fewer than two points",
-        ))?;
-    let mut knots = Vec::new();
-    knots.push(0.0);
-    for index in 0..=last {
-        knots.push(
-            cadmpeg_core::convert::f64_from_index(index)
-                .ok_or(CarrierRefusal::Admission("polyline knot"))?,
-        );
+        ));
     }
-    knots.push(*knots.last().unwrap_or(&0.0));
-    Ok(knots)
+    Ok(index_knots(count))
 }
 
 fn nurbs_curve(spline: &BsplineCurve<3>) -> Result<NurbsCurve, CarrierRefusal> {
@@ -520,8 +473,6 @@ fn nurbs_curve(spline: &BsplineCurve<3>) -> Result<NurbsCurve, CarrierRefusal> {
         .map_err(|_| CarrierRefusal::Admission("B-spline curve structure"))
 }
 
-/// The neutral pcurve of a native pcurve whose domain maps into the
-/// neutral surface domain through `map`. The pcurve parameter is unchanged.
 pub(crate) fn pcurve(
     curve: &CurveGeometry<2>,
     map: &UvMap,

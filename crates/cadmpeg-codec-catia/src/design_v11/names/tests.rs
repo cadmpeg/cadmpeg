@@ -3,18 +3,24 @@
 
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
 
 use super::*;
 use crate::design_v11::tests::{decode, design_findings, entity, has_loss};
+use crate::native::display::record_key;
 use crate::native::CatiaNative;
 use crate::test_support::test_container::{outer_container_catpart, tetrahedron_topology_catpart};
 use crate::test_support::test_feature_tree::{named_part, NamedEntity, Property, Stored};
 use crate::test_support::test_naming_report::{self as synthetic, MemberRow, ResultRow};
 use crate::test_support::with_service_context;
+
+mod targets;
 
 const PAD: u8 = 20;
 const DRAFT: u8 = 21;
@@ -23,11 +29,9 @@ const PATTERN: u8 = 23;
 const PAD_SOLID: u8 = 24;
 const DRAFT_SOLID: u8 = 25;
 const FILLET_SOLID: u8 = 26;
-/// The solid of the body, which is entity 3.
 const BODY_SOLID: u8 = 28;
 const SKETCH: u8 = 8;
 const LINE: u8 = 10;
-/// The selected edge, and the labels of its two faces.
 const EDGE: u8 = 30;
 const FIRST: u8 = 35;
 const SECOND: u8 = 36;
@@ -39,8 +43,6 @@ fn label(entity_id: u8, text: &str, entities: &[u8]) -> NamedEntity {
         .property("_SpecList", Property::NoFields)
 }
 
-/// A pad, a draft, a fillet on one edge, and a pattern. `first` and `second`
-/// are the labels of the faces beside the edge.
 fn part(first: NamedEntity, second: NamedEntity) -> Vec<NamedEntity> {
     vec![
         NamedEntity::new(PAD, "Pad").one("Profile", 9),
@@ -105,13 +107,10 @@ fn member(id: u32, result: u32, key: &'static str, sources: &[u32], tags: &[u32]
     }
 }
 
-/// The draft changes the side face, and the fillet reads the drafted solid.
 fn drafted() -> Vec<u8> {
     drafted_beside("3", None)
 }
 
-/// The report of a side face that the sketch element with `key` generates. The
-/// element with the key `other` generates one more side face.
 fn drafted_beside(key: &'static str, other: Option<&'static str>) -> Vec<u8> {
     let mut sketch = vec![11];
     let mut pad = vec![12, 13];
@@ -163,7 +162,6 @@ fn feature(ir: &CadIr, of: u8) -> FeatureId {
         .clone()
 }
 
-/// The one edge that the fillet of `ir` picks, and its anchor.
 fn picked(ir: &CadIr) -> (Value, Value) {
     let fillet = ir
         .design
@@ -200,8 +198,6 @@ fn edge_of(first: TopoName, second: TopoName) -> Value {
     to_value(PickTarget::Entity(name)).unwrap()
 }
 
-/// A sketch reads the state that enters the first feature that depends on it,
-/// also where the body lists the sketch after that feature.
 #[test]
 fn a_sketch_reads_the_state_that_its_user_reads() {
     const HOLE: u8 = 50;
@@ -218,7 +214,6 @@ fn a_sketch_reads_the_state_that_its_user_reads() {
         NamedEntity::new(55, "BrpRsur").one("_Support", SECOND),
         NamedEntity::new(HOLE_SOLID, "Solid").owned_by(HOLE),
     ]);
-    // The hole and then the draft change the end face.
     let report = synthetic::report(
         12,
         &[
@@ -301,8 +296,6 @@ fn a_report_without_sources_has_no_entering_state() {
     }
 }
 
-/// Without a report the pick has the names of the labels. With one it has the
-/// names of the state that enters the fillet.
 #[test]
 fn a_fillet_picks_an_edge_by_its_faces_in_the_entering_state() {
     for report in [None, Some(drafted())] {
@@ -334,8 +327,6 @@ fn a_fillet_picks_an_edge_by_its_faces_in_the_entering_state() {
     }
 }
 
-/// Two faces of the entering state with one label and different changes do
-/// not tell which one the label selects.
 #[test]
 fn a_label_of_two_changed_faces_has_no_change() {
     let report = synthetic::report(
@@ -364,9 +355,6 @@ fn a_label_of_two_changed_faces_has_no_change() {
     assert_eq!(picked(ir).1, edge_of(side_name(ir), end));
 }
 
-/// The name of a side face leaves out a sketch element that is not known. The
-/// label takes the change of the one side face with this name, and none where
-/// the report has two such faces.
 #[test]
 fn a_label_with_an_unknown_sketch_element_can_be_ambiguous() {
     for other in [None, Some("5")] {
@@ -391,7 +379,6 @@ fn a_label_with_an_unknown_sketch_element_can_be_ambiguous() {
     }
 }
 
-/// Limits do not change the name, and a loss names the selection.
 #[test]
 fn a_limited_edge_is_picked_without_its_limits() {
     let mut records = part(side(FIRST), end(SECOND));
@@ -409,12 +396,11 @@ fn a_limited_edge_is_picked_without_its_limits() {
     ));
 }
 
-/// A label that is not read, one that names the same face two times, and one
-/// that names a face of a later feature stay native picks.
 #[test]
 fn a_label_without_a_reading_stays_a_native_pick() {
     for (first, second) in [
         (label(FIRST, "2(T,2)", &[PAD_SOLID]), end(SECOND)),
+        (label(FIRST, "2(T,3(E))", &[PAD_SOLID]), end(SECOND)),
         (label(FIRST, "2(E,*6)", &[PAD_SOLID]), end(SECOND)),
         (label(FIRST, "2(E,2)", &[PAD_SOLID, SKETCH]), end(SECOND)),
         (label(FIRST, "2(E,2)", &[4]), end(SECOND)),
@@ -430,19 +416,6 @@ fn a_label_without_a_reading_stays_a_native_pick() {
             "1 face(s) or selection(s)"
         ));
     }
-}
-
-/// An intersection edge has the label of the selection that it starts from.
-#[test]
-fn an_intersection_edge_is_the_edge_that_it_starts_from() {
-    let mut records = part(side(FIRST), end(SECOND));
-    for record in &mut records {
-        if record.entity_id == EDGE {
-            *record = NamedEntity::new(EDGE, "FeatureIntersectionEdge").one("AreteInit", 34);
-        }
-    }
-    records.push(NamedEntity::new(34, "FeatureREDGE").one("Label", 31));
-    assert_eq!(picked(decoded(records, None).ir()).1["kind"], "entity");
 }
 
 #[test]
@@ -490,12 +463,10 @@ fn a_label_of_another_form_has_no_nodes() {
     assert_eq!(parse(&nested(MAX_NAME_DEPTH + 1)), None);
 }
 
-/// The one label that `spec` states, by its name.
 fn named_as(records: Vec<NamedEntity>, spec: NamedEntity, kind: NameKind) -> Option<TopoName> {
     Some(read_as(records, spec, kind)?.0)
 }
 
-/// The name that the label `spec` states, and whether its reading is assumed.
 fn read_as(
     records: Vec<NamedEntity>,
     spec: NamedEntity,
@@ -563,7 +534,6 @@ fn cap(key: &str) -> TopoName {
     generated(NameKind::Face, &id(PAD), Some(role), None)
 }
 
-/// The class of the node's feature tells what a node of several faces is.
 #[test]
 fn a_node_of_several_faces_is_a_blend_or_a_merged_face() {
     let base = || part(side(FIRST), end(SECOND));
@@ -597,8 +567,6 @@ fn a_node_of_several_faces_is_a_blend_or_a_merged_face() {
     assert_eq!(named(base(), label(40, "2(E,7)", &[PAD])), Some(cap("7")));
 }
 
-/// A key counts the steps of each direction that the pattern has. A pattern
-/// whose seed is a later instance has no reading.
 #[test]
 fn a_pattern_key_is_the_step_of_each_direction() {
     let pattern = |record: NamedEntity, key: &str| {
@@ -629,7 +597,6 @@ fn a_pattern_key_is_the_step_of_each_direction() {
     assert_eq!(pattern(points, "2-0"), None);
 }
 
-/// The names of a report share the room that its member count gives.
 #[test]
 fn the_names_of_a_report_have_a_common_bound() {
     let stream = named_part(
@@ -643,7 +610,6 @@ fn the_names_of_a_report_have_a_common_bound() {
     let reports = crate::naming_report::read(&data, &segments);
     with_service_context(|ctx| {
         let whole_room = NAME_NODE_FLOOR + 5 * MAX_NAME_NODES_PER_MEMBER;
-        // The blend has four nodes. The members that it derives from have four.
         for (room, blend) in [(whole_room, true), (8, true), (7, false)] {
             let mut names = Names::new(
                 ctx,
@@ -664,8 +630,6 @@ fn the_names_of_a_report_have_a_common_bound() {
     });
 }
 
-/// The names of one label share one room, and a label that needs more has no
-/// name.
 #[test]
 fn the_names_of_a_label_have_a_common_bound() {
     let mut all = part(side(FIRST), end(SECOND));
@@ -686,7 +650,6 @@ fn the_names_of_a_label_have_a_common_bound() {
             stated(),
         );
         let label = records.record(graph, 40).expect("the label");
-        // Two faces of one node, and their union of three.
         for (mut room, left) in [(6, Some(1)), (5, Some(0)), (4, None)] {
             let cell = names.evaluated(label, NameKind::Face, &mut room);
             assert_eq!(cell.map(|_| room), left);
@@ -697,8 +660,6 @@ fn the_names_of_a_label_have_a_common_bound() {
     assert_eq!(parse(&nodes(MAX_NAME_NODES + 1)), None);
 }
 
-/// A report without a reading, and two reports with solids, name no face and
-/// are charged.
 #[test]
 fn a_report_that_names_no_face_is_charged() {
     let mut open = drafted();
@@ -730,8 +691,6 @@ fn a_report_that_names_no_face_is_charged() {
     }
 }
 
-/// An edge or a vertex of a feature has its number and its sketch element. A
-/// feature that keeps the edges of its operand changes them.
 #[test]
 fn an_edge_of_a_feature_has_its_number() {
     let records = || {
@@ -775,8 +734,6 @@ fn an_edge_of_a_feature_has_its_number() {
 
 const SWEEP: u8 = 41;
 
-/// The records of [`part`], a swept surface, a record that places its profile,
-/// and a record that selects an edge.
 fn swept() -> Vec<NamedEntity> {
     let mut records = part(side(FIRST), end(SECOND));
     records.extend([
@@ -787,8 +744,6 @@ fn swept() -> Vec<NamedEntity> {
     records
 }
 
-/// A node with several sources, of a feature that makes new faces and edges,
-/// has the name of the source that generates it. The reading is assumed.
 #[test]
 fn a_node_of_a_generating_feature_keeps_its_generator() {
     let of = |name: TopoName| Some(Generator::Entity(Box::new(name)));
@@ -819,15 +774,12 @@ fn a_node_of_a_generating_feature_keeps_its_generator() {
             true
         ))
     );
-    // A feature that only changes what it reads names no source alone.
     assert_eq!(
         named(swept(), label(40, "2(E,3(E,1)(E,2))", &[DRAFT, PAD, PAD])),
         None
     );
 }
 
-/// A selection record in a label stands for the element that it selects: the
-/// face, or the edge between two faces.
 #[test]
 fn a_selection_node_stands_for_its_element() {
     let one = label(40, "2(E(E,1))", &[43, PAD]);
@@ -845,8 +797,6 @@ fn a_selection_node_stands_for_its_element() {
     );
 }
 
-/// The key of a face of an imported solid is its number in the stored solid
-/// of the body.
 #[test]
 fn a_keyed_face_of_a_body_is_an_entity_of_its_solid() {
     for (key, index) in [("*1F", 31), ("12", 12)] {
@@ -872,7 +822,6 @@ fn a_keyed_face_of_a_body_is_an_entity_of_its_solid() {
     assert_eq!(named(swept(), label(40, "2(E,1-2)", &[3])), None);
 }
 
-/// A tree of records gives the nodes of the text with the same form.
 #[test]
 fn a_record_tree_has_the_nodes_of_a_label() {
     use crate::naming_report::ReportKey;
@@ -906,19 +855,15 @@ fn a_record_tree_has_the_nodes_of_a_label() {
     let text = parse("2(E,0(E,3)(S(E,1-2)))").expect("a label");
     assert_eq!(parts(&nodes), parts(&text));
     assert_eq!(entities, [Some(20), Some(8), None, Some(21)]);
-    // A tree without an end, a merged face with a key, and a missing record.
     for root in [5, 6, 7] {
         assert!(opened(root, read).is_none(), "{root}");
     }
 }
 
-/// The target of the first pick of `value`.
 fn target(value: &Value) -> &Value {
     &value["picks"]["value"][0]["target"]
 }
 
-/// A label on a face, an edge, or a vertex names it in each operand of a
-/// feature that can select one.
 #[test]
 fn each_selected_operand_has_its_name() {
     const SECOND_SKETCH: u8 = 50;
@@ -1003,10 +948,27 @@ fn each_selected_operand_has_its_name() {
     );
 }
 
-/// The last solid that lists the tag of a carrier names the face. Settling
-/// keeps the native name alone where the current state does not reach a
-/// feature of the name. A selection finds the face of its label, also where no
-/// feature makes it.
+/// A tetrahedron whose faces have the tags `0x21..=0x24`, and its faces with
+/// their surfaces.
+fn tagged_tetrahedron() -> (CadIr, Vec<(FaceId, cadmpeg_ir::ids::SurfaceId)>) {
+    let mut ir = decode(tetrahedron_topology_catpart(), &DecodeOptions::default())
+        .ir()
+        .clone();
+    let faces = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| (face.id.clone(), face.surface.clone()))
+        .collect::<Vec<_>>();
+    for surface in &mut ir.geometry.surfaces {
+        let at = faces.iter().position(|(_, id)| *id == surface.id);
+        let at = u32::try_from(at.expect("a face")).unwrap();
+        let kind = if at == 0 { "face" } else { "carrier" };
+        surface.source_object = Some(crate::assemble::cgm_source(kind, 0x21 + at).unwrap());
+    }
+    (ir, faces)
+}
+
 #[test]
 fn a_current_face_has_the_name_of_the_last_solid() {
     let mut entities = part(side(FIRST), end(SECOND));
@@ -1041,22 +1003,7 @@ fn a_current_face_has_the_name_of_the_last_solid() {
     let data = synthetic::segment(&rows);
     let segments = crate::container::finjpl_segments(&crate::container::BodyExtent::whole(&data));
     let reports = crate::naming_report::read(&data, &segments);
-    let mut ir = decode(tetrahedron_topology_catpart(), &DecodeOptions::default())
-        .ir()
-        .clone();
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (face.id.clone(), face.surface.clone()))
-        .collect::<Vec<_>>();
-    // The tag of a face is that of its carrier or its own.
-    for surface in &mut ir.geometry.surfaces {
-        let at = faces.iter().position(|(_, id)| *id == surface.id);
-        let at = u32::try_from(at.expect("a face")).unwrap();
-        let kind = if at == 0 { "face" } else { "carrier" };
-        surface.source_object = Some(crate::assemble::cgm_source(kind, 0x21 + at).unwrap());
-    }
+    let (ir, faces) = tagged_tetrahedron();
     let mut losses = Vec::new();
     let (table, selected) = with_service_context(|ctx| {
         let mut names = Names::new(
@@ -1070,7 +1017,7 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         );
         names.place(&ir.geometry);
         let selected = names
-            .selected_faces()
+            .selections(&ir.geometry)
             .expect("the service profile admits the selections");
         let table = names
             .current()
@@ -1079,7 +1026,15 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         (table, selected)
     });
     let face = |index: usize| vec![faces[index].0.clone()];
-    assert_eq!(selected, BTreeMap::from([(40, face(0)), (43, face(2))]));
+    let key = |id| record_key(native.object_graphs[0].byte_offset, id);
+    assert_eq!(
+        selected.faces,
+        BTreeMap::from([
+            // The draft and the body both change the face and keep its name.
+            (key(40), [face(0), face(3)].concat()),
+            (key(43), face(2)),
+        ])
+    );
     let entry = |face: usize| table.entries().get(&EntityRef::Face(faces[face].0.clone()));
     let first = entry(0).expect("a named face");
     assert_eq!(
@@ -1136,6 +1091,37 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         assert_eq!(entry.name.is_some(), keeps);
         assert!(entry.native.is_some());
     }
+
+    let (draft, fillet) = (feature(&part, DRAFT), feature(&part, FILLET));
+    let body = part
+        .design
+        .containers
+        .iter_mut()
+        .find_map(|container| match container {
+            Container::Ordered { members, .. }
+                if members.contains(&Member::Feature(draft.clone())) =>
+            {
+                Some(members)
+            }
+            _ => None,
+        })
+        .expect("the body of the draft");
+    let set: ContainerId =
+        ContainerId::mint("catia:design:container#set".to_owned()).expect("an id");
+    body.retain(|member| *member != Member::Feature(draft.clone()));
+    body.push(Member::Container(set.clone()));
+    part.design.containers.push(Container::Ordered {
+        id: set,
+        name: None,
+        kind: OrderedKind::Body,
+        members: vec![Member::Feature(draft)],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    part.design.names = table(fillet);
+    assert!(settle(&mut part).expect("settled names").is_none());
+
     part.design.scopes[0].current.clear();
     part.design.names = table(feature(&part, PAD));
     assert!(settle(&mut part).expect("settled names").is_some());
@@ -1147,8 +1133,6 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         .all(|entry| entry.name.is_none() && entry.native.is_some()));
 }
 
-/// The members of the last solid name their tags first. A member that many
-/// results list is read one time.
 #[test]
 fn each_member_of_a_report_is_read_one_time() {
     let stream = named_part(
@@ -1218,7 +1202,6 @@ fn pass_through_nodes_share_one_cell_without_cloning_names() {
         let spec = records.record(graph, 40).expect("the label");
         let mut room = MAX_LABEL_NAME_NODES;
         let _ = names.evaluated(spec, NameKind::Edge, &mut room);
-        // 10 face leaves plus the 11-node merged face = 21; pass-throughs do not clone or charge.
         assert_eq!(MAX_LABEL_NAME_NODES - room, 21);
 
         let only = Rc::new(Cell::Entity(Entity {
@@ -1425,7 +1408,6 @@ fn a_partial_label_waits_for_a_complete_report() {
             member(13, 2, "2", &[], &[2]),
             member(14, 3, "", &[12], &[3]),
             member(15, 4, "", &[13, 14], &[4]),
-            // Result 5 is missing from stated features so member 16 fails to decode.
             member(16, 5, "*1", &[], &[]),
         ],
     );
@@ -1436,7 +1418,6 @@ fn a_partial_label_waits_for_a_complete_report() {
     );
     let ir = result.ir();
     let face = |role| generated(NameKind::Face, &feature(ir, PAD), Some(role), None);
-    // Because member 16 fails to produce a cell, the partial label must not adopt Draft's change.
     assert_eq!(
         picked(ir).1,
         edge_of(face(GenerationRole::Side), face(GenerationRole::End))
@@ -1489,15 +1470,15 @@ fn stored_keys_follow_the_class_and_canonical_form() {
             st,
         );
         let mut room = MAX_LABEL_NAME_NODES;
-        // SurfaceSolid must not emit a stored Solid face even when the body also has a Solid.
         let surf_cell = names.cell(
             u32::from(SURFACE_SOLID),
             "*1F",
             &[],
+            &[],
             NameKind::Face,
             &mut room,
         );
-        assert!(matches!(surf_cell.as_deref(), Some(Cell::Unmade(3, key)) if key == "*1F"));
+        assert!(matches!(surf_cell.as_deref(), Some(Cell::Unmade)));
         let pad_face = Rc::new(Cell::Entity(Entity {
             name: cap("1"),
             origin: cap("1"),
@@ -1512,6 +1493,7 @@ fn stored_keys_follow_the_class_and_canonical_form() {
                 u32::from(SURFACE_SOLID),
                 "",
                 &[&pad_face],
+                &[],
                 NameKind::Face,
                 &mut room
             )
@@ -1526,7 +1508,7 @@ fn stored_keys_follow_the_class_and_canonical_form() {
             (ZERODIM, &[NameKind::Vertex][..]),
         ] {
             for kind in [NameKind::Face, NameKind::Edge, NameKind::Vertex] {
-                let cell = names.cell(u32::from(ent), "*4", &[], kind, &mut room);
+                let cell = names.cell(u32::from(ent), "*4", &[], &[], kind, &mut room);
                 assert_eq!(
                     cell.is_some(),
                     ok_kinds.contains(&kind),
@@ -1535,6 +1517,320 @@ fn stored_keys_follow_the_class_and_canonical_form() {
             }
         }
     });
+}
+
+/// A version-11 report closes with its four-byte member count and resolves
+/// modifications through the public decode path.
+#[test]
+fn a_version_11_report_resolves_through_decode() {
+    let report = synthetic::report(
+        11,
+        &[
+            result(1, SKETCH, &[11], &[]),
+            result(2, PAD_SOLID, &[12, 13], &[]),
+            result(3, DRAFT_SOLID, &[13, 14], &[]),
+        ],
+        &[
+            member(11, 1, "3", &[], &[]),
+            member(12, 2, "0", &[11], &[1]),
+            member(13, 2, "2", &[], &[2]),
+            member(14, 3, "", &[12], &[3]),
+        ],
+    );
+    let result = decoded(part(side(FIRST), end(SECOND)), Some(report));
+    assert!(!has_loss(
+        &result,
+        CatiaLossCode::DesignNamesUnstated,
+        "naming report(s)"
+    ));
+    assert_eq!(picked(result.ir()).1["kind"], "entity");
+}
+
+/// A single naming report with no `Solid` results is admitted and names the
+/// picks of its non-solid features through the public decode path.
+#[test]
+fn a_report_without_solid_results_is_admitted_through_decode() {
+    const WALL: u8 = 60;
+    const SHM_SIDE: u8 = 61;
+    let mut records = part(
+        label(FIRST, "2(T,0(E(E,3)))", &[SHM_SIDE, SKETCH]),
+        label(SECOND, "2(T,1(E))", &[SHM_SIDE]),
+    );
+    records.extend([
+        NamedEntity::new(WALL, "CATSmd_Wall").roster("_FtrList", &[SHM_SIDE]),
+        NamedEntity::new(SHM_SIDE, "CATSHM_FeatForTopoStorage"),
+    ]);
+    let report = synthetic::report(
+        12,
+        &[
+            result(1, SKETCH, &[11], &[]),
+            result(2, SHM_SIDE, &[12, 13], &[1]),
+        ],
+        &[
+            member(11, 1, "3", &[], &[]),
+            member(12, 2, "0", &[11], &[1]),
+            member(13, 2, "1", &[], &[2]),
+        ],
+    );
+    let mut stream = named_part(&[PAD, WALL, DRAFT, FILLET, PATTERN], records);
+    stream.extend(synthetic::segment(&report));
+    let decoded = decode(
+        outer_container_catpart(&stream).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&decoded), Vec::<String>::new());
+    assert!(!has_loss(
+        &decoded,
+        CatiaLossCode::DesignNamesUnstated,
+        "naming report(s)"
+    ));
+    let ir = decoded.ir();
+    let wall = feature(ir, WALL);
+    let [line] = ir.design.sketch_entities.as_slice() else {
+        panic!("one sketch entity");
+    };
+    let expected_side = generated(
+        NameKind::Face,
+        &wall,
+        Some(GenerationRole::Side),
+        Some(Generator::SketchEntity(line.id.clone())),
+    );
+    let expected_start = generated(NameKind::Face, &wall, Some(GenerationRole::Start), None);
+    assert_eq!(picked(ir).1, edge_of(expected_side, expected_start));
+}
+
+/// A part with one valid report that has a `Solid` result and one without uses
+/// the report that has the `Solid` result, regardless of order.
+#[test]
+fn one_solid_report_and_one_without_uses_the_solid_report() {
+    let single = decoded(part(side(FIRST), end(SECOND)), Some(drafted()));
+    let expected = picked(single.ir()).1;
+    let no_report = decoded(part(side(FIRST), end(SECOND)), None);
+    assert_ne!(expected, picked(no_report.ir()).1);
+    let non_solid = synthetic::report(
+        12,
+        &[result(1, SKETCH, &[11], &[])],
+        &[member(11, 1, "3", &[], &[])],
+    );
+    for reports in [
+        vec![non_solid.clone(), drafted()],
+        vec![drafted(), non_solid],
+    ] {
+        let mut stream = named_part(
+            &[PAD, DRAFT, FILLET, PATTERN],
+            part(side(FIRST), end(SECOND)),
+        );
+        for report in &reports {
+            stream.extend(synthetic::segment(report));
+        }
+        let result = decode(
+            outer_container_catpart(&stream).0,
+            &DecodeOptions::default(),
+        );
+        assert_eq!(design_findings(&result), Vec::<String>::new());
+        assert!(!has_loss(
+            &result,
+            CatiaLossCode::DesignNamesUnstated,
+            "naming report(s)"
+        ));
+        assert_eq!(picked(result.ir()).1, expected);
+    }
+}
+
+/// Sheet-metal `T` label wrappers resolve wall and flange faces through
+/// `CATSHM_FeatForTopoStorage` without consuming `_SpecList` entries.
+#[test]
+fn a_sheet_metal_t_label_resolves_wall_and_flange_picks() {
+    const WALL: u8 = 60;
+    const SHM_WALL: u8 = 61;
+    const FLANGE: u8 = 62;
+    const SHM_FLANGE: u8 = 63;
+    let mut records = part(
+        label(FIRST, "2(T,0(E(E,3)))", &[SHM_WALL, SKETCH]),
+        label(SECOND, "2(T,2(E))", &[SHM_WALL]),
+    );
+    records.extend([
+        NamedEntity::new(WALL, "CATSmd_Wall").roster("_FtrList", &[SHM_WALL]),
+        NamedEntity::new(SHM_WALL, "CATSHM_FeatForTopoStorage"),
+        NamedEntity::new(FLANGE, "CATSmd_NewWallOnEdge").roster("_FtrList", &[SHM_FLANGE]),
+        NamedEntity::new(SHM_FLANGE, "CATSHM_FeatForTopoStorage"),
+        NamedEntity::new(64, "FeatureRSUR").one("Label", 65),
+        NamedEntity::new(65, "BrpRsur").one("_Support", 66),
+        label(
+            66,
+            "2(T,1(E(T,0(E(E,3)))))",
+            &[SHM_FLANGE, SHM_WALL, SKETCH],
+        ),
+        label(67, "2(T,0(E,4))", &[SHM_FLANGE]),
+        label(68, "2(T,0(T,1(E))(E,3))", &[SHM_WALL, SKETCH]),
+    ]);
+    let stream = named_part(&[PAD, WALL, FLANGE, DRAFT, FILLET, PATTERN], records);
+    let result = decode(
+        outer_container_catpart(&stream).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    let ir = result.ir();
+    let wall = feature(ir, WALL);
+    let flange = feature(ir, FLANGE);
+    let [line] = ir.design.sketch_entities.as_slice() else {
+        panic!("one sketch entity");
+    };
+    let expected_side = generated(
+        NameKind::Face,
+        &wall,
+        Some(GenerationRole::Side),
+        Some(Generator::SketchEntity(line.id.clone())),
+    );
+    let expected_end = generated(NameKind::Face, &wall, Some(GenerationRole::End), None);
+    assert_eq!(picked(ir).1, edge_of(expected_side.clone(), expected_end));
+    assert!(!has_loss(&result, CatiaLossCode::DesignNamesUnstated, ""));
+
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let mut st = stated();
+    st.features.insert(u32::from(WALL), wall.clone());
+    st.features.insert(u32::from(FLANGE), flange.clone());
+    let mut elements_map = HashMap::new();
+    elements_map.insert(
+        (u32::from(SKETCH), 3),
+        Element {
+            sketch: u32::from(SKETCH),
+            entity: u32::from(LINE),
+            pick: SketchPick {
+                sketch: ir.design.sketches[0].id.clone(),
+                target: PickTarget::SketchEntity(line.id.clone()),
+            },
+        },
+    );
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let mut names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        names.elements = elements_map;
+        let nested = named_records.record(graph, 66).expect("flange label");
+        let mut room = MAX_LABEL_NAME_NODES;
+        let cell = names
+            .evaluated(nested, NameKind::Face, &mut room)
+            .expect("flange cell");
+        let Cell::Entity(entity) = cell.as_ref() else {
+            panic!("expected entity");
+        };
+        assert_eq!(
+            entity.name,
+            generated(
+                NameKind::Face,
+                &flange,
+                numbered_role("1"),
+                Some(Generator::Entity(Box::new(expected_side))),
+            )
+        );
+        assert!(!entity.assumed);
+
+        let keyed = named_records.record(graph, 67).expect("keyed label");
+        let cell = names
+            .evaluated(keyed, NameKind::Face, &mut room)
+            .expect("keyed cell");
+        let Cell::Entity(entity) = cell.as_ref() else {
+            panic!("expected entity");
+        };
+        assert_eq!(
+            entity.name,
+            generated(NameKind::Face, &flange, numbered_role("4"), None)
+        );
+        assert!(entity.assumed);
+
+        let multi = named_records.record(graph, 68).expect("multi-child T");
+        assert!(names.evaluated(multi, NameKind::Face, &mut room).is_none());
+    });
+}
+
+/// An empty-key sketch node with one projected set resolves uniquely when the
+/// set holds one decoded element, and stays partial when it holds two.
+#[test]
+fn an_empty_key_sketch_node_resolves_a_unique_projected_set() {
+    for count in [1_u8, 2] {
+        let mut entities = vec![
+            NamedEntity::new(PAD, "Pad").one("Profile", 9),
+            NamedEntity::new(9, "Profile").list("ProfileList", &[SKETCH]),
+            NamedEntity::new(SKETCH, "PRTSketch")
+                .named("Sketch")
+                .owned_by(9)
+                .roster("_FtrList", &[6, 70]),
+            NamedEntity::new(6, "SolveManager"),
+            NamedEntity::new(71, "R7Imported3DGeometry")
+                .property("DataType", Property::Integer(2))
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![0.0, 0.0, 1.0, 0.0, 0.0, 5.0, 1.0]),
+                ),
+            NamedEntity::new(72, "R7Imported3DGeometry")
+                .property("DataType", Property::Integer(2))
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![0.0, 2.0, 1.0, 0.0, 0.0, 5.0, 1.0]),
+                ),
+            NamedEntity::new(70, "R7ProjectedGeometrySet")
+                .one("ImportedGeometry", 73)
+                .roster("_FtrList", if count == 1 { &[71] } else { &[71, 72] }),
+            NamedEntity::new(73, "GSMPlane"),
+            NamedEntity::new(DRAFT, "Draft"),
+            NamedEntity::new(FILLET, "EdgeFillet").list("RibbonList", &[27]),
+            NamedEntity::new(27, "CstEdgeRibbon").list("ObjectList", &[EDGE]),
+            NamedEntity::new(EDGE, "FeatureREDGE").one("Label", 31),
+            NamedEntity::new(31, "BrpIRedge")
+                .one("_LeftSupport", 32)
+                .one("_RightSupport", 33),
+            NamedEntity::new(32, "BrpRsur").one("_Support", FIRST),
+            NamedEntity::new(33, "BrpRsur").one("_Support", SECOND),
+            label(FIRST, "2(E,0(E(E)))", &[PAD_SOLID, SKETCH, 70]),
+            end(SECOND),
+            NamedEntity::new(PATTERN, "RectPattern").one("Line1", 4),
+            NamedEntity::new(PAD_SOLID, "Solid").owned_by(PAD),
+            NamedEntity::new(DRAFT_SOLID, "Solid").owned_by(DRAFT),
+            NamedEntity::new(FILLET_SOLID, "Solid").owned_by(FILLET),
+            NamedEntity::new(BODY_SOLID, "Solid").owned_by(3),
+        ];
+        if count == 1 {
+            entities.retain(|e| e.entity_id != 72);
+        }
+        let result = decoded(entities, None);
+        let ir = result.ir();
+        let expected_gen = if count == 1 {
+            assert_eq!(ir.design.sketch_entities.len(), 1);
+            Some(Generator::SketchEntity(
+                ir.design.sketch_entities[0].id.clone(),
+            ))
+        } else {
+            None
+        };
+        let side = generated(
+            NameKind::Face,
+            &feature(ir, PAD),
+            Some(GenerationRole::Side),
+            expected_gen,
+        );
+        let end = generated(
+            NameKind::Face,
+            &feature(ir, PAD),
+            Some(GenerationRole::End),
+            None,
+        );
+        assert_eq!(picked(ir).1, edge_of(side, end), "count={count}");
+        assert_eq!(
+            has_loss(&result, CatiaLossCode::DesignNameFormAssumed, ""),
+            count == 2,
+            "count={count}"
+        );
+    }
 }
 
 #[test]

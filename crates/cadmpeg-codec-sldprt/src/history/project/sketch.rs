@@ -1,14 +1,126 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Placement of a sketch-block instance.
+//! Placement of a sketch-block instance, in its host and in the plane of the
+//! copies.
+
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, PositiveReal};
+use cadmpeg_ir::transform::{Transform, Transform2};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::classification::{classify, FeatureClass};
+use crate::design_read::sketches::Sketch;
+use crate::history::literals::parse_point3_mm;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use crate::resolved_features::reference_geometry::sketch_block_identity_normalization_origin;
 use crate::resolved_features::scalars::feature_object_name;
-const EPS_BLOCK_ORIGIN_AGREEMENT: f64 = 1.0e-8;
-use cadmpeg_ir::transform::Transform;
 
-use crate::history::literals::parse_point3_mm;
+const EPS_BLOCK_ORIGIN_AGREEMENT: f64 = 1.0e-8;
+
+const EPS_BLOCK_IN_PLANE: f64 = 1.0e-8;
+
+pub(crate) const BLOCK_PROFILE_SKETCH_KEY: &str = "block-profile:";
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BlockPlane {
+    pub(crate) origin: Point3,
+    pub(crate) normal: Vector3,
+    pub(crate) u_axis: Vector3,
+    v_axis: Vector3,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BlockInPlane {
+    pub(crate) transform: Transform2,
+    pub(crate) insertion: FinitePoint2,
+    pub(crate) angle: Angle,
+    pub(crate) scale: PositiveReal,
+    /// Whether the image of the `v` axis runs a quarter turn clockwise from
+    /// the image of the `u` axis.
+    pub(crate) mirrored: bool,
+}
+
+impl BlockPlane {
+    pub(crate) const HOST: Self = Self {
+        origin: Point3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        normal: Vector3 {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+        },
+        u_axis: Vector3 {
+            x: 1.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        v_axis: Vector3 {
+            x: 0.0,
+            y: 1.0,
+            z: 0.0,
+        },
+    };
+
+    pub(crate) fn of(sketch: &Sketch) -> Option<Self> {
+        if !sketch.id.as_str().contains(BLOCK_PROFILE_SKETCH_KEY) {
+            return Some(Self::HOST);
+        }
+        let (origin, normal, u_axis) = sketch.resolved_placement()?;
+        let frame = FrameValue::from_normal_and_u_axis(origin, normal, u_axis)?;
+        Some(Self {
+            origin: frame.origin.get(),
+            normal: *frame.z_axis.as_raw(),
+            u_axis: *frame.x_axis.as_raw(),
+            v_axis: *frame.y_axis.as_raw(),
+        })
+    }
+
+    pub(crate) fn of_first(placement: Transform) -> Option<Self> {
+        let axis = |axis| placement.apply_vector(axis)?.unit();
+        let u_axis = axis(Vector3::new(1.0, 0.0, 0.0))?;
+        let normal = u_axis.cross(axis(Vector3::new(0.0, 1.0, 0.0))?).unit()?;
+        Some(Self {
+            origin: placement.apply_point(Point3::new(0.0, 0.0, 0.0))?.get(),
+            normal,
+            u_axis,
+            v_axis: normal.cross(u_axis).unit()?,
+        })
+    }
+
+    pub(crate) fn foot(&self, point: Point3) -> Option<FinitePoint2> {
+        let delta = point.vector_from(self.origin);
+        FinitePoint2::new(Point2::new(delta.dot(self.u_axis), delta.dot(self.v_axis)))
+    }
+
+    pub(crate) fn point(&self, point: Point3) -> Option<FinitePoint2> {
+        let delta = point.vector_from(self.origin);
+        (delta.dot(self.normal).abs() <= EPS_BLOCK_IN_PLANE * (1.0 + delta.norm()))
+            .then(|| self.foot(point))?
+    }
+
+    pub(crate) fn place(&self, placement: Transform) -> Option<BlockInPlane> {
+        let scale = placement.similarity(EPS_BLOCK_IN_PLANE)?.scale;
+        let insertion = self.point(placement.apply_point(Point3::new(0.0, 0.0, 0.0))?.get())?;
+        let u = placement.apply_vector(Vector3::new(1.0, 0.0, 0.0))?;
+        let v = placement.apply_vector(Vector3::new(0.0, 1.0, 0.0))?;
+        let leaves = |axis: Vector3| axis.dot(self.normal).abs() > EPS_BLOCK_IN_PLANE * scale.get();
+        if leaves(u.get()) || leaves(v.get()) {
+            return None;
+        }
+        let along = |axis: Vector3| [u.dot(axis), v.dot(axis)];
+        let ([uu, vu], [uv, vv]) = (along(self.u_axis), along(self.v_axis));
+        Some(BlockInPlane {
+            transform: Transform2::affine([[uu, vu, insertion.u], [uv, vv, insertion.v]])?,
+            insertion,
+            angle: Angle::new(uv.atan2(uu))?,
+            scale,
+            mirrored: u.cross(v.get()).dot(self.normal) < 0.0,
+        })
+    }
+}
 
 pub(crate) fn sketch_block_placement(
     feature: &Feature,
@@ -93,8 +205,9 @@ pub(crate) fn sketch_block_placement(
 
 #[cfg(test)]
 mod tests {
-    use super::sketch_block_placement;
-    use cadmpeg_ir::math::Point3;
+    use super::{sketch_block_placement, BlockPlane};
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::transform::Transform;
 
     fn empty_history() -> crate::records::FeatureHistory {
         crate::records::FeatureHistory {
@@ -105,6 +218,58 @@ mod tests {
             configurations: Vec::new(),
             features: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_placement_in_the_host_plane_is_a_turn_a_scale_and_a_shift() {
+        let place = |rows| BlockPlane::HOST.place(Transform::affine(rows).unwrap());
+        let turned = place([
+            [0.0, -2.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 2.0, 0.0],
+        ])
+        .unwrap();
+        assert_eq!(turned.insertion.get(), Point2::new(0.0, 20.0));
+        assert_eq!(turned.angle.get(), std::f64::consts::FRAC_PI_2);
+        assert_eq!(turned.scale.get(), 2.0);
+        assert_eq!(
+            turned.transform.affine_rows(),
+            [[0.0, -2.0, 0.0], [2.0, 0.0, 20.0]]
+        );
+        assert!(!turned.mirrored);
+        let mirrored = place([
+            [-1.0, 0.0, 0.0, 3.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+        ])
+        .unwrap();
+        assert!(mirrored.mirrored);
+        assert_eq!(
+            mirrored.transform.affine_rows(),
+            [[-1.0, 0.0, 3.0], [0.0, 1.0, 0.0]]
+        );
+        let sheared = [
+            [1.0, 1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let tilted = [
+            [1.0, 0.0, 0.0, 12.0],
+            [0.0, 0.0, -1.0, 5.0],
+            [0.0, 1.0, 0.0, 0.0],
+        ];
+        let lifted = [
+            [1.0, 0.0, 0.0, 12.0],
+            [0.0, 1.0, 0.0, 5.0],
+            [0.0, 0.0, 1.0, 1.0],
+        ];
+        for outside in [sheared, tilted, lifted] {
+            assert!(place(outside).is_none());
+        }
+        let first = BlockPlane::of_first(Transform::affine(tilted).unwrap()).unwrap();
+        let own = first.place(Transform::affine(tilted).unwrap()).unwrap();
+        assert_eq!(own.insertion.get(), Point2::new(0.0, 0.0));
+        assert_eq!(own.angle.get(), 0.0);
     }
 
     #[test]

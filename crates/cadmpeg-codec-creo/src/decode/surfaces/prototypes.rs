@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface prototype parameters and first-instance prototype surfaces.
 
+use crate::decode::source_carriers::SurfaceRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 use crate::lane_refusal::JoinedLaneRecords;
@@ -16,7 +17,6 @@ use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::surface::cylinder_frame_readers::CylinderRotationFrame;
 use crate::surface::SurfaceParameterRecord;
 
-use super::super::native::annotate;
 use super::super::sweep::nurbs::interpolation_spline_surface;
 use crate::vecmath::{dot, local_system_lanes};
 
@@ -212,6 +212,23 @@ fn prototype_analytic_local_frame(
             let axis = [slots[2], slots[5], slots[8]];
             return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
         }
+        if matches!(
+            record.family,
+            crate::surface::SurfacePrototypeFamily::Torus(_)
+        ) {
+            if let Some((values, end)) =
+                crate::scalar::decode_positional_torus_local_system_prefix(body, &cache)
+            {
+                if (end == body.len() || body.get(end..) == Some(&[0xe1]))
+                    && crate::scalar::rotation_plane_axes(values.as_raw()).is_some()
+                {
+                    let slots = values.get();
+                    let reference = [slots[0], slots[3], slots[6]];
+                    let axis = [slots[2], slots[5], slots[8]];
+                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                }
+            }
+        }
     }
     if !crate::scalar::axis_unit_matrix_body(body, &cache) {
         return Ok(generic);
@@ -266,11 +283,6 @@ fn first_instance_surface_row(
         .min_by_key(|row| row.offset)
 }
 
-/// Bounds of the complete counted surface arrays in one section payload,
-/// relative to the section, or `None` when the scan holds no bytes.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal
-/// naming the section, its declared end, and the buffer length.
 fn section_complete_surface_arrays(
     scan: &ContainerScan<'_>,
     section: &crate::container::Section,
@@ -290,11 +302,6 @@ fn section_complete_surface_arrays(
     Ok(Some(crate::surface::complete_surface_array_bounds(payload)))
 }
 
-/// Bounds of the complete surface array that holds one prototype record.
-///
-/// `complete_bounds` is what [`section_complete_surface_arrays`] returns for
-/// `section`; `None` gives the whole section. `Ok(None)` states that no single
-/// complete surface array holds the prototype.
 fn surface_prototype_frame_bounds(
     section: &crate::container::Section,
     complete_bounds: Option<&[(usize, usize)]>,
@@ -321,7 +328,6 @@ fn surface_prototype_frame_bounds(
     )))
 }
 
-/// Absolute address of an offset inside one section payload.
 fn frame_bound(
     section: &crate::container::Section,
     relative: usize,
@@ -358,8 +364,6 @@ impl<'a> SupportedPrototype<'a> {
     }
 }
 
-/// A prototype record, its first-instance row, and the section and absolute
-/// bounds of the surface array that hold it.
 pub(in super::super) type PrototypeAssociation<'a> = (
     SupportedPrototype<'a>,
     &'a crate::surface::SurfaceRow,
@@ -367,10 +371,6 @@ pub(in super::super) type PrototypeAssociation<'a> = (
     (usize, usize),
 );
 
-/// Every surface prototype record that binds to exactly one first-instance row.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal,
-/// because the prototype frame it states cannot be read.
 pub(in super::super) fn unique_surface_prototype_associations<'a>(
     scan: &'a ContainerScan<'_>,
 ) -> Result<Vec<PrototypeAssociation<'a>>, cadmpeg_core::CodecError> {
@@ -455,7 +455,6 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
     Ok(associations)
 }
 
-/// The complete prototype local frame of each first-instance plane row.
 pub(in super::super) fn first_instance_plane_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -478,8 +477,6 @@ pub(in super::super) fn first_instance_plane_frames(
     Ok(frames)
 }
 
-/// Return nonvisible plane frames keyed by unique surface identifier.
-/// A complete counted surface frame bounds each row and its prototype.
 pub(in super::super) fn first_instance_nonvisible_plane_frames(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -549,8 +546,6 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
     Ok(frames)
 }
 
-/// Whether a prototype local frame places the plane through `origin` with
-/// unit `normal`.
 pub(in super::super) fn frame_places_plane(
     (frame_origin, axis, _): PrototypeLocalFrame,
     origin: [f64; 3],
@@ -569,11 +564,6 @@ pub(in super::super) fn frame_places_plane(
         && dot(offset, normal).abs() <= EPS_PROTOTYPE_AGREEMENT * scale
 }
 
-/// Transfer one exact surface carrier per first-instance prototype record.
-///
-/// A prototype spline whose lanes the IR carrier refuses states no carrier.
-/// The model carries the surface row without it, so the refusal is a loss note
-/// naming the `VisibGeom` surface row and the prototype offset.
 pub(in super::super) fn transfer_first_instance_prototype_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -624,7 +614,10 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                     )
                 });
                 let (origin, axis, reference, radius) = match named {
-                    Some(CylinderRotationFrame::Admitted(frame)) => (
+                    Some(
+                        CylinderRotationFrame::Admitted(frame)
+                        | CylinderRotationFrame::CompleteRow(frame),
+                    ) => (
                         frame.frame().origin(),
                         frame.frame().axis(),
                         frame.frame().ref_direction(),
@@ -705,13 +698,14 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 }
             }
             SupportedPrototype::Cone(_) => {
-                let Some(frame) = crate::surface::prototype_cone_frame(record).or_else(|| {
+                let Some(frame) =
                     crate::surface::unique_surface_parameter(&scan.surfaces.parameters, row.id)
                         .filter(|parameter| parameter.offset == row.offset)
                         .and_then(|parameter| {
                             crate::surface::revolution::named_cone_frame(parameter, record)
                         })
-                }) else {
+                        .or_else(|| crate::surface::prototype_cone_frame(record))
+                else {
                     continue;
                 };
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(super::apex_cone(
@@ -749,31 +743,17 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(record.offset),
-            "first_instance_surface_prototype",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            SurfaceRecord {
+                section: section.name(),
+                offset: record.offset,
+                tag: "first_instance_surface_prototype",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
         )?;
         transferred += 1;
@@ -781,15 +761,12 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
     Ok(transferred)
 }
 
-/// The section-relative rows, spline prototypes, and scalar cache of one
-/// section, read once for every positional spline replay in it.
 struct SectionSplineReplays {
     relative_rows: Vec<crate::surface::SurfaceRow>,
     prototypes: crate::surface::SplineReplayPrototypes,
     cache: Option<crate::scalar::ScalarCache>,
 }
 
-/// Copy the surface rows inside `section` with section-relative offsets.
 fn relative_surface_rows(
     rows: &[crate::surface::SurfaceRow],
     section: &crate::container::Section,
@@ -806,12 +783,6 @@ fn relative_surface_rows(
     relative
 }
 
-/// Transfer one exact surface carrier per positional spline replay.
-///
-/// A section whose declared extent runs past the scanned buffer is a refusal.
-/// A replay whose lanes the IR carrier refuses states no carrier: the model
-/// carries the surface row without it, so that refusal is a loss note naming
-/// the `VisibGeom` surface row and the parameter body offset.
 pub(in super::super) fn transfer_positional_spline_replays(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -881,8 +852,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
         else {
             continue;
         };
-        let cache =
-            cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section_checked(payload));
+        let cache = cache.get_or_insert_with(|| crate::scalar::ScalarCache::from_section(payload));
         let Some(replay) =
             crate::surface::decode_positional_spline_replay(&parameter.body, prototype, cache)?
         else {
@@ -922,31 +892,17 @@ pub(in super::super) fn transfer_positional_spline_replays(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(parameter.body_offset),
-            "positional_spline_prototype_replay",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            SurfaceRecord {
+                section: section.name(),
+                offset: parameter.body_offset,
+                tag: "positional_spline_prototype_replay",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
         )?;
         transferred += 1;
@@ -966,11 +922,6 @@ fn legacy_carrier_counts(ids: impl IntoIterator<Item = u32>) -> BTreeMap<u32, us
     counts
 }
 
-/// Transfer one exact surface carrier per unique legacy ASCII carrier record.
-///
-/// A carrier spline whose lanes the IR carrier refuses states no carrier. The
-/// model carries the surface row without it, so the refusal is a loss note
-/// naming the surface row and the carrier offset.
 pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1089,6 +1040,57 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                 };
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
             }
+            crate::legacy_geometry::LegacySurfaceGeometry::Fillet(fillet)
+                if row.kind == crate::surface::SurfaceKind::Fillet =>
+            {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::rolling_ball_fillet_nurbs_surface(ctx, fillet)?
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::TabulatedCylinder {
+                frame,
+                directrix,
+                v_bounds,
+            } if matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)) => {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::legacy_tabulated_cylinder_nurbs_surface(
+                        *frame, directrix, *v_bounds,
+                    )
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::RuledSpline {
+                frame,
+                first,
+                second,
+                v_bounds,
+            } if matches!(row.kind, crate::surface::SurfaceKind::Extrusion(_)) => {
+                let Some(nurbs) = crate::decode::sweep::nurbs::legacy_ruled_spline_nurbs_surface(
+                    *frame, first, second, *v_bounds,
+                ) else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
+            crate::legacy_geometry::LegacySurfaceGeometry::RevolvedSpline {
+                frame,
+                profile,
+                u_bounds,
+            } if row.kind == crate::surface::SurfaceKind::Revolution => {
+                let Some(nurbs) =
+                    crate::decode::sweep::nurbs::legacy_revolved_spline_nurbs_surface(
+                        ctx, *frame, profile, *u_bounds,
+                    )?
+                else {
+                    continue;
+                };
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+            }
             _ => continue,
         };
         let namespace = match carrier.namespace {
@@ -1099,31 +1101,21 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            "legacy_ascii",
-            cadmpeg_core::decode::u64_from_index(carrier.offset),
-            "legacy_surface_prototype_carrier",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
+        source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}{}",
-                        carrier.namespace.source_prefix(),
-                        carrier.surface_id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            SurfaceRecord {
+                section: "legacy_ascii",
+                offset: carrier.offset,
+                tag: "legacy_surface_prototype_carrier",
+                object: format_args!(
+                    "{}{}",
+                    carrier.namespace.source_prefix(),
+                    carrier.surface_id
+                ),
             },
         )?;
         transferred += 1;

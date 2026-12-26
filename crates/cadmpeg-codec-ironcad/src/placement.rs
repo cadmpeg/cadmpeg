@@ -8,7 +8,6 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{scene_object_header, scene_record_matrix, scene_record_matrix_short};
 
-/// Bytes after a record name that open a feature record.
 pub(crate) const FEATURE: [u8; 6] = [0, 0, 0, 0, 1, 0];
 
 /// The last 12 bytes of every scene object class GUID.
@@ -16,114 +15,98 @@ pub(crate) const CLASS_TAIL: [u8; 12] = [
     0x2d, 0x92, 0xcf, 0x11, 0xac, 0x2e, 0x00, 0xa0, 0x24, 0x58, 0x1e, 0x5c,
 ];
 
-/// Class of a part or assembly record.
 pub(crate) const PART_CLASS: u32 = 0x3de1_004a;
 
-/// Class of a part copy record.
 pub(crate) const PART_COPY_CLASS: u32 = 0x3de1_004b;
 
-/// Version of a part copy record that stores a part.
 pub(crate) const PART_COPY_VERSION: u32 = 2;
 
-/// Version of a part copy record that places one more occurrence.
 pub(crate) const COPY_VERSION: u32 = 1;
 
-/// Bytes before the identifier of a scene object.
 pub(crate) const OBJECT_MARKER: [u8; 6] = [0xff, 0xff, 0xff, 0xff, 0xe1, 0xff];
 
-/// Zero bytes before a copy path.
+/// Modern `Public Access` tree node tag (`0xffe1`).
+pub(crate) const TREE_NODE_TAG: [u8; 2] = [0xe1, 0xff];
+
+/// Empty-handle item prefix inside a non-root `0xffe1` node header (`+38..+50`).
+const TREE_NODE_SENTINEL: [u8; 12] = [
+    0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
+const TREE_ROOT_KIND_OFFSET: usize = 122;
+const TREE_CHILD_KIND_OFFSET: usize = 114;
+const TREE_NODE_SENTINEL_OFFSET: usize = 38;
+const TREE_KIND_CONTAINER: u32 = 1;
+const TREE_KIND_LEAF: u32 = 4;
+const TREE_KIND_FEATURE: u32 = 5;
+
+// resource-cap: MAX_TREE_DEPTH = 1
+const MAX_TREE_DEPTH: usize = 64;
+
 const PATH_LEAD: usize = 12;
 
-/// The word that opens a copy path.
 const PATH_OPEN: u32 = 1;
 
-/// Most copy paths kept for one record.
 // resource-cap: MAX_PATHS = 1
 const MAX_PATHS: usize = 4;
 
-/// Most identifiers in one copy path.
 // resource-cap: MAX_PATH_DEPTH = 1
 const MAX_PATH_DEPTH: usize = 32;
 
-/// Versions of a part or assembly record.
 pub(crate) const PART_VERSIONS: [u32; 2] = [2, 3];
 
-/// Class of the body property set that a version 3 part record holds.
 pub(crate) const BODY_SET_CLASS: u32 = 0x3de5_0020;
 
 /// Marker before a record name: `ff ff fe` and a UTF-16 code-unit count.
 pub(crate) const NAME_MARKER: [u8; 3] = [0xff, 0xff, 0xfe];
 
-/// Marker before a property name.
 pub(crate) const PROPERTY_MARKER: [u8; 2] = [0xf4, 0xff];
 
-/// Value type tag of an f64 property.
 pub(crate) const REAL_PROPERTY: u16 = 5;
 
-/// Value type tag of a string property.
 pub(crate) const STRING_PROPERTY: u16 = 8;
 
-/// Value type tag of an i32 property.
 pub(crate) const INTEGER_PROPERTY: u16 = 3;
 
-/// Value type tag of a property without a value.
 pub(crate) const EMPTY_PROPERTY: u16 = 0;
 
-/// Bytes in a stored matrix.
 const MATRIX_BYTES: usize = 128;
 
-/// Largest deviation of a searched matrix from a rotation or a reflection
-/// ([`Transform::rigid_deviation`]).
 const ORTHONORMAL_TOLERANCE: f64 = 1.0e-9;
 
-/// The value of a real property that the source leaves unset.
 const UNSET_REAL: f64 = -1.0e300;
 
-/// The longest property name, in bytes.
 // resource-cap: MAX_PROPERTY_NAME = 1
 const MAX_PROPERTY_NAME: u32 = 256;
 
-/// Metres to millimetres.
 const M_TO_MM: f64 = 1000.0;
 
-/// One part or assembly record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SceneRecord {
     pub(crate) name: String,
     pub(crate) role: Role,
-    /// The identifier after the first object marker after the previous
-    /// record.
     pub(crate) id: Option<u32>,
-    /// A version 1 part copy record.
+    /// Root-to-node identifier path from the `0xffe1` node tree when present
+    /// and complete.
+    pub(crate) tree_path: Option<Vec<u32>>,
     pub(crate) copy: bool,
-    /// The copy paths of a copy record in stored order: each lists the
-    /// identifiers of a scene object and its ancestors from the root down.
     pub(crate) paths: Vec<Vec<u32>>,
-    /// The stored matrix as an IR transform in millimetres.
     pub(crate) transform: Option<Transform>,
-    /// The matrix lies at no fixed offset and was found by a search.
     pub(crate) matrix_searched: bool,
     /// A class `0x3de1004a` record stores a version outside
     /// [`PART_VERSIONS`].
     pub(crate) version_unrecognized: bool,
-    /// The class and the properties of a property set that a part or
-    /// assembly record holds between its `ModelGUID` text and its matrix.
     pub(crate) embedded: Option<(u32, Vec<(String, PropertyValue)>)>,
-    /// The set properties, in stored order.
     pub(crate) properties: Vec<(String, PropertyValue)>,
-    /// The name of a property whose value type the reader does not read; the
-    /// properties after it are not read.
     pub(crate) unread_property: Option<String>,
 }
 
-/// What a scene record places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     Part,
     Assembly,
 }
 
-/// The value of one property.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PropertyValue {
     Real(f64),
@@ -132,7 +115,6 @@ pub(crate) enum PropertyValue {
 }
 
 impl SceneRecord {
-    /// The value of the property `name`.
     pub(crate) fn property(&self, name: &str) -> Option<&PropertyValue> {
         self.properties
             .iter()
@@ -147,8 +129,6 @@ impl SceneRecord {
     }
 }
 
-/// Reads the part and assembly records of a `Public Access` payload in
-/// stored order.
 pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
     let markers = object_markers(payload);
     let mut out = Vec::new();
@@ -193,7 +173,144 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
         previous = after;
         at = after;
     }
+    attach_tree_paths(payload, &mut out);
     out
+}
+
+struct TreeNodeInfo {
+    id: u32,
+    is_part: bool,
+    path: Vec<u32>,
+}
+
+/// Walks the `0xffe1` recursive scene-node tree when `payload` opens with a
+/// valid root node (`id == 0`) and attaches exact `(id, tree_path)` to every
+/// scene record in post-order when the tree closes cleanly and matches the
+/// parsed records 1-to-1.
+fn attach_tree_paths(payload: &[u8], records: &mut [SceneRecord]) {
+    if records.is_empty() || records.iter().any(|record| record.copy) {
+        return;
+    }
+    let Some(nodes) = post_order_tree_nodes(payload) else {
+        return;
+    };
+    if nodes.len() != records.len() {
+        return;
+    }
+    let roles_agree = records.iter().zip(&nodes).all(|(record, node)| {
+        let expected = if node.is_part {
+            Role::Part
+        } else {
+            Role::Assembly
+        };
+        record.role == expected
+    });
+    if !roles_agree {
+        return;
+    }
+    for (record, node) in records.iter_mut().zip(nodes) {
+        record.id = Some(node.id);
+        record.tree_path = Some(node.path);
+    }
+}
+
+fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
+    struct Frame {
+        id: u32,
+        kind: u32,
+        is_part: bool,
+        remaining_children: u32,
+        path: Vec<u32>,
+    }
+    if payload.get(..2) != Some(TREE_NODE_TAG.as_slice()) {
+        return None;
+    }
+    if View::u32_le_at(payload, 2) != Some(0) {
+        return None;
+    }
+    let mut headers = Vec::new();
+    let mut at = 0usize;
+    while let Some(found) = find_from(payload, &TREE_NODE_TAG, at) {
+        at = found + TREE_NODE_TAG.len();
+        let valid = if found == 0 {
+            found + TREE_ROOT_KIND_OFFSET + 20 <= payload.len()
+        } else {
+            found + TREE_CHILD_KIND_OFFSET + 8 <= payload.len()
+                && payload
+                    .get(found + TREE_NODE_SENTINEL_OFFSET..found + TREE_NODE_SENTINEL_OFFSET + 12)
+                    == Some(TREE_NODE_SENTINEL.as_slice())
+        };
+        if valid {
+            headers.push(found);
+        }
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut out = Vec::new();
+    for (index, &offset) in headers.iter().enumerate() {
+        let is_root = offset == 0;
+        if index > 0 && stack.is_empty() {
+            return None;
+        }
+        let id = View::u32_le_at(payload, offset + 2)?;
+        let kind_offset = if is_root {
+            TREE_ROOT_KIND_OFFSET
+        } else {
+            TREE_CHILD_KIND_OFFSET
+        };
+        let kind = View::u32_le_at(payload, offset + kind_offset)?;
+        if !matches!(
+            kind,
+            TREE_KIND_CONTAINER | TREE_KIND_LEAF | TREE_KIND_FEATURE
+        ) {
+            return None;
+        }
+        let (is_part, child_count) = if kind == TREE_KIND_LEAF {
+            if View::u32_le_at(payload, offset + kind_offset + 4) != Some(u32::MAX) {
+                return None;
+            }
+            (false, 0)
+        } else {
+            let flag = View::u32_le_at(payload, offset + kind_offset + 12)?;
+            let count = View::u32_le_at(payload, offset + kind_offset + 16)?;
+            (flag == 1, count)
+        };
+        if stack.len() >= MAX_TREE_DEPTH {
+            return None;
+        }
+        let mut path = stack
+            .last()
+            .map(|parent| parent.path.clone())
+            .unwrap_or_default();
+        if let Some(parent) = stack.last_mut() {
+            parent.remaining_children = parent.remaining_children.checked_sub(1)?;
+        }
+        if !is_root {
+            path.push(id);
+        }
+        stack.push(Frame {
+            id,
+            kind,
+            is_part,
+            remaining_children: child_count,
+            path,
+        });
+        while stack
+            .last()
+            .is_some_and(|frame| frame.remaining_children == 0)
+        {
+            let Some(closed) = stack.pop() else {
+                break;
+            };
+            if closed.kind == TREE_KIND_CONTAINER && closed.id != 0 {
+                out.push(TreeNodeInfo {
+                    id: closed.id,
+                    is_part: closed.is_part,
+                    path: closed.path,
+                });
+            }
+        }
+    }
+    stack.is_empty().then_some(out)
 }
 
 /// The name of the record whose name marker is at `at`: an empty name when
@@ -211,7 +328,6 @@ fn record_name(payload: &[u8], at: usize) -> Option<String> {
     name_at(payload, at)
 }
 
-/// The position and identifier of every object marker, in stored order.
 fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -224,7 +340,6 @@ fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
     out
 }
 
-/// The first object marker at or after `from` and before `to`.
 fn first_marker(markers: &[(usize, u32)], from: usize, to: usize) -> Option<(usize, u32)> {
     let start = markers.partition_point(|(position, _)| *position < from);
     markers
@@ -233,8 +348,6 @@ fn first_marker(markers: &[(usize, u32)], from: usize, to: usize) -> Option<(usi
         .filter(|(position, _)| *position < to)
 }
 
-/// The copy paths of `bytes`: twelve zero bytes, the word `1`, and the
-/// identifiers, each greater than `1`, up to a word of `0` or `1`.
 fn copy_paths(bytes: &[u8]) -> Vec<Vec<u32>> {
     let mut out = Vec::new();
     let mut at = PATH_LEAD;
@@ -257,7 +370,6 @@ fn copy_paths(bytes: &[u8]) -> Vec<Vec<u32>> {
     out
 }
 
-/// The version and class of the scene object header at `at`.
 fn object_header(payload: &[u8], at: usize) -> Option<(u32, u32)> {
     let tail = at + scene_object_header::CLASS_TAIL;
     let tail_matches = payload.get(tail..tail + CLASS_TAIL.len()) == Some(CLASS_TAIL.as_slice());
@@ -268,12 +380,6 @@ fn object_header(payload: &[u8], at: usize) -> Option<(u32, u32)> {
     ))
 }
 
-/// Reads the properties and the matrix of the scene record of `class` whose
-/// bytes after the name are `record`.
-///
-/// A part copy record stores its `ModelGUID` first, then a part property set
-/// that ends at the matrix flag. A part or assembly record can hold a
-/// property set of another class in the same place.
 fn scene_record(name: String, role: Role, class: u32, record: &[u8]) -> SceneRecord {
     let (mut parsed, mut unread_property) = properties(record);
     let guid_end = parsed
@@ -298,6 +404,7 @@ fn scene_record(name: String, role: Role, class: u32, record: &[u8]) -> SceneRec
         name,
         role,
         id: None,
+        tree_path: None,
         copy: false,
         paths: Vec::new(),
         transform: located.map(|(_, transform, _)| transform),
@@ -320,7 +427,6 @@ fn embedded_set(bytes: &[u8]) -> Option<(u32, &[u8])> {
     Some((class, bytes.get(tail + CLASS_TAIL.len()..)?))
 }
 
-/// The set properties of `parsed` as name and value pairs.
 fn kept(parsed: Vec<Property>) -> Vec<(String, PropertyValue)> {
     parsed
         .into_iter()
@@ -330,11 +436,6 @@ fn kept(parsed: Vec<Property>) -> Vec<(String, PropertyValue)> {
         .collect()
 }
 
-/// The offset of the matrix of `record`, the matrix, and whether a search
-/// found it, given the end of the `ModelGUID` text at `guid_end`.
-///
-/// The short and long forms place the matrix at a fixed offset. Otherwise
-/// the matrix is the first rigid matrix after a flag byte.
 fn locate_matrix(record: &[u8], guid_end: usize) -> Option<(usize, Transform, bool)> {
     let flag = |offset: usize, value: u8| record.get(guid_end + offset) == Some(&value);
     let fixed = if flag(
@@ -361,7 +462,6 @@ fn locate_matrix(record: &[u8], guid_end: usize) -> Option<(usize, Transform, bo
         })
 }
 
-/// The offset of the next marker at or after `from` that opens a record.
 fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     loop {
         let found = find_from(payload, &NAME_MARKER, from)?;
@@ -372,7 +472,6 @@ fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     }
 }
 
-/// The printable UTF-16LE name after the marker at `at`.
 pub(crate) fn name_at(payload: &[u8], at: usize) -> Option<String> {
     let count = usize::from(*payload.get(at + NAME_MARKER.len())?);
     if count == 0 {
@@ -386,19 +485,12 @@ pub(crate) fn name_at(payload: &[u8], at: usize) -> Option<String> {
     (name.chars().all(|c| !c.is_control())).then_some(name)
 }
 
-/// One stored property and the offset after its value.
 struct Property {
     name: String,
     value: PropertyValue,
     end: usize,
 }
 
-/// Reads the properties of one property set.
-///
-/// A property is `f4 ff`, a `u32` name length in bytes, the NUL-terminated
-/// UTF-16LE name, a `u16` value type, and the value. `ModelGUID` is the last
-/// property read. The name of the first property of another value type is
-/// returned, and the read continues at the next property marker.
 fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
     let mut out = Vec::new();
     let mut unread = None;
@@ -465,8 +557,6 @@ fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
     (out, unread)
 }
 
-/// The NUL-terminated UTF-16LE text of `length` bytes at `at`, without its
-/// NUL.
 fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
     let units = usize::try_from(length).ok()? / 2;
     let units: Vec<u16> = (0..units)
@@ -478,10 +568,6 @@ fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
     text.chars().all(|c| !c.is_control()).then_some(text)
 }
 
-/// The row-vector 4 × 4 matrix at `at` as a column-vector IR transform.
-///
-/// A point maps as `p · R + t`, where rows 1 to 3 hold `R` and row 4 holds
-/// `t` in metres.
 fn matrix(payload: &[u8], at: usize) -> Option<Transform> {
     let m = View::finite_f64s_le_at::<16>(payload, at)?;
     Transform::from_matrix(std::array::from_fn(|row| {

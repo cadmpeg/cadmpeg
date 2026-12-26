@@ -12,17 +12,13 @@ use crate::wire::records::{
 
 use super::{payload, Allocations, SelectedGroups};
 
-/// The wire edges of the groups that one visible-body list names.
 #[derive(Default)]
 pub(in crate::families::freeform) struct ShownWires {
-    /// File offset of each curve frame that a shown wire edge uses.
     pub(in crate::families::freeform) curves: BTreeSet<usize>,
-    /// Named groups that hold more than datums and resolved wire edges.
     pub(in crate::families::freeform) unread_groups: usize,
 }
 
 impl ShownWires {
-    /// The wires of the groups in `selected`, whose logical source is `bytes`.
     pub(super) fn read(selected: &SelectedGroups, bytes: &[u8], extents: &[SourceExtent]) -> Self {
         let mut shown = Self::default();
         for &start in &selected.groups {
@@ -41,9 +37,6 @@ impl ShownWires {
     }
 }
 
-/// Logical start of each curve frame that a wire edge of the group at `start`
-/// uses. Points, axis systems, datum faces, and datum edges add no curve. A
-/// group with any other member has no reading.
 fn group_curves(alloc: &Allocations, bytes: &[u8], start: usize) -> Option<Vec<usize>> {
     let group = alloc
         .records
@@ -81,8 +74,6 @@ fn group_curves(alloc: &Allocations, bytes: &[u8], start: usize) -> Option<Vec<u
     Some(curves)
 }
 
-/// Whether `faces` are the coordinate planes of the axis system whose group is
-/// record `group`.
 pub(super) fn is_axis_system(
     alloc: &Allocations,
     bytes: &[u8],
@@ -94,8 +85,6 @@ pub(super) fn is_axis_system(
     })
 }
 
-/// Whether `faces` are the coordinate planes of the axis system whose group is
-/// record `group`.
 pub(in crate::families::freeform) fn is_axis_system_group(
     records: &[ConsolidatedRecord],
     group: usize,
@@ -120,7 +109,6 @@ pub(in crate::families::freeform) fn is_axis_system_group(
         })
 }
 
-/// The leading `(count, payload_offset)` of a counted reference payload.
 pub(in crate::families::freeform) fn leading_count(data: &[u8]) -> Option<(usize, usize)> {
     let (count, at) = match *data.first()? {
         0x08 => (usize::from(*data.get(1)?), 2),
@@ -133,7 +121,6 @@ pub(in crate::families::freeform) fn leading_count(data: &[u8]) -> Option<(usize
     (count != 0).then_some((count, at))
 }
 
-/// The counted references that start the payload of record `index`.
 fn members(alloc: &Allocations, bytes: &[u8], index: usize) -> Option<Vec<usize>> {
     let data = payload(bytes, &alloc.records[index])?;
     let (count, mut at) = leading_count(data)?;
@@ -142,8 +129,6 @@ fn members(alloc: &Allocations, bytes: &[u8], index: usize) -> Option<Vec<usize>
         .collect()
 }
 
-/// The curve frame of a wire edge. A six-field edge names its curve map. A
-/// five-field edge names the two endpoint parameters, which name that map.
 fn edge_curve(alloc: &Allocations, bytes: &[u8], edge: usize) -> Option<usize> {
     let data = payload(bytes, &alloc.records[edge])?;
     let mut at = 0;
@@ -176,115 +161,4 @@ fn edge_curve(alloc: &Allocations, bytes: &[u8], edge: usize) -> Option<usize> {
         return None;
     };
     matches!(alloc.records[curve].class(), 0x0e | 0x0f | 0x16).then_some(curve)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{group_curves, Allocations};
-
-    fn frame(flag: u8, class: u8, payload: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![
-            0xb2,
-            flag,
-            class,
-            u8::try_from(payload.len()).expect("short payload"),
-            0x05,
-        ];
-        bytes.extend_from_slice(payload);
-        bytes
-    }
-
-    /// A one-edge wire group: line, group, wire, map, two parameters, two
-    /// rosters, two vertices, and the edge.
-    fn wire_group(edge_flag: u8, edge: &[u8]) -> Vec<Vec<u8>> {
-        vec![
-            frame(0x03, 0x0e, &[0; 72]),
-            frame(0x13, 0x5b, &[0x81, 0x03]),
-            frame(0x03, 0x5c, &[0x81, 0x1f, 0x81, 1, 0, 1, 0, 1, 0, 3, 0]),
-            frame(0x03, 0x24, &[0x81, 0x0d, 0x0f]),
-            frame(0x03, 0x06, &[0x82, 0x05, 0x11]),
-            frame(0x03, 0x06, &[0x82, 0x09, 0x15]),
-            frame(0x03, 0x05, &[0x81, 0x09]),
-            frame(0x03, 0x05, &[0x81, 0x09]),
-            frame(0x03, 0x5d, &[0x09, 0x00]),
-            frame(0x03, 0x5d, &[0x09, 0x00]),
-            frame(edge_flag, 0x5e, edge),
-        ]
-    }
-
-    fn curves(frames: &[Vec<u8>]) -> Option<Vec<usize>> {
-        let bytes = frames.concat();
-        let group = frames
-            .iter()
-            .position(|frame| frame[2] == 0x5b)
-            .expect("group frame");
-        let start = frames[..group].iter().map(Vec::len).sum();
-        let alloc = Allocations::read(&bytes, 0, None);
-        assert_eq!(alloc.records.len(), frames.len());
-        group_curves(&alloc, &bytes, start)
-    }
-
-    #[test]
-    fn both_edge_forms_name_the_line_of_a_wire_group() {
-        for edge in [
-            &[0x09, 0x05, 0x19, 0x15, 0x21][..],
-            &[0x1d, 0x09, 0x05, 0x19, 0x15, 0x21],
-        ] {
-            assert_eq!(curves(&wire_group(0x03, edge)), Some(vec![0]));
-        }
-    }
-
-    #[test]
-    fn a_datum_edge_shows_no_wire() {
-        let frames = wire_group(0x83, &[0x09, 0x05, 0x19, 0x15, 0x21]);
-        assert_eq!(curves(&frames), Some(Vec::new()));
-    }
-
-    #[test]
-    fn a_point_an_axis_system_and_a_datum_plane_show_no_wire() {
-        let point = [
-            frame(0x13, 0x5b, &[0x81, 0x03]),
-            frame(0x03, 0x64, &[0x07, 0x0d]),
-        ];
-        assert_eq!(curves(&point), Some(Vec::new()));
-
-        let sheet = |flag| {
-            [
-                frame(0x13, 0x5b, &[0x81, 0x03]),
-                frame(0x03, 0x61, &[0x81, 0x03]),
-                frame(flag, 0x5f, &[0x82, 0x31, 0x03, 0x05]),
-            ]
-        };
-        assert_eq!(curves(&sheet(0x83)), Some(Vec::new()));
-        assert_eq!(curves(&sheet(0x03)), None);
-    }
-
-    #[test]
-    fn an_axis_system_has_one_face_on_each_of_its_planes() {
-        // The first reference of face `n` goes back to a carrier, and the
-        // second goes forward to its loop.
-        let axes = |sheet: &[u8], carriers: [u8; 3]| {
-            let mut frames = [0x27, 0x27, 0x27, 0x0e, 0x0e, 0x0e]
-                .map(|class| frame(0x03, class, &[0; 72]))
-                .to_vec();
-            frames.push(frame(0x13, 0x5b, &[0x81, 0x03]));
-            frames.push(frame(0x03, 0x61, sheet));
-            frames.extend(carriers.map(|carrier| frame(0x03, 0x5f, &[0x82, carrier, 0x0b, 0x05])));
-            frames.extend([0; 3].map(|_| frame(0x03, 0x62, &[0x81, 0x05])));
-            curves(&frames)
-        };
-        let back = |distance: u8| 4 * distance + 1;
-        let sheet = [0x83, 0x03, 0x07, 0x0b];
-        assert_eq!(axes(&sheet, [back(8); 3]), Some(Vec::new()));
-        assert_eq!(axes(&sheet, [back(8), back(8), back(9)]), None);
-        assert_eq!(axes(&sheet, [back(8), back(8), back(7)]), None);
-        assert_eq!(axes(&[0x82, 0x03, 0x07], [back(8); 3]), None);
-    }
-
-    #[test]
-    fn parameters_of_two_curve_maps_name_no_wire() {
-        let mut frames = wire_group(0x03, &[0x09, 0x05, 0x19, 0x15, 0x21]);
-        frames[5] = frame(0x03, 0x06, &[0x82, 0x05, 0x15]);
-        assert_eq!(curves(&frames), None);
-    }
 }

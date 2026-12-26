@@ -41,46 +41,30 @@ use structure::{Component, DocumentLink, Instance, Placement, Structure, Texts};
 
 const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", ".cgr"];
 
-/// What a product document contributed to the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProductAdmission {
-    /// The document states no product structure that this decode reads.
     NotTransferred,
-    /// The root product and the instances below it were transferred.
     Transferred(ProductLosses),
 }
 
-/// What a transferred product structure leaves out or assumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProductLosses {
     placements: PlacementLosses,
-    /// At least one stored component instance was not transferred.
     unread_instances: bool,
-    /// At least one instance names its component by an unread link.
     unread_components: bool,
-    /// At least one component takes the part number its instance recorded.
     recorded_part_number: bool,
-    /// Instances that state that they, or their entries in the bill of
-    /// materials, are not active.
+    assumed_paths: u64,
     inactive: u64,
     connections: ConnectionLosses,
 }
 
-/// How many connections, and elements of connections, do not transfer as the
-/// document states them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct ConnectionLosses {
-    /// Stored constraints between components that were not transferred.
     unread: u64,
-    /// Connections that hold the inputs of an assembly feature.
     feature_inputs: u64,
-    /// Transferred constraints with an unread attribute.
     unread_attributes: u64,
-    /// Transferred constraints with an assumed relation.
     assumed_kinds: u64,
-    /// Elements whose stored geometry has no reading.
     unread_geometry: u64,
-    /// Faces without a stored side.
     assumed_senses: u64,
 }
 
@@ -150,18 +134,12 @@ impl ConnectionLosses {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PlacementLosses {
-    /// At least one transferred instance has no placement.
     unread: bool,
-    /// At least one transferred instance stores no position and takes the frame
-    /// of its assembly.
     assumed: bool,
-    /// Positions of instances inside the component of another instance.
     contextual: u64,
-    /// Instances inside a component with a state that no override holds.
     unread_contextual: u64,
 }
 
-/// Add the non-part, instance, and placement losses of `admission`.
 pub(crate) fn record_losses(
     losses: &mut Vec<LossNote>,
     admission: ProductAdmission,
@@ -231,6 +209,17 @@ pub(crate) fn record_losses(
                     "a component of another document takes the part number that its instance recorded at insertion",
                 ));
             }
+            if found.assumed_paths > 0 {
+                losses.push(
+                    CatiaLossCode::AssemblyComponentPathAssumed
+                        .note(format!(
+                            "{} component(s) take the first of several stored filenames that \
+                             have the stem of their part number",
+                            found.assumed_paths
+                        ))
+                        .with_count(found.assumed_paths),
+                );
+            }
         }
         ProductAdmission::NotTransferred if kind.is_non_part() => {
             losses.push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
@@ -242,8 +231,6 @@ pub(crate) fn record_losses(
     }
 }
 
-/// The containers of a product whose graphs or runs this decode reads, and the
-/// container of the standard views, which each document has.
 const READ_CONTAINERS: [&str; 6] = [
     "CATProdCont",
     "CATMechProdCont",
@@ -252,11 +239,8 @@ const READ_CONTAINERS: [&str; 6] = [
     "CATMaterialCont",
     "CameraStartupContainer",
 ];
-/// The records of a container without data: its root and one empty list.
 const EMPTY_CONTAINER: usize = 2;
 
-/// The loss of the data that other applications store in the containers of a
-/// product.
 pub(crate) fn application_data_loss(native: &CatiaNative) -> Option<LossNote> {
     let graphs = native
         .object_graphs
@@ -284,8 +268,6 @@ pub(crate) fn application_data_loss(native: &CatiaNative) -> Option<LossNote> {
     })
 }
 
-/// What the product structure of `data` leaves out or assumes, without a
-/// decode of the model.
 pub(crate) fn admission(
     ctx: &DecodeContext<'_>,
     kind: V5DocumentKind,
@@ -311,7 +293,6 @@ pub(crate) fn admission(
         .map_or(ProductAdmission::NotTransferred, admitted))
 }
 
-/// The structure that a product document stores.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     kind: V5DocumentKind,
@@ -325,7 +306,6 @@ pub(crate) fn read(
     graph::read(ctx, data, named, displays)
 }
 
-/// Transfer `structure` into `ir`.
 pub(crate) fn apply(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -336,9 +316,12 @@ pub(crate) fn apply(
     let Some(structure) = structure else {
         return Ok(ProductAdmission::NotTransferred);
     };
-    let definitions = emit(ctx, ir, structure, own_name, references)?;
+    let (definitions, assumed_paths) = emit(ctx, ir, structure, own_name, references)?;
     joints::emit(ctx, ir, structure, &definitions)?;
-    Ok(admitted(structure))
+    Ok(ProductAdmission::Transferred(ProductLosses {
+        assumed_paths,
+        ..losses(structure)
+    }))
 }
 
 fn admitted(structure: &Structure) -> ProductAdmission {
@@ -372,6 +355,7 @@ fn losses(structure: &Structure) -> ProductLosses {
             instance.recorded_part_number.is_some()
                 && !matches!(instance.component, Component::Embedded(_))
         }),
+        assumed_paths: 0,
         inactive: u64_from_index(
             structure
                 .instances()
@@ -395,7 +379,6 @@ fn occurrence_id(instance: u32) -> OccurrenceId {
     )
 }
 
-/// The identity of the product definition that the record `entity_id` stores.
 fn definition_id(
     structure: &Structure,
     root: &ProductDefinitionId,
@@ -414,24 +397,18 @@ fn definition_id(
     )
 }
 
-/// The object that a product record gives a color.
 pub(crate) struct ColorTarget {
     pub(crate) target: InstanceTarget<AppearanceTarget>,
-    /// The content of the object can have colors of its own in the product.
     pub(crate) ordered: bool,
 }
 
-/// The objects of the records of one product graph.
 pub(crate) struct ColorTargets<'s> {
     graph: &'s str,
     targets: HashMap<u32, ColorTarget>,
-    /// The instances inside a component of another document.
     inner: HashSet<u32>,
 }
 
 impl<'s> ColorTargets<'s> {
-    /// The occurrences and the definitions of `structure`, whose first
-    /// definition is `root`. `None` for a legacy run.
     pub(crate) fn of(structure: &'s Structure, root: &ProductDefinitionId) -> Option<Self> {
         let graph = structure.graph()?;
         let mut targets = HashMap::new();
@@ -479,8 +456,6 @@ impl<'s> ColorTargets<'s> {
         })
     }
 
-    /// Whether the record is an instance inside a component of another
-    /// document, which no object of this document stands for.
     pub(crate) fn is_inner(&self, graph: &str, entity_id: u32) -> bool {
         graph == self.graph && self.inner.contains(&entity_id)
     }
@@ -492,22 +467,20 @@ impl<'s> ColorTargets<'s> {
     }
 }
 
-/// Write `structure` below the root definition of `ir`. The result is the
-/// product definition of each stored definition.
 fn emit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     structure: &Structure,
     own_name: Option<&str>,
     references: &[ExternalReference],
-) -> Result<HashMap<u32, ProductDefinitionId>, CodecError> {
+) -> Result<(HashMap<u32, ProductDefinitionId>, u64), CodecError> {
     let Some(root) = ir
         .model
         .product_definitions
         .iter()
         .position(ProductDefinition::is_root)
     else {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), 0));
     };
     let root_id = &ir.model.product_definitions[root].id;
     let embedded = structure
@@ -519,7 +492,7 @@ fn emit(
         })
         .collect::<HashMap<_, _>>();
     let mut overrides = overrides(ctx, structure)?;
-    let documents = emit_documents(ctx, ir, structure, own_name, references)?;
+    let (documents, assumed_paths) = emit_documents(ctx, ir, structure, own_name, references)?;
     for (index, definition) in structure.definitions.iter().enumerate() {
         let mut occurrences = Vec::with_capacity(definition.instances.len());
         for instance in &definition.instances {
@@ -568,7 +541,7 @@ fn emit(
             ir.model.product_definitions.push(product);
         }
     }
-    Ok(embedded)
+    Ok((embedded, assumed_paths))
 }
 
 fn state_texts(definition: &mut ProductDefinition, texts: &Texts) {
@@ -581,8 +554,6 @@ fn state_texts(definition: &mut ProductDefinition, texts: &Texts) {
         }));
 }
 
-/// What the graph states for one place of the instances inside a component, by
-/// the outermost instance.
 fn overrides(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
@@ -630,17 +601,13 @@ fn emit_attributes(
     Ok(())
 }
 
-/// One definition for each component that is not stored in the document.
-///
-/// Instances of one component can record different part numbers. The last
-/// inserted instance recorded the latest one.
 fn emit_documents<'s>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     structure: &'s Structure,
     own_name: Option<&str>,
     references: &[ExternalReference],
-) -> Result<HashMap<&'s Component, ProductDefinitionId>, CodecError> {
+) -> Result<(HashMap<&'s Component, ProductDefinitionId>, u64), CodecError> {
     let mut latest = HashMap::<&Component, &Instance>::new();
     let mut components = Vec::new();
     for instance in structure.instances() {
@@ -666,6 +633,7 @@ fn emit_documents<'s>(
         }
     }
     let mut ids = HashMap::new();
+    let mut assumed_paths = 0;
     for (index, component) in components.into_iter().enumerate() {
         ctx.charge_entities(1, "catia product document")?;
         let ordinal = u32::try_from(index)
@@ -676,19 +644,26 @@ fn emit_documents<'s>(
         );
         let latest = latest.get(component);
         let part_number = latest.and_then(|instance| instance.recorded_part_number.clone());
+        let stated_kind = match component {
+            Component::Document(_) => latest.and_then(|instance| instance.document_kind),
+            _ => None,
+        };
+        let linked = part_number
+            .as_deref()
+            .filter(|name| stems.get(&stem(name)) == Some(&1))
+            .and_then(|name| linked_path(name, stated_kind, own_name, references));
+        assumed_paths += u64::from(linked.as_ref().is_some_and(|path| path.assumed));
         let mut document = ExternalDocument {
-            path: part_number
-                .as_deref()
-                .filter(|name| stems.get(&stem(name)) == Some(&1))
-                .and_then(|name| linked_path(name, own_name, references)),
+            path: linked.and_then(|path| NonBlankString::new(path.name)),
             ..ExternalDocument::default()
         };
-        let mut kind = document
-            .path
-            .as_ref()
-            .and_then(|path| definition_kind(path.as_str()));
+        let kind = stated_kind.or_else(|| {
+            document
+                .path
+                .as_ref()
+                .and_then(|path| definition_kind(path.as_str()))
+        });
         if let Component::Document(link) = component {
-            kind = latest.and_then(|instance| instance.document_kind).or(kind);
             document.document_id = NonBlankString::new(document_id(link));
             document.object = NonBlankString::new(link.entity_id.to_string());
         }
@@ -698,11 +673,9 @@ fn emit_documents<'s>(
         ir.model.product_definitions.push(definition);
         ids.insert(component, id);
     }
-    Ok(ids)
+    Ok((ids, assumed_paths))
 }
 
-/// The document identity and the time in hexadecimal. Copies of one document
-/// keep its identity and differ in the time.
 fn document_id(link: &DocumentLink) -> String {
     let document = link
         .document
@@ -713,30 +686,51 @@ fn document_id(link: &DocumentLink) -> String {
     format!("{document}-{:08x}", link.time)
 }
 
-/// The stored filename whose stem equals the stem of `part_number`.
-///
-/// The file's own save-time name is never the path of a component.
-fn linked_path(
-    part_number: &str,
+struct LinkedPath<'a> {
+    name: &'a str,
+    assumed: bool,
+}
+
+fn linked_path<'a>(
+    part_number: &'a str,
+    stated_kind: Option<ProductDefinitionKind>,
     own_name: Option<&str>,
-    references: &[ExternalReference],
-) -> Option<NonBlankString> {
+    references: &'a [ExternalReference],
+) -> Option<LinkedPath<'a>> {
     let wanted = stem(part_number);
     if own_name.map(stem).as_ref() == Some(&wanted) {
         return None;
     }
-    references
+    let mut files = BTreeSet::new();
+    let names = references
         .iter()
         .map(|reference| reference.target.as_str())
-        .find(|target| stem(target) == wanted)
-        .or_else(|| {
-            let lower = part_number.to_ascii_lowercase();
-            DOCUMENT_EXTENSIONS
-                .iter()
-                .any(|extension| lower.ends_with(extension))
-                .then_some(part_number)
-        })
-        .and_then(NonBlankString::new)
+        .filter(|target| stem(target) == wanted && files.insert(file_name(target)))
+        .collect::<Vec<_>>();
+    let Some(&first) = names.first() else {
+        let lower = part_number.to_ascii_lowercase();
+        return DOCUMENT_EXTENSIONS
+            .iter()
+            .any(|extension| lower.ends_with(extension))
+            .then_some(LinkedPath {
+                name: part_number,
+                assumed: false,
+            });
+    };
+    let mut fitting = names.iter().copied().filter(|name| {
+        let kind = definition_kind(name);
+        kind.is_some() && (stated_kind.is_none() || kind == stated_kind)
+    });
+    Some(match (fitting.next(), fitting.next()) {
+        (Some(name), other) => LinkedPath {
+            name,
+            assumed: other.is_some(),
+        },
+        (None, _) => LinkedPath {
+            name: first,
+            assumed: names.len() > 1,
+        },
+    })
 }
 
 fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
@@ -750,9 +744,15 @@ fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
     }
 }
 
+fn file_name(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase()
+}
+
 fn stem(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let lower = base.to_lowercase();
+    let lower = file_name(name);
     DOCUMENT_EXTENSIONS
         .iter()
         .find_map(|extension| lower.strip_suffix(extension))

@@ -5,9 +5,9 @@
 use cadmpeg_asm::sab::{Record, Token};
 
 use super::{Identity, RecordTable};
-use crate::history_records::archive::HistoricalRecordArchive;
-use crate::history_records::fast_map::FastMap;
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
+use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 fn state(changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
@@ -20,7 +20,6 @@ fn state(changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     }
 }
 
-/// A record of slot `slot` at revision `revision` that refers to `targets`.
 fn record(slot: i64, revision: i64, targets: &[i64]) -> Record {
     Record {
         index: usize::try_from(slot).unwrap(),
@@ -36,11 +35,10 @@ fn record(slot: i64, revision: i64, targets: &[i64]) -> Record {
     }
 }
 
-fn identities(records: Option<&[&Record]>) -> Option<Vec<Identity>> {
-    records.map(|records| records.iter().copied().map(Identity::of).collect())
+fn identities<R: AsRef<Record>>(records: Option<&[R]>) -> Option<Vec<Identity>> {
+    records.map(|records| records.iter().map(|r| Identity::of(r.as_ref())).collect())
 }
 
-/// A deterministic sequence in `0..bound`.
 struct Sequence(u64);
 
 impl Sequence {
@@ -53,12 +51,6 @@ impl Sequence {
     }
 }
 
-/// Walks a history of `SLOTS` slots whose boards change up to three slots
-/// each, and asserts at every third state that the patched table equals the
-/// table of its revisions. A `rough` history has missing revisions,
-/// revisions of other slots, and references to slots the table does not
-/// hold. In a smooth one, records refer only to their own slot and to slot
-/// 0, which every state holds. Returns the number of complete tables.
 fn walk(seed: u64, rough: bool) -> usize {
     const SLOTS: i64 = 24;
     let mut sequence = Sequence(seed);
@@ -161,7 +153,6 @@ fn a_table_is_complete_again_once_the_slots_its_records_refer_to_return() {
     archive.insert(13, record(2, 13, &[]));
     let mut versions = FastMap::from_iter([(0, 10), (1, 11)]);
     let mut table = RecordTable::default();
-    // Each step changes `versions`, then the walk undoes the board.
     let steps: [(i64, Option<i64>, EntityChange, bool); 6] = [
         (1, None, Insert { new: 1 }, false),
         (1, Some(11), Delete { old: 1 }, true),

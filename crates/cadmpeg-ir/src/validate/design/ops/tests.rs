@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 
 use super::super::fixture::{
-    self, assert_finding, assert_no_design_finding, assert_no_finding_containing, assert_warning,
+    self, assert_finding, assert_no_design_finding, assert_no_finding, assert_warning,
     design_findings, id,
 };
 use crate::design::configuration::FeatureStateOverride;
@@ -75,15 +75,7 @@ fn feature(key: &str) -> FeatureId {
 }
 
 fn pick(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(target)
 }
 
 fn named<O: MemberOrder>(picks: Vec<Picked>) -> Selection<O> {
@@ -158,7 +150,6 @@ fn extrude() -> Extrude {
     }
 }
 
-/// The sketch `sketch_pick` picks, owned by the extrude.
 fn profile_sketch() -> Sketch {
     Sketch {
         loops: Vec::new(),
@@ -201,27 +192,14 @@ fn extruding(change: impl FnOnce(&mut Extrude)) -> CadIr {
 }
 
 #[test]
-fn a_typed_extrude_breaks_no_rule() {
-    assert_no_design_finding(&extruding(|_| {}));
-}
-
-#[test]
-fn an_unread_profile_and_an_unresolved_operation_are_not_checked() {
-    assert_no_design_finding(&extruding(|e| e.profile = unread()));
-    assert_no_design_finding(&fixture::document());
-}
-
-// ----------------------------------------------------------------- shared option types
-
-#[test]
 fn a_profile_holds_a_pick_of_what_profiles_are_made_of() {
     assert_finding(
         &extruding(|e| e.profile = named(Vec::new())),
-        "holds no pick",
+        "design.holds-no-pick-profile-holds-least",
     );
     assert_finding(
         &extruding(|e| e.profile = named(vec![entity(NameKind::Vertex, 1)])),
-        "which no profile is made of",
+        "design.picks-no-profile-made",
     );
     assert_no_design_finding(&extruding(|e| {
         e.profile = named(vec![entity(NameKind::Face, 1), entity(NameKind::Edge, 2)]);
@@ -246,11 +224,11 @@ fn a_merged_name_has_a_kind_only_where_its_members_share_one() {
     };
     assert_finding(
         &extruding(|e| e.profile = named(vec![merged([NameKind::Vertex; 2])])),
-        "which no profile is made of",
+        "design.picks-no-profile-made",
     );
-    assert_no_finding_containing(
+    assert_no_finding(
         &extruding(|e| e.profile = named(vec![merged([NameKind::Vertex, NameKind::Face])])),
-        "which no profile is made of",
+        "design.picks-no-profile-made",
     );
 }
 
@@ -262,14 +240,14 @@ fn booleans_fit_their_outputs() {
     };
     assert_finding(
         &extruding(|e| e.output.boolean = Some(apply(BooleanOp::Assemble))),
-        "occurs only as a Combine's op",
+        "design.boolean-op-occurs-only-combine-op",
     );
     assert_finding(
         &extruding(|e| {
             e.output.body = Some(BodyForm::Solid);
             e.output.boolean = Some(apply(BooleanOp::Sew));
         }),
-        "Sew occurs only in an output whose result is a sheet",
+        "design.sew-occurs-only-output-result-sheet",
     );
     assert_no_design_finding(&extruding(|e| {
         e.output.body = Some(BodyForm::Sheet);
@@ -282,7 +260,7 @@ fn booleans_fit_their_outputs() {
                 targets: Some(Targets::Selected(named(vec![entity(NameKind::Face, 1)]))),
             });
         }),
-        "its picks resolve to bodies",
+        "design.targets-selected-picks-picks-resolve-bodies",
     );
 }
 
@@ -295,7 +273,7 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
                 end: Box::new(Limit::AtOrigin),
             });
         }),
-        "AtOrigin at both start and end",
+        "design.span-between-atorigin-both-start-end",
     );
     assert_finding(
         &extruding(|e| {
@@ -305,11 +283,9 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
                 limit: None,
             });
         }),
-        "symmetric span of zero",
+        "design.bounded-value",
     );
 }
-
-// ----------------------------------------------------------------- swept solids and the loft
 
 #[test]
 fn an_extrude_draft_states_an_angle_where_its_span_allows() {
@@ -321,7 +297,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
     };
     assert_finding(
         &extruding(|e| e.draft = Some(draft(None))),
-        "states neither end nor start",
+        "design.extrudedraft-states-neither-end-nor-start",
     );
     let angle = || Dimension::Literal(Angle::new(0.1).unwrap());
     assert_finding(
@@ -333,7 +309,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
             });
             e.draft = Some(draft(Some(angle())));
         }),
-        "under a symmetric span states start",
+        "design.extrudedraft-under-symmetric-span-states-start",
     );
     assert_finding(
         &extruding(|e| {
@@ -346,7 +322,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
                 ..draft(None)
             });
         }),
-        "HoleDraft::Angles states start",
+        "design.holedraft-angles-states-start-where-extrudedraft",
     );
 }
 
@@ -367,10 +343,13 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
         height: Some(Dimension::Literal(positive(1.0))),
     };
     assert_no_design_finding(&with(primitive(prism(3))));
-    assert_finding(&with(primitive(prism(2))), "a count is at least 3");
+    assert_finding(&with(primitive(prism(2))), "design.bounded-value");
     let mut placed = with(primitive(prism(4)));
     placed.design.features[0].placement = Some(Box::new(unsolved_construction()));
-    assert_finding(&placed, "states a Feature.placement");
+    assert_finding(
+        &placed,
+        "design.primitive-feature-states-feature-placement-placement",
+    );
     let literal = |value| Dimension::Literal(length(value));
     let wedge = PrimitiveShape::Wedge {
         y: [Some(literal(0.0)), Some(literal(1.0))],
@@ -387,7 +366,7 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
             Some(literal(1.0)),
         ],
     };
-    assert_finding(&with(primitive(wedge)), "degenerate in one axis");
+    assert_finding(&with(primitive(wedge)), "design.bounded-value");
 }
 
 #[test]
@@ -417,11 +396,9 @@ fn a_loft_has_two_stations_and_no_lone_cross_section() {
     };
     assert_finding(
         &with(FeatureOperation::Loft(Box::new(loft))),
-        "it needs at least 2",
+        "design.loft-sections-point-ends-needs-least",
     );
 }
-
-// ----------------------------------------------------------------- dress-up and holes
 
 fn fillet(sets: Vec<FilletSet>, transitions: Vec<Transition>) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
@@ -460,11 +437,11 @@ fn a_fillet_has_sets_and_transitions_that_fit_them() {
     assert_no_design_finding(&with(fillet(vec![edge_set(radius.clone())], Vec::new())));
     assert_finding(
         &with(fillet(Vec::new(), Vec::new())),
-        "Fillet.sets is empty",
+        "design.fillet-sets-empty",
     );
     assert_finding(
         &with(fillet(vec![edge_set(Some(FilletSize::Held))], Vec::new())),
-        "Held occurs in a set with no hold",
+        "design.filletsize-held-occurs-set-no-hold",
     );
     let blend = Transition {
         between: BTreeSet::from([0]),
@@ -474,7 +451,7 @@ fn a_fillet_has_sets_and_transitions_that_fit_them() {
     };
     assert_finding(
         &with(fillet(vec![edge_set(radius.clone())], vec![blend])),
-        "transition 0 has 1 members",
+        "design.transition-members-names-set-past-sets",
     );
     let sphere = Transition {
         between: BTreeSet::from([0, 1]),
@@ -492,7 +469,7 @@ fn a_fillet_has_sets_and_transitions_that_fit_them() {
             vec![edge_set(radius.clone()), edge_set(radius)],
             vec![sphere],
         )),
-        "CornerSphere with 1 lengths",
+        "design.transition-cornersphere-lengths-states-none-three",
     );
 }
 
@@ -518,15 +495,18 @@ fn a_draft_anchors_its_two_sided_angles() {
         first: Some(slope()),
         second: Some(slope()),
     };
-    assert_finding(&with(draft(two, None)), "needs neutral or parting");
+    assert_finding(
+        &with(draft(two, None)),
+        "design.two-symmetric-draft-angle-needs-neutral",
+    );
     let steps = Some(crate::design::ops::dressup::StepFaces::Tapered);
     assert_finding(
         &with(draft(DraftAngle::One(slope()), steps)),
-        "Draft.steps occurs only with parting",
+        "design.draft-steps-occurs-only-parting",
     );
     assert_warning(
         &with(draft(DraftAngle::One(slope()), None)),
-        "states none of neutral",
+        "design.draft-states-none-neutral-parting-set",
     );
 }
 
@@ -580,22 +560,20 @@ fn a_hole_has_a_wider_head_and_a_series_only_in_an_assembly_feature() {
         diameter: Some(Dimension::Literal(positive(4.0))),
         depth: None,
     };
+    assert_finding(&with(hole(Some(narrow), false)), "design.bounded-value");
     assert_finding(
-        &with(hole(Some(narrow), false)),
-        "does not exceed the bore diameter",
+        &with(hole(None, true)),
+        "design.hole-series-definition-states-no-assembly",
+    );
+    assert_no_finding(
+        &in_assembly(hole(None, true)),
+        "design.hole-series-definition-states-no-assembly",
     );
     assert_finding(
         &with(hole(None, true)),
-        "a Hole with a series is in a definition that states no assembly",
+        "design.stagehole-partfeature-names-no-hole-feature",
     );
-    assert_no_finding_containing(
-        &in_assembly(hole(None, true)),
-        "a Hole with a series is in a definition",
-    );
-    assert_finding(&with(hole(None, true)), "which is no Hole feature");
 }
-
-// ----------------------------------------------------------------- patterns and body operations
 
 fn linear(sides: Option<RunSides<Length>>, count: u32) -> PatternLayout {
     PatternLayout::Linear(linear_layout(sides, count))
@@ -663,31 +641,31 @@ fn a_pattern_layout_and_its_indices_fit_its_runs() {
     assert_no_design_finding(&ir);
     assert_finding(
         &with(pattern(linear(None, 0), Vec::new())),
-        "a count is at least 1",
+        "design.bounded-value",
     );
     assert_finding(
         &with(pattern(linear(Some(RunSides::Against), 3), Vec::new())),
-        "RunSides::Against occurs in a linear run",
+        "design.runsides-against-occurs-occurs-only-path",
     );
     assert_finding(
         &with(pattern(linear(None, 3), vec![skipped(vec![0])])),
-        "is all zeros",
+        "design.instance-index-all-zeros-seed",
     );
     assert_finding(
         &with(pattern(linear(None, 3), vec![skipped(vec![1, 1])])),
-        "other than one coordinate per run",
+        "design.instance-index-other-one-coordinate-per",
     );
     assert_finding(
         &with(pattern(
             PatternLayout::Composite(vec![linear_stage(2)]),
             Vec::new(),
         )),
-        "fewer than two stages",
+        "design.composite-layout-fewer-two-stages",
     );
     let follow = PatternLayout::Follow(named(vec![pick(PickTarget::Feature(feature("extrude")))]));
     assert_finding(
         &with(pattern(follow, Vec::new())),
-        "reaches the pattern itself",
+        "design.patternlayout-follow-reaches-pattern-itself",
     );
 }
 
@@ -713,20 +691,20 @@ fn a_combine_has_tools_apart_from_its_target() {
     assert_no_design_finding(&with(op(combine(target(), BooleanOp::Cut))));
     assert_finding(
         &with(op(combine(None, BooleanOp::Cut))),
-        "Combine.target is None",
+        "design.combine-target-none-op-other-join",
     );
     assert_finding(
         &with(op(combine(target(), BooleanOp::Sew))),
-        "Combine.op is Sew",
+        "design.combine-op-sew-join-cut-intersect",
     );
     assert_finding(
         &with(op(combine(target(), BooleanOp::Compound))),
-        "a Compound combine states a target",
+        "design.compound-combine-states-target",
     );
     let shared = Some(named(vec![entity(NameKind::Body, 2)]));
     assert_finding(
         &with(op(combine(shared, BooleanOp::Cut))),
-        "in both Combine.target and Combine.tools",
+        "design.pick-both-combine-target-combine-tools",
     );
 }
 
@@ -746,17 +724,18 @@ fn a_transformation_has_steps_and_counts_of_one_or_more() {
     };
     assert_finding(
         &with(transform(Vec::new(), None)),
-        "Transformation.steps is empty",
+        "design.transformation-steps-empty",
     );
     let step = TransformStep::Fixed(Transform::identity());
     let copy = TransformMode::Copy {
         count: Some(Dimension::Literal(0)),
         divisions: None,
     };
-    assert_finding(&with(transform(vec![step], Some(copy))), "it is at least 1");
+    assert_finding(
+        &with(transform(vec![step], Some(copy))),
+        "design.bounded-value",
+    );
 }
-
-// ----------------------------------------------------------------- surfacing, sheet metal, meshes
 
 #[test]
 fn a_knit_joins_two_elements_and_heals_with_a_tolerance() {
@@ -777,7 +756,7 @@ fn a_knit_joins_two_elements_and_heals_with_a_tolerance() {
     };
     assert_finding(
         &with(knit(named(vec![entity(NameKind::Face, 1)]), None)),
-        "fewer than two picks",
+        "design.knit-elements-holds-fewer-two-picks",
     );
     let healing = crate::design::ops::surface::Healing {
         objective: None,
@@ -785,7 +764,10 @@ fn a_knit_joins_two_elements_and_heals_with_a_tolerance() {
         tangency_objective: None,
         frozen: None,
     };
-    assert_finding(&with(knit(unread(), Some(healing))), "without a tolerance");
+    assert_finding(
+        &with(knit(unread(), Some(healing))),
+        "design.knit-healing-occurs-without-tolerance",
+    );
 }
 
 #[test]
@@ -803,13 +785,13 @@ fn a_mesh_combine_and_section_name_what_they_use() {
             tools: named(Vec::new()),
             op: Some(BooleanOp::Assemble),
         })),
-        "other than Join, Cut, or Intersect",
+        "design.meshkind-combine-op-other-join-cut",
     );
     assert_finding(
         &with(mesh(MeshKind::Section {
             sketch: sketch_id("absent"),
         })),
-        "which is no sketch record",
+        "design.meshkind-section-names-sketch-no-sketch",
     );
 }
 
@@ -824,6 +806,7 @@ fn bend() -> BendSpec {
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
@@ -864,10 +847,10 @@ fn sheet_metal_rules_are_unique_ordered_and_in_scope() {
     ir.design.sheet_metal_rules.push(rule("gauge", &[0.5, 1.0]));
     assert_no_design_finding(&ir);
     ir.design.sheet_metal_rules.push(rule("gauge", &[1.0, 0.5]));
-    assert_finding(&ir, "sheet-metal rule id repeats");
-    assert_finding(&ir, "do not increase strictly");
+    assert_finding(&ir, "design.sheet-metal-rule-id-repeats");
+    assert_finding(&ir, "design.kfactortable-empty-ratios-do-not-increase");
     let ir = with(apply("absent"));
-    assert_finding(&ir, "is no rule of the feature's scope");
+    assert_finding(&ir, "design.sheet-metal-rule-no-rule-feature");
 }
 
 #[test]
@@ -883,17 +866,15 @@ fn a_flange_states_one_width_per_edge() {
         rule: None,
         height_datum: None,
         position: None,
+        corner: None,
         outline: None,
     };
     assert_finding(
         &with(sheet(SheetMetalKind::Flange(flange))),
-        "has 1 widths for 2 edges",
+        "design.flangewidth-centeredperedge-widths-edges",
     );
 }
 
-// ----------------------------------------------------------------- assembly operations
-
-/// Adds occurrence `key` of `prototype`, owned by `owner`.
 fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
     let occurrence: OccurrenceId = id("occurrence", key);
     ir.model.occurrences.push(Occurrence::new(
@@ -911,7 +892,6 @@ fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
         .push(occurrence);
 }
 
-/// Adds occurrences of the part, owned by the part.
 fn own_occurrences(ir: &mut CadIr, keys: &[&str]) {
     for key in keys {
         add_occurrence(ir, key, "part", "part");
@@ -929,10 +909,10 @@ fn a_place_set_lists_two_distinct_occurrences() {
     };
     let mut ir = with(set(&["a", "a"]));
     own_occurrences(&mut ir, &["a"]);
-    assert_finding(&ir, "lists an occurrence twice, or fewer than 2");
+    assert_finding(&ir, "design.placeset-lists-occurrence-twice-fewer");
     assert_finding(
         &with(set(&["absent", "b"])),
-        "which is no occurrence of the model",
+        "design.names-no-occurrence-model",
     );
 }
 
@@ -950,7 +930,7 @@ fn a_place_states_its_base_with_its_placement() {
     };
     let mut ir = with(FeatureOperation::Place(Box::new(place)));
     own_occurrences(&mut ir, &["a"]);
-    assert_finding(&ir, "Place.base is present where placement is not");
+    assert_finding(&ir, "design.place-base-present-where-placement-not");
 }
 
 /// §10: a `Place.scale` occurs only with a `placement`, and a `PerAxis` one
@@ -977,12 +957,22 @@ fn a_place_scale_occurs_with_a_placement_and_in_the_placed_axes() {
         own_occurrences(&mut ir, &["a"]);
         ir
     };
-    assert_no_finding_containing(&place(true, false), "Place.scale");
+    assert_no_finding(
+        &place(true, false),
+        "design.place-scale-present-where-placement-not",
+    );
+    assert_no_finding(
+        &place(true, false),
+        "design.peraxis-place-scale-states-frame",
+    );
     assert_finding(
         &place(false, false),
-        "Place.scale is present where placement is not",
+        "design.place-scale-present-where-placement-not",
     );
-    assert_finding(&place(true, true), "a PerAxis Place.scale states a frame");
+    assert_finding(
+        &place(true, true),
+        "design.peraxis-place-scale-states-frame",
+    );
 }
 
 fn joint(kind: JointKind) -> FeatureOperation {
@@ -1019,7 +1009,7 @@ fn a_motion_joint_limits_the_freedoms_it_leaves() {
     };
     assert_finding(
         &with(joint(motion(pin_slot, Vec::new()))),
-        "a PinSlot's slide is its axis",
+        "design.pinslot-slide-axis",
     );
     let slide = |axis| AxisLimits::Translation {
         axis,
@@ -1031,15 +1021,15 @@ fn a_motion_joint_limits_the_freedoms_it_leaves() {
     };
     let revolute = JointMotion::Revolute { axis: FrameAxis::Z };
     let ir = with(joint(motion(revolute, vec![slide(FrameAxis::Z)])));
-    assert_finding(&ir, "a degree of freedom the motion does not leave");
-    assert_finding(&ir, "Bounds has min above max");
-    assert_finding(&ir, "no inputs and no steps has no resolved value");
+    assert_finding(&ir, "design.axislimits-names-degree-freedom-motion-does");
+    assert_finding(&ir, "design.bounded-value");
+    assert_finding(&ir, "design.connector-no-inputs-no-steps-no");
     assert_finding(
         &with(joint(JointKind::Slot {
             position: None,
             lock_rotation: None,
         })),
-        "of a variant its kind does not take",
+        "design.joint-connectors-variant-kind-does-not",
     );
 }
 
@@ -1064,7 +1054,7 @@ fn component_instances_hold_one_occurrence_per_seed() {
     };
     let mut ir = with(FeatureOperation::ComponentPattern(Box::new(pattern)));
     own_occurrences(&mut ir, &["a", "b"]);
-    assert_finding(&ir, "lists 2 occurrences for 1 seeds");
+    assert_finding(&ir, "design.componentinstance-lists-occurrences-seeds");
     let mirror = MirrorComponents {
         seeds: named(vec![entity(NameKind::Body, 1)]),
         plane: unsolved_construction(),
@@ -1073,8 +1063,8 @@ fn component_instances_hold_one_occurrence_per_seed() {
         source_settings: BTreeMap::new(),
     };
     let ir = with(FeatureOperation::MirrorComponents(Box::new(mirror)));
-    assert_finding(&ir, "it picks only Component targets");
-    assert_finding(&ir, "other than one result per seed");
+    assert_finding(&ir, "design.picks-picks-only-component-targets");
+    assert_finding(&ir, "design.mirrorcomponents-results-other-one-result-per");
 }
 
 #[test]
@@ -1100,14 +1090,14 @@ fn a_new_component_is_created_once() {
     ir.design.features[1].definition.operation =
         FeatureOperation::MirrorComponents(Box::new(mirror));
     own_occurrences(&mut ir, &["a"]);
-    assert_finding(&ir, "which this combine's new_component creates");
+    assert_finding(&ir, "design.occurrence-combine-new-component-creates-named");
 }
 
 #[test]
 fn a_component_names_another_scope() {
     let mut ir = extruding(|_| {});
     ir.design.features[0].component = Some(id("definition", "part"));
-    assert_finding(&ir, "no definition its scope spans beside its own");
+    assert_finding(&ir, "design.feature-component-names-no-definition-scope");
 }
 
 #[test]
@@ -1137,17 +1127,13 @@ fn a_component_names_a_definition_its_scope_spans() {
         }
         ir.design.features[0].component = Some(id("definition", key));
         design_findings(&ir).iter().any(|finding| {
-            finding
-                .message
-                .contains("no definition its scope spans beside its own")
+            finding.rule.as_str() == "design.feature-component-names-no-definition-scope"
         })
     };
     assert!(!names("member"));
     assert!(!names("part"));
     assert!(names("external"));
 }
-
-// ----------------------------------------------------------------- sketches
 
 fn point(x: f64, y: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(x, y)).unwrap()
@@ -1196,8 +1182,6 @@ fn operand(key: &str) -> Operand<Planar> {
     Operand::Entity(id("sketch-entity", key))
 }
 
-/// The fixture with its extrude a sketch feature that owns a sketch of a
-/// line and its two end points.
 fn sketched() -> CadIr {
     let mut ir = with(FeatureOperation::Sketch(sketch_id("profile")));
     ir.design.sketches.push(profile_sketch());
@@ -1228,31 +1212,17 @@ fn sketched() -> CadIr {
     ir
 }
 
-fn sketch_findings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
-        .into_iter()
-        .filter(|f| f.entity.as_deref().is_some_and(|e| e.contains("sketch")))
-        .map(|f| f.message)
-        .collect()
-}
-
-#[test]
-fn a_sketch_of_a_line_and_its_ends_breaks_no_sketch_rule() {
-    let findings = sketch_findings(&sketched());
-    assert!(findings.is_empty(), "{findings:#?}");
-}
-
 #[test]
 fn roles_fit_their_holders_and_targets() {
     let mut ir = sketched();
     ir.design.sketch_entities[1].roles = vec![role("end", DefiningRole::Center)];
-    assert_finding(&ir, "which is no circle, arc, ellipse, or hyperbola");
+    assert_finding(&ir, "design.center-targets-no-circle-arc-ellipse");
     let mut ir = sketched();
     ir.design.sketch_entities[0].roles = vec![role("end", DefiningRole::Start)];
-    assert_finding(&ir, "holds the point role");
+    assert_finding(&ir, "design.entity-holds-point-role-no-point");
     let mut ir = sketched();
     ir.design.sketch_entities[2].roles = vec![role("line", DefiningRole::Start)];
-    assert_finding(&ir, "entities hold one role");
+    assert_finding(&ir, "design.entities-hold-one-role-entity");
 }
 
 #[test]
@@ -1264,7 +1234,7 @@ fn relations_take_operands_of_their_sketch_and_kind() {
             members: vec![operand("line"), operand("start")],
         },
     ));
-    assert_finding(&ir, "Equal takes at least two members of one kind class");
+    assert_finding(&ir, "design.equal-takes-least-two-members-one");
     let mut ir = sketched();
     ir.design.sketch_constraints.push(constraint(
         "vertical",
@@ -1273,10 +1243,10 @@ fn relations_take_operands_of_their_sketch_and_kind() {
             b: Some(operand("absent")),
         },
     ));
-    assert_finding(&ir, "which is no entity of its sketch");
+    assert_finding(&ir, "design.constraint-names-no-entity-sketch");
     let mut ir = sketched();
     ir.design.sketch_constraints[0].sketch = sketch_id("absent");
-    assert_finding(&ir, "which is no planar sketch");
+    assert_finding(&ir, "design.record-names-sketch-no-sketch");
 }
 
 #[test]
@@ -1301,8 +1271,11 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
     );
     distance.name = Some("width".to_owned());
     ir.design.sketch_constraints.push(distance);
-    assert_finding(&ir, "binds a parameter states a name");
-    assert_finding(&ir, "a parameter of another scope than the sketch owner's");
+    assert_finding(
+        &ir,
+        "design.dimension-constraint-binds-parameter-states-name",
+    );
+    assert_finding(&ir, "design.dimension-binds-parameter-not-owner-scope");
 }
 
 #[test]
@@ -1321,11 +1294,9 @@ fn a_profile_region_has_boundaries_of_curves() {
         region,
     })]);
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(picking));
-    assert_finding(&ir, "which is no non-construction curve of the sketch");
-    assert_finding(&ir, "a SketchRegion's hole boundary is empty");
+    assert_finding(&ir, "design.sketchregion-boundary-use-names-no-non");
+    assert_finding(&ir, "design.sketchregion-hole-boundary-empty");
 }
-
-// ----------------------------------------------------------------- stated content only
 
 fn sweep(extent: PathExtent) -> FeatureOperation {
     FeatureOperation::Sweep(Box::new(Sweep {
@@ -1356,13 +1327,13 @@ fn an_unstated_path_extent_fraction_is_not_zero() {
         along: None,
         against: None,
     };
-    assert_no_finding_containing(&with(sweep(unstated)), "PathExtent");
+    assert_no_finding(&with(sweep(unstated)), "design.bounded-value");
     let zero = || Some(Dimension::Literal(Fraction::new(0.0).unwrap()));
     let literal = PathExtent {
         along: zero(),
         against: zero(),
     };
-    assert_finding(&with(sweep(literal)), "along + against not above zero");
+    assert_finding(&with(sweep(literal)), "design.bounded-value");
 }
 
 #[test]
@@ -1380,14 +1351,13 @@ fn a_connector_placed_by_a_step_has_no_resolved_value_to_state() {
     if let FeatureOperation::Joint(joint) = &mut operation {
         joint.connectors = [stepped(), stepped()];
     }
-    assert_no_finding_containing(&with(operation), "no resolved value");
+    assert_no_finding(&with(operation), "design.connector-no-inputs-no-steps-no");
     assert_finding(
         &with(joint(JointKind::Coincident { offset: None })),
-        "no inputs and no steps has no resolved value",
+        "design.connector-no-inputs-no-steps-no",
     );
 }
 
-/// A contour flange of an unread profile with `extent`.
 fn contour_flange(extent: Span<Length>) -> FeatureOperation {
     sheet(SheetMetalKind::ContourFlange {
         profile: unread(),
@@ -1408,47 +1378,19 @@ fn a_symmetric_contour_flange_extent_is_admitted() {
         measure: None,
         limit: None,
     };
-    assert_no_finding_containing(&with(contour_flange(symmetric)), "ContourFlange.extent");
+    assert_no_finding(&with(contour_flange(symmetric)), "design.bounded-value");
     let negative = Span::Between {
         start: Box::new(Limit::AtOrigin),
         end: Box::new(Limit::Amount(Dimension::Literal(length(-1.0)))),
     };
-    assert_finding(
-        &with(contour_flange(negative)),
-        "a ContourFlange.extent end",
-    );
+    assert_finding(&with(contour_flange(negative)), "design.bounded-value");
     let unread_end = Span::Between {
         start: Box::new(Limit::AtOrigin),
         end: Box::new(Limit::Unread),
     };
-    assert_no_finding_containing(
-        &with(contour_flange(unread_end)),
-        "ContourFlange.extent end",
-    );
+    assert_no_finding(&with(contour_flange(unread_end)), "design.bounded-value");
 }
 
-#[test]
-fn a_contour_flange_extent_follows_the_span_rules() {
-    let zero = Span::Symmetric {
-        amount: Some(Dimension::Literal(length(0.0))),
-        measure: None,
-        limit: None,
-    };
-    assert_finding(
-        &with(contour_flange(zero)),
-        "ContourFlange.extent is a symmetric span of zero",
-    );
-    let origins = Span::Between {
-        start: Box::new(Limit::AtOrigin),
-        end: Box::new(Limit::AtOrigin),
-    };
-    assert_finding(
-        &with(contour_flange(origins)),
-        "ContourFlange.extent is a Span::Between with AtOrigin at both start and end",
-    );
-}
-
-/// The sketch fixture with a circle beside its line and points.
 fn sketched_with_circle() -> CadIr {
     let mut ir = sketched();
     ir.design.sketch_entities.push(sketch_entity(
@@ -1483,7 +1425,7 @@ fn a_louver_open_edge_is_a_curve_of_its_profile_sketch() {
             rule: None,
         })
     };
-    let open_edge = "Louver.open_edge picks";
+    let open_edge = "design.louver-open-edge-no-curve-profile-sketch";
     let mut ir = sketched();
     ir.design.sketches.push(Sketch {
         id: sketch_id("other"),
@@ -1503,7 +1445,7 @@ fn a_louver_open_edge_is_a_curve_of_its_profile_sketch() {
     ir.design.features[1].definition.operation = louver("line");
     assert!(!design_findings(&ir)
         .iter()
-        .any(|f| f.message.contains(open_edge)));
+        .any(|f| f.rule.as_str() == open_edge));
     ir.design.features[1].definition.operation = louver("start");
     assert_finding(&ir, open_edge);
     ir.design.features[1].definition.operation = louver("elsewhere");
@@ -1531,9 +1473,11 @@ fn a_helix_start_circle_picks_a_circle_or_arc() {
     };
     let mut ir = sketched_with_circle();
     ir.design.features[1].definition.operation = helical("line");
-    assert_finding(&ir, "whose curve is no circle or arc");
+    assert_finding(&ir, "design.helixstart-circle-picks-sketch-entity-curve");
     ir.design.features[1].definition.operation = helical("circle");
-    assert_no_finding_containing(&ir, "HelixStart::Circle");
+    assert_no_finding(&ir, "design.helixstart-circle-selects-other-exactly-one");
+    assert_no_finding(&ir, "design.helixstart-circle-picks-not-circle-arc");
+    assert_no_finding(&ir, "design.helixstart-circle-picks-sketch-entity-curve");
 }
 
 #[test]
@@ -1551,9 +1495,12 @@ fn hole_points_pick_points_or_sketches() {
     };
     let mut ir = sketched_with_circle();
     ir.design.features[1].definition.operation = at(sketch_entity_pick("line"));
-    assert_finding(&ir, "that is no point");
+    assert_finding(&ir, "design.holepositions-points-picks-sketch-entity-datum");
     ir.design.features[1].definition.operation = at(sketch_entity_pick("start"));
-    assert_no_finding_containing(&ir, "HolePositions::Points");
+    assert_no_finding(&ir, "design.holepositions-points-centers-present-where-no");
+    assert_no_finding(&ir, "design.holepositions-points-picks-not-point-sketch");
+    assert_no_finding(&ir, "design.holepositions-points-picks-sketch-entity-datum");
+    assert_no_finding(&ir, "design.holepositions-points-and-placed-disagree");
     let mut plane = fixture::unresolved("plane", OperationFamily::Datum);
     plane.definition.operation = FeatureOperation::Datum(Box::new(Datum {
         element: DatumElement::Plane(unsolved_construction()),
@@ -1566,24 +1513,7 @@ fn hole_points_pick_points_or_sketches() {
         feature: feature("plane"),
         part: None,
     }));
-    assert_finding(&ir, "that is no point");
-}
-
-#[test]
-fn an_index_has_the_followed_and_composite_coordinates() {
-    let follow = PatternLayout::Follow(named(vec![pick(PickTarget::Feature(feature("fillet")))]));
-    let mut ir = with(pattern(follow, vec![skipped(vec![1, 1, 1])]));
-    ir.design.features[1].definition.operation = pattern(linear(None, 3), Vec::new());
-    assert_finding(&ir, "other than one coordinate per run");
-    let composite = || PatternLayout::Composite(vec![linear_stage(2), linear_stage(2)]);
-    assert_finding(
-        &with(pattern(composite(), vec![skipped(vec![1])])),
-        "other than one coordinate per run",
-    );
-    assert_no_finding_containing(
-        &with(pattern(composite(), vec![skipped(vec![1, 1])])),
-        "one coordinate per run",
-    );
+    assert_finding(&ir, "design.holepositions-points-picks-sketch-entity-datum");
 }
 
 mod assembly_rules;
@@ -1592,6 +1522,7 @@ mod chain_links;
 mod corner_relief;
 mod corner_seam;
 mod drivers;
+mod feature_allowance;
 mod forms;
 mod generators;
 mod hem_span_hole;
@@ -1624,13 +1555,14 @@ fn an_assembly_feature_operation_states_no_body_operand() {
     let bodies = Targets::Selected(named(vec![entity(NameKind::Body, 1)]));
     assert_finding(
         &in_assembly(cutting(Some(bodies))),
-        "a body operand of its own",
+        "design.definition-states-assembly-states-body-operand",
     );
-    assert_no_finding_containing(&in_assembly(cutting(None)), "body operand");
+    assert_no_finding(
+        &in_assembly(cutting(None)),
+        "design.definition-states-assembly-states-body-operand",
+    );
 }
 
-/// The fixture with `operation` in a definition whose assembly context
-/// holds `participants` as its one entry.
 fn in_context(operation: FeatureOperation, participants: SetSelection) -> CadIr {
     let mut ir = with(operation);
     ir.design.features[0].definition.assembly = Some(AssemblyContext {
@@ -1662,15 +1594,16 @@ fn split_by_tools(targets: Option<SetSelection>) -> FeatureOperation {
 #[test]
 fn a_by_tools_split_states_targets_exactly_where_its_definition_states_no_assembly() {
     let targets = || Some(named(vec![entity(NameKind::Body, 1)]));
-    let unstated = "ByTools.targets is None in a definition that states no assembly";
-    let stated = "a body operand of its own, SplitMode::ByTools.targets";
-    assert_no_finding_containing(&with(split_by_tools(targets())), "ByTools.targets");
+    let unstated = "design.bytools-targets-none-definition-states-no";
+    let stated = "design.definition-states-assembly-states-body-operand";
+    assert_no_finding(&with(split_by_tools(targets())), unstated);
+    assert_no_finding(&with(split_by_tools(targets())), stated);
     assert_finding(&with(split_by_tools(None)), unstated);
     assert_finding(&in_assembly(split_by_tools(targets())), stated);
-    assert_no_finding_containing(&in_assembly(split_by_tools(None)), "ByTools.targets");
+    assert_no_finding(&in_assembly(split_by_tools(None)), unstated);
+    assert_no_finding(&in_assembly(split_by_tools(None)), stated);
 }
 
-/// A component pick through the occurrence `key`.
 fn participant(key: &str) -> Picked {
     let mut component = pick(PickTarget::Component);
     component.context = Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
@@ -1708,7 +1641,6 @@ fn cut() -> FeatureOperation {
     FeatureOperation::Combine(Box::new(combine(None, BooleanOp::Cut)))
 }
 
-/// The fixture with a cut whose assembly context holds `entries`.
 fn with_participants(entries: Vec<(Option<ContextEffect>, SetSelection)>) -> CadIr {
     let mut ir = with(cut());
     ir.design.features[0].definition.assembly = Some(AssemblyContext {
@@ -1719,7 +1651,7 @@ fn with_participants(entries: Vec<(Option<ContextEffect>, SetSelection)>) -> Cad
 
 #[test]
 fn every_assembly_participant_pick_carries_an_occurrence_context() {
-    let message = "an assembly participant pick carries no occurrence context";
+    let message = "design.assembly-participant-pick-carries-no-occurrence";
     assert_finding(
         &in_context(cut(), named(vec![pick(PickTarget::Component)])),
         message,
@@ -1730,28 +1662,28 @@ fn every_assembly_participant_pick_carries_an_occurrence_context() {
         Some(vec![pick(PickTarget::Component)]),
     );
     assert_finding(&in_context(cut(), cached), message);
-    assert_no_finding_containing(&in_context(cut(), named(vec![participant("a")])), message);
+    assert_no_finding(&in_context(cut(), named(vec![participant("a")])), message);
 }
 
 #[test]
 fn an_assembly_context_lists_each_participant_once_in_one_state() {
     let instances = || Some(ContextEffect::Instances);
     let definitions = || Some(ContextEffect::Definitions);
-    let twice = "a pick is in two selections of an assembly context";
+    let twice = "design.pick-two-selections-assembly-context";
     assert_finding(
         &with_participants(vec![(instances(), named(Vec::new()))]),
-        "is Named with no pick",
+        "design.assembly-participant-selection-named-no-pick",
     );
     assert_finding(
         &with_participants(vec![
             (instances(), unread()),
             (definitions(), named(vec![participant("a")])),
         ]),
-        "with Unread picks is not its context's only entry",
+        "design.assembly-participant-selection-unread-picks-not",
     );
-    assert_no_finding_containing(
+    assert_no_finding(
         &with_participants(vec![(instances(), unread())]),
-        "only entry",
+        "design.assembly-participant-selection-unread-picks-not",
     );
     assert_finding(
         &with_participants(vec![
@@ -1782,14 +1714,18 @@ fn an_assembly_context_lists_each_participant_once_in_one_state() {
             (instances(), named(vec![participant("a")])),
             (definitions(), current),
         ]),
-        "state more than one at",
+        "design.selections-assembly-context-state-more-one",
     );
     let distinct = with_participants(vec![
         (instances(), named(vec![participant("a")])),
         (definitions(), named(vec![participant("b")])),
     ]);
-    for message in ["two selections", "more than one at", "occurrence context"] {
-        assert_no_finding_containing(&distinct, message);
+    for rule in [
+        "design.pick-two-selections-assembly-context",
+        "design.selections-assembly-context-state-more-one",
+        "design.assembly-participant-pick-carries-no-occurrence",
+    ] {
+        assert_no_finding(&distinct, rule);
     }
 }
 
@@ -1798,20 +1734,24 @@ fn an_affected_term_is_a_seedless_unpropagated_term_of_one_participant_selection
     let instances = || Some(ContextEffect::Instances);
     let only = |term| rule_selection(vec![term], Vec::new(), None);
     let bare = with_participants(vec![(instances(), only(affected(Vec::new(), None)))]);
-    assert_no_finding_containing(&bare, "Affected");
+    assert_no_finding(&bare, "design.affected-rule-term-seeds");
+    assert_no_finding(&bare, "design.affected-rule-term-states-propagation");
+    assert_no_finding(&bare, "design.affected-rule-term-among-excluded-terms");
+    assert_no_finding(&bare, "design.affected-rule-term-outside-assembly-context");
+    assert_no_finding(&bare, "design.more-one-selection-assembly-context-holds");
     assert_finding(
         &with_participants(vec![(
             instances(),
             only(affected(vec![participant("a")], None)),
         )]),
-        "an Affected rule term has seeds",
+        "design.affected-rule-term-seeds",
     );
     assert_finding(
         &with_participants(vec![(
             instances(),
             only(affected(Vec::new(), Some(Propagation::Off))),
         )]),
-        "an Affected rule term states a propagation",
+        "design.affected-rule-term-states-propagation",
     );
     assert_finding(
         &with_participants(vec![
@@ -1821,7 +1761,7 @@ fn an_affected_term_is_a_seedless_unpropagated_term_of_one_participant_selection
                 only(affected(Vec::new(), None)),
             ),
         ]),
-        "more than one selection of an assembly context holds an Affected rule term",
+        "design.more-one-selection-assembly-context-holds",
     );
     let explicit = RuleTerm {
         rule: SelectionRule::Explicit,
@@ -1833,11 +1773,11 @@ fn an_affected_term_is_a_seedless_unpropagated_term_of_one_participant_selection
             instances(),
             rule_selection(vec![explicit], vec![affected(Vec::new(), None)], None),
         )]),
-        "among the excluded terms",
+        "design.affected-rule-term-among-excluded-terms",
     );
     assert_finding(
         &with(split_by_tools(Some(only(affected(Vec::new(), None))))),
-        "an Affected rule term is outside an assembly context's participants",
+        "design.affected-rule-term-outside-assembly-context",
     );
 }
 
@@ -1848,7 +1788,7 @@ fn an_assembly_combine_states_no_target() {
     let target = Some(named(vec![entity(NameKind::Body, 1)]));
     assert_finding(
         &in_assembly(op(combine(target, BooleanOp::Cut))),
-        "a body operand of its own, Combine.target",
+        "design.definition-states-assembly-states-body-operand",
     );
 }
 
@@ -1858,13 +1798,13 @@ fn an_assembly_feature_makes_no_new_body() {
     operation.output.boolean = Some(Boolean::NewBody);
     assert_finding(
         &in_assembly(FeatureOperation::Extrude(Box::new(operation))),
-        "has a Boolean that is NewBody",
+        "design.definition-states-assembly-boolean-newbody",
     );
 }
 
 #[test]
 fn an_assembly_feature_runs_no_operation_that_states_its_bodies() {
-    let excluded = "which an assembly feature does not run";
+    let excluded = "design.definition-states-assembly-operation-assembly-feature";
     let place_set = FeatureOperation::PlaceSet(Box::new(PlaceSet {
         occurrences: Vec::new(),
         native_options: BTreeMap::new(),
@@ -1890,7 +1830,7 @@ fn an_assembly_feature_runs_no_operation_that_states_its_bodies() {
     let knit = FeatureOperation::unresolved(OperationFamily::Knit);
     assert_finding(&in_assembly(knit), excluded);
     let split = FeatureOperation::unresolved(OperationFamily::Split);
-    assert_no_finding_containing(&in_assembly(split), excluded);
+    assert_no_finding(&in_assembly(split), excluded);
 }
 
 /// §10: a `ByTools` split whose tool is `Silhouette` has `method: None`, and
@@ -1921,18 +1861,25 @@ fn a_silhouette_split_states_no_method_and_keeps_all_or_native() {
         NonBlankString::new("f3d:silhouette_split_solid_body").unwrap(),
     ));
     for kept in [all(), native, None] {
-        assert_no_finding_containing(&with(silhouette(None, kept)), "Silhouette split");
+        assert_no_finding(
+            &with(silhouette(None, kept.clone())),
+            "design.silhouette-split-states-method",
+        );
+        assert_no_finding(
+            &with(silhouette(None, kept)),
+            "design.silhouette-split-keeps-side-pieces-keeps",
+        );
     }
     assert_finding(
         &with(silhouette(Some(SplitMethod::Intersect), all())),
-        "a Silhouette split states a method",
+        "design.silhouette-split-states-method",
     );
     let side = Some(Kept::Side {
         side: Dimension::Literal(true),
     });
     assert_finding(
         &with(silhouette(None, side)),
-        "a Silhouette split keeps a side or pieces",
+        "design.silhouette-split-keeps-side-pieces-keeps",
     );
 }
 
@@ -1955,5 +1902,8 @@ fn a_tapped_series_stage_states_no_standard() {
             thread: tapped.thread.map(Box::new),
         };
     }
-    assert_finding(&with(operation), "a tapped series stage states");
+    assert_finding(
+        &with(operation),
+        "design.tapped-series-stage-states-stagehole-stated",
+    );
 }

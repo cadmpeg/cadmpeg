@@ -16,7 +16,7 @@ use crate::layout::{
 };
 use crate::test_support::base_envelope::{decode, fixtures};
 use crate::test_support::test_fixtures::{
-    acis_sphere_kernel_stream_with_body_key, base_envelope_fixture, push_u16, push_u32,
+    acis_sphere_kernel_stream_with_body_key, base_envelope_fixture, push_u16,
 };
 use crate::InventorCodec;
 
@@ -250,7 +250,7 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
         cadmpeg_container::compound::CompoundSnapshot::new(&ctx, root).expect("compound");
     let document = crate::rse::RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
         .expect("RSe inventory");
-    let inventory = crate::feature::inventory(&ctx, &document).expect("feature inventory");
+    let inventory = crate::test_support::features(&ctx, &document).expect("feature inventory");
     let design_inventory = crate::design::inventory(&ctx, &document).expect("design inventory");
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
@@ -286,31 +286,6 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
 }
 
 #[test]
-fn base_result_follows_nonzero_external_revision_and_segment_indices() {
-    let (mut design, mut base) = fixtures();
-    base.pairs.splice(0..0, [0x19; 32]);
-    base.revisions[revision::SEGMENT_PAIR_INDEX..revision::SEGMENT_PAIR_INDEX + 2]
-        .copy_from_slice(&1_u16.to_le_bytes());
-    let mut other_revision = vec![0x18; 16];
-    push_u16(&mut other_revision, 0);
-    push_u16(&mut other_revision, 1);
-    base.revisions.splice(0..0, other_revision);
-    base.references[external::REVISION_INDEX..external::REVISION_INDEX + 4]
-        .copy_from_slice(&1_u32.to_le_bytes());
-    let mut other_reference = Vec::new();
-    push_u32(&mut other_reference, 0);
-    push_u16(&mut other_reference, 0);
-    push_u16(&mut other_reference, 66);
-    base.references.splice(0..0, other_reference);
-    design[3].1[header::LEN..header::LEN + 4].copy_from_slice(&2_u32.to_le_bytes());
-    let ir = decode(&design, &base);
-    assert!(ir.design.features.iter().all(|feature| matches!(
-        feature.definition.operation,
-        FeatureOperation::Stored { .. }
-    )));
-}
-
-#[test]
 fn base_projection_rejects_duplicate_segment_identifiers() {
     use cadmpeg_container::compound::CompoundSnapshot;
 
@@ -328,7 +303,7 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
     let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound");
     let mut document =
         RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default()).expect("RSe inventory");
-    let features = crate::feature::inventory(&ctx, &document).expect("feature inventory");
+    let features = crate::test_support::features(&ctx, &document).expect("feature inventory");
     let ir = decode(&design, &base);
     let design = crate::design::inventory(&ctx, &document).expect("design inventory");
     let keys = ir

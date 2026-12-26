@@ -4,12 +4,10 @@
 use crate::test_support::fixed_layout::CompactFixtureLayout;
 use crate::xt::layout::NurbsLayout;
 
-/// The host layout of the NURBS fixtures.
 pub(super) const FIXTURE_LAYOUT: CompactFixtureLayout = CompactFixtureLayout {
     nurbs: fixture_nurbs,
 };
 
-/// The descriptor and payload offsets of the NURBS fixtures.
 fn fixture_nurbs() -> NurbsLayout {
     NurbsLayout {
         surface_u_periodic: 4,

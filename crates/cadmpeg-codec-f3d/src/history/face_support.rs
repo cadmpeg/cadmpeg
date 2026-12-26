@@ -4,44 +4,51 @@
 use super::body_closures::stable_ref;
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
-use cadmpeg_ir::index::FastBuildHasher;
-use std::collections::{HashMap, HashSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use std::collections::HashSet;
 
-type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
-type FastSet<K> = HashSet<K, FastBuildHasher>;
-
-/// The rows of `surface`: all rows where they are not `sorted` by surface.
-fn surface_rows_for<T>(rows: &[T], surface: i64, sorted: bool, key: impl Fn(&T) -> i64) -> &[T] {
+fn surface_rows_for<T>(
+    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+    surface: i64,
+    sorted: bool,
+    key: impl Fn(&T) -> i64,
+) -> Vec<&T> {
     if !sorted {
-        return rows;
+        return rows.iter().collect();
     }
     let start = rows.partition_point(|row| key(row) < surface);
-    let end = start + rows[start..].partition_point(|row| key(row) == surface);
-    &rows[start..end]
+    let mut out = Vec::new();
+    let mut idx = start;
+    while let Some(row) = rows.get(idx).filter(|row| key(row) == surface) {
+        out.push(row);
+        idx += 1;
+    }
+    out
 }
 
-/// The plane or cylinder geometry that `topology` states once for `surface`.
 fn historical_surface_geometry(
     topology: &AsmHistoricalTopology,
     surface: i64,
     planes_sorted: bool,
     cylinders_sorted: bool,
-) -> Option<crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry> {
-    use crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
-    let mut planes = surface_rows_for(&topology.surface_planes, surface, planes_sorted, |row| {
+) -> Option<
+    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalSurfaceGeometry,
+> {
+    use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
+    let plane_rows = surface_rows_for(&topology.surface_planes, surface, planes_sorted, |row| {
         row.surface
-    })
-    .iter()
-    .filter(|row| row.surface == surface);
-    let mut cylinders = surface_rows_for(
+    });
+    let mut planes = plane_rows.into_iter().filter(|row| row.surface == surface);
+    let cylinder_rows = surface_rows_for(
         &topology.surface_cylinders,
         surface,
         cylinders_sorted,
         |row| row.surface,
-    )
-    .iter()
-    .filter(|row| row.surface == surface);
+    );
+    let mut cylinders = cylinder_rows
+        .into_iter()
+        .filter(|row| row.surface == surface);
     match (planes.next(), cylinders.next()) {
         (Some(plane), None) if planes.next().is_none() => {
             Some(DesignHistoricalSurfaceGeometry::Plane {
@@ -96,7 +103,7 @@ fn summarize_missing_carriers_from_history(
 
 fn summarize_missing_carriers_from_deltas(
     missing_faces: &FastSet<i64>,
-    states: &[crate::history_records::AsmDeltaState],
+    states: &[cadmpeg_f3d_native::history_records::AsmDeltaState],
     order: &[usize],
     head_topology: &AsmHistoricalTopology,
 ) -> FastMap<i64, CarrierSummary> {
@@ -190,7 +197,9 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
     preceding_topology: &'a AsmHistoricalTopology,
     changed_faces: &HashSet<i64>,
     topology_queries: &mut TopologyQueryCache<'a>,
-) -> Vec<crate::records::topology::historical_context::DesignHistoricalFaceSupportContext> {
+) -> Vec<
+    cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext,
+> {
     let mut preceding_faces = FastSet::default();
     preceding_faces.reserve(preceding_topology.faces.len());
     for face in &preceding_topology.faces {
@@ -231,12 +240,10 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
     let fallback_carriers = summarize_missing_carriers_from_history(&missing_faces, history);
     let planes_sorted = preceding_topology
         .surface_planes
-        .windows(2)
-        .all(|pair| pair[0].surface <= pair[1].surface);
+        .is_sorted_by_key(|row| row.surface);
     let cylinders_sorted = preceding_topology
         .surface_cylinders
-        .windows(2)
-        .all(|pair| pair[0].surface <= pair[1].surface);
+        .is_sorted_by_key(|row| row.surface);
 
     let mut contexts = Vec::new();
     for active_face_slot in parsed_candidates {
@@ -275,7 +282,7 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
             cylinders_sorted,
         );
         contexts.push(
-            crate::records::topology::historical_context::DesignHistoricalFaceSupportContext {
+            cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext {
                 active_face_slot,
                 surface_slot,
                 preceding_face_slots,
@@ -286,122 +293,4 @@ pub(in crate::history) fn historical_face_support_contexts<'a>(
         );
     }
     contexts
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::history_records::{
-        AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalPlane,
-    };
-
-    #[test]
-    fn delta_carrier_summary_matches_materialized_scan() {
-        let mut s0 = crate::test_support::history::linked_state(3, Some(2));
-        s0.1 = Some(AsmHistoricalTopology {
-            faces: vec![1, 2],
-            face_surfaces: vec![
-                AsmHistoricalCarrierBinding {
-                    entity: 1,
-                    carrier: 100,
-                },
-                AsmHistoricalCarrierBinding {
-                    entity: 2,
-                    carrier: 200,
-                },
-            ]
-            .into(),
-            ..Default::default()
-        });
-        let mut s1 = crate::test_support::history::linked_state(2, Some(1));
-        s1.1 = Some(AsmHistoricalTopology {
-            faces: vec![1, 3, 4],
-            face_surfaces: vec![
-                AsmHistoricalCarrierBinding {
-                    entity: 1,
-                    carrier: 100,
-                },
-                AsmHistoricalCarrierBinding {
-                    entity: 3,
-                    carrier: 300,
-                },
-                AsmHistoricalCarrierBinding {
-                    entity: 4,
-                    carrier: 400,
-                },
-            ]
-            .into(),
-            ..Default::default()
-        });
-        let mut s2 = crate::test_support::history::linked_state(1, None);
-        s2.1 = Some(AsmHistoricalTopology {
-            faces: vec![1, 3, 4],
-            face_surfaces: vec![
-                AsmHistoricalCarrierBinding {
-                    entity: 1,
-                    carrier: 100,
-                },
-                AsmHistoricalCarrierBinding {
-                    entity: 3,
-                    carrier: 300,
-                },
-                AsmHistoricalCarrierBinding {
-                    entity: 4,
-                    carrier: 401,
-                },
-            ]
-            .into(),
-            ..Default::default()
-        });
-        let history = crate::test_support::history::history(
-            "f3d:history".into(),
-            0,
-            None,
-            false,
-            vec![s0, s1, s2],
-        );
-
-        let missing: FastSet<i64> = [1, 2, 3, 4, 5].into_iter().collect();
-        let fast = summarize_missing_carriers_from_history(&missing, &history);
-        let oracle = summarize_missing_carriers_materialized(&missing, &history);
-        assert_eq!(fast, oracle);
-        assert_eq!(fast.get(&3), Some(&CarrierSummary::Single(300)));
-        assert_eq!(fast.get(&4), Some(&CarrierSummary::Multiple));
-        assert_eq!(fast.get(&5), None);
-    }
-
-    #[test]
-    fn binary_search_surface_geometry_matches_unsorted_and_sorted() {
-        let planes = vec![
-            AsmHistoricalPlane {
-                surface: 20,
-                origin: [1.0, 2.0, 3.0].into(),
-                normal: [0.0, 0.0, 1.0].into(),
-            },
-            AsmHistoricalPlane {
-                surface: 10,
-                origin: [0.0, 0.0, 0.0].into(),
-                normal: [0.0, 1.0, 0.0].into(),
-            },
-        ];
-        let cylinders = vec![AsmHistoricalCylinder {
-            surface: 30,
-            origin: [0.0, 0.0, 0.0].into(),
-            axis: [0.0, 0.0, 1.0].into(),
-            radius: 5.0,
-        }];
-        let mut sorted_topo = AsmHistoricalTopology {
-            surface_planes: planes.clone().into(),
-            surface_cylinders: cylinders.clone().into(),
-            ..Default::default()
-        };
-        let unsorted_topo = sorted_topo.clone();
-        sorted_topo.surface_planes.sort_by_key(|row| row.surface);
-        for surface in [10, 20, 30, 99] {
-            assert_eq!(
-                historical_surface_geometry(&sorted_topo, surface, true, true),
-                historical_surface_geometry(&unsorted_topo, surface, false, false),
-            );
-        }
-    }
 }

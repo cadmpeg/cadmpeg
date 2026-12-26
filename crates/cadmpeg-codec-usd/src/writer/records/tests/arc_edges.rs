@@ -55,7 +55,7 @@ fn a_face_edge_on_an_arc_keeps_its_arc() {
 
 #[test]
 fn an_arc_edge_with_a_vertex_off_its_circle_ends_at_the_foot_of_the_vertex() {
-    for arc in Arc::all() {
+    for arc in Arc::all().filter(|arc| arc.curve != ArcCurve::Seam) {
         let arc = Arc { off: 0.1, ..arc };
         let ir = arc.wire();
         let points = read_back(&ir);

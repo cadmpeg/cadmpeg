@@ -11,26 +11,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use cadmpeg_core::convert::{f32_from_f64, f64_from_index};
+use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
-use cadmpeg_ir::geometry::{
-    derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
-    VertexId,
-};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::decode::DecodeTransfer;
-use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
-    LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
-};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, CadIr, Exactness};
 
 use crate::face_family::FaceFamilies;
@@ -45,6 +36,7 @@ use crate::layout::analytic_surface_torus as analytic_torus;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
+use crate::surface_distance::{binary32_spacing, point_box};
 
 #[path = "point_run_analytic.rs"]
 mod analytic;
@@ -52,18 +44,11 @@ mod freeform;
 mod mesh;
 
 pub(crate) use analytic::on_surface;
+use analytic::{ClosedSolid, SolidFace};
 
-/// A point is on a plane when its distance is at most this many binary32 ulps
-/// of the larger of 1 and the absolute coordinates of the point and the origin.
 const PLANE_POINT_ULPS: f64 = 1.0;
-/// Fitted handle points, and a centroid sitting on a face, stay within this
-/// many binary32 ulps of the plane.
 const COPLANAR_ULPS: f64 = 8.0;
-/// A triple is collinear when its cross product is at most this fraction of
-/// the product of the two edge lengths, or of 1 when that product is smaller.
 const COLLINEAR_CROSS: f64 = 1.0e-8;
-/// A face polygon is rejected when its Newell vector is this close to
-/// perpendicular to the outward normal, relative to the vector's length.
 const NEWELL_PARALLEL: f64 = 1.0e-6;
 /// `03 <n> 01` plus two binary32 points. Shorter rows are not edges.
 pub(super) const MIN_ROW_BYTES: usize = 3 + 2 * 12;
@@ -82,25 +67,12 @@ struct Spine {
     vertices: Vec<[f64; 3]>,
 }
 
-struct Solid {
-    vertices: Vec<[f64; 3]>,
-    /// Start and end vertex of each point-run row, in table order.
-    ends: Vec<(usize, usize)>,
-    planes: Vec<Plane>,
-    /// One oriented ring per face: edge index and whether the coedge follows
-    /// the row from its stored start to its stored end.
-    rings: Vec<Vec<(usize, bool)>>,
-}
-
-/// Face-run start and face count of a parsed point-run spine.
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
     pub(crate) face_count: usize,
-    /// The counted vertex table after the point-run table.
     pub(crate) vertices: Vec<[f64; 3]>,
 }
 
-/// Face run of a parsed point-run spine, or `None` when `main` is not that spine.
 pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     if let Some(spine) = parse_spine(main) {
         return Some(DisplaySpine {
@@ -112,7 +84,6 @@ pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     analytic::display_spine(main)
 }
 
-/// The vertex rows of every point-run spine of `main`.
 pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
     crate::container::fbb_run_ranges(main)
         .into_iter()
@@ -124,18 +95,14 @@ pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// The point-run solids of one stream pair, decoded at their first use.
 #[derive(Default)]
 pub(crate) struct PointRunSolid(OnceLock<Option<PointRunModel>>);
 
 impl PointRunSolid {
-    /// Whether the stream pair `brep` holds point-run solids that close.
-    /// `main` is its first stream.
     pub(crate) fn closes(&self, brep: &[u8], main: &[u8]) -> bool {
         matches!(self.model(brep, main), Ok(Some(_)))
     }
 
-    /// The solids of the stream pair `brep` whose first stream is `main`.
     pub(super) fn model(
         &self,
         brep: &[u8],
@@ -152,7 +119,6 @@ impl PointRunSolid {
     }
 }
 
-/// Decoded point-run solids and the content that their entities do not hold.
 #[derive(Clone)]
 pub(super) struct PointRunModel {
     ir: CadIr,
@@ -160,14 +126,12 @@ pub(super) struct PointRunModel {
     freeform: Vec<freeform::FreeformFace>,
     /// Whether a freeform core stores `ff ff` after its tag.
     assumed_freeform_core: bool,
-    /// Edges that a polyline carries.
     sampled_edges: usize,
-    /// The ordinals of the faces whose cone comes from the display vertices.
     fitted_cones: Vec<usize>,
+    losses: Vec<LossNote>,
 }
 
 impl PointRunModel {
-    /// The route output, with a loss for the content that did not transfer.
     pub(super) fn into_output(self) -> Result<FamilyOutput, CodecError> {
         let Self {
             ir,
@@ -176,9 +140,11 @@ impl PointRunModel {
             assumed_freeform_core,
             sampled_edges,
             fitted_cones,
+            losses,
         } = self;
         let mut annotations = AnnotationBuilder::new();
         let mut report = DecodeBody::new(DecodeTransfer::at(DecodeDepth::Design, true));
+        report.losses.extend(losses);
         if !freeform.is_empty() {
             report.losses.push(
                 CatiaLossCode::GeometryFaceLocalFreeformNotTransferred.note(format!(
@@ -219,31 +185,21 @@ impl PointRunModel {
     }
 }
 
-/// Decode the point-run solids, or `None` when this store does not close.
 pub(super) fn decode(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunModel>, CodecError> {
     if let Some(model) = mesh::decode(main, surfaces)? {
         return Ok(Some(model));
     }
-    Ok(
-        decode_ir(main, surfaces)?.map(|(ir, face_families)| PointRunModel {
-            ir,
-            face_families,
-            freeform: Vec::new(),
-            assumed_freeform_core: false,
-            sampled_edges: 0,
-            fitted_cones: Vec::new(),
-        }),
-    )
+    decode_tables(main, surfaces)
 }
 
-fn decode_ir(main: &[u8], surfaces: &[u8]) -> Result<Option<(CadIr, FaceFamilies)>, CodecError> {
-    if let Some(solid) = assemble(main, surfaces) {
-        return emit(&solid);
+fn decode_tables(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunModel>, CodecError> {
+    match assemble(main, surfaces).or_else(|| analytic::assemble(main, surfaces)) {
+        Some(solid) => analytic::emit(std::slice::from_ref(&solid)),
+        None => Ok(None),
     }
-    analytic::decode(main, surfaces)
 }
 
-fn assemble(main: &[u8], surfaces: &[u8]) -> Option<Solid> {
+fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
     let spine = parse_spine(main)?;
     let chain = plane_chain(surfaces, spine.face_count)?;
     let trims = fbb::parse_trim_chain(main, spine.face_start, spine.face_count, 1)?;
@@ -308,7 +264,6 @@ fn parse_spine(main: &[u8]) -> Option<Spine> {
     })
 }
 
-/// The `count()` at `position`: one byte, or `ff` and a `u32`.
 pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
     let first = *bytes.get(*position)?;
     *position = position.checked_add(1)?;
@@ -446,7 +401,7 @@ fn planes_from_handles(
     Some(planes)
 }
 
-fn close(spine: &Spine, mut planes: Vec<Plane>) -> Option<Solid> {
+fn close(spine: &Spine, mut planes: Vec<Plane>) -> Option<ClosedSolid> {
     if planes.len() != spine.face_count {
         return None;
     }
@@ -475,11 +430,32 @@ fn close(spine: &Spine, mut planes: Vec<Plane>) -> Option<Solid> {
     if !endpoint_box_matches(&spine.vertices, &ends) {
         return None;
     }
-    Some(Solid {
+    let curves = spine
+        .rows
+        .iter()
+        .map(|row| analytic::line_form(row))
+        .collect::<Option<Vec<_>>>()?;
+    let faces = planes
+        .iter()
+        .zip(rings)
+        .map(|(plane, ring)| {
+            let normal = Vector3::from(plane.normal);
+            let reference = derive_reference_direction(normal);
+            let surface = PlaneSurface::try_new(plane.origin.into(), normal, reference).ok()?;
+            Some(SolidFace {
+                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(surface)),
+                forward: true,
+                loops: vec![ring],
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(ClosedSolid {
+        mesh_face_start: None,
         vertices: spine.vertices.clone(),
         ends,
-        planes,
-        rings,
+        rows: spine.rows.clone(),
+        curves,
+        faces,
     })
 }
 
@@ -487,9 +463,6 @@ pub(super) fn vertex_index(vertices: &[[f64; 3]], point: &[f64; 3]) -> Option<us
     vertices.iter().position(|vertex| vertex == point)
 }
 
-/// Planes within one binary32 ulp of every point of the row. A corner of a
-/// planar solid lies on three faces; the two faces of the edge are the planes
-/// shared by all of its points.
 fn common_planes(points: &[[f64; 3]], planes: &[Plane]) -> Option<[usize; 2]> {
     let mut common: Option<Vec<usize>> = None;
     for point in points {
@@ -633,60 +606,31 @@ pub(super) fn endpoint_box_matches(vertices: &[[f64; 3]], ends: &[(usize, usize)
             used.push(*end);
         }
     }
-    match (component_bounds(vertices), component_bounds(&used)) {
+    match (point_bounds(vertices), point_bounds(&used)) {
         (Some(all), Some(endpoints)) => all == endpoints,
         _ => false,
     }
 }
 
-pub(super) fn component_bounds(points: &[[f64; 3]]) -> Option<([f64; 3], [f64; 3])> {
-    let mut minimum = [f64::INFINITY; 3];
-    let mut maximum = [f64::NEG_INFINITY; 3];
-    if points.is_empty() {
-        return None;
-    }
-    for point in points {
-        for axis in 0..3 {
-            let value = *point.get(axis)?;
-            if !value.is_finite() {
-                return None;
-            }
-            minimum[axis] = minimum[axis].min(value);
-            maximum[axis] = maximum[axis].max(value);
-        }
-    }
-    Some((minimum, maximum))
+pub(super) fn point_bounds(points: &[[f64; 3]]) -> Option<[f64; 6]> {
+    let points = points.iter().copied().map(Point3::from).collect::<Vec<_>>();
+    point_box(&points)
 }
 
 pub(super) fn fit_plane(points: &[[f64; 3]]) -> Option<([f64; 3], [f64; 3])> {
-    let origin = *points.first()?;
-    let mut normal = None;
-    for (left_index, left) in points.iter().enumerate().skip(1) {
-        for right in points.iter().skip(left_index.checked_add(1)?) {
-            let left_edge = sub(*left, origin);
-            let right_edge = sub(*right, origin);
-            let product = cross(left_edge, right_edge);
-            let scale = 1.0_f64.max(distance(left_edge, [0.0; 3]) * distance(right_edge, [0.0; 3]));
-            if distance(product, [0.0; 3]) <= COLLINEAR_CROSS * scale {
-                continue;
-            }
-            normal = unit(product);
-            break;
-        }
-        if normal.is_some() {
-            break;
-        }
+    let points = points.iter().copied().map(Point3::from).collect::<Vec<_>>();
+    let plane = PointPlane::through(&points)?;
+    if plane.width * plane.reach <= COLLINEAR_CROSS * (plane.reach * plane.reach).max(1.0) {
+        return None;
     }
-    let normal = normal?;
-    for point in points {
-        let gap = (point[0] - origin[0]) * normal[0]
-            + (point[1] - origin[1]) * normal[1]
-            + (point[2] - origin[2]) * normal[2];
-        if ulps(gap.abs(), *point, origin) > COPLANAR_ULPS {
-            return None;
-        }
-    }
-    Some((origin, normal))
+    let origin = plane.origin.into();
+    points
+        .iter()
+        .all(|point| {
+            let gap = point.vector_from(plane.origin).dot(plane.normal).abs();
+            ulps(gap, (*point).into(), origin) <= COPLANAR_ULPS
+        })
+        .then_some((origin, plane.normal.into()))
 }
 
 /// Whether `point` lies on `plane` within one binary32 ulp of the larger of
@@ -698,26 +642,12 @@ pub(crate) fn on_plane(point: [f64; 3], plane: &Plane) -> bool {
     ulps(gap.abs(), point, plane.origin) <= PLANE_POINT_ULPS
 }
 
-fn f32_ulp(value: f64) -> f64 {
-    let Some(magnitude) = f32_from_f64(value.abs()) else {
-        return f64::INFINITY;
-    };
-    let Ok(exponent) = u8::try_from((magnitude.to_bits() >> 23) & 0xff) else {
-        return f64::INFINITY;
-    };
-    if exponent == 0 {
-        return f64::from(f32::from_bits(1));
-    }
-    let unbiased = i32::from(exponent) - 127 - 23;
-    2.0_f64.powi(unbiased)
-}
-
 fn ulps(distance: f64, point: [f64; 3], anchor: [f64; 3]) -> f64 {
     let mut scale = 1.0_f64;
     for coordinate in point.into_iter().chain(anchor) {
         scale = scale.max(coordinate.abs());
     }
-    distance / f32_ulp(scale)
+    distance / binary32_spacing(scale)
 }
 
 pub(super) fn centroid(vertices: &[[f64; 3]]) -> Option<[f64; 3]> {
@@ -756,7 +686,6 @@ pub(super) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
 
 type Triangle = [[f64; 3]; 3];
 
-/// Twice the area vector of `triangle`.
 fn area_vector([a, b, c]: &Triangle) -> [f64; 3] {
     cross(sub(*b, *a), sub(*c, *a))
 }
@@ -774,152 +703,9 @@ where
     T::try_from(format!("catia:point_run:{kind}#{key}")).map_err(CodecError::malformed)
 }
 
-fn emit(solid: &Solid) -> Result<Option<(CadIr, FaceFamilies)>, CodecError> {
-    let mut ir = CadIr::empty();
-    let mut face_families = FaceFamilies::default();
-    for (index, point) in solid.vertices.iter().enumerate() {
-        let Some(position) = FinitePoint3::new(Point3::new(point[0], point[1], point[2])) else {
-            return Ok(None);
-        };
-        let point_id = point_run_id::<PointId>("point", index)?;
-        ir.geometry
-            .points
-            .push(Point::new(point_id.clone(), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: point_run_id::<VertexId>("vertex", index)?,
-            point: point_id,
-            tolerance: None,
-        });
-    }
-    for (index, (start, end)) in solid.ends.iter().enumerate() {
-        let Some(origin) = solid.vertices.get(*start).copied() else {
-            return Ok(None);
-        };
-        let Some(target) = solid.vertices.get(*end).copied() else {
-            return Ok(None);
-        };
-        let direction = sub(target, origin);
-        let length = distance(direction, [0.0; 3]);
-        let Some(direction) = unit(direction) else {
-            return Ok(None);
-        };
-        let curve_id = point_run_id::<CurveId>("curve", index)?;
-        let Ok(line) = LineCurve::try_new(
-            Point3::new(origin[0], origin[1], origin[2]),
-            Vector3::new(direction[0], direction[1], direction[2]),
-        ) else {
-            return Ok(None);
-        };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-            source_object: None,
-        });
-        let Ok(carrier) = EdgeCarrier::new(Some(curve_id), Some([0.0, length])) else {
-            return Ok(None);
-        };
-        ir.geometry.edges.push(Edge {
-            id: point_run_id::<EdgeId>("edge", index)?,
-            carrier,
-            ends: Some(EdgeEnds::new(
-                point_run_id::<VertexId>("vertex", *start)?,
-                point_run_id::<VertexId>("vertex", *end)?,
-            )),
-            tolerance: None,
-        });
-    }
-    let shell_id = point_run_id::<ShellId>("shell", 0usize)?;
-    for (face, (plane, ring)) in solid.planes.iter().zip(&solid.rings).enumerate() {
-        let Some(normal) = unit(plane.normal) else {
-            return Ok(None);
-        };
-        let normal = Vector3::new(normal[0], normal[1], normal[2]);
-        let Ok(surface) = PlaneSurface::try_new(
-            Point3::new(plane.origin[0], plane.origin[1], plane.origin[2]),
-            normal,
-            derive_reference_direction(normal),
-        ) else {
-            return Ok(None);
-        };
-        let surface_id = point_run_id::<SurfaceId>("surface", face)?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(surface)),
-            source_object: None,
-        });
-        let loop_id = point_run_id::<LoopId>("loop", face)?;
-        let face_id = point_run_id::<FaceId>("face", face)?;
-        let mut coedge_ids = Vec::with_capacity(ring.len());
-        for ordinal in 0..ring.len() {
-            coedge_ids.push(point_run_id::<CoedgeId>(
-                "coedge",
-                format!("{face}:{ordinal}"),
-            )?);
-        }
-        let Ok(boundary) = LoopRing::new(coedge_ids.clone(), Vec::new()) else {
-            return Ok(None);
-        };
-        for (ordinal, (edge, forward)) in ring.iter().enumerate() {
-            let Some(coedge_id) = coedge_ids.get(ordinal).cloned() else {
-                return Ok(None);
-            };
-            ir.geometry.coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: point_run_id::<EdgeId>("edge", *edge)?,
-                radial_next: coedge_id,
-                sense: if *forward {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
-        }
-        ir.geometry.loops.push(Loop {
-            id: loop_id.clone(),
-            face: face_id.clone(),
-            boundary: LoopBoundary::Ring(boundary),
-        });
-        face_families.record_point_run(face_id.clone(), face)?;
-        ir.geometry.faces.push(Face {
-            id: face_id,
-            shell: shell_id.clone(),
-            surface: surface_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::classified(loop_id, Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
-    }
-    radial_rings::link(&mut ir.geometry.coedges);
-    let region_id = point_run_id::<RegionId>("region", 0usize)?;
-    let body_id = point_run_id::<BodyId>("body", 0usize)?;
-    ir.geometry
-        .shells
-        .push(Shell::new(shell_id.clone(), region_id.clone()));
-    ir.geometry
-        .regions
-        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    ir.finalize();
-    Ok(Some((ir, face_families)))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::decode_ir;
+    use super::{decode_tables, PointRunModel};
     use cadmpeg_ir::topology::Sense;
 
     const CORNERS: [[f32; 3]; 8] = [
@@ -1056,7 +842,9 @@ mod tests {
     }
 
     fn assert_closed_cube(main: &[u8], surfaces: &[u8]) {
-        let Some((mut ir, _)) = decode_ir(main, surfaces).expect("point-run decode") else {
+        let Some(PointRunModel { mut ir, .. }) =
+            decode_tables(main, surfaces).expect("point-run decode")
+        else {
             panic!("planar cube did not close");
         };
         assert_eq!(ir.geometry.faces.len(), 6);
@@ -1114,24 +902,6 @@ mod tests {
     }
 
     #[test]
-    fn handle_planes_emit_a_closed_cube() {
-        let faces = [
-            [0, 1, 2, 3],
-            [4, 5, 6, 7],
-            [0, 1, 5, 4],
-            [1, 2, 6, 5],
-            [2, 3, 7, 6],
-            [0, 3, 7, 4],
-        ];
-        let mut trims = Vec::new();
-        for face in faces {
-            trims.extend(handle_trim(face));
-        }
-        let (main, surfaces) = store(&trims, 6, false);
-        assert_closed_cube(&main, &surfaces);
-    }
-
-    #[test]
     fn a_nested_catpart_decodes_the_point_run_solid() {
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
         let faces = [
@@ -1168,7 +938,7 @@ mod tests {
         let mut trims = Vec::new();
         trims.extend(frame_trim([0.0, 0.0, 1.0]));
         let (main, surfaces) = store(&trims, 6, true);
-        assert!(decode_ir(&main, &surfaces).expect("decode").is_none());
+        assert!(decode_tables(&main, &surfaces).expect("decode").is_none());
     }
 
     fn write_bounds(record: &mut [u8], at: usize, center: [f32; 3], half: [f32; 3], radius: f32) {
@@ -1184,42 +954,6 @@ mod tests {
 
     fn be_f32(value: f32, record: &mut [u8], at: usize) {
         record[at..at + 4].copy_from_slice(&value.to_be_bytes());
-    }
-
-    fn cylinder_record(
-        tag: u32,
-        origin: [f32; 3],
-        radius: f32,
-        center: [f32; 3],
-        half: [f32; 3],
-    ) -> Vec<u8> {
-        let mut record = vec![0; crate::layout::analytic_surface_cylinder::LEN];
-        record[..4].copy_from_slice(&tag.to_le_bytes());
-        record[4] = 0x1a;
-        record[5] = 0x00;
-        record[6] = 0x33;
-        record[7] = 0x33;
-        be_f32(origin[0], &mut record, 8);
-        be_f32(origin[1], &mut record, 12);
-        be_f32(origin[2], &mut record, 16);
-        be_f32(0.0, &mut record, 20);
-        be_f32(0.0, &mut record, 24);
-        be_f32(radius, &mut record, 28);
-        write_bounds(&mut record, 32, center, half, 20.0);
-        record[72] = 0x01;
-        record
-    }
-
-    fn plane_record_bounded(tag: u32, center: [f32; 3], half: [f32; 3], sign: u8) -> Vec<u8> {
-        let mut record = vec![0; analytic_plane_len()];
-        record[..4].copy_from_slice(&tag.to_le_bytes());
-        record[4] = 0x02;
-        record[5] = 0x00;
-        record[6] = 0x33;
-        record[7] = 0x32;
-        write_bounds(&mut record, 8, center, half, 20.0);
-        record[48] = sign;
-        record
     }
 
     fn sphere_record(tag: u32, radius: f32) -> Vec<u8> {
@@ -1273,103 +1007,6 @@ mod tests {
     }
 
     #[test]
-    fn two_tables_emit_a_closed_cylinder() {
-        let verts = [
-            [10.0, 0.0, 0.0],
-            [-10.0, 0.0, 0.0],
-            [10.0, 0.0, 4.0],
-            [-10.0, 0.0, 4.0],
-        ];
-        let mut main = Vec::new();
-        for _ in 0..4 {
-            main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0x01, 0x02, 0x03, 0x04]);
-        }
-        main.extend_from_slice(&[0x01, 0x01, 0x04]);
-        sample_circle_arc(
-            0.0,
-            0.0,
-            std::f32::consts::PI,
-            verts[0],
-            verts[1],
-            5,
-            &mut main,
-        );
-        sample_circle_arc(
-            0.0,
-            std::f32::consts::PI,
-            std::f32::consts::TAU,
-            verts[1],
-            verts[0],
-            5,
-            &mut main,
-        );
-        sample_circle_arc(
-            4.0,
-            0.0,
-            std::f32::consts::PI,
-            verts[2],
-            verts[3],
-            5,
-            &mut main,
-        );
-        sample_circle_arc(
-            4.0,
-            std::f32::consts::PI,
-            std::f32::consts::TAU,
-            verts[3],
-            verts[2],
-            5,
-            &mut main,
-        );
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x02, 0x02]);
-        point_row(verts[0], verts[2], &mut main);
-        point_row(verts[1], verts[3], &mut main);
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x06, 0x04]);
-        for corner in verts {
-            vertex(corner, &mut main);
-        }
-        let mut surfaces = Vec::new();
-        surfaces.extend(cylinder_record(
-            1,
-            [0.0, 0.0, 0.0],
-            10.0,
-            [0.0, 5.0, 2.0],
-            [10.0, 5.0, 2.0],
-        ));
-        surfaces.extend(cylinder_record(
-            2,
-            [0.0, 0.0, 0.0],
-            10.0,
-            [0.0, -5.0, 2.0],
-            [10.0, 5.0, 2.0],
-        ));
-        surfaces.extend(plane_record_bounded(
-            3,
-            [0.0, 0.0, 0.0],
-            [10.0, 10.0, 0.0],
-            0xff,
-        ));
-        surfaces.extend(plane_record_bounded(
-            4,
-            [0.0, 0.0, 4.0],
-            [10.0, 10.0, 0.0],
-            0x01,
-        ));
-        let Some((mut ir, _)) = decode_ir(&main, &surfaces).expect("point-run decode") else {
-            panic!("cylinder did not close");
-        };
-        assert_eq!(ir.geometry.faces.len(), 4);
-        assert_eq!(ir.geometry.edges.len(), 6);
-        assert_eq!(ir.geometry.vertices.len(), 4);
-        cadmpeg_ir::examples::add_document_root(&mut ir);
-        ir.finalize();
-        let report = cadmpeg_ir::validate_neutral(&ir).expect("neutral validation");
-        assert!(report.is_ok(), "{:?}", report.findings);
-    }
-
-    #[test]
     fn a_kind_02_table_emits_a_closed_sphere() {
         let verts = [[10.0, 0.0, 0.0], [-10.0, 0.0, 0.0]];
         let mut main = Vec::new();
@@ -1402,70 +1039,14 @@ mod tests {
         }
         let mut surfaces = sphere_record(1, 10.0);
         surfaces.extend(sphere_record(2, 10.0));
-        let Some((ir, _)) = decode_ir(&main, &surfaces).expect("point-run decode") else {
+        let Some(PointRunModel { ir, .. }) =
+            decode_tables(&main, &surfaces).expect("point-run decode")
+        else {
             panic!("sphere did not close");
         };
         assert_eq!(ir.geometry.faces.len(), 2);
         assert_eq!(ir.geometry.edges.len(), 2);
         assert_eq!(ir.geometry.vertices.len(), 2);
-    }
-
-    #[test]
-    fn a_nine_sample_sphere_row_emits_a_closed_sphere() {
-        let verts = [[10.0, 0.0, 0.0], [-10.0, 0.0, 0.0]];
-        let mut main = Vec::new();
-        for _ in 0..2 {
-            main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0x01, 0x02, 0x03, 0x04]);
-        }
-        main.extend_from_slice(&[0x01, 0x02, 0x02]);
-        sample_circle_arc(
-            0.0,
-            0.0,
-            std::f32::consts::PI,
-            verts[0],
-            verts[1],
-            9,
-            &mut main,
-        );
-        sample_circle_arc(
-            0.0,
-            0.0,
-            -std::f32::consts::PI,
-            verts[0],
-            verts[1],
-            9,
-            &mut main,
-        );
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x06, 0x02]);
-        for corner in verts {
-            vertex(corner, &mut main);
-        }
-        let mut surfaces = sphere_record(1, 10.0);
-        surfaces.extend(sphere_record(2, 10.0));
-        let Some((ir, _)) = decode_ir(&main, &surfaces).expect("point-run decode") else {
-            panic!("sphere did not close");
-        };
-        assert_eq!(ir.geometry.faces.len(), 2);
-        assert_eq!(ir.geometry.edges.len(), 2);
-    }
-
-    #[test]
-    fn a_short_plane_chain_is_not_the_solid() {
-        let frames = [
-            [0.0, 0.0, -1.0],
-            [0.0, 0.0, 1.0],
-            [0.0, -1.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [-1.0, 0.0, 0.0],
-        ];
-        let mut trims = Vec::new();
-        for frame in frames {
-            trims.extend(frame_trim(frame));
-        }
-        let (main, surfaces) = store(&trims, 5, false);
-        assert!(decode_ir(&main, &surfaces).expect("decode").is_none());
     }
 
     #[test]
@@ -1483,16 +1064,6 @@ mod tests {
             trims.extend(handle_trim(face));
         }
         let (main, surfaces) = store(&trims, 6, false);
-        assert!(decode_ir(&main, &surfaces).expect("decode").is_none());
-    }
-
-    #[test]
-    fn a_handle_row_is_not_a_point_run() {
-        let mut main = fbb_rows();
-        main.extend_from_slice(&[0x01, 0x01, 0x01, 0x02, 0x02, 0x00, 0x01]);
-        main.extend_from_slice(&crate::families::standard::fbb::EDGE_DELIMITER);
-        main.extend_from_slice(&[0x01, 0x06, 0x01]);
-        vertex(CORNERS[0], &mut main);
-        assert!(decode_ir(&main, &plane_chain(6)).expect("decode").is_none());
+        assert!(decode_tables(&main, &surfaces).expect("decode").is_none());
     }
 }

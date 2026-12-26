@@ -6,11 +6,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
-use crate::geometry::carrier_use::{visit_uses, CarrierUse};
+use crate::geometry::carrier_use::{visit_uses, Carrier, CarrierUse};
 use crate::geometry::pcurve::PcurveGeometry;
-use crate::geometry::procedural_curves::ProceduralCurveDefinition;
-use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use crate::report::{
     check::{Check, Finding},
     Severity,
@@ -20,30 +18,6 @@ const EPS_CARRIERS_PARAMETERIZATION_PERIODIC_PCURVE_SPAN: f64 = 1.0e-12;
 const EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9: f64 = 1.0e-9;
 const EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12: f64 = 1.0e-12;
 
-fn collect_law_curves<'a, R, V, P>(
-    expression: &'a crate::geometry::laws::LawExpression<R, V, P>,
-    curves: &mut BorrowedIdentities<'a>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _depth = ctx.enter_nested("carrier law nesting")?;
-
-    match expression {
-        crate::geometry::laws::LawExpression::Edge { curve, .. } => {
-            curves.insert_unique(curve.id.as_str(), ());
-        }
-        crate::geometry::laws::LawExpression::Algebraic { operands, .. } => {
-            for operand in operands {
-                collect_law_curves(operand, curves, ctx)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-/// The surfaces, curves, pcurves, and points of `ir`'s geometry that no
-/// record reaches, as [`check_carrier_reachability`] reaches them. A
-/// fragment states none, since its carriers may be reached from outside it.
 pub(crate) fn unreached_carriers(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -66,828 +40,125 @@ pub(crate) fn unreached_carriers(
         .collect())
 }
 
-/// Every surface, curve, pcurve, and point carrier of `geometry` is reached:
-/// by a record of `geometry`, or by an appearance binding, a presentation
-/// layer item, or a native link of `view`'s document.
+struct ReachedCarriers<'a> {
+    carriers: BorrowedIdentities<'a, ReachedCarrier<'a>>,
+    pending: Vec<&'a Curve>,
+}
+
+struct ReachedCarrier<'a> {
+    reached: bool,
+    curve: Option<&'a Curve>,
+}
+
+impl<'a> ReachedCarriers<'a> {
+    fn add(&mut self, id: &'a str, curve: Option<&'a Curve>, reached: bool) {
+        self.carriers.insert(
+            id,
+            ReachedCarrier {
+                reached: false,
+                curve,
+            },
+        );
+        if reached {
+            self.reach(id);
+        }
+    }
+
+    fn reach(&mut self, id: &str) {
+        if let Some(carrier) = self.carriers.get_mut(id) {
+            if !carrier.reached {
+                carrier.reached = true;
+                self.pending.extend(carrier.curve);
+            }
+        }
+    }
+
+    fn is_reached(&self, id: &str) -> bool {
+        self.carriers.get(id).is_some_and(|carrier| carrier.reached)
+    }
+}
+
 pub(super) fn check_carrier_reachability(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     view: crate::native::view::NativeView<'_>,
     geometry: &crate::document::Topology,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let ir = view.ir;
-    // NativeLinks reports malformed link fields. Read each source link here so
-    // one malformed record cannot erase reachability from the other records.
-    // The links are collected first: a product record parses them from its
-    // text, and the identity sets below borrow them.
-    let mut unknown_links = Vec::new();
+    let mut carriers = ReachedCarriers {
+        carriers: BorrowedIdentities::new(),
+        pending: Vec::new(),
+    };
+    for surface in &geometry.surfaces {
+        carriers.add(surface.id.as_str(), None, surface.source_object.is_some());
+    }
+    for curve in &geometry.curves {
+        let reached = curve.source_object.is_some();
+        carriers.add(curve.id.as_str(), Some(curve), reached);
+    }
     view.for_each(|_, arena, records| {
         if arena == "unknowns" {
             for record in records.records() {
-                unknown_links.extend(record.links());
+                for link in record.links() {
+                    carriers.reach(link.as_ref());
+                }
             }
         }
     });
-    let mut surfaces = BorrowedIdentities::new();
-    let mut curves = BorrowedIdentities::new();
-    let mut pcurves = BorrowedIdentities::new();
-    let mut points = BorrowedIdentities::new();
-    visit_uses(ir, geometry, |use_| {
-        let (reached, id) = match use_ {
-            CarrierUse::Surface(id) => (&mut surfaces, id),
-            CarrierUse::Curve(id) => (&mut curves, id),
-            CarrierUse::Pcurve(id) => (&mut pcurves, id),
-            CarrierUse::Point(id) => (&mut points, id),
-        };
-        reached.insert_unique(id, ());
-    });
-    for surface in &geometry.surfaces {
-        if surface.source_object.is_some() {
-            surfaces.insert_unique(surface.id.as_str(), ());
-        }
-    }
-    for curve in &geometry.curves {
-        if curve.source_object.is_some() {
-            curves.insert_unique(curve.id.as_str(), ());
-        }
-    }
-    for surface in &geometry.procedural_surfaces {
-        if let ProceduralSurfaceDefinition::CurveBounded {
-            boundary_pcurves, ..
-        } = surface.definition()
-        {
-            pcurves.extend_unique(
-                boundary_pcurves
-                    .iter()
-                    .map(super::super::ids::PcurveId::as_str),
-            );
-        }
+    for pcurve in &geometry.pcurves {
+        carriers.add(pcurve.id.as_str(), None, false);
     }
     for point in &geometry.points {
-        if point.source_object.is_some() {
-            points.insert_unique(point.id.as_str(), ());
-        }
+        carriers.add(point.id.as_str(), None, point.source_object.is_some());
     }
-    let surface_owners = BorrowedIdentities::build(|add| {
+    visit_uses(view.ir, geometry, |use_| {
+        let (CarrierUse::Surface(id)
+        | CarrierUse::Curve(id)
+        | CarrierUse::Pcurve(id)
+        | CarrierUse::Point(id)) = use_;
+        carriers.reach(id);
+    });
+    let owners = BorrowedIdentities::build(|add| {
         for surface in &geometry.surfaces {
-            if let Some(procedural) = surface.geometry.procedural_construction() {
-                add(procedural.as_str(), &surface.id);
+            if let Some(construction) = surface.geometry.procedural_construction() {
+                add(construction.as_str(), surface.id.as_str());
             }
         }
-    });
-    let curve_owners = BorrowedIdentities::build(|add| {
         for curve in &geometry.curves {
-            if let Some(procedural) = curve.geometry.procedural_construction() {
-                add(procedural.as_str(), &curve.id);
+            if let Some(construction) = curve.geometry.procedural_construction() {
+                add(construction.as_str(), curve.id.as_str());
             }
         }
     });
-    for procedural in &geometry.procedural_surfaces {
-        if let Some(surface) = surface_owners.get_unique(procedural.id.as_str()).copied() {
-            surfaces.insert_unique(surface.as_str(), ());
+    let constructions = (geometry
+        .procedural_surfaces
+        .iter()
+        .map(Carrier::ProceduralSurface))
+    .chain(
+        geometry
+            .procedural_curves
+            .iter()
+            .map(Carrier::ProceduralCurve),
+    );
+    for construction in constructions {
+        if let Some(owner) = owners.get_unique(construction.id().as_str()) {
+            carriers.reach(owner);
         }
-        match procedural.definition() {
-            ProceduralSurfaceDefinition::Exact(..) => {}
-            ProceduralSurfaceDefinition::Compound(definition_payload) => {
-                let components = definition_payload.components();
-
-                surfaces.extend_unique(
-                    components
-                        .iter()
-                        .map(|component| component.component.as_str()),
-                );
-            }
-            ProceduralSurfaceDefinition::SubSurface(definition_payload) => {
-                let support = definition_payload.support();
-                {
-                    surfaces.insert_unique(support.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::Taper(definition_payload) => {
-                let support = definition_payload.support();
-                let reference = definition_payload.reference();
-                {
-                    surfaces.insert_unique(support.as_str(), ());
-                    curves.insert_unique(reference.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::Loft(definition_payload) => {
-                let sections = definition_payload.sections();
-
-                for entry in sections.iter().flat_map(|section| &section.entries) {
-                    if let Some(curve) = &entry.path.path {
-                        curves.insert_unique(curve.id.as_str(), ());
-                    }
-                    curves.extend_unique(
-                        entry
-                            .path
-                            .auxiliaries
-                            .iter()
-                            .map(super::super::ids::CurveId::as_str),
-                    );
-                    for member in &entry.profile {
-                        curves.insert_unique(member.profile.id.as_str(), ());
-                        if let Some(surface) = member.form.surface() {
-                            surfaces.insert_unique(surface.as_str(), ());
-                        }
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::CompoundLoft(definition_payload) => {
-                let construction = definition_payload.construction();
-
-                let mut extra_scales = [None, None];
-                match &construction.tail {
-                    crate::geometry::lofts::CompoundLoftTail::Six { scale, curve, .. } => {
-                        extra_scales[0] = Some(scale.as_ref());
-                        curves.insert_unique(curve.as_str(), ());
-                    }
-                    crate::geometry::lofts::CompoundLoftTail::Seven {
-                        first_scale,
-                        second_scale,
-                        ..
-                    } => {
-                        extra_scales[0] = first_scale.as_deref();
-                        extra_scales[1] = Some(second_scale.as_ref());
-                    }
-                    crate::geometry::lofts::CompoundLoftTail::Zero { direction, .. } => {
-                        if let crate::geometry::lofts::CompoundLoftDirection::Curve {
-                            curve, ..
-                        } = direction
-                        {
-                            curves.insert_unique(curve.as_str(), ());
-                        }
-                    }
-                }
-                for scale in construction
-                    .scales
-                    .as_slice()
-                    .iter()
-                    .chain(extra_scales.into_iter().flatten())
-                {
-                    curves.insert_unique(scale.path.as_str(), ());
-                    curves.extend_unique(
-                        scale
-                            .auxiliaries
-                            .iter()
-                            .map(super::super::ids::CurveId::as_str),
-                    );
-                    for member in &scale.members {
-                        curves.insert_unique(member.curve.as_str(), ());
-                        surfaces.insert_unique(member.data.surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::ScaledCompoundLoft(definition_payload) => {
-                let construction = definition_payload.construction();
-
-                let mut extra_scales = [None, None];
-                match &construction.branch {
-                    crate::geometry::lofts::ScaledCompoundLoftBranch::ExtendedVector {
-                        first_scale,
-                        second_scale,
-                        ..
-                    } => {
-                        extra_scales[0] = first_scale.as_deref();
-                        extra_scales[1] = Some(second_scale.as_ref());
-                    }
-                    crate::geometry::lofts::ScaledCompoundLoftBranch::ExtendedCurve {
-                        scale,
-                        curve,
-                        ..
-                    } => {
-                        extra_scales[0] = scale.as_deref();
-                        curves.insert_unique(curve.as_str(), ());
-                    }
-                    crate::geometry::lofts::ScaledCompoundLoftBranch::Direct {
-                        direction, ..
-                    } => {
-                        if let crate::geometry::lofts::CompoundLoftDirection::Curve {
-                            curve, ..
-                        } = direction
-                        {
-                            curves.insert_unique(curve.as_str(), ());
-                        }
-                    }
-                }
-                curves.insert_unique(construction.tail_curve.as_str(), ());
-                for scale in construction
-                    .scales
-                    .as_slice()
-                    .iter()
-                    .chain(extra_scales.into_iter().flatten())
-                {
-                    curves.insert_unique(scale.path.as_str(), ());
-                    curves.extend_unique(
-                        scale
-                            .auxiliaries
-                            .iter()
-                            .map(super::super::ids::CurveId::as_str),
-                    );
-                    for member in &scale.members {
-                        curves.insert_unique(member.curve.as_str(), ());
-                        surfaces.insert_unique(member.data.surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::Skin(definition_payload) => {
-                let construction = definition_payload.construction();
-                match &construction.layout {
-                    crate::geometry::skin_surfaces::SkinSurfaceLayout::Profiles {
-                        profiles,
-                        path,
-                        ..
-                    } => {
-                        curves.insert_unique(path.as_str(), ());
-                        for profile in profiles {
-                            curves.insert_unique(profile.curve.as_str(), ());
-                            surfaces.insert_unique(profile.data.surface.as_str(), ());
-                        }
-                    }
-                    crate::geometry::skin_surfaces::SkinSurfaceLayout::Compact {
-                        curve,
-                        secondary_curve,
-                        ..
-                    } => {
-                        curves.insert_unique(curve.as_str(), ());
-                        curves.insert_unique(secondary_curve.as_str(), ());
-                    }
-                }
-                curves.insert_unique(construction.parameter_curve.as_str(), ());
-                for variable in construction.formula.variables() {
-                    collect_law_curves(variable, &mut curves, ctx)?;
-                }
-            }
-            ProceduralSurfaceDefinition::Law(definition_payload) => {
-                let construction = definition_payload.construction();
-                for formula in
-                    std::iter::once(&construction.primary).chain(&construction.additional)
-                {
-                    for variable in formula.variables() {
-                        collect_law_curves(variable, &mut curves, ctx)?;
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::Net(definition_payload) => {
-                let construction = definition_payload.construction();
-
-                for entry in construction
-                    .sections
-                    .iter()
-                    .flat_map(|section| &section.entries)
-                {
-                    if let Some(curve) = &entry.path.path {
-                        curves.insert_unique(curve.id.as_str(), ());
-                    }
-                    curves.extend_unique(
-                        entry
-                            .path
-                            .auxiliaries
-                            .iter()
-                            .map(super::super::ids::CurveId::as_str),
-                    );
-                    for member in &entry.profile {
-                        curves.insert_unique(member.profile.id.as_str(), ());
-                        if let Some(surface) = member.form.surface() {
-                            surfaces.insert_unique(surface.as_str(), ());
-                        }
-                    }
-                }
-                for formula in construction.formulas.iter() {
-                    for variable in formula.variables() {
-                        collect_law_curves(variable, &mut curves, ctx)?;
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::G2Blend(definition_payload) => {
-                let construction = definition_payload.construction();
-
-                for side in [&construction.first, &construction.second] {
-                    surfaces.insert_unique(side.surface.as_str(), ());
-                    curves.insert_unique(side.curve.as_str(), ());
-                }
-                surfaces.insert_unique(construction.second_exact_surface.as_str(), ());
-                curves.insert_unique(construction.center_curve.as_str(), ());
-                if let crate::geometry::blends::G2BlendFirstShape::Full {
-                    support: Some(support),
-                } = &construction.first_shape
-                {
-                    surfaces.insert_unique(support.surface.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::VariableBlend(definition_payload) => {
-                let construction = definition_payload.construction();
-
-                for side in &construction.sides {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.surface.as_str(), ());
-                    }
-                    if let Some(curve) = &side.curve {
-                        curves.insert_unique(curve.curve.as_str(), ());
-                    }
-                }
-                curves.insert_unique(construction.slice.as_str(), ());
-                curves.extend_unique(
-                    [
-                        construction
-                            .secondary_curve
-                            .as_ref()
-                            .map(|curve| &curve.curve),
-                        construction.post_curve.as_ref(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .map(super::super::ids::CurveId::as_str),
-                );
-            }
-            ProceduralSurfaceDefinition::RevisionCompoundLoft { construction } => {
-                for member in construction.base_profile().iter().chain(
-                    construction
-                        .entries()
-                        .iter()
-                        .flat_map(|entry| &entry.profile),
-                ) {
-                    curves.insert_unique(member.profile.id.as_str(), ());
-                    if let Some(surface) = member.form.surface() {
-                        surfaces.insert_unique(surface.as_str(), ());
-                    }
-                }
-                for path in std::iter::once(construction.base_path())
-                    .chain(construction.entries().iter().map(|entry| &entry.path))
-                {
-                    if let Some(curve) = &path.path {
-                        curves.insert_unique(curve.id.as_str(), ());
-                    }
-                    curves.extend_unique(
-                        path.auxiliaries
-                            .iter()
-                            .map(super::super::ids::CurveId::as_str),
-                    );
-                }
-                curves.extend_unique(
-                    [
-                        match construction.direction() {
-                            crate::geometry::lofts::CompoundLoftDirection::Vector { .. } => None,
-                            crate::geometry::lofts::CompoundLoftDirection::Curve {
-                                curve, ..
-                            } => Some(curve),
-                        },
-                        construction.tail().curve(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .map(super::super::ids::CurveId::as_str),
-                );
-            }
-            ProceduralSurfaceDefinition::RevisionG2Blend { construction } => {
-                for side in construction.sides() {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.surface.as_str(), ());
-                    }
-                    if let Some(curve) = &side.curve {
-                        curves.insert_unique(curve.curve.as_str(), ());
-                    }
-                }
-                curves.insert_unique(construction.center().as_str(), ());
-            }
-            ProceduralSurfaceDefinition::VertexBlend(definition_payload) => {
-                let construction = definition_payload.construction();
-
-                for boundary in &construction.boundaries {
-                    match &boundary.geometry {
-                        crate::geometry::blends::VertexBlendBoundaryGeometry::Circle {
-                            curve,
-                            ..
-                        }
-                        | crate::geometry::blends::VertexBlendBoundaryGeometry::Plane {
-                            curve,
-                            ..
-                        } => {
-                            curves.insert_unique(curve.as_str(), ());
-                        }
-                        crate::geometry::blends::VertexBlendBoundaryGeometry::Pcurve {
-                            surface,
-                            ..
-                        } => {
-                            surfaces.insert_unique(surface.as_str(), ());
-                        }
-                        crate::geometry::blends::VertexBlendBoundaryGeometry::Degenerate {
-                            ..
-                        } => {}
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-                let directrix = definition_payload.directrix();
-                {
-                    curves.insert_unique(directrix.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
-                curves.insert_unique(definition_payload.directrix().as_str(), ());
-            }
-            ProceduralSurfaceDefinition::Revolution(definition_payload) => {
-                let directrix = definition_payload.directrix();
-                {
-                    curves.insert_unique(directrix.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
-                curves.insert_unique(definition_payload.directrix().as_str(), ());
-            }
-            ProceduralSurfaceDefinition::Sweep(definition_payload) => {
-                let profile = definition_payload.profile();
-                let spine = definition_payload.spine();
-                let native = definition_payload.native();
-                curves.extend_unique([profile.as_str(), spine.as_str()]);
-                if let Some(native) = native {
-                    let formulas = match &native.layout {
-                        crate::geometry::sweep_surfaces::SweepSurfaceLayout::ProfileFirst {
-                            formulas,
-                            ..
-                        } => formulas.as_slice(),
-                        crate::geometry::sweep_surfaces::SweepSurfaceLayout::ExplicitFormula {
-                            formula,
-                            ..
-                        } => std::slice::from_ref(formula),
-                        crate::geometry::sweep_surfaces::SweepSurfaceLayout::ExplicitGuide {
-                            guide_curve,
-                            ..
-                        } => {
-                            curves.insert_unique(guide_curve.as_str(), ());
-                            &[]
-                        }
-                        crate::geometry::sweep_surfaces::SweepSurfaceLayout::ExplicitSurface {
-                            support_surface,
-                            auxiliary_curve,
-                            ..
-                        } => {
-                            surfaces.insert_unique(support_surface.as_str(), ());
-                            if let Some(curve) = auxiliary_curve {
-                                curves.insert_unique(curve.as_str(), ());
-                            }
-                            &[]
-                        }
-                        crate::geometry::sweep_surfaces::SweepSurfaceLayout::LawDriven {
-                            first_law,
-                            second_law,
-                            formula,
-                            ..
-                        } => {
-                            collect_law_curves(first_law, &mut curves, ctx)?;
-                            collect_law_curves(second_law, &mut curves, ctx)?;
-                            std::slice::from_ref(formula)
-                        }
-                    };
-                    for formula in formulas {
-                        for variable in formula.variables() {
-                            collect_law_curves(variable, &mut curves, ctx)?;
-                        }
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::Offset(definition_payload) => {
-                let support = definition_payload.support();
-                {
-                    surfaces.insert_unique(support.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::Replica {
-                source: support, ..
-            } => {
-                surfaces.insert_unique(support.as_str(), ());
-            }
-            ProceduralSurfaceDefinition::Subset(definition_payload) => {
-                let support = definition_payload.support();
-                {
-                    surfaces.insert_unique(support.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::ParallelOffset(definition_payload) => {
-                let support = definition_payload.support();
-                {
-                    surfaces.insert_unique(support.as_str(), ());
-                }
-            }
-            ProceduralSurfaceDefinition::Ruled { first, second, .. } => {
-                curves.extend_unique([first.as_str(), second.as_str()]);
-            }
-            ProceduralSurfaceDefinition::Sum(definition_payload) => {
-                curves.extend_unique([
-                    definition_payload.first().as_str(),
-                    definition_payload.second().as_str(),
-                ]);
-            }
-            ProceduralSurfaceDefinition::Blend(definition_payload) => {
-                let supports = definition_payload.supports();
-                let spine = definition_payload.spine();
-                let native = definition_payload.native();
-
-                for support in supports.iter().flatten() {
-                    surfaces.insert_unique(support.surface.as_str(), ());
-                }
-                if let Some(spine) = spine {
-                    curves.insert_unique(spine.as_str(), ());
-                }
-                if let Some(native) = native {
-                    curves.insert_unique(native.slice.as_str(), ());
-                    for side in &native.sides {
-                        if let Some(curve) = &side.curve {
-                            curves.insert_unique(curve.curve.as_str(), ());
-                        }
-                        if let Some(surface) = &side.surface {
-                            surfaces.insert_unique(surface.surface.as_str(), ());
-                        }
-                    }
-                    if let Some(side) = &native.third {
-                        curves.insert_unique(side.curve.as_str(), ());
-                        surfaces.insert_unique(side.surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralSurfaceDefinition::RevisionSkin { construction } => {
-                for entry in &construction.entries {
-                    for member in &entry.members {
-                        curves.insert_unique(member.curve.as_str(), ());
-                    }
-                    if let Some(path) = &entry.path {
-                        curves.insert_unique(path.as_str(), ());
-                    }
-                    curves.extend_unique(entry.auxiliaries.iter().map(crate::ids::CurveId::as_str));
-                }
-            }
-            ProceduralSurfaceDefinition::RollingBallJet(_)
-            | ProceduralSurfaceDefinition::Helix { .. }
-            | ProceduralSurfaceDefinition::TSpline { .. }
-            | ProceduralSurfaceDefinition::DegenerateTorus { .. }
-            | ProceduralSurfaceDefinition::Unknown { .. } => {}
-            ProceduralSurfaceDefinition::CurveBounded {
-                support,
-                boundaries,
-                ..
-            } => {
-                surfaces.insert_unique(support.as_str(), ());
-                curves.extend_unique(boundaries.iter().map(super::super::ids::CurveId::as_str));
-            }
-            ProceduralSurfaceDefinition::Deformable(definition_payload) => {
-                let construction = definition_payload.construction();
-
-                surfaces.insert_unique(construction.support.as_str(), ());
-                if let crate::geometry::deformable_surfaces::DeformableSurfaceData::SurfaceCurve {
-                    surface,
-                    curve,
-                    ..
-                }
-                | crate::geometry::deformable_surfaces::DeformableSurfaceData::Full {
-                    surface,
-                    curve,
-                    ..
-                } = &construction.data
-                {
-                    surfaces.insert_unique(surface.as_str(), ());
-                    curves.insert_unique(curve.as_str(), ());
-                }
-            }
-        }
+        construction.visit_references(ctx, &mut |id| {
+            carriers.reach(id);
+            Ok(())
+        })?;
     }
-    for procedural in &geometry.procedural_curves {
-        if let Some(curve) = curve_owners.get_unique(procedural.id.as_str()).copied() {
-            curves.insert_unique(curve.as_str(), ());
-        }
-        match procedural.definition() {
-            ProceduralCurveDefinition::Exact { .. } | ProceduralCurveDefinition::Helix(_) => {}
-            ProceduralCurveDefinition::Law {
-                context,
-                primary,
-                additional,
-                ..
-            } => {
-                for side in context.sides() {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.as_str(), ());
-                    }
-                }
-                for formula in std::iter::once(primary).chain(additional) {
-                    for variable in formula.formula().variables() {
-                        collect_law_curves(variable, &mut curves, ctx)?;
-                    }
-                }
-            }
-            ProceduralCurveDefinition::Compound(compound) => {
-                let components = compound.components();
-
-                curves.extend_unique(
-                    components
-                        .iter()
-                        .map(|component| component.component.as_str()),
-                );
-            }
-            ProceduralCurveDefinition::Intersection { context, .. } => {
-                for side in context.sides() {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralCurveDefinition::TolerantIntersection {
-                construction: intersection,
-                ..
-            } => {
-                let supports = intersection.supports();
-
-                surfaces.extend_unique(supports.iter().map(super::super::ids::SurfaceId::as_str));
-            }
-            ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) => {
-                let context = definition_payload.context();
-                let third = definition_payload.third();
-
-                for side in context.sides().iter().chain(std::iter::once(third)) {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                for side in family.context().sides() {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralCurveDefinition::Silhouette(definition_payload) => {
-                surfaces.insert_unique(definition_payload.cast_surface().as_str(), ());
-                for side in definition_payload.context().sides() {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralCurveDefinition::SurfaceOffset(definition_payload) => {
-                let context = definition_payload.context();
-                let base = definition_payload.base();
-                {
-                    curves.insert_unique(base.as_str(), ());
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            surfaces.insert_unique(surface.as_str(), ());
-                        }
-                    }
-                }
-            }
-            ProceduralCurveDefinition::Spring(definition_payload) => {
-                let layout = definition_payload.layout();
-                match layout {
-                    crate::geometry::surface_curves::SpringLayout::ContextFirst {
-                        supports,
-                        ..
-                    } => {
-                        for support in supports {
-                            if let crate::geometry::surface_curves::SpringSupport::Surface(
-                                surface,
-                            ) = support
-                            {
-                                surfaces.insert_unique(surface.as_str(), ());
-                            }
-                        }
-                    }
-                    crate::geometry::surface_curves::SpringLayout::CacheFirst {
-                        context, ..
-                    } => {
-                        for side in context.sides() {
-                            if let Some(surface) = &side.surface {
-                                surfaces.insert_unique(surface.as_str(), ());
-                            }
-                        }
-                    }
-                }
-            }
-            ProceduralCurveDefinition::Deformable(definition_payload) => {
-                let context = definition_payload.context();
-                let source = definition_payload.source();
-                {
-                    if let crate::geometry::procedural_curves::DeformableCurveSource::Curve {
-                        curve,
-                    } = source
-                    {
-                        curves.insert_unique(curve.as_str(), ());
-                    }
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            surfaces.insert_unique(surface.as_str(), ());
-                        }
-                    }
-                }
-            }
-            ProceduralCurveDefinition::Projection(definition_payload) => {
-                let context = definition_payload.context();
-                let source = definition_payload.source();
-
-                curves.insert_unique(source.as_str(), ());
-                for side in context.sides() {
-                    if let Some(surface) = &side.surface {
-                        surfaces.insert_unique(surface.as_str(), ());
-                    }
-                }
-            }
-            ProceduralCurveDefinition::Offset(definition_payload) => {
-                let source = definition_payload.source();
-                let side = definition_payload.side();
-                let range = definition_payload.range();
-                {
-                    curves.insert_unique(source.as_str(), ());
-                    if let crate::geometry::curve_offsets::OffsetSide::Direction {
-                        support: Some(support),
-                        ..
-                    } = side
-                    {
-                        surfaces.insert_unique(support.as_str(), ());
-                    }
-                    if let Some(crate::geometry::curve_offsets::CurveOffsetRange::Variable {
-                        distance_law:
-                            crate::geometry::curve_offsets::CurveOffsetDistanceLaw::Coordinate {
-                                function,
-                                ..
-                            },
-                        ..
-                    }) = range
-                    {
-                        curves.insert_unique(function.as_str(), ());
-                    }
-                }
-            }
-            ProceduralCurveDefinition::SpatialOffset(definition_payload) => {
-                let source = definition_payload.source();
-                {
-                    curves.insert_unique(source.as_str(), ());
-                }
-            }
-            ProceduralCurveDefinition::TwoSidedOffset(definition_payload) => {
-                let context = definition_payload.context();
-                {
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            surfaces.insert_unique(surface.as_str(), ());
-                        }
-                    }
-                }
-            }
-            ProceduralCurveDefinition::VectorOffset(definition_payload) => {
-                let source = definition_payload.source();
-                {
-                    curves.insert_unique(source.as_str(), ());
-                }
-            }
-            ProceduralCurveDefinition::Replica { source, .. } => {
-                curves.insert_unique(source.as_str(), ());
-            }
-            ProceduralCurveDefinition::Subset(definition_payload) => {
-                let source = definition_payload.source();
-                {
-                    curves.insert_unique(source.as_str(), ());
-                }
-            }
-            ProceduralCurveDefinition::BlendSpine { blend_surface } => {
-                if let Some(surface) = blend_surface {
-                    surfaces.insert_unique(surface.as_str(), ());
-                }
-            }
-            ProceduralCurveDefinition::Unknown { .. } => {}
-        }
-    }
-    for link in &unknown_links {
-        surfaces.insert_unique(link.as_ref(), ());
-        curves.insert_unique(link.as_ref(), ());
-    }
-    let composite_segments = BorrowedIdentities::build(|add| {
-        for curve in &geometry.curves {
-            if let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
-                &curve.geometry
-            {
-                add(curve.id.as_str(), segments);
-            }
-        }
-    });
-    let mut reachable_curves = Vec::new();
-    for curve in curves.identities() {
-        reachable_curves.push(curve);
-    }
-    let mut next = 0;
-    while let Some(curve) = reachable_curves.get(next).copied() {
-        next += 1;
-        if let Some(segments) = composite_segments.get(curve) {
-            for segment in *segments {
-                let identity = segment.curve.as_str();
-                if curves.insert_unique(identity, ()) {
-                    reachable_curves.push(identity);
-                }
-            }
-        }
+    while let Some(curve) = carriers.pending.pop() {
+        Carrier::Curve(curve).visit_references(ctx, &mut |id| {
+            carriers.reach(id);
+            Ok(())
+        })?;
     }
     macro_rules! check_orphans {
-        ($arena:ident, $reachable:ident, $kind:literal) => {
+        ($arena:ident, $kind:literal) => {
             for entity in &geometry.$arena {
                 let id = entity.id.as_str();
-                if !$reachable.contains(id) {
+                if !carriers.is_reached(id) {
                     super::record_finding(
                         findings,
                         Check::CarrierReachability,
@@ -903,10 +174,10 @@ pub(super) fn check_carrier_reachability(
             }
         };
     }
-    check_orphans!(surfaces, surfaces, "surface");
-    check_orphans!(curves, curves, "curve");
-    check_orphans!(pcurves, pcurves, "pcurve");
-    check_orphans!(points, points, "point");
+    check_orphans!(surfaces, "surface");
+    check_orphans!(curves, "curve");
+    check_orphans!(pcurves, "pcurve");
+    check_orphans!(points, "point");
 
     Ok(())
 }
@@ -958,8 +229,6 @@ pub(super) fn check_parameter_domains(
                          [0, {span}] of its subset curve"
                     ),
                 );
-                // One finding per range: the subset's local domain is the one
-                // its construction states, so its cache is not tested again.
                 continue;
             }
         }
@@ -974,11 +243,6 @@ pub(super) fn check_parameter_domains(
                 CurveGeometry::Solved(
                     SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
                 ) => {
-                    // Canonical periodic domain: the start angle wrapped into
-                    // one turn, the sweep at most a full turn. An arc crossing
-                    // the seam ends past `τ`. A full-period edge retains
-                    // its serialized phase, which may use any equivalent
-                    // angular branch.
                     let sweep = end - start;
                     let full_period = crate::eval::edge_range::is_full_turn(sweep);
                     valid &= sweep
@@ -1133,11 +397,6 @@ fn periodic_pcurve_range_in_domain(start: f64, end: f64, domain: [f64; 2]) -> bo
         })
 }
 
-/// Whether a parameter range lies in the domain of the geometry that
-/// evaluates `curve`: a procedural carrier's cache, through every placement's
-/// basis. A NURBS evaluates over its knot domain and a polyline between its
-/// first and last sample parameters; the other kinds evaluate at every finite
-/// parameter.
 fn curve_range_in_domain(
     curve: &CurveGeometry,
     start: f64,
@@ -1167,11 +426,6 @@ fn curve_range_in_domain(
     }
 }
 
-/// Whether a parameter range lies in a NURBS carrier's knot domain.
-///
-/// A periodic carrier admits any range no wider than one period, so a range
-/// that crosses the seam is valid. A non-periodic carrier admits each end
-/// within `relative_tolerance` of the domain width.
 fn nurbs_range_in_domain(
     nurbs: &crate::geometry::nurbs::NurbsCurve,
     start: f64,
@@ -1215,23 +469,6 @@ fn parameter_in_domain(value: f64, domain: [f64; 2]) -> bool {
     )
 }
 
-/// Whether a carrier that states no parameter domain is defective.
-///
-/// [`PcurveGeometry::parameter_domain`] answers `None`
-/// for two different reasons, and only one of them is a defect. An analytic
-/// carrier has no bounded domain because it has none to state. A NURBS carrier
-/// always has one, so a `None` there means the knot vector cannot yield an
-/// evaluable interval and any declared use range over it is unusable.
-///
-/// The three nesting carriers keep their basis's answer. A placement and an
-/// offset keep the basis's parameterization outright. A trim reaches this
-/// question only with equal endpoints, where it states no interval of its own
-/// and the basis's parameterization governs — the same fallback
-/// `PcurveGeometry::parameter_domain` takes. So an unusable NURBS is reported under any
-/// mixture of wrappers exactly as it is reported bare.
-///
-/// The match is exhaustive, so a new pcurve variant states its answer here.
-/// Each nested carrier visit counts against the caller session's recursion depth.
 fn pcurve_requires_bounded_domain(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,

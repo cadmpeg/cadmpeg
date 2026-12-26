@@ -3,8 +3,9 @@
 //! boundary of a planar face.
 
 use crate::model::{id, push_edge, push_vertex};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedCurve, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -21,6 +22,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
+use std::f64::consts::TAU;
 
 /// Radius of the circle of an [`Arc`] in millimeters.
 pub const ARC_RADIUS: f64 = 10.0;
@@ -36,8 +38,6 @@ pub const ARC_SWEEPS: [f64; 5] = [
     3.2,
 ];
 
-/// The angle in radians on the source circle at which the trim of
-/// [`ArcCurve::Trimmed`] starts.
 const TRIM_START: f64 = 1.0;
 
 /// How a model states the curve of an [`Arc`].
@@ -45,10 +45,15 @@ const TRIM_START: f64 = 1.0;
 pub enum ArcCurve {
     /// The part of a circle that a trim keeps.
     Trimmed,
+    /// The part that a trim keeps of an ellipse with two equal semiaxes.
+    TrimmedEllipse,
     /// A whole circle under a placement.
     Placed,
     /// A whole circle. The edge states its range.
     Ranged,
+    /// The whole circle as a periodic spline whose seam is the middle of the
+    /// arc.
+    Seam,
 }
 
 /// A circular arc about the origin of the plane `z = 0`, from the angle 0
@@ -70,7 +75,8 @@ pub struct Arc {
 
 impl Arc {
     /// Each arc of [`ARC_SWEEPS`] on a trimmed circle, in each direction of the
-    /// curve and of the edge on it, and on a placed circle in each direction.
+    /// curve and of the edge on it, and on a trimmed ellipse, on a placed
+    /// circle and on a spline that closes in the arc in each direction.
     pub fn all() -> impl Iterator<Item = Self> {
         ARC_SWEEPS.into_iter().flat_map(|sweep| {
             [
@@ -78,8 +84,12 @@ impl Arc {
                 (ArcCurve::Trimmed, true, false),
                 (ArcCurve::Trimmed, false, true),
                 (ArcCurve::Trimmed, true, true),
+                (ArcCurve::TrimmedEllipse, false, false),
+                (ArcCurve::TrimmedEllipse, true, false),
                 (ArcCurve::Placed, false, false),
                 (ArcCurve::Placed, true, false),
+                (ArcCurve::Seam, false, false),
+                (ArcCurve::Seam, true, false),
             ]
             .map(|(curve, clockwise, against)| Self {
                 sweep,
@@ -183,12 +193,48 @@ impl Arc {
         ir
     }
 
+    /// `-1.0` for a curve that runs clockwise, else `1.0`.
+    fn turn(&self) -> f64 {
+        if self.clockwise {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
+    /// The axis that the curve runs counterclockwise about.
+    fn axis(&self) -> Vector3 {
+        up().scale(self.turn())
+    }
+
     /// Whether the edge runs clockwise.
     fn runs_clockwise(&self) -> bool {
         self.clockwise != self.against
     }
 
-    /// The vertices, the curve and the edge of the arc.
+    fn push_trimmed(&self, ir: &mut CadIr, curve: &CurveId, source: SolvedCurveGeometry) {
+        let source_id: CurveId = id(CurveId::mint, "curve", "source");
+        let subset = SubsetCurveConstruction::try_new(
+            source_id.clone(),
+            [TRIM_START, TRIM_START + self.sweep],
+            !self.clockwise,
+            None,
+        )
+        .expect("a part of the source");
+        let cache = subset.local_cache(&source).expect("a local cache");
+        push_curve(ir, source_id, source, Some(support()));
+        push_curve(ir, curve.clone(), cache, None);
+        ir.geometry
+            .add_procedural_curve(
+                curve,
+                ProceduralCurve::new(
+                    id(ProceduralCurveId::mint, "construction", "arc"),
+                    ProceduralCurveDefinition::Subset(subset),
+                ),
+            )
+            .expect("the trim defines the curve");
+    }
+
     fn model(&self) -> CadIr {
         let mut ir = CadIr::empty();
         let end = self.at(1.0);
@@ -203,37 +249,44 @@ impl Arc {
                 range = Some([0.0, self.sweep]);
             }
             ArcCurve::Trimmed => {
-                let source =
-                    circle_from(up(), Vector3::new(TRIM_START.cos(), -TRIM_START.sin(), 0.0));
-                let source_id: CurveId = id(CurveId::mint, "curve", "source");
-                let subset = SubsetCurveConstruction::try_new(
-                    source_id.clone(),
-                    [TRIM_START, TRIM_START + self.sweep],
-                    !self.clockwise,
-                    None,
+                self.push_trimmed(&mut ir, &curve, circle_from(up(), before_the_trim()));
+            }
+            ArcCurve::TrimmedEllipse => {
+                let source = EllipseCurve::try_new(
+                    origin(),
+                    up(),
+                    before_the_trim(),
+                    ARC_RADIUS,
+                    ARC_RADIUS,
                 )
-                .expect("a part of the circle");
-                let cache = subset.local_cache(&source).expect("a local cache");
-                push_curve(&mut ir, source_id, source, Some(support()));
-                push_curve(&mut ir, curve.clone(), cache, None);
-                ir.geometry
-                    .add_procedural_curve(
-                        &curve,
-                        ProceduralCurve::new(
-                            id(ProceduralCurveId::mint, "construction", "arc"),
-                            ProceduralCurveDefinition::Subset(subset),
-                        ),
-                    )
-                    .expect("the trim defines the curve");
+                .expect("an ellipse");
+                self.push_trimmed(&mut ir, &curve, SolvedCurveGeometry::Ellipse(source));
             }
             ArcCurve::Placed => {
-                let axis = up().scale(if self.clockwise { -1.0 } else { 1.0 });
-                let placed = PlacedCurve::try_new(Box::new(circle(axis)), Transform::identity())
-                    .expect("a placed circle");
+                let placed = placed(circle(self.axis()), Transform::identity());
+                push_curve(&mut ir, curve.clone(), placed, None);
+            }
+            ArcCurve::Seam => {
+                let seam = 0.5 * self.turn() * self.sweep;
+                let turn = circle(self.axis())
+                    .to_nurbs([seam, seam + TAU], 8)
+                    .expect("one turn of the circle");
+                let points = turn.control_points();
+                let weights = turn
+                    .weights()
+                    .map(|weights| weights.iter().map(|weight| weight.get()).collect());
+                let periodic = NurbsCurve::from_lanes(
+                    turn.degree(),
+                    turn.knots().as_slice().to_vec(),
+                    points.iter().map(|point| point.get()).collect(),
+                    weights,
+                    true,
+                )
+                .expect("a spline that closes");
                 push_curve(
                     &mut ir,
                     curve.clone(),
-                    SolvedCurveGeometry::Transformed(placed),
+                    SolvedCurveGeometry::Nurbs(periodic),
                     None,
                 );
             }
@@ -252,6 +305,10 @@ impl Arc {
         });
         ir
     }
+}
+
+fn before_the_trim() -> Vector3 {
+    Vector3::new(TRIM_START.cos(), -TRIM_START.sin(), 0.0)
 }
 
 /// `ir` with no solved form of each curve that a construction defines.
@@ -281,10 +338,15 @@ fn circle(axis: Vector3) -> SolvedCurveGeometry {
     circle_from(axis, along_x())
 }
 
-/// The circle whose angle 0 lies along `reference`.
 fn circle_from(axis: Vector3, reference: Vector3) -> SolvedCurveGeometry {
     SolvedCurveGeometry::Circle(
         CircleCurve::try_new(origin(), axis, reference, ARC_RADIUS).expect("a circle"),
+    )
+}
+
+fn placed(basis: SolvedCurveGeometry, placement: Transform) -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(basis), placement).expect("a placed curve"),
     )
 }
 
@@ -302,7 +364,6 @@ fn push_curve(
     });
 }
 
-/// The source of a curve that only defines another one.
 fn support() -> SourceObjectAssociation {
     SourceObjectAssociation {
         format: cadmpeg_ir::codec_id!("step"),

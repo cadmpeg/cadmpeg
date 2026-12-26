@@ -1,72 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Closest points on analytic supports and oriented planar offsets.
+//! Points of projected curves and of oriented planar offsets.
 
 use super::admission::EvaluationAdmission;
 use super::{
     admit_derivative, model_curve_differential_by_id_inner, model_curve_point_by_id_inner,
-    scale_vector, EvaluationFailure, ModelCurveDifferential,
+    EvaluationFailure, ModelCurveDifferential,
 };
-use crate::geometry::analytic::{CircleCurve, LineCurve};
+use crate::geometry::analytic::{CircleCurve, LineCurve, Nappe};
 use crate::geometry::curve_offsets::PlaneOffset;
 use crate::geometry::curve_payloads::ProjectionCurvePayload;
-use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use crate::geometry::SolvedCurveGeometry;
 use crate::index::ModelIndex;
-use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::units::{FinitePoint3, FiniteVector3};
-
-pub(crate) fn project(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<FinitePoint3> {
-    let result = match surface {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let normal = *plane.frame().axis().as_raw();
-            point.translated(normal, -point.vector_from(plane.origin().get()).dot(normal))
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let radial = point.vector_from(sphere.center().get());
-            let direction = FiniteVector3::new(radial)?.unit_nonzero()?;
-            sphere
-                .center()
-                .get()
-                .translated(direction, sphere.radius().get().abs())
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            let axis = *cylinder.frame().axis().as_raw();
-            let delta = point.vector_from(cylinder.origin().get());
-            let height = delta.dot(axis);
-            let radial = delta - scale_vector(axis, height);
-            let direction = FiniteVector3::new(radial)?.unit_nonzero()?;
-            cylinder
-                .origin()
-                .get()
-                .translated(axis, height)
-                .translated(direction, cylinder.radius().get())
-        }
-        SolvedSurfaceGeometry::Cone(cone) if cone.ratio().get() == 1.0 => {
-            let axis = *cone.frame().axis().as_raw();
-            let delta = point.vector_from(cone.origin().get());
-            let height = delta.dot(axis);
-            let radial = delta - scale_vector(axis, height);
-            let radius = radial.norm();
-            let direction = FiniteVector3::new(radial)?.unit_nonzero()?;
-            let slope = cone.half_angle().get().portable_tan();
-            if slope != 0.0 && slope * (height + cone.radius().get() / slope) < 0.0 {
-                return None;
-            }
-            let projected_height =
-                (height + slope * (radius - cone.radius().get())) / (1.0 + slope * slope);
-            let projected_radius = cone.radius().get() + slope * projected_height;
-            if projected_radius <= 0.0 {
-                return None;
-            }
-            cone.origin()
-                .get()
-                .translated(axis, projected_height)
-                .translated(direction, projected_radius)
-        }
-        _ => return None,
-    };
-    FinitePoint3::new(result)
-}
 
 /// The largest sine of the angle between the normal of an offset and the axis
 /// of a circle that it offsets as a circle. The two directions can come from
@@ -146,7 +92,12 @@ pub(super) fn projection_point(
         .geometry
         .solved()
         .ok_or(EvaluationFailure::NoValue)?;
-    project(solved, point.get()).ok_or(EvaluationFailure::NoValue)
+    if solved.nappe_at(point.get()) == Some(Nappe::Negative) {
+        return Err(EvaluationFailure::NoValue);
+    }
+    solved
+        .nearest_point(point.get())
+        .ok_or(EvaluationFailure::NoValue)
 }
 
 pub(super) fn offset_point(
@@ -158,8 +109,6 @@ pub(super) fn offset_point(
     offset_differential(admission, index, curve, parameter).map(|offset| offset.point)
 }
 
-/// The point of an offset and its tangent. The acceleration reads the third
-/// derivative of the source, so it has no value.
 pub(super) fn offset_differential(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,

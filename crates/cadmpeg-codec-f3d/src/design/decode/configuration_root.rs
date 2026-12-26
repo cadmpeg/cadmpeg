@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the Design `DesignConfigurationRoot` record that names the active configuration row.
 
-use crate::bytes::lp_utf16_bounded;
 use crate::container::ContainerScan;
 use crate::layout::configuration_root_prefix as root;
 use crate::layout::indexed_design_record_header as header;
-use crate::records::configuration::{DesignConfigurationActiveRow, ID_WIDTH};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::configuration::{DesignConfigurationActiveRow, ID_WIDTH};
 
-/// The LP-ASCII key of the record.
 pub(crate) const ROOT_KEY: &str = "DesignConfigurationRoot";
 
-/// Active rows named by root records, and the count of root records outside
-/// the admitted form.
 #[derive(Debug, Default)]
 pub(crate) struct ConfigurationRoots {
     pub(crate) rows: Vec<DesignConfigurationActiveRow>,
@@ -75,6 +72,3 @@ fn active_row(record: &[u8]) -> Option<DesignConfigurationActiveRow> {
         row_id,
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -6,11 +6,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
+import ci_codec_families
 import ci_crate_reuse as reuse
 import ci_scope
 
@@ -63,6 +65,7 @@ class ReuseTests(unittest.TestCase):
         self.write(CODEC, '//! Changed.\n')
         self.write('README.md', 'Changed.\n')
         self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["f3d"]'), before)
+        self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["creo"]'), before)
         self.assertNotEqual(self.printed(reuse.key, CARGO_PROFILE_DEV_DEBUG='7'), before)
         for path in ('crates/low/src/lib.rs', 'crates/low/src/new.rs', 'crates/cadmpeg-codec-f3d/Cargo.toml'):
             with self.subTest(path=path):
@@ -72,7 +75,9 @@ class ReuseTests(unittest.TestCase):
                 before = after
 
     def test_a_codec_without_a_save_gets_no_key(self):
-        self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["creo"]'), '')
+        for value in ('[]', '', '["step"]', '["usd"]', '["f3d","sldprt"]'):
+            with self.subTest(CI_CODEC_FEATURES=value):
+                self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES=value), '')
 
     def test_a_save_is_built_without_the_files_outside_its_key(self):
         reuse.isolate()
@@ -119,6 +124,121 @@ class WorkflowTests(unittest.TestCase):
     def test_every_shared_input_exists(self):
         for path in reuse.SHARED:
             self.assertTrue(list(ROOT.glob(path)), path)
+
+    def test_codec_coverage_matches_registry(self):
+        features = tomllib.loads((ROOT / 'crates/cadmpeg-registry/Cargo.toml').read_text())['features']
+        registry_codecs = {
+            dep.removeprefix('dep:cadmpeg-codec-')
+            for deps in features.values()
+            for dep in deps
+            if dep.startswith('dep:cadmpeg-codec-')
+        }
+        self.assertEqual(set(reuse.CODECS), registry_codecs - {'step', 'usd'})
+        self.assertEqual(len(reuse.CODECS), 24)
+        self.assertEqual(reuse.BUILD_CODECS, ('f3d', 'sldprt'))
+        self.assertIn('cadmpeg-codec-usd', reuse.UNDER_TEST)
+        self.assertIn('cadmpeg-codec-solidcraft', reuse.UNDER_TEST)
+        self.assertIn('scripts/ci_codec_families.py', reuse.SHARED)
+
+    def test_two_crate_codec_family_preserves_sldprt_key_and_leaks_no_stubs(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            subprocess.run(['git', 'init', '-q'], check=True)
+            helper = 'crates/cadmpeg-f3d-native/src/lib.rs'
+            facade = 'crates/cadmpeg-codec-f3d/src/lib.rs'
+            files = {
+                'Cargo.toml': '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n',
+                'scripts/ci_codec_families.py': '# family map\n',
+                'crates/low/Cargo.toml': MANIFEST.format('low'),
+                'crates/low/src/lib.rs': '//! Low.\n',
+                'crates/cadmpeg-f3d-native/Cargo.toml': (
+                    MANIFEST.format('cadmpeg-f3d-native') + 'low = { path = "../low" }\n'
+                ),
+                helper: '//! Native.\n',
+                'crates/cadmpeg-codec-f3d/Cargo.toml': (
+                    MANIFEST.format('cadmpeg-codec-f3d')
+                    + 'low = { path = "../low" }\n'
+                    + 'cadmpeg-f3d-native = { path = "../cadmpeg-f3d-native" }\n'
+                ),
+                facade: '//! Facade.\n',
+                'crates/cadmpeg-codec-sldprt/Cargo.toml': (
+                    MANIFEST.format('cadmpeg-codec-sldprt') + 'low = { path = "../low" }\n'
+                ),
+                'crates/cadmpeg-codec-sldprt/src/lib.rs': '//! SLDPRT.\n',
+                'crates/cadmpeg-registry/Cargo.toml': (
+                    MANIFEST.format('cadmpeg-registry')
+                    + 'cadmpeg-codec-f3d = { path = "../cadmpeg-codec-f3d" }\n'
+                    + 'cadmpeg-codec-sldprt = { path = "../cadmpeg-codec-sldprt" }\n'
+                ),
+                'crates/cadmpeg-registry/src/lib.rs': '//! Registry.\n',
+                'crates/cadmpeg/Cargo.toml': (
+                    MANIFEST.format('cadmpeg')
+                    + 'cadmpeg-registry = { path = "../cadmpeg-registry" }\n'
+                ),
+                'crates/cadmpeg/src/lib.rs': '//! CLI.\n',
+            }
+            for path, text in files.items():
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_text(text)
+                subprocess.run(['git', 'add', path], check=True)
+            with patch.dict(
+                ci_codec_families.CODEC_FAMILIES,
+                {'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native')},
+                clear=True,
+            ):
+                self.assertIn('cadmpeg-f3d-native', reuse.under_test())
+                expected = ['cadmpeg', 'cadmpeg-codec-f3d', 'cadmpeg-f3d-native', 'cadmpeg-registry']
+                self.assertEqual(reuse.selection('f3d'), expected)
+                for edited in (facade, helper):
+                    scope = ci_scope.select(Path(folder), [edited])
+                    self.assertEqual((scope['codec_scope'], scope['packages']), (['f3d'], reuse.selection('f3d')))
+
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    with patch.dict(os.environ, {'CI_CODEC_FEATURES': '["sldprt"]'}):
+                        reuse.key()
+                sldprt_before = out.getvalue()
+
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    with patch.dict(os.environ, {'CI_CODEC_FEATURES': '["f3d"]'}):
+                        reuse.key()
+                f3d_before = out.getvalue()
+
+                Path(helper).write_text('//! Native changed.\n')
+                subprocess.run(['git', 'add', helper], check=True)
+
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    with patch.dict(os.environ, {'CI_CODEC_FEATURES': '["sldprt"]'}):
+                        reuse.key()
+                self.assertEqual(out.getvalue(), sldprt_before)
+
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    with patch.dict(os.environ, {'CI_CODEC_FEATURES': '["f3d"]'}):
+                        reuse.key()
+                self.assertEqual(out.getvalue(), f3d_before)
+
+                kept = [
+                    reuse.DEBUG / '.fingerprint/low-0123456789abcdef/lib-x',
+                    reuse.DEBUG / 'deps/liblow-0123456789abcdef.rlib',
+                ]
+                dropped = [
+                    reuse.DEBUG / '.fingerprint/cadmpeg-f3d-native-1123456789abcdef/lib-x',
+                    reuse.DEBUG / 'deps/libcadmpeg-f3d-native-1123456789abcdef.rlib',
+                ]
+                for path in kept + dropped:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
+                reuse.prune()
+                self.assertEqual([path.exists() for path in kept], [True, True])
+                self.assertEqual([path.exists() for path in dropped], [False, False])
+
+                reuse.isolate()
+                self.assertTrue(Path('scripts/ci_codec_families.py').exists())
+                self.assertEqual(Path('crates/low/src/lib.rs').read_text(), '//! Low.\n')
+                self.assertEqual(Path(helper).read_text(), '//! Stub.\n')
+                self.assertEqual(Path(facade).read_text(), '//! Stub.\n')
+
+                reuse.restore()
+                self.assertEqual(os.stat('crates/low/src/lib.rs').st_mtime, reuse.OLD)
+                self.assertNotEqual(os.stat(helper).st_mtime, reuse.OLD)
 
 
 if __name__ == '__main__':

@@ -6,13 +6,11 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
+use super::{read_f32, read_u32};
 use crate::layout::{default_styles as ds_layout, display_style_record_header as hdr};
 
-/// Closing byte of every style record.
 const RECORD_END: u8 = 0xED;
-/// View style record kind (skipped when emitting surface appearances).
 const KIND_VIEW: u32 = 3;
-/// Face/body material style record kinds.
 const KIND_FACE_5: u32 = 5;
 const KIND_FACE_6: u32 = 6;
 const KIND_FACE_10: u32 = 10;
@@ -21,27 +19,21 @@ const COMMON_SIG: [u8; 12] = [
     0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f, 0x01, 0x00, 0xf0, 0xf0,
 ];
 
-/// One decoded style record from a `Display/Styles/Library<n>` stream.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StyleRecord {
     pub(crate) version: u8,
     pub(crate) kind: u32,
     pub(crate) key: u32,
     pub(crate) name: String,
-    /// Five RGBA colour vectors: ambient, diffuse, specular, secondary, emission.
     pub(crate) colors: [[f32; 4]; 5],
-    /// Four scalar values: shininess, transparency (0 opaque), reflectivity, refraction.
     pub(crate) scalars: [f32; 4],
 }
 
 impl StyleRecord {
-    /// Whether this record is a face/body style rather than a view style.
     pub(crate) const fn is_face_style(&self) -> bool {
         matches!(self.kind, KIND_FACE_5 | KIND_FACE_6 | KIND_FACE_10)
     }
 
-    /// Diffuse RGB paired with opacity derived from `1.0 - transparency`, when finite
-    /// and inside `[0.0, 1.0]`.
     pub(crate) fn diffuse_rgba(&self) -> Option<[f64; 4]> {
         let diffuse = self.colors[1];
         let transparency = f64::from(self.scalars[1]);
@@ -63,14 +55,12 @@ impl StyleRecord {
     }
 }
 
-/// Model and construction style keys from `Display/Styles/DefaultStyles`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DefaultStyles {
     pub(crate) model_key: u32,
     pub(crate) construction_key: u32,
 }
 
-/// Parse `Display/Styles/DefaultStyles` (exact 12 bytes).
 pub(crate) fn parse_default_styles(bytes: &[u8]) -> Option<DefaultStyles> {
     if bytes.len() != ds_layout::LEN {
         return None;
@@ -85,7 +75,6 @@ pub(crate) fn parse_default_styles(bytes: &[u8]) -> Option<DefaultStyles> {
     })
 }
 
-/// Parse an unpacked `Display/Styles/Library<n>` stream strictly to exact EOF.
 pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
     let mut pos = 0usize;
     let mut records = Vec::new();
@@ -97,7 +86,6 @@ pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
     Ok(records)
 }
 
-/// Index all face/body style records by style key.
 pub(crate) fn index_face_styles(records: Vec<StyleRecord>) -> BTreeMap<u32, StyleRecord> {
     let mut out = BTreeMap::new();
     for record in records {
@@ -161,7 +149,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
         *scalar = read_f32(bytes, p)?;
         p += 4;
     }
-    p += 4; // trailing u32 before texture slots
+    p += 4;
 
     if form == 2 {
         for slot in 0..4 {
@@ -333,15 +321,6 @@ fn skip_counted_block(bytes: &[u8], at: usize) -> Result<usize, String> {
         .ok_or_else(|| format!("truncated counted block of {len} bytes at {at}"))
 }
 
-fn read_u32(bytes: &[u8], at: usize) -> Result<u32, String> {
-    View::u32_le_at(bytes, at).ok_or_else(|| format!("truncated u32 at {at}"))
-}
-
-fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
-    let bits = read_u32(bytes, at)?;
-    Ok(f32::from_bits(bits))
-}
-
 fn decode_utf16le_trimmed(bytes: &[u8]) -> String {
     let mut units = Vec::with_capacity(bytes.len() / 2);
     let mut at = 0usize;
@@ -394,105 +373,12 @@ pub(crate) fn synthetic_face_style(
         out.extend_from_slice(&24u32.to_le_bytes());
         out.extend_from_slice(&[0u8; 24]);
     }
-    // common 96 bytes
     out.extend_from_slice(&4u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&COMMON_SIG);
     out.extend_from_slice(&[0u8; 76]);
-    // one counted trailing block then 0xED
     out.extend_from_slice(&4u32.to_le_bytes());
     out.extend_from_slice(&[1, 2, 3, 4]);
     out.push(RECORD_END);
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn synthetic_view_style(key: u32, with_env: bool) -> Vec<u8> {
-        let mut out = Vec::new();
-        let ver = if with_env { 2u8 } else { 1u8 };
-        out.extend_from_slice(&[0x07, 0x00, ver, 2]);
-        out.extend_from_slice(&5u32.to_le_bytes());
-        out.extend_from_slice(&3u32.to_le_bytes());
-        out.extend_from_slice(&key.to_le_bytes());
-        out.extend_from_slice(&2u32.to_le_bytes());
-        out.extend_from_slice(&u16::from(b'V').to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&[0u8; 16]);
-        for _ in 0..20 {
-            out.extend_from_slice(&0.5f32.to_le_bytes());
-        }
-        for s in [0.5f32, 0.0, 0.0, 1.0] {
-            out.extend_from_slice(&s.to_le_bytes());
-        }
-        out.extend_from_slice(&0u32.to_le_bytes());
-        for _ in 0..4 {
-            out.extend_from_slice(&24u32.to_le_bytes());
-            out.extend_from_slice(&[0u8; 24]);
-        }
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&COMMON_SIG);
-        out.extend_from_slice(&[0u8; 60]); // total 80 bytes
-        out.extend_from_slice(&0u32.to_le_bytes()); // bg tex = 0
-        out.extend_from_slice(&0u32.to_le_bytes()); // optional zero
-        if with_env {
-            out.extend_from_slice(&1u32.to_le_bytes()); // env_flag
-            out.extend_from_slice(&[0u8; 8]);
-            out.extend_from_slice(&[0u8; 72]);
-            out.extend_from_slice(&2u32.to_le_bytes());
-            out.extend_from_slice(&[b'a', 0, 0, 0]);
-            out.extend_from_slice(&[0u8; 56]);
-        }
-        out.push(RECORD_END);
-        out
-    }
-
-    #[test]
-    fn parses_face_and_view_styles_to_eof() {
-        let mut stream = synthetic_face_style(0x8000_0001, "Alpha", [0.2, 0.4, 0.8, 1.0], 0.25);
-        stream.extend_from_slice(&synthetic_view_style(0x2, false));
-        stream.extend_from_slice(&synthetic_view_style(0x8000_0008, true));
-        let recs = parse_library(&stream).unwrap();
-        assert_eq!(recs.len(), 3);
-        let face = index_face_styles(recs);
-        assert_eq!(face.len(), 1);
-        let style = &face[&0x8000_0001];
-        assert_eq!(style.name, "Alpha");
-        let rgba = style.diffuse_rgba().unwrap();
-        assert!((rgba[0] - 0.2).abs() < 1e-6);
-        assert!((rgba[1] - 0.4).abs() < 1e-6);
-        assert!((rgba[2] - 0.8).abs() < 1e-6);
-        assert!((rgba[3] - 0.75).abs() < 1e-6);
-    }
-
-    #[test]
-    fn parses_view_style_v2_with_counted_block_and_no_env_slot() {
-        let mut out = synthetic_view_style(0x8000_000d, false);
-        // Upgrade version byte to 2 and append a 388-byte counted block before 0xED.
-        out[2] = 2;
-        out.pop();
-        out.extend_from_slice(&388u32.to_le_bytes());
-        out.extend_from_slice(&3u32.to_le_bytes());
-        out.resize(out.len() + 384, 0);
-        out.push(RECORD_END);
-        let recs = parse_library(&out).unwrap();
-        assert_eq!(recs.len(), 1);
-        assert_eq!(recs[0].kind, KIND_VIEW);
-    }
-
-    #[test]
-    fn parses_default_styles_exact_12_bytes() {
-        let mut buf = Vec::new();
-        buf.extend_from_slice(&1u32.to_le_bytes());
-        buf.extend_from_slice(&0x8000_0027u32.to_le_bytes());
-        buf.extend_from_slice(&0x8000_0020u32.to_le_bytes());
-        let ds = parse_default_styles(&buf).unwrap();
-        assert_eq!(ds.model_key, 0x8000_0027);
-        assert_eq!(ds.construction_key, 0x8000_0020);
-        buf.push(0);
-        assert!(parse_default_styles(&buf).is_none());
-    }
 }

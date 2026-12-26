@@ -9,12 +9,15 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::scalar::Length;
 
 use super::super::current_members::curve_ends;
+use super::dimensions::SavedGeometry;
+use super::origin_proxy;
 use super::{
-    aligned_to_x, constraint_id, constraint_id_indexed, make_constraint, point_position,
-    MemberOutcome, PointKind, RelationCtx,
+    aligned_to_x, constraint_id, constraint_id_indexed, point_position, MemberOutcome, PointKind,
+    RelationCtx,
 };
 use crate::layout::{
     fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
@@ -38,7 +41,6 @@ const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
 const SYM_SEL_LINE: u32 = 0x0;
 const SYM_SEL_CENTER: u32 = 0x4;
 
-/// Whole-entity selector tail stored at `fix_2d::TAIL` of `CLSID_JFix2d`.
 const FIX_WHOLE_ENTITY: [u8; 18] = [
     0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x40,
     0x00, 0x00,
@@ -49,7 +51,6 @@ const OFFSET_FIRST_ENTRY: usize = 40;
 const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
 const OFFSET_MIN_LEN: usize = 42;
 
-/// Distance tolerance in millimetres for fillet endpoint contact, tangency, and uniform offset.
 const EPS_DIST_MM: f64 = 1e-4;
 const EPS_TAN_MM: f64 = 1e-2;
 const EPS_OFFSET_MM: f64 = 1e-3;
@@ -146,13 +147,11 @@ fn project_orientation(
             b: None,
         }
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch orientation constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch orientation constraint",
         relation,
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -173,6 +172,69 @@ fn project_pair(
     };
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing pair"));
+    }
+    let (has_first, has_second) = (
+        rctx.sketch.curves.contains_key(&first),
+        rctx.sketch.curves.contains_key(&second),
+    );
+    if has_first ^ has_second && matches!(kind, PairKind::Collinear | PairKind::Tangent) {
+        let (curve_member, proxy_member, proxy_first) = if has_first {
+            (first, second, false)
+        } else {
+            (second, first, true)
+        };
+        if let Some(line) = origin_proxy::resolve_ref_plane_line(
+            rctx.cluster,
+            rctx.types,
+            rctx.listed_index,
+            rctx.sketch.owner_object,
+            &rctx.sketch.frame,
+            proxy_member,
+        ) {
+            if let Some((curve_id, curve)) = rctx.sketch.curves.get(&curve_member) {
+                let fits = match (kind, curve) {
+                    (PairKind::Collinear, PlanarCurve::Line { start, end }) => {
+                        let (a, b) = (start.get(), end.get());
+                        line.signed_distance((a.u, a.v)).abs() <= EPS_OFFSET_MM
+                            && line.signed_distance((b.u, b.v)).abs() <= EPS_OFFSET_MM
+                    }
+                    (
+                        PairKind::Tangent,
+                        PlanarCurve::Circle { center, radius }
+                        | PlanarCurve::Arc { center, radius, .. },
+                    ) => {
+                        let c = center.get();
+                        (line.signed_distance((c.u, c.v)).abs() - radius.get()).abs() <= EPS_TAN_MM
+                    }
+                    _ => false,
+                };
+                if fits {
+                    let curve_op = Operand::Entity(curve_id.clone());
+                    let (a, b) = if proxy_first {
+                        (line.operand, curve_op)
+                    } else {
+                        (curve_op, line.operand)
+                    };
+                    let relation = match kind {
+                        PairKind::Collinear => Some(SketchRelation::Collinear { a, b }),
+                        PairKind::Tangent => Some(SketchRelation::Tangent {
+                            a,
+                            b,
+                            contact: None,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(relation) = relation {
+                        rctx.emit(
+                            constraint_id(rctx.source_profile, object.id),
+                            "project Solid Edge sketch pair constraint",
+                            relation,
+                        )?;
+                        return Ok(MemberOutcome::Emitted);
+                    }
+                }
+            }
+        }
     }
     let (Some((id_a, ca)), Some((id_b, cb))) = (
         rctx.sketch.curves.get(&first),
@@ -209,13 +271,11 @@ fn project_pair(
         PairKind::Collinear if is_line(ca) && is_line(cb) => SketchRelation::Collinear { a, b },
         _ => return Ok(MemberOutcome::Unread("unsupported operand type")),
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch pair constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch pair constraint",
         relation,
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -238,15 +298,13 @@ fn project_fix(
             rctx.missing_operand_reason(&[entity]),
         ));
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch fix constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch fix constraint",
         SketchRelation::Fixed {
             of: Operand::Entity(id.clone()),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
@@ -440,50 +498,33 @@ fn project_symmetric(
         }
         Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     }
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch symmetric constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch symmetric constraint",
         SketchRelation::Symmetric {
             a: Operand::Entity(id_a.clone()),
             b: Operand::Entity(id_b.clone()),
             about: Operand::Entity(id_ax.clone()),
         },
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 
 fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static str> {
-    let PlanarCurve::Arc { center, radius, .. } = arc else {
+    let PlanarCurve::Arc { center, .. } = arc else {
         return Err("unsupported operand type");
     };
-    let (ac, ar) = (center.get(), radius.get());
+    let ac = center.get();
     match curve {
-        PlanarCurve::Line { start, end } => {
-            let (a, b) = (start.get(), end.get());
-            let (dx, dy) = (b.u - a.u, b.v - a.v);
-            let len = dx.hypot(dy);
-            if len <= EPS_DIST_MM {
-                return Err("degenerate line operand");
-            }
-            let dist = ((ac.u - a.u) * -dy + (ac.v - a.v) * dx).abs() / len;
-            Ok((dist - ar).abs())
-        }
-        PlanarCurve::Circle {
-            center: cc,
-            radius: cr,
-        }
-        | PlanarCurve::Arc {
-            center: cc,
-            radius: cr,
-            ..
-        } => {
-            let cc = cc.get();
-            let cd = (cc.u - ac.u).hypot(cc.v - ac.v);
-            Ok((cd - (cr.get() + ar))
-                .abs()
-                .min((cd - (cr.get() - ar).abs()).abs()))
+        PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => {
+            let curve = Shape::of_planar(curve).filter(
+                |shape| !matches!(shape, Shape::Line(line) if line.length <= Some(EPS_DIST_MM)),
+            );
+            curve
+                .zip(Shape::of_planar(arc))
+                .and_then(|(curve, arc)| curve.tangent(arc, &SavedGeometry))
+                .map(Residual::off)
+                .ok_or("degenerate line operand")
         }
         PlanarCurve::Ellipse {
             center: ec,
@@ -623,22 +664,19 @@ fn project_fillet(
         (id_a, id_arc.clone(), contact_a, 0_u32),
         (id_arc, id_b, contact_b, 1_u32),
     ] {
-        rctx.ctx
-            .charge_entities(1, "project Solid Edge sketch fillet tangent constraint")?;
-        rctx.out.constraints.push(make_constraint(
+        rctx.emit(
             constraint_id_indexed(rctx.source_profile, object.id, idx),
-            rctx.sketch.sketch.clone(),
+            "project Solid Edge sketch fillet tangent constraint",
             SketchRelation::Tangent {
                 a: Operand::Entity(id1),
                 b: Operand::Entity(id2),
                 contact,
             },
-        ));
+        )?;
     }
     Ok(MemberOutcome::Emitted)
 }
 
-/// Signed distance from `src` to `dst` along `src`'s left normal in millimetres.
 fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     match (src, dst) {
         (PlanarCurve::Line { start: s0, end: s1 }, PlanarCurve::Line { start: d0, end: d1 }) => {
@@ -764,16 +802,14 @@ fn project_offset(
     let Some(length) = Length::new(first) else {
         return Ok(MemberOutcome::Unread("invalid offset distance"));
     };
-    rctx.ctx
-        .charge_entities(1, "project Solid Edge sketch offset constraint")?;
-    rctx.out.constraints.push(make_constraint(
+    rctx.emit(
         constraint_id(rctx.source_profile, object.id),
-        rctx.sketch.sketch.clone(),
+        "project Solid Edge sketch offset constraint",
         SketchRelation::Offset(SketchOffset {
             pairs,
             distance: Dimension::Literal(length),
         }),
-    ));
+    )?;
     Ok(MemberOutcome::Emitted)
 }
 

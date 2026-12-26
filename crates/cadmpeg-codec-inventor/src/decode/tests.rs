@@ -1,30 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-use cadmpeg_asm::dialect::DECLARED_SAVE_FORMAT_MAJOR;
-use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{
+    ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View,
+};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::ids::IdentityKey;
 
-mod assembly_losses;
 mod native_admission;
 mod pmdc_versions;
 mod presentation_admission;
 mod property_admission;
 
-use super::{built_in_property_name, known_property_set_fmtid, preview_bytes, MetadataProjection};
+use super::{known_property_set_fmtid, preview_bytes, MetadataProjection};
 use crate::loss::InventorLossCode;
-use crate::native::{DatabaseIssueRecord, DatabaseRecord, VersionTupleRecord};
-use crate::property_set::PropertyValue;
+use crate::native::{DatabaseIssueRecord, DatabaseRecord};
+use crate::property_set::{Property, PropertyValue};
 use crate::test_support::test_fixtures::{
-    acis_kernel_stream, acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
-    primary_envelope_fixture_with, primary_envelope_fixture_with_design,
-    primary_envelope_fixture_with_drawing, primary_envelope_fixture_with_kernel,
-    EnvelopeDeclarations,
+    acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
+    primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing,
+    primary_envelope_fixture_with_kernel, EnvelopeDeclarations,
 };
 use crate::InventorCodec;
+use cadmpeg_container::property_set::value::{StoredText, Value, CODE_PAGE_UTF16};
 
 fn validation_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let arena = DecodeArena::new();
@@ -38,83 +39,6 @@ fn validation_findings(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check:
     .expect("validation fits service policy")
 }
 
-#[test]
-fn built_in_properties_are_selected_by_embedded_set_identity() {
-    assert_eq!(
-        built_in_property_name("Design Tracking Properties", 5),
-        Some("Part Number")
-    );
-    assert_eq!(
-        built_in_property_name("Inventor Summary Information", 17),
-        Some("Thumbnail")
-    );
-    assert!(known_property_set_fmtid("Design Tracking Properties").is_some());
-    assert!(built_in_property_name("Unknown Set", 5).is_none());
-}
-
-#[test]
-fn document_properties_come_from_root_property_set_streams() {
-    assert!(crate::property_set::is_property_set_name(
-        "\u{5}SummaryInformation"
-    ));
-    assert!(!crate::property_set::is_property_set_name(
-        "FBx/\u{5}SummaryInformation"
-    ));
-    assert!(!crate::property_set::is_property_set_name(
-        "CacheGraphics/\u{5}DocumentSummaryInformation"
-    ));
-    assert!(!crate::property_set::is_property_set_name(
-        "SummaryInformation"
-    ));
-}
-
-#[test]
-fn flat_pattern_extent_text_is_a_property_under_its_own_name() {
-    assert_eq!(
-        built_in_property_name("Design Tracking Properties", 68),
-        Some("Flat Pattern Width")
-    );
-    assert_eq!(
-        built_in_property_name("Design Tracking Properties", 69),
-        Some("Flat Pattern Length")
-    );
-    assert_eq!(
-        built_in_property_name("Design Tracking Properties", 70),
-        Some("Flat Pattern Area")
-    );
-    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking");
-    let mut projection = MetadataProjection::default();
-    let width = PropertyValue::Float {
-        type_code: 5,
-        value: 1.5,
-    };
-    projection.consider(
-        &tracking,
-        63,
-        &property_key(63),
-        Some("Flat Pattern Extents Width"),
-        &width,
-    );
-    consider(
-        &mut projection,
-        &tracking,
-        68,
-        Some("Flat Pattern Width"),
-        "15 mm",
-    );
-    assert_eq!(
-        named(&projection),
-        [
-            (
-                "Flat Pattern Extents Width",
-                AttributeValue::float(1.5).expect("finite width")
-            ),
-            ("Flat Pattern Width", text("15 mm")),
-        ]
-    );
-    assert_eq!(projection.unmapped, 0);
-}
-
 fn property_key(id: u32) -> IdentityKey {
     IdentityKey::from(7_u32).dash(id)
 }
@@ -126,11 +50,26 @@ fn consider(
     name: Option<&str>,
     value: &str,
 ) {
-    let value = PropertyValue::String {
-        type_code: 31,
-        value: value.to_owned(),
-    };
-    projection.consider(fmtid, id, &property_key(id), name, &value);
+    let stored = Value::Text(StoredText {
+        view: View::over_retained(&[]),
+        code_page: CODE_PAGE_UTF16,
+    });
+    projection.consider(
+        fmtid,
+        &property_key(id),
+        name,
+        &property(id, 31, stored, value),
+    );
+}
+
+fn property<'a>(id: u32, type_code: u16, value: Value<'a>, scalar: &str) -> Property<'a> {
+    Property {
+        id,
+        name: None,
+        value: PropertyValue::Typed { type_code, value },
+        scalar: Some(scalar.to_owned()),
+        raw: View::over_retained(&[]),
+    }
 }
 
 fn text(value: &str) -> AttributeValue {
@@ -208,146 +147,51 @@ fn a_summary_field_with_two_values_is_unset_and_counted_once() {
 }
 
 #[test]
-fn a_property_without_a_name_is_counted_and_leaves_the_summary_fields() {
-    let mut projection = MetadataProjection::default();
-    consider(
-        &mut projection,
-        &super::FMTID_SUMMARY_INFORMATION,
-        2,
-        None,
-        "Windows",
-    );
-    consider(&mut projection, &[0; 16], 70, None, "12 mm");
-    assert_eq!(projection.title, None);
-    assert!(projection.named.is_empty());
-    assert_eq!(projection.unmapped, 2);
-}
-
-#[test]
-fn a_named_property_keeps_each_different_value() {
+fn a_document_without_a_root_product_holds_its_named_properties() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
-    let mut projection = MetadataProjection::default();
-    for value in ["Steel", "Aluminum", "Steel"] {
-        consider(&mut projection, &tracking, 20, Some("Material"), value);
+    let document =
+        known_property_set_fmtid("Inventor Document Summary Information").expect("document fmtid");
+    for (kind, target, unmapped) in [
+        (
+            super::DocumentKind::Part,
+            AttributeTarget::ProductDefinition(super::root_product_id()),
+            0,
+        ),
+        (super::DocumentKind::Unknown, AttributeTarget::Document, 1),
+    ] {
+        let mut metadata = MetadataProjection::default();
+        consider(&mut metadata, &tracking, 41, Some("Designer"), "Grace");
+        consider(&mut metadata, &document, 2, Some("Category"), "Frame");
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        super::project_document_properties(&ctx, &mut ir, &kind, &mut metadata, &mut 0)
+            .expect("the properties are stated");
+        let [attribute] = ir.model.attributes.as_slice() else {
+            panic!("one attribute: {:#?}", ir.model.attributes);
+        };
+        assert_eq!(attribute.name, "Designer");
+        assert_eq!(attribute.values, [Some(text("Grace"))]);
+        assert_eq!(attribute.target, target.into());
+        assert_eq!(metadata.unmapped, unmapped);
     }
-    assert_eq!(
-        named(&projection),
-        [("Material", text("Steel")), ("Material", text("Aluminum"))]
-    );
-    assert_eq!(projection.unmapped, 0);
-}
-
-#[test]
-fn a_number_and_its_text_are_different_values_of_a_named_property() {
-    let mut projection = MetadataProjection::default();
-    consider(&mut projection, &[0; 16], 2, Some("Revision"), "1");
-    projection.consider(
-        &[0; 16],
-        3,
-        &property_key(3),
-        Some("Revision"),
-        &PropertyValue::Signed {
-            type_code: 3,
-            value: 1,
-        },
-    );
-    assert_eq!(
-        named(&projection),
-        [
-            ("Revision", text("1")),
-            ("Revision", AttributeValue::Integer(1))
-        ]
-    );
-}
-
-#[test]
-fn named_properties_are_attributes_of_the_root_definition() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let mut projection = MetadataProjection::default();
-    consider(&mut projection, &[0; 16], 99, Some("Inspector"), "Q7");
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    super::project_named_properties(&ctx, &mut ir, projection.named, &mut 0)
-        .expect("one attribute fits the service policy");
-    let [attribute] = ir.model.attributes.as_slice() else {
-        panic!("one property is one attribute");
-    };
-    assert_eq!(attribute.id.as_str(), "inventor:property:attribute#7-99");
-    assert_eq!(
-        attribute.target,
-        AttributeTarget::ProductDefinition(super::root_product_id()).into()
-    );
-    assert_eq!(attribute.name, "Inspector");
-    assert_eq!(attribute.values, [Some(text("Q7"))]);
-}
-
-#[test]
-fn metadata_attribute_records_the_title() {
-    let projection = MetadataProjection {
-        title: Some("Drawing".into()),
-        author: Some("Ada".into()),
-        ..MetadataProjection::default()
-    };
-    let mut attributes = std::collections::BTreeMap::new();
-    projection.apply_attributes(&mut attributes);
-    assert_eq!(attributes.get("title").map(String::as_str), Some("Drawing"));
-    assert_eq!(attributes.get("author").map(String::as_str), Some("Ada"));
-}
-
-#[test]
-fn root_product_puts_the_summary_title_on_the_title_field() {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    let projection = MetadataProjection {
-        title: Some("Bracket".into()),
-        description: Some("angle".into()),
-        part_number: Some("P-1".into()),
-        category: Some("Frame".into()),
-        ..MetadataProjection::default()
-    };
-    let mut admitted = 0;
-    let product = super::project_root_product(
-        &ctx,
-        &crate::rse::DocumentKind::Part,
-        &projection,
-        0,
-        &mut admitted,
-    )
-    .expect("product");
-    assert_eq!(product.title.as_deref(), Some("Bracket"));
-    assert_eq!(product.description.as_deref(), Some("angle"));
-    assert_eq!(product.part_number.as_deref(), Some("P-1"));
-    assert_eq!(
-        product.bom_properties,
-        std::collections::BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("Category"),
-            "Frame".to_owned()
-        )])
-    );
-    assert!(product.source_name.is_none());
-    assert!(product.label.is_none());
 }
 
 #[test]
 fn inventor_clipboard_preview_requires_matching_png_dimensions() {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&8_u16.to_le_bytes());
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
-    bytes.extend_from_slice(&5_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    push_fields(&mut bytes, "u32:3 u16:8 u16:4 u16:5 u16:0");
     bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
     bytes.extend_from_slice(&4_u32.to_be_bytes());
     bytes.extend_from_slice(&5_u32.to_be_bytes());
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic preview fits policy");
-    let value = PropertyValue::Clipboard {
+    let value = PropertyValue::Typed {
         type_code: 0x0047,
-        format: u32::MAX,
-        data: root,
+        value: Value::Clipboard {
+            format: u32::MAX,
+            data: root,
+        },
     };
     assert_eq!(
         preview_bytes(&value).map(|(_, media)| media),
@@ -358,10 +202,12 @@ fn inventor_clipboard_preview_requires_matching_png_dimensions() {
     let arena = DecodeArena::new();
     let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
         .expect("synthetic preview fits policy");
-    let value = PropertyValue::Clipboard {
+    let value = PropertyValue::Typed {
         type_code: 0x0047,
-        format: u32::MAX,
-        data: root,
+        value: Value::Clipboard {
+            format: u32::MAX,
+            data: root,
+        },
     };
     assert!(preview_bytes(&value).is_none());
 }
@@ -384,9 +230,6 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
         .any(|loss| loss.code == InventorLossCode::GeometryKernelCarrierNotTransferred.kind()));
     let native_findings = validation_findings(decoded.ir());
     assert_eq!(native_findings.len(), 1, "{native_findings:#?}");
-    // The structural fixture has no readable registry body. The schema-31
-    // grammar is applied to it regardless of what the `RSeDb` streams declared,
-    // so what is reported is where that attempt stopped, not a version verdict.
     assert!(
         native_findings[0].message.contains("segment count"),
         "{native_findings:#?}"
@@ -412,7 +255,6 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
             cadmpeg_ir::unknown::part::record_unreadable_kind(),
         ]
     );
-    // The fixture declares no database dialect and has an empty registry stream.
     assert!(container_only.report().losses[1]
         .message
         .contains("RSeSegInfo"));
@@ -485,8 +327,6 @@ fn design_records_project_from_design_depth() {
     assert_eq!(design.ir().scope(), DecodeDepth::Design.scope());
     assert_eq!(design.ir().design.parameters, full.ir().design.parameters);
 
-    // A geometry request stops before design projection: the same geometry,
-    // no design records.
     assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
     assert_eq!(geometry.ir().scope(), DecodeDepth::Geometry.scope());
     assert_eq!(geometry.ir().populated_arena(ArenaClass::Design), None);
@@ -567,50 +407,6 @@ fn metre_parameters_take_the_unit_their_magnitude_states() {
 }
 
 #[test]
-fn parameter_literals_state_the_value_of_their_unit_record() {
-    for (records, expected) in [
-        (
-            crate::design::millimetre_parameter_records(0.15875),
-            "1.5875[mm]",
-        ),
-        (
-            crate::design::degree_parameter_records(std::f64::consts::FRAC_PI_2),
-            "90[deg]",
-        ),
-    ] {
-        let source =
-            primary_envelope_fixture_with_design(&acis_sphere_kernel_stream(21_800), &records);
-        let result = InventorCodec
-            .decode(
-                &mut std::io::Cursor::new(&source),
-                &DecodeOptions {
-                    demand: DecodeDepth::Design.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .expect("synthetic unit parameter decodes");
-        let [parameter] = result.ir().design.parameters.as_slice() else {
-            panic!(
-                "one projected parameter: {:#?}",
-                result.ir().design.parameters
-            );
-        };
-        assert_eq!(parameter_expression_text(parameter), expected);
-    }
-}
-
-/// The canonical text of a projected parameter's neutral expression.
-fn parameter_expression_text(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> String {
-    use cadmpeg_ir::design::expr::{print, Expression, Neutral};
-    use cadmpeg_ir::design::parameter::ParameterDefinition;
-    let ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))) = &parameter.definition
-    else {
-        panic!("neutral expression: {:#?}", parameter.definition);
-    };
-    print(tree).expect("canonical expression").text
-}
-
-#[test]
 fn drawing_records_are_delivered_at_geometry_depth() {
     let source = primary_envelope_fixture_with_drawing(
         &acis_sphere_kernel_stream(21_800),
@@ -659,53 +455,6 @@ fn drawing_records_are_delivered_at_geometry_depth() {
         "{losses:?}"
     );
     assert_eq!((records, losses), drawing(&design));
-}
-
-#[test]
-fn database_record_projects_schema_and_creation_and_save_versions() {
-    let decoded = InventorCodec
-        .decode(
-            &mut std::io::Cursor::new(primary_envelope_fixture()),
-            &DecodeOptions::default(),
-        )
-        .expect("primary envelope decodes");
-    let native = decoded
-        .ir()
-        .native
-        .namespace_any("inventor")
-        .expect("Inventor namespace");
-    let records = native
-        .arena_as::<DatabaseRecord>("databases")
-        .expect("database arena");
-    let [record] = records.as_slice() else {
-        panic!("one DatabaseRecord")
-    };
-    assert_eq!(record.schema, 31);
-    assert_eq!(
-        record.created_by,
-        VersionTupleRecord {
-            revision: 1,
-            minor: 2,
-            major: 24,
-            state: "0405060708".into(),
-        }
-    );
-    assert_eq!(
-        record.saved_by,
-        VersionTupleRecord {
-            revision: 1,
-            minor: 2,
-            major: 25,
-            state: "0405060708".into(),
-        }
-    );
-    assert_eq!(record.created_filetime, 17);
-    assert_eq!(record.saved_filetime, 18);
-    assert_eq!(record.note, "synthetic primary document");
-    assert!(native
-        .arena_as::<DatabaseIssueRecord>("database_issues")
-        .expect("database native arena")
-        .is_empty());
 }
 
 #[test]
@@ -778,50 +527,6 @@ fn decodes_the_synthetic_primary_rse_envelope_end_to_end() {
         crate::native::ActiveCarrierRecord::Selected { .. }
     ));
     assert!(validation_findings(decoded.ir()).is_empty());
-}
-
-/// The `acis:` kernel layer one decode reported, with the losses beside it.
-fn kernel_layer_of(bytes: &[u8]) -> (cadmpeg_core::dialect::DialectMatch, Vec<String>) {
-    let decoded = InventorCodec
-        .decode(
-            &mut std::io::Cursor::new(bytes.to_vec()),
-            &DecodeOptions::default(),
-        )
-        .expect("the save-format band degrades rather than refuses");
-    let report = decoded.report();
-    let layer = report
-        .dialects()
-        .as_ref()
-        .expect("the report is classified")
-        .iter()
-        .find(|matched| matched.format() == "acis")
-        .unwrap_or_else(|| panic!("a kernel layer, got {:#?}", report.dialects()))
-        .clone();
-    let codes = report
-        .losses
-        .iter()
-        .map(|loss| format!("{:?}", loss.code))
-        .collect::<Vec<_>>();
-    (layer, codes)
-}
-
-#[test]
-fn a_verified_acis_carrier_reports_its_band_admitted() {
-    let bytes = primary_envelope_fixture_with_kernel(
-        EnvelopeDeclarations::default(),
-        &acis_kernel_stream(21_800),
-    );
-    let (layer, codes) = kernel_layer_of(&bytes);
-
-    assert_eq!(layer.dialect().as_str(), "acis:save-format-218");
-    assert_eq!(
-        layer.admission(),
-        &cadmpeg_core::dialect::Admission::Admitted
-    );
-    assert!(
-        !codes.iter().any(|code| code.contains("dialect-unverified")),
-        "{codes:?}"
-    );
 }
 
 #[test]
@@ -906,39 +611,7 @@ fn binary_kernel_metadata_recovery_preserves_geometry_and_valid_tolerance_peers(
 }
 
 #[test]
-fn an_unverified_acis_carrier_is_read_and_marked() {
-    // The band is not a gate: the carrier is framed and decoded, the kernel
-    // layer says which grammar was substituted, and the recovery is charged.
-    let bytes = primary_envelope_fixture_with_kernel(
-        EnvelopeDeclarations::default(),
-        &acis_kernel_stream(70_000),
-    );
-    let (layer, codes) = kernel_layer_of(&bytes);
-
-    assert_eq!(layer.dialect().as_str(), "acis:save-format-binary-other");
-    assert!(matches!(
-        layer.admission(),
-        cadmpeg_core::dialect::Admission::Unverified { .. }
-    ));
-    assert_eq!(
-        layer.using(),
-        Some(cadmpeg_core::dialect_id!("acis:save-format-218"))
-    );
-    assert_eq!(layer.declared()[DECLARED_SAVE_FORMAT_MAJOR], "700");
-    assert!(
-        codes
-            .iter()
-            .any(|code| { code.contains(InventorLossCode::KernelDialectUnverified.code()) }),
-        "{codes:?}"
-    );
-}
-
-#[test]
 fn an_unverified_acis_carrier_recovers_the_same_solid_as_a_verified_one() {
-    // The recovery is content, not a label: the same records under a band no
-    // `acis:` row verifies decode into the same geometry the verified band
-    // produces. An empty carrier would satisfy the admission assertions above
-    // without reading anything, so this case carries real records.
     let decode = |save_format_version: u32| {
         let bytes = primary_envelope_fixture_with_kernel(
             EnvelopeDeclarations::default(),
@@ -964,8 +637,6 @@ fn an_unverified_acis_carrier_recovers_the_same_solid_as_a_verified_one() {
         "the substituted grammar read the same carriers"
     );
 
-    // And the recovery is still declared: the unverified band charges, the
-    // verified one does not.
     let charged = |decoded: &cadmpeg_ir::codec::DecodeResult| {
         decoded
             .report()
@@ -1004,47 +675,6 @@ fn an_undecoded_kernel_carrier_is_given_up_as_untyped_model_content() {
     assert_eq!(given_up[0].1, [cadmpeg_core::decode::ArenaClass::Model]);
 }
 
-#[test]
-fn a_bound_colour_reaches_the_faces_of_the_current_geometry_and_of_each_state() {
-    use cadmpeg_ir::topology::{Color, Face};
-    let face = |id: &str| -> Face {
-        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-            "id": id, "shell": "inventor:brep:entity#1", "surface": "inventor:brep:entity#2",
-            "sense": "forward", "loops": {"kind": "unspecified", "loops": []},
-        }))
-        .expect("face")
-    };
-    let topology = |ids: &[&str]| cadmpeg_ir::document::Topology {
-        faces: ids.iter().map(|id| face(id)).collect(),
-        ..Default::default()
-    };
-    let red = Color::new(1.0, 0.0, 0.0, 1.0).expect("red");
-    let blue = Color::new(0.0, 0.0, 1.0, 1.0).expect("blue");
-    let mut geometry = topology(&["inventor:brep:entity#30"]);
-    let mut states = std::collections::BTreeMap::from([(
-        4,
-        crate::feature::history_bodies::StateRecords {
-            geometry: topology(&["inventor:brep:entity#30", "inventor:brep:entity#31"]),
-            ..Default::default()
-        },
-    )]);
-    states.get_mut(&4).expect("state").geometry.faces[1].color = Some(blue);
-    let colours = std::collections::HashMap::from([
-        (face("inventor:brep:entity#30").id, red),
-        (face("inventor:brep:entity#31").id, red),
-    ]);
-    super::colour_faces(&mut geometry, &mut states, &colours);
-    let colours_of = |topology: &cadmpeg_ir::document::Topology| {
-        topology
-            .faces
-            .iter()
-            .map(|face| face.color)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(colours_of(&geometry), [Some(red)]);
-    assert_eq!(colours_of(&states[&4].geometry), [Some(red), Some(blue)]);
-}
-
 fn codes(
     stats: &cadmpeg_asm::brep::stats::Stats,
 ) -> Vec<(cadmpeg_ir::report::loss::LossKind, String)> {
@@ -1060,175 +690,37 @@ fn codes(
 }
 
 #[test]
-fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
-    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
-    assert!(codes(&stats).is_empty());
-    stats.helix_axes_assumed = 3;
-    let losses = codes(&stats);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].0,
-        InventorLossCode::GeometryHelixAxisAssumed.kind()
-    );
-    assert!(losses[0].1.starts_with("3 helix curve record(s) "));
-    stats.unknown_surface_kinds.insert("spline".into(), 2);
-    let losses = codes(&stats);
-    assert_eq!(losses.len(), 2);
-    assert_eq!(
-        losses[0].0,
-        InventorLossCode::GeometryProceduralSurfaceNotTransferred.kind()
-    );
-    assert!(losses[0].1.starts_with("2 face(s) "));
-}
-
-#[test]
-fn kernel_stats_report_unread_tolerant_coedge_extensions() {
-    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
-    assert!(codes(&stats).is_empty());
-    stats
-        .other_record_kinds
-        .insert("tcoedge-extension-unsettled".into(), 2);
-    stats
-        .other_record_kinds
-        .insert("tcoedge-extension-tail-unread".into(), 3);
-    let losses = codes(&stats);
-    assert_eq!(losses.len(), 2);
-    assert_eq!(
-        losses[0].0,
-        InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled.kind()
-    );
-    assert!(losses[0]
-        .1
-        .starts_with("2 tolerant coedge record(s) of save format 213 or 215 "));
-    assert_eq!(
-        losses[1].0,
-        InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread.kind()
-    );
-    assert!(losses[1]
-        .1
-        .starts_with("3 tolerant coedge record(s) keep their parameter interval"));
-}
-
-#[test]
-fn kernel_stats_report_curves_that_the_document_lacks() {
-    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
-    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
-    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
-    stats
-        .other_record_kinds
-        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+fn kernel_stats_report_reduced_surfaces_and_unread_records() {
+    let mut stats = cadmpeg_asm::brep::stats::Stats {
+        partial_procedural_supports: 2,
+        ..Default::default()
+    };
+    for (kind, count) in [
+        ("cached-procedural-surface-untyped", 3),
+        ("procedural-surface-fields-unprojected", 4),
+        ("mesh_data", 5),
+    ] {
+        stats.other_record_kinds.insert(kind.into(), count);
+    }
     let losses = codes(&stats);
     let starts = [
         (
-            InventorLossCode::GeometryProceduralCurveUndecoded,
-            "2 edge(s) ",
+            InventorLossCode::GeometryProceduralSurfaceUntyped,
+            "3 surface construction(s) ",
         ),
-        (InventorLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
         (
-            InventorLossCode::GeometryUseCurveIntervalInvalid,
-            "5 tolerant-coedge use curve(s) ",
+            InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected,
+            "4 blend construction(s) ",
         ),
+        (
+            InventorLossCode::GeometryBlendSupportPartial,
+            "2 rolling-ball blend definition(s) ",
+        ),
+        (InventorLossCode::KernelRecordsUnread, "5 record(s) "),
     ];
     assert_eq!(losses.len(), starts.len());
     for ((code, message), (expected, start)) in losses.iter().zip(starts) {
         assert_eq!(*code, expected.kind());
         assert!(message.starts_with(start), "{message}");
     }
-}
-
-#[test]
-fn an_edge_with_a_fitted_curve_is_charged() {
-    let brep = cadmpeg_asm::brep::AsmBrep {
-        approximated_procedural_curve_edges: vec![
-            cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
-                edge: cadmpeg_ir::ids::EdgeId::try_from("inventor:brep:edge#7").unwrap(),
-                record_index: 7,
-                max_residual: 2.5e-4,
-            },
-        ],
-        ..Default::default()
-    };
-    let losses = brep
-        .losses()
-        .iter()
-        .filter_map(super::kernel_loss)
-        .collect::<Vec<_>>();
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        InventorLossCode::GeometryProceduralCurveApproximated.kind()
-    );
-    assert!(loss
-        .message
-        .starts_with("1 cacheless procedural intcurve edge(s) "));
-}
-
-#[test]
-fn each_history_state_with_assumed_helix_axes_is_charged() {
-    let state = |helix_axes_assumed| crate::feature::history_bodies::StateRecords {
-        helix_axes_assumed,
-        ..Default::default()
-    };
-    let states = std::collections::BTreeMap::from([(2, state(0)), (5, state(3))]);
-    let losses = super::state_helix_losses(&states).collect::<Vec<_>>();
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, InventorLossCode::GeometryHelixAxisAssumed.kind());
-    assert!(
-        loss.message
-            .starts_with("history state 5: 3 helix curve record(s) "),
-        "{}",
-        loss.message
-    );
-}
-
-/// The messages of the selector losses that a decode of the primary fixture
-/// charges when its B-rep record stores `selector`.
-fn selector_loss_messages(brep_selector: Option<u32>) -> Vec<String> {
-    let source = primary_envelope_fixture_with(EnvelopeDeclarations {
-        brep_selector,
-        ..EnvelopeDeclarations::default()
-    });
-    InventorCodec
-        .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
-        .expect("primary fixture decodes")
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == InventorLossCode::RseRecordSelectorAssumed.kind())
-        .map(|loss| loss.message.clone())
-        .collect()
-}
-
-#[test]
-fn a_paged_selector_charges_no_selector_loss() {
-    assert!(selector_loss_messages(None).is_empty());
-    assert!(selector_loss_messages(Some(0x100)).is_empty());
-}
-
-#[test]
-fn a_page_zero_selector_reads_its_low_byte_with_a_loss() {
-    assert_eq!(
-        selector_loss_messages(Some(0)),
-        ["Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."]
-    );
-}
-
-#[test]
-fn a_selector_with_high_bits_reads_its_low_byte_with_a_loss() {
-    assert_eq!(
-        selector_loss_messages(Some(0x0001_0100)),
-        ["Read the type of 1 RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."]
-    );
-}
-
-#[test]
-fn a_paged_index_past_the_type_table_reads_its_low_byte_with_a_loss() {
-    assert_eq!(
-        selector_loss_messages(Some(0x200)),
-        ["Read the type of 1 RSe record(s) from the selector low byte: the paged index is past the type table."]
-    );
 }

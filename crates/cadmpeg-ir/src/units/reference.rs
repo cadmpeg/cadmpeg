@@ -8,30 +8,19 @@
 use super::UnitVector3;
 use crate::math::Vector3;
 
-/// The model axis that a rule starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Seed {
-    /// The axis with the smallest component along the normal, the first one
-    /// of equals.
     LeastAligned,
-    /// Model x, or model y where the x component of the normal reaches
-    /// [`NEAR_X`].
     XUnlessNear,
 }
 
-/// How a rule brings its seed into the plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Square {
-    /// The seed less its part along the normal.
     Projected,
-    /// The normal cross the seed.
     NormalCrossSeed,
-    /// The seed cross the normal.
     SeedCrossNormal,
 }
 
-/// The x component of a unit normal from which [`Seed::XUnlessNear`] starts
-/// at model y.
 const NEAR_X: f64 = 0.9;
 
 /// The rule by which a source derives the x axis of a plane, an axis or a
@@ -64,7 +53,8 @@ impl ReferenceRule {
     pub const SLDPRT_MATE: Self = Self::new(Seed::XUnlessNear, Square::SeedCrossNormal);
     /// An axis or a joint of a `SolidCraft` document. The rule gives +x for +z.
     pub const SOLIDCRAFT_AXIS: Self = Self::new(Seed::XUnlessNear, Square::Projected);
-    /// A Solid Edge reference plane. The rule gives +y for +z.
+    /// A Solid Edge reference plane, or a plane that an assembly relation
+    /// picks. The rule gives +y for +z.
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of a STEP CSG primitive. The rule gives +y for +z.
     pub const STEP_CSG: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
@@ -97,13 +87,10 @@ impl ReferenceRule {
     }
 }
 
-/// The least-aligned model axis projected into the plane of the unit vector
-/// `normal`, at unit length.
 pub(crate) fn shared(normal: Vector3) -> Vector3 {
     divided_by_norm(UnitVector3(normal).perpendicular_part(least_aligned(normal)))
 }
 
-/// The model axis with the smallest component along `normal`.
 fn least_aligned(normal: Vector3) -> Vector3 {
     if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
         Vector3::new(1.0, 0.0, 0.0)
@@ -125,8 +112,6 @@ mod tests {
     use crate::math::Vector3;
     use crate::units::UnitVector3;
 
-    /// Every rule of the table with its answers for the normals +z, +x and
-    /// (0.6, 0, 0.8). The two seeds differ only for the last one.
     const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 13] = [
         (
             ReferenceRule::ALIBRE_DATUM,

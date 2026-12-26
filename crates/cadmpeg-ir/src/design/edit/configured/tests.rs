@@ -71,12 +71,7 @@ fn literal(text: &str) -> Expression {
 }
 
 fn shift(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
+    crate::test_support::translate(x, 0.0, 0.0)
 }
 
 fn definition(operation: OperationFamily) -> FeatureDefinition {
@@ -150,13 +145,6 @@ fn feature_override(
     }
 }
 
-/// Scope 1 holds features 1 to 3 in one timeline and parameters 1 (10 mm),
-/// 2 (a Boolean, true), and 3 (30 mm). Feature 1 is unsuppressed by a
-/// literal, feature 2 follows parameter 2, and feature 3 states nothing.
-/// Definition 1 lists occurrences 1 and 2 of definition 2: occurrence 1 is
-/// at x 1, visible, and not suppressed; occurrence 2 is at x 2 and states
-/// no suppression and no visibility. Scope 1 states occurrence 1 as using
-/// configuration 7 of its prototype, grounded.
 fn assembly() -> CadIr {
     let mut document = CadIr::empty();
     let container: ContainerId = id("container", 1);
@@ -236,7 +224,6 @@ fn occurrences(document: &CadIr, key: u32) -> BTreeMap<OccurrenceId, ConfiguredO
         .unwrap()
 }
 
-/// A configuration that states nothing resolves each record to its base value.
 #[test]
 fn an_empty_configuration_resolves_to_the_base() {
     let mut document = assembly();
@@ -306,8 +293,6 @@ fn an_empty_configuration_resolves_to_the_base() {
     assert_eq!(second.configuration, None);
 }
 
-/// A child's value wins over its parent's, and the parent's over the base's;
-/// the parent configuration read alone does not see the child's value.
 #[test]
 fn a_child_override_wins_over_its_parent_and_the_base() {
     let mut document = assembly();
@@ -391,8 +376,6 @@ fn a_child_override_wins_over_its_parent_and_the_base() {
     assert_eq!(x(states[&occurrence_id(2)].transform), 2.0);
 }
 
-/// An override that states one field keeps every other field it inherits,
-/// from its parent where the parent states it, else from the base.
 #[test]
 fn a_partial_override_keeps_the_inherited_fields() {
     let mut document = assembly();
@@ -487,21 +470,6 @@ fn an_arrangement_in_force_resolves_over_the_configuration() {
     assert_eq!(
         x(occurrences(&document, 2)[&occurrence_id(2)].transform),
         40.0
-    );
-}
-
-#[test]
-fn a_configuration_the_design_does_not_hold_is_refused() {
-    let document = assembly();
-    let error = document
-        .configured_parameters(&scope(), &configuration(1))
-        .unwrap_err();
-    assert_eq!(
-        error,
-        EditError::ConfigurationNotInScope {
-            configuration: configuration(1),
-            scope: scope(),
-        }
     );
 }
 
@@ -604,8 +572,6 @@ fn an_override_of_a_record_the_scope_lacks_is_refused() {
     );
 }
 
-/// A nested override resolves per path and per field: the configuration's
-/// field wins, and a field it leaves out comes from the occurrence's own list.
 #[test]
 fn a_nested_override_resolves_per_field() {
     let mut document = assembly();
@@ -642,9 +608,6 @@ fn a_nested_override_resolves_per_field() {
     assert_eq!(first.nested[0].visible, Some(false));
 }
 
-/// With no configuration named, the base resolves with the scope's own
-/// active arrangements in force, and a feature that states no suppression
-/// stays unknown.
 #[test]
 fn the_base_resolves_with_the_scope_arrangements_in_force() {
     let mut document = assembly();

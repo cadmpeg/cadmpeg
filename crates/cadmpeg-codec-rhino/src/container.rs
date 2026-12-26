@@ -31,7 +31,6 @@ use crate::objects::{
     degraded_object_record, parse_object_record, resolve_identities, ObjectRecord,
 };
 use crate::wire::Uuid;
-/// Maximum direct table records retained or described in one document.
 const TABLE_RECORD_CAP: usize = 1 << 20;
 
 const TCODE_COMMENT: u32 = 0x0000_0001;
@@ -99,12 +98,9 @@ const TCODE_RENDER_USERDATA: u32 = 0x2000_8136;
 const TCODE_HISTORICAL_UNUSED_SETTINGS: u32 = 0x2000_803e;
 const TCODE_ANONYMOUS: u32 = 0x4000_8000;
 
-/// A bounded record descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Record {
-    /// Record typecode.
     pub(crate) typecode: u32,
-    /// Complete chunk range, including header and checksum.
     pub(crate) range: std::ops::Range<usize>,
     form: RecordBody,
 }
@@ -162,24 +158,18 @@ impl Record {
     }
 }
 
-/// A complete direct table record whose payload has no typed owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OpaqueRecord {
-    /// Containing table typecode.
     pub(crate) table_typecode: u32,
-    /// Complete record descriptor.
     pub(crate) record: Record,
 }
 
 impl OpaqueRecord {
-    /// The id of this record's retained source record.
     pub(crate) fn id(&self) -> UnknownId {
         opaque_record_id(self.table_typecode, &self.record)
     }
 }
 
-/// The id of the retained source record of `record` in the table of
-/// `table_typecode`.
 pub(crate) fn opaque_record_id(table_typecode: u32, record: &Record) -> UnknownId {
     let table_key = table_typecode.to_be_bytes();
     let record_key = record.typecode.to_be_bytes();
@@ -194,8 +184,6 @@ pub(crate) fn opaque_record_id(table_typecode: u32, record: &Record) -> UnknownI
     )
 }
 
-/// The id of the retained source record of the object record at
-/// `source_order`.
 pub(crate) fn object_record_id(source_order: usize) -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "record"),
@@ -212,10 +200,6 @@ pub(crate) const VIEW_RECORD_PART: &str = "view-record";
 /// The part a record of the V1 flat stream is (`rhino_3dm.md` §21).
 pub(crate) const V1_RECORD_PART: &str = "v1-record";
 
-/// Gives up the framed record of `kind` at `range` of `data` for `cause`,
-/// with the text `error`. The part keeps the length and digest of the
-/// record's bytes until [`commit_given_up`] commits it. The part links to
-/// `holder`, the document record that contains it, when there is one.
 pub(crate) fn give_up_retained(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -256,9 +240,8 @@ pub(crate) fn commit_given_up(
     data: &[u8],
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-    given_up: Vec<GivenUpPart>,
+    mut given_up: Vec<GivenUpPart>,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::with_capacity(given_up.len());
     let mut coverage = std::collections::BTreeMap::new();
     let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
         let spans = coverage
@@ -287,7 +270,7 @@ pub(crate) fn commit_given_up(
             cover(kept.stream(), kept.offset(), kept.end_offset(), true);
         }
     }
-    for mut part in given_up {
+    for part in &mut given_up {
         let record = part.retained();
         let (start, end, length) = (record.offset(), record.end_offset(), record.byte_len());
         let covered = cover(record.stream(), start, end, false);
@@ -313,14 +296,10 @@ pub(crate) fn commit_given_up(
         if part.retained().data().is_some() {
             cover(part.retained().stream(), start, end, true);
         }
-        losses.push(part.commit(ctx, ir, fidelity)?);
     }
-    Ok(losses)
+    GivenUpPart::commit_all(given_up, ctx, ir, fidelity)
 }
 
-/// Gives up the framed object record at `source_order`, spanning `range`,
-/// for `cause`, with the text `error`. Its object record in the document
-/// contains the part.
 pub(crate) fn give_up_object_record(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -340,8 +319,6 @@ pub(crate) fn give_up_object_record(
     )
 }
 
-/// Gives up the framed table record `record` for `cause`, with the text
-/// `error`.
 pub(crate) fn give_up_table_record(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -360,42 +337,26 @@ pub(crate) fn give_up_table_record(
     )
 }
 
-/// Losses, opaque records and given-up parts from one native-arena install
-/// pass.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct NativeInstall {
-    /// Losses from records that could not be transferred.
     pub(crate) losses: Vec<LossNote>,
-    /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
     /// Framed records given up as parts (CADIR §3.3).
     pub(crate) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
-/// A table descriptor whose body is a strict sub-range of its chunk range.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Table {
-    /// Table typecode.
     pub(crate) typecode: u32,
-    /// Complete table chunk range.
     range: std::ops::Range<usize>,
-    /// Table body range, excluding the table header and checksum.
     body: std::ops::Range<usize>,
-    /// Chunk bytes outside the body: the header and any checksum.
     framing: NonZeroU32,
-    /// Direct records in the table.
     pub(crate) records: Vec<Record>,
-    /// Number of direct records, including compactly summarized records.
     record_count: usize,
-    /// Object record typecode counts discovered without class parsing.
     object_typecodes: BTreeMap<u32, usize>,
 }
 
 impl Table {
-    /// A table whose `body` lies strictly inside its chunk `range`.
-    ///
-    /// Absent when the body escapes the range, fills it exactly, or leaves
-    /// more framing bytes than a `u32` counts.
     pub(crate) fn new(
         typecode: u32,
         range: std::ops::Range<usize>,
@@ -419,53 +380,36 @@ impl Table {
         })
     }
 
-    /// Complete table chunk range.
     fn range(&self) -> &std::ops::Range<usize> {
         &self.range
     }
 
-    /// Table body bytes inside `data`, absent when the body is out of view.
     fn body_bytes<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
         data.get(self.body.clone())
     }
 
-    /// Table body range, excluding the table header and checksum.
     fn body(&self) -> &std::ops::Range<usize> {
         &self.body
     }
 
-    /// Table chunk bytes outside the body: the header and any checksum.
     fn framing(&self) -> NonZeroU32 {
         self.framing
     }
 }
 
-/// The result of scanning a complete supported container.
-///
-/// `data` borrows the root bytes from the decode arena without copying them.
 #[derive(Debug, Clone)]
 pub(crate) struct Scan<'a> {
-    /// Complete input bytes, borrowed from the session root view.
     pub(crate) data: &'a [u8],
-    /// Parsed archive version.
     pub(crate) archive: ArchiveVersion,
-    /// Tables in source order.
     pub(crate) tables: Vec<Table>,
-    /// All object records in source order.
     pub(crate) objects: Vec<ObjectRecord>,
-    /// Direct table records retained as opaque source data.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
-    /// Parsed instance definitions and recoverable definition diagnostics.
     pub(crate) definitions: DefinitionScan,
-    /// Decoded built-in history records in source order.
     pub(crate) history: Vec<crate::history::HistoryRecord>,
-    /// Recoverable checksum and unknown-record notes.
     pub(crate) warnings: Diagnostics,
-    /// Typed metadata decoded from property, setting, and layer records.
     pub(crate) metadata: crate::settings::DocumentMetadata,
 }
 
-/// Borrows the session root bytes after the shared input budget admitted them.
 fn acquire(root: View<'_>) -> &[u8] {
     root.window()
 }
@@ -644,7 +588,6 @@ fn mesh_checksum_children(
     Ok(children)
 }
 
-/// Skips the direct mesh-parameter prefix and returns its nested `SubD` child.
 fn mesh_subd_checksum_child(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -682,11 +625,6 @@ fn mesh_subd_checksum_child(
     )?))
 }
 
-/// Returns the modern anonymous render-settings child, when present.
-///
-/// Legacy V5 render settings are direct fields beginning with an integer
-/// version. Modern V6-and-later settings begin with one anonymous chunk; a
-/// direct suffix after that child remains part of the outer checksum.
 fn render_settings_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -701,7 +639,6 @@ fn render_settings_checksum_children(
     Ok(vec![child])
 }
 
-/// Returns the complete nested chunks in a settings-attributes body.
 fn settings_attributes_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -896,7 +833,6 @@ fn compressed_preview_buffer_child(
     }
 }
 
-/// Takes one long anonymous child and records its complete range.
 fn take_anonymous_checksum_child(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
@@ -915,7 +851,6 @@ fn take_anonymous_checksum_child(
     Ok(child.range())
 }
 
-/// Returns the optional record-header child inside a user-table UUID record.
 fn user_table_uuid_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -940,11 +875,6 @@ fn user_table_uuid_checksum_children(
     Ok(vec![child.range()])
 }
 
-/// Returns the complete nested chunks after a counted view-list prefix.
-///
-/// The list CRC covers the count and any direct suffix bytes, but not these
-/// complete child chunks. A malformed child has no recoverable checksum range;
-/// the owning view parser reports that framing failure separately.
 fn list_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -979,11 +909,6 @@ fn list_checksum_children(
     Ok(children)
 }
 
-/// Returns the complete plugin-reference chunks after the packed
-/// version/count prefix.
-///
-/// The plugin-list CRC covers the prefix and any direct suffix bytes, but not
-/// these complete anonymous child chunks.
 fn plugin_list_checksum_children(
     data: &[u8],
     chunk: &crate::chunks::Chunk,
@@ -1150,8 +1075,6 @@ fn count_object_typecode(counts: &mut BTreeMap<u32, usize>, typecode: u32) {
     *counts.entry(typecode).or_insert(0) += 1;
 }
 
-/// Discover the writer's boolean encoding before interpreting object records.
-/// Only the first properties table owns these semantics, wherever it occurs.
 fn first_writer_version(
     data: &[u8],
     archive: ArchiveVersion,
@@ -1457,7 +1380,6 @@ fn scan_with_record_limit<'a>(
     ))
 }
 
-/// Test-only: leak `data` so the borrowed [`Scan`] is `'static`.
 #[cfg(test)]
 pub(crate) fn scan_owned(data: Vec<u8>) -> Result<Scan<'static>, CodecError> {
     let data = Box::leak(data.into_boxed_slice());
@@ -1499,7 +1421,6 @@ fn push_container_note(notes: &mut Vec<String>, value: std::fmt::Arguments<'_>) 
     notes.push(value.to_string());
 }
 
-/// Build the format-neutral container summary.
 fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     let mut entries = Vec::new();
     for table in &scan.tables {
@@ -1546,7 +1467,6 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let mut classes = BTreeMap::<Uuid, (usize, usize)>::new();
     for object in &scan.objects {
-        // The container report groups degraded records under the nil class UUID.
         let class_uuid = object.class_uuid().unwrap_or_else(Uuid::nil);
 
         let entry = classes.entry(class_uuid).or_insert((0, 0));
@@ -1597,23 +1517,16 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     )
 }
 
-/// Classifies a scanned archive.
-///
-/// Every report this module builds from a [`Scan`] goes through here, so the
-/// container summary, the container-only report, and the source metadata all
-/// carry the same match.
 pub(crate) fn dialect_match(scan: &Scan<'_>) -> DialectMatch {
     scan.archive
         .classify(scan.metadata.properties.writer_version)
 }
 
-/// What the container scan states of the file before any record is decoded.
 struct ScanFindings {
     losses: Vec<LossNote>,
     notes: Vec<String>,
 }
 
-/// The findings that inspection and a container-only decode both report.
 fn scan_findings(scan: &Scan<'_>, matched: &DialectMatch) -> ScanFindings {
     let mut notes = Vec::new();
     push_container_note(
@@ -1636,7 +1549,6 @@ fn scan_findings(scan: &Scan<'_>, matched: &DialectMatch) -> ScanFindings {
     ScanFindings { losses, notes }
 }
 
-/// The losses of the irregularities that the container scan passed over.
 pub(crate) fn warning_losses<'s>(scan: &'s Scan<'_>) -> impl Iterator<Item = LossNote> + 's {
     scan.warnings.iter().map(|diagnostic| {
         diagnostic
@@ -1646,13 +1558,9 @@ pub(crate) fn warning_losses<'s>(scan: &'s Scan<'_>) -> impl Iterator<Item = Los
     })
 }
 
-/// Path-specific source attributes supplied to the single metadata builder.
 pub(crate) enum SourceMetaDetail<'a> {
-    /// Facts available from the flat V1 archive.
     FlatLegacyArchive,
-    /// Facts reported only by container inspection.
     ContainerOnly(&'a Scan<'a>),
-    /// Facts reported only after full decoding.
     Full {
         scan: &'a Scan<'a>,
         attributes: BTreeMap<NonBlankString, String>,
@@ -1672,7 +1580,6 @@ fn insert_source_meta_attribute(
     Ok(())
 }
 
-/// Builds source metadata; `primary` is the one author of the document's identity.
 pub(crate) fn source_meta(
     primary: DialectMatch,
     detail: SourceMetaDetail<'_>,
@@ -1715,7 +1622,6 @@ fn chunked_source_attributes(
     Ok(())
 }
 
-/// Build an empty current-version IR and a container-only report.
 pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecError> {
     let primary = dialect_match(scan);
     let ScanFindings { losses, notes } = scan_findings(scan, &primary);
@@ -1735,7 +1641,6 @@ pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecErr
     })
 }
 
-/// Inspect a Rhino stream, applying the version-specific scan depth.
 pub(crate) fn inspect(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -1743,8 +1648,6 @@ pub(crate) fn inspect(
     let data = acquire(root);
     let header = parse_header(data).map_err(framing_error)?;
     if !header.archive_version.is_chunked() {
-        // The properties table is not read on this path, so no openNURBS
-        // writer-version stamp is declared.
         let matched = header.archive_version.classify(None);
         let mut losses = Vec::new();
         if let Some(loss) = crate::dialect::admission_loss(&matched) {
@@ -1766,7 +1669,6 @@ pub(crate) fn inspect(
     Ok(summarize(&scan(ctx, data)?))
 }
 
-/// Decode a Rhino stream according to the supported container depth.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -1775,7 +1677,7 @@ pub(crate) fn decode(
     let data = acquire(root);
     let header = parse_header(data).map_err(framing_error)?;
     if header.archive_version == ArchiveVersion::V1 {
-        return crate::legacy::decode_v1(ctx, token, data);
+        return crate::legacy::decode_v1(crate::mesh::MeshExpand::new(ctx, root), token);
     }
     let scan = scan(ctx, data)?;
     if ctx.container_only() && scan.archive.is_chunked() {

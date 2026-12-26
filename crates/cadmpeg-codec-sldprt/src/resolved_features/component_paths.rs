@@ -10,12 +10,21 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{HashMap, HashSet};
 
-/// The object source of the feature that `component` names.
 fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
     View::u32_le_at(
         component.type_signature.as_ref(),
         signature::NATIVE_FEATURE_OBJECT_ID,
     )
+}
+
+pub(super) fn same_component_path_semantics(
+    left: &[FeatureInputComponentPathEntry],
+    right: &[FeatureInputComponentPathEntry],
+) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            component_source(left) == component_source(right) && left.local_id == right.local_id
+        })
 }
 
 pub(super) fn component_path_features(
@@ -35,7 +44,6 @@ pub(super) fn component_path_features(
     result
 }
 
-/// The features of the last component of the path that names any.
 pub(super) fn path_terminal<'a>(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'a>,
@@ -63,8 +71,6 @@ pub(super) fn component_feature_precedes(
     }
 }
 
-/// The features that `components` name and that precede the consumer, in path
-/// order.
 pub(super) fn component_path_input_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
@@ -112,8 +118,6 @@ pub(crate) fn component_path_terminal_feature(
     Some(terminal.feature.id.clone())
 }
 
-/// The record of the profile of each extrusion that every lane places beside
-/// the same profile, by record id.
 pub(crate) fn adjacent_extrusion_profiles<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -148,12 +152,12 @@ pub(crate) fn adjacent_extrusion_profiles<'a>(
             let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
             if is_profile_feature_object(feature) {
                 NativeClassKind::ProfileFeature
-            } else if kind == NativeClassKind::Unknown
-                && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
-                    || objects
-                        .names()
-                        .of(feature)
-                        .is_some_and(|name| feature_inline_operation_fields(lane, name).is_some()))
+            } else if kind == NativeClassKind::SurfaceExtrusion
+                || kind == NativeClassKind::Unknown
+                    && (matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
+                        || objects.names().of(feature).is_some_and(|name| {
+                            feature_inline_operation_fields(lane, name).is_some()
+                        }))
             {
                 NativeClassKind::Extrusion
             } else {
@@ -338,8 +342,6 @@ pub(super) fn profile_owns_intervening_sketch_blocks<'a>(
     referenced_definitions.is_empty() || referenced_definitions == definitions
 }
 
-/// A block instance's profile feature where each lane that names the
-/// instance places it in a uniquely owned block sequence before an extrusion.
 pub(crate) fn sketch_block_hosts<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -372,7 +374,6 @@ pub(crate) fn sketch_block_hosts<'a>(
                     })
                     .unwrap_or(objects.len());
                 let blocks = &objects[index + 1..end];
-                // A profile that lists its block definitions owns them whatever feature follows.
                 let listed =
                     !blocks.is_empty() && profile.properties.contains_key("DissectableChildren");
                 if !listed
@@ -448,8 +449,6 @@ pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) ->
             .is_some_and(is_decimal_digits)
 }
 
-/// Mark each unbound sketch that repeats the profile of the one sketch feature
-/// it names.
 pub(crate) fn project_dissected_sketches(
     nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
@@ -539,9 +538,6 @@ pub(crate) fn compact_edge_selection_set_value(
     }
     value
 }
-
-#[cfg(test)]
-mod component_paths_tests;
 
 #[cfg(test)]
 mod tests;

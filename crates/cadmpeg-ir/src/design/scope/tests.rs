@@ -7,7 +7,8 @@ use cadmpeg_core::json;
 
 use super::DesignScope;
 use crate::design::read;
-use crate::ids::BodyId;
+use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_core::decode::ResourceLimits;
 
 fn scope() -> DesignScope {
@@ -86,4 +87,57 @@ fn unproduced_participates_in_the_document_content_digest_and_census() {
         crate::hash::canonical_json_sha256(&ctx, &back).unwrap(),
         crate::hash::canonical_json_sha256(&ctx, &document).unwrap()
     );
+}
+
+fn document(definitions: &[(bool, bool)]) -> crate::CadIr {
+    let mut document = crate::CadIr::empty();
+    for (at, (root, placed)) in definitions.iter().enumerate() {
+        let id = ProductDefinitionId::mint(format!("test:design:definition#{at}")).unwrap();
+        let storage = if *root {
+            Storage::File {
+                document: ExternalDocument::default(),
+                source: None,
+            }
+        } else {
+            Storage::Embedded
+        };
+        document
+            .model
+            .product_definitions
+            .push(ProductDefinition::new(id.clone(), storage));
+        if *placed {
+            document.model.occurrences.push(Occurrence::new(
+                OccurrenceId::mint(format!("test:design:occurrence#{at}")).unwrap(),
+                id.clone(),
+                None,
+            ));
+        }
+        document.design.scopes.push(DesignScope {
+            definition: id,
+            ..scope()
+        });
+    }
+    document
+}
+
+fn root_scope(definitions: &[(bool, bool)]) -> Option<usize> {
+    let document = document(definitions);
+    let root = document.root_scope()?;
+    document
+        .design
+        .scopes
+        .iter()
+        .position(|scope| scope.definition == root.definition)
+}
+
+#[test]
+fn the_root_scope_is_the_one_scope_or_that_of_the_root_definition() {
+    assert_eq!(root_scope(&[]), None);
+    assert_eq!(root_scope(&[(false, true)]), Some(0));
+    assert_eq!(root_scope(&[(false, true), (true, false)]), Some(1));
+    assert_eq!(root_scope(&[(false, false), (true, false)]), Some(1));
+    assert_eq!(root_scope(&[(false, true), (false, false)]), Some(1));
+    assert_eq!(root_scope(&[(true, true), (false, false)]), Some(1));
+    assert_eq!(root_scope(&[(false, true), (true, true)]), Some(1));
+    assert_eq!(root_scope(&[(false, true), (false, true)]), None);
 }

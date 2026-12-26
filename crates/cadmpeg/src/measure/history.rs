@@ -5,17 +5,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{NestedOverride, ProductDefinition};
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::products::{relist, NestedOverride};
 use cadmpeg_ir::report::strictness::Strictness;
-use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use serde::Serialize;
@@ -42,7 +45,6 @@ pub(super) struct MeasuredState {
 }
 
 impl MeasuredState {
-    /// The text line for this state.
     pub(super) fn line(&self) -> String {
         let at = self
             .position
@@ -56,8 +58,6 @@ impl MeasuredState {
         )
     }
 
-    /// The note that the selected state holds fewer bodies than the
-    /// document as loaded.
     pub(super) fn note(&self) -> Option<String> {
         let (document, state) = self.dropped?;
         Some(format!(
@@ -68,7 +68,6 @@ impl MeasuredState {
         ))
     }
 
-    /// The warning for a state that is not current.
     pub(super) fn warning(&self) -> Option<String> {
         if self.status == StateStatus::Current {
             return None;
@@ -135,10 +134,6 @@ impl Serialize for StateStatus {
     }
 }
 
-/// Select the measured state and install its geometry.
-///
-/// `None` measures the document as loaded. `--reject-stale` with no selector
-/// refuses a current state that is not current.
 pub(super) fn select(
     loaded: &mut LoadedDocument,
     history: &HistoryArgs,
@@ -167,8 +162,6 @@ pub(super) fn select(
     Ok(state)
 }
 
-/// The warning for a document measured as loaded whose current state is
-/// not current: an edit left the stored geometry behind its design.
 pub(super) fn stale_current_warning(ir: &CadIr) -> Option<String> {
     ir.design.scopes.iter().find_map(|scope| {
         let current = scope
@@ -209,11 +202,17 @@ fn evaluation_state(
         .resolved_evaluation_state(&id, limits)
         .map_err(resolution_error)?;
     let document_bodies = loaded.ir.geometry.bodies.len();
-    install_state(&mut loaded.ir, &resolved);
+    let poses = resolved.poses().clone();
+    install_only(&mut loaded.ir, &scope, resolved);
+    for container in &mut loaded.ir.design.containers {
+        if let Container::Ordered { rollback, .. } = container {
+            *rollback = None;
+        }
+    }
     let state_bodies = loaded.ir.geometry.bodies.len();
     if let Some(config) = &configuration {
         materialize_occurrences(&mut loaded.ir, &scope, config)?;
-        apply_poses(&mut loaded.ir, resolved.poses());
+        apply_poses(&mut loaded.ir, &poses);
         loaded.ir.finalize();
     }
     Ok(MeasuredState {
@@ -289,8 +288,6 @@ fn configuration_state(
     Ok(measured_configuration(&config, &scope, status))
 }
 
-/// The configuration `--config` names, of the scope `--scope` names where
-/// it names one, and the scope that holds it.
 fn resolve_configuration(
     ir: &CadIr,
     request: &str,
@@ -323,7 +320,7 @@ fn scope_view(
 fn scope_record<'a>(
     ir: &'a CadIr,
     scope: &ProductDefinitionId,
-) -> Result<&'a cadmpeg_ir::design::scope::DesignScope, ApplicationError> {
+) -> Result<&'a DesignScope, ApplicationError> {
     ir.design
         .scopes
         .iter()
@@ -445,12 +442,11 @@ fn install_terminal_fallback(
         .ir
         .resolved_evaluation_state(&id, limits)
         .map_err(resolution_error)?;
-    retire_scope_current_bodies(&mut loaded.ir, scope, &resolved)?;
-    install_scope(&mut loaded.ir, scope, &resolved);
-    Ok(Some(InstalledFallback {
-        status,
-        poses: resolved.poses().clone(),
-    }))
+    let poses = resolved.poses().clone();
+    let leaving = bodies_of_only(&loaded.ir, scope);
+    loaded.ir.retire_bodies(&leaving).map_err(edit_error)?;
+    install_state(&mut loaded.ir, scope, resolved);
+    Ok(Some(InstalledFallback { status, poses }))
 }
 
 fn configured_terminal_position(
@@ -458,170 +454,36 @@ fn configured_terminal_position(
     scope: &ProductDefinitionId,
     config: &ConfigurationId,
 ) -> Result<Option<Position>, ApplicationError> {
-    let timeline = ir
-        .design_dependencies()
-        .map_err(edit_error)?
-        .scope_timeline(scope);
-    let states = ir
-        .configured_feature_states(scope, config)
-        .map_err(edit_error)?;
-    let features: BTreeMap<_, _> = ir
-        .design
+    let timeline = Timelines::new(&ir.design).of(scope_record(ir, scope)?);
+    let built = timeline
         .features
         .iter()
-        .rev()
-        .map(|f| (&f.id, f))
-        .collect();
-    for entry in timeline.iter().rev() {
-        if entry.rolled_back {
-            continue;
-        }
-        let Some(feature) = features.get(&entry.feature) else {
-            continue;
-        };
-        let state = states.get(&entry.feature);
-        let suppressed = state.is_some_and(|state| state.suppressed == Some(true));
-        let operation = state
-            .and_then(|state| state.definition.as_ref())
-            .map_or(&feature.definition.operation, |def| &def.operation);
-        if suppressed || operation.cannot_change_state() {
-            continue;
-        }
-        return Ok(Some(Position::After(Member::Feature(
-            entry.feature.clone(),
-        ))));
-    }
-    Ok(None)
+        .filter(|entry| !entry.rolled_back)
+        .map(|entry| entry.feature);
+    let last = ir
+        .last_state_change(built, Some(config))
+        .map_err(edit_error)?;
+    Ok(last.map(|feature| Position::After(Member::Feature(feature.clone()))))
 }
 
-fn retire_scope_current_bodies(
-    ir: &mut CadIr,
-    scope: &ProductDefinitionId,
-    incoming: &ResolvedState,
-) -> Result<(), ApplicationError> {
-    let outgoing_positions: Vec<Position> = scope_record(ir, scope)?
-        .current
-        .iter()
-        .map(|current| current.at.clone())
-        .collect();
-    let mut outgoing_ids = BTreeSet::new();
-    let mut outgoing_bodies = BTreeSet::new();
-    for at in &outgoing_positions {
-        let state = ir
-            .resolved_current_state(scope, at)
-            .map_err(resolution_error)?;
-        collect_topology_ids(state.records(), &mut outgoing_ids);
-        for body in &state.records().bodies {
-            outgoing_bodies.insert(body.id.clone());
-        }
-    }
-    if outgoing_ids.is_empty() && outgoing_bodies.is_empty() {
-        return Ok(());
-    }
-    let mut kept_ids = BTreeSet::new();
-    collect_topology_ids(incoming.records(), &mut kept_ids);
-    let kept_bodies: BTreeSet<BodyId> = incoming
-        .records()
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    let other_states: Vec<(ProductDefinitionId, Position)> = ir
+fn bodies_of_only(ir: &CadIr, scope: &ProductDefinitionId) -> BTreeSet<BodyId> {
+    let (own, others): (Vec<_>, Vec<_>) = ir
         .design
         .scopes
         .iter()
-        .filter(|candidate| &candidate.definition != scope)
-        .flat_map(|candidate| {
-            candidate
-                .current
-                .iter()
-                .map(|current| (candidate.definition.clone(), current.at.clone()))
-        })
-        .collect();
-    for (other_scope, at) in other_states {
-        if let Ok(state) = ir.resolved_current_state(&other_scope, &at) {
-            collect_topology_ids(state.records(), &mut kept_ids);
-        }
-    }
-    let retired_ids: BTreeSet<String> = outgoing_ids.difference(&kept_ids).cloned().collect();
-    let retired_bodies: BTreeSet<BodyId> =
-        outgoing_bodies.difference(&kept_bodies).cloned().collect();
-    if !retired_ids.is_empty() {
-        remove_topology_ids(&mut ir.geometry, &retired_ids);
-    }
-    if !retired_bodies.is_empty() {
-        let spanned: BTreeSet<String> = ir
-            .spanned_definitions(scope)
-            .iter()
-            .map(|definition| (*definition).to_owned())
-            .collect();
-        for definition in &mut ir.model.product_definitions {
-            if spanned.contains(definition.id.as_str()) {
-                definition
-                    .bodies
-                    .retain(|body| !retired_bodies.contains(body));
-                for entry in &mut definition.instance_bodies {
-                    entry.bodies.retain(|body| !retired_bodies.contains(body));
-                }
-                definition
-                    .instance_bodies
-                    .retain(|entry| !entry.bodies.is_empty());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn collect_topology_ids(topology: &Topology, into: &mut BTreeSet<String>) {
-    macro_rules! collect {
-        ($($field:ident),*) => {
-            $(for record in &topology.$field {
-                into.insert(record.record_identity().to_owned());
-            })*
-        };
-    }
-    collect!(
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        subds,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
-}
-
-fn remove_topology_ids(topology: &mut Topology, retired: &BTreeSet<String>) {
-    macro_rules! prune {
-        ($($field:ident),*) => {
-            $(topology.$field.retain(|record| !retired.contains(record.record_identity()));)*
-        };
-    }
-    prune!(
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        subds,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
+        .partition(|candidate| &candidate.definition == scope);
+    let bodies = |scopes: Vec<&DesignScope>| -> BTreeSet<BodyId> {
+        scopes
+            .into_iter()
+            .flat_map(|scope| &scope.current)
+            .flat_map(|current| current.bodies.iter().cloned())
+            .collect()
+    };
+    let others = bodies(others);
+    bodies(own)
+        .into_iter()
+        .filter(|body| !others.contains(body))
+        .collect()
 }
 
 fn install_stored_fallback(
@@ -651,7 +513,7 @@ fn install_stored_fallback(
         .resolved_evaluation_state(id, limits)
         .map_err(resolution_error)?;
     let poses = resolved.poses().clone();
-    install_scope(&mut loaded.ir, scope, &resolved);
+    install_state(&mut loaded.ir, scope, resolved);
     Ok(Some(InstalledFallback { status, poses }))
 }
 
@@ -768,212 +630,28 @@ fn resource(limit: cadmpeg_core::decode::ResourceLimit) -> ApplicationError {
     .into()
 }
 
-fn install_state(ir: &mut CadIr, state: &ResolvedState) {
-    let assignments = instance_assignments(ir, state);
-    let present: BTreeSet<BodyId> = state
-        .records()
-        .bodies
-        .iter()
-        .map(|body| body.id.clone())
-        .collect();
-    let instances = instance_bodies(state);
-    ir.geometry = state.records().clone();
-    ir.design.names = state.names().clone().into();
+fn install_only(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedState) {
+    let present: BTreeSet<&BodyId> = state.owners().keys().collect();
     for definition in &mut ir.model.product_definitions {
-        definition.bodies.retain(|body| {
-            !instances.contains(body)
-                && present.contains(body)
-                && state.owners().get(body) == Some(&definition.id)
-        });
+        definition.bodies.retain(|body| present.contains(body));
         definition.instance_bodies.clear();
     }
-    install_bodies(
-        ir,
-        state
-            .owners()
-            .iter()
-            .filter(|(body, _)| !instances.contains(*body) && present.contains(*body)),
-    );
-    install_instance_bodies(ir, assignments, |_| true);
-    install_members(ir, state.members());
-    apply_poses(ir, state.poses());
+    ir.geometry = Topology::default();
+    ir.design.names = NameTable::default();
+    let poses = state.poses().clone();
+    install_state(ir, scope, state);
+    apply_poses(ir, &poses);
     ir.finalize();
 }
 
-fn install_scope(ir: &mut CadIr, scope: &ProductDefinitionId, state: &ResolvedState) {
-    let assignments = instance_assignments(ir, state);
-    let spanned: BTreeSet<String> = ir
-        .spanned_definitions(scope)
-        .iter()
-        .map(|definition| (*definition).to_owned())
-        .collect();
-    let instances = instance_bodies(state);
-    merge_topology(&mut ir.geometry, state.records());
-    let mut names = std::mem::take(&mut ir.design.names).into_entries();
-    names.extend(state.names().clone());
-    ir.design.names = names.into();
-    install_bodies(
-        ir,
-        state
-            .records()
-            .bodies
-            .iter()
-            .filter(|body| !instances.contains(&body.id))
-            .filter_map(|body| Some((&body.id, state.owners().get(&body.id)?))),
-    );
-    for definition in &mut ir.model.product_definitions {
-        if spanned.contains(definition.id.as_str()) {
-            definition.instance_bodies.clear();
-        }
-    }
-    install_instance_bodies(ir, assignments, |owner| spanned.contains(owner.as_str()));
-    install_members(ir, state.members());
-}
-
-fn instance_bodies(state: &ResolvedState) -> BTreeSet<BodyId> {
-    state
-        .instance_bodies()
-        .values()
-        .flatten()
-        .cloned()
-        .collect()
-}
-
-fn merge_topology(geometry: &mut Topology, incoming: &Topology) {
-    macro_rules! merge {
-        ($($field:ident),*) => {
-            $(merge_arena(&mut geometry.$field, &incoming.$field);)*
-        };
-    }
-    merge!(
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        subds,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves
-    );
-}
-
-fn merge_arena<T: Clone + ArenaRecord>(arena: &mut Vec<T>, incoming: &[T]) {
-    if incoming.is_empty() {
-        return;
-    }
-    let mut positions = std::collections::HashMap::with_capacity(arena.len());
-    for (index, record) in arena.iter().enumerate() {
-        positions
-            .entry(record.record_identity().to_owned())
-            .or_insert(index);
-    }
-    for record in incoming {
-        let index = *positions
-            .entry(record.record_identity().to_owned())
-            .or_insert(arena.len());
-        if index == arena.len() {
-            arena.push(record.clone());
-        } else {
-            arena[index] = record.clone();
-        }
-    }
-}
-
-fn install_bodies<'a>(
-    ir: &mut CadIr,
-    assignments: impl Iterator<Item = (&'a BodyId, &'a ProductDefinitionId)>,
-) {
-    let assignments: Vec<_> = assignments.collect();
-    let owners: BTreeMap<_, _> = assignments.iter().copied().collect();
-    install_listed(
-        ir,
-        |definition| &mut definition.bodies,
-        |body| owners.get(body).copied(),
-        assignments,
-    );
-}
-
-/// Lists each assigned id in the `list` of its owner and in no other list. An
-/// id whose owner is not a definition of `ir` keeps its places.
-fn install_listed<'a, I: Ord + Clone + 'a>(
-    ir: &mut CadIr,
-    list: fn(&mut ProductDefinition) -> &mut Vec<I>,
-    owner_of: impl Fn(&I) -> Option<&'a ProductDefinitionId>,
-    assignments: impl IntoIterator<Item = (&'a I, &'a ProductDefinitionId)>,
-) {
-    let definitions = &mut ir.model.product_definitions;
-    let positions: BTreeMap<_, _> = definitions
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(at, d)| (d.id.clone(), at))
-        .collect();
-    let mut listed = BTreeSet::new();
-    for (at, definition) in definitions.iter_mut().enumerate() {
-        list(definition).retain(|id| {
-            let Some(&owner) = owner_of(id).and_then(|owner| positions.get(owner)) else {
-                return true;
-            };
-            if owner != at {
-                return false;
-            }
-            listed.insert(id.clone());
-            true
-        });
-    }
-    for (id, owner) in assignments {
-        if let Some(&at) = positions.get(owner) {
-            if listed.insert(id.clone()) {
-                list(&mut definitions[at]).push(id.clone());
-            }
-        }
-    }
-}
-
-fn install_instance_bodies(
-    ir: &mut CadIr,
-    assignments: Vec<InstanceAssignment>,
-    keep: impl Fn(&ProductDefinitionId) -> bool,
-) {
-    let mut definitions: BTreeMap<_, _> = ir
-        .model
-        .product_definitions
-        .iter_mut()
-        .rev()
-        .map(|d| (d.id.clone(), d))
-        .collect();
-    for assignment in assignments {
-        if !keep(&assignment.owner) {
-            continue;
-        }
-        let Some(definition) = definitions.get_mut(&assignment.owner) else {
-            continue;
-        };
-        definition
-            .instance_bodies
-            .push(cadmpeg_ir::products::InstanceBodies {
-                occurrence: assignment.path,
-                bodies: assignment.bodies,
-            });
-    }
-}
-
-fn install_members(ir: &mut CadIr, members: &BTreeMap<OccurrenceId, ProductDefinitionId>) {
-    if members.is_empty() {
-        return;
-    }
-    install_listed(
-        ir,
+fn install_state(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedState) {
+    let members = state.members().clone();
+    ir.install_state(scope, state);
+    let members: Vec<_> = members.iter().collect();
+    relist(
+        &mut ir.model.product_definitions,
         |definition| &mut definition.occurrences,
-        |id| members.get(id),
-        members,
+        &members,
     );
 }
 
@@ -1021,49 +699,6 @@ fn apply_current_poses(
     };
     apply_poses(ir, &poses);
     Ok(())
-}
-
-struct InstanceAssignment {
-    owner: ProductDefinitionId,
-    path: OccurrencePath,
-    bodies: Vec<BodyId>,
-}
-
-fn instance_assignments(ir: &CadIr, state: &ResolvedState) -> Vec<InstanceAssignment> {
-    let mut owners = BTreeMap::new();
-    for definition in &ir.model.product_definitions {
-        for id in &definition.occurrences {
-            owners.entry(id).or_insert(&definition.id);
-        }
-    }
-    let mut assignments = Vec::new();
-    for (path, bodies) in state.instance_bodies() {
-        let Some(owner) = instance_owner(&owners, state, path) else {
-            continue;
-        };
-        assignments.push(InstanceAssignment {
-            owner,
-            path: path.clone(),
-            bodies: bodies.clone(),
-        });
-    }
-    assignments
-}
-
-fn instance_owner(
-    owners: &BTreeMap<&OccurrenceId, &ProductDefinitionId>,
-    state: &ResolvedState,
-    path: &OccurrencePath,
-) -> Option<ProductDefinitionId> {
-    let step = path.0.first()?;
-    match &step.occurrence {
-        StepRef::Occurrence(id) => state
-            .members()
-            .get(id)
-            .cloned()
-            .or_else(|| owners.get(id).copied().cloned()),
-        StepRef::Native(_) => None,
-    }
 }
 
 fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {

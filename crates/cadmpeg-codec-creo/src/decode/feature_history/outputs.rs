@@ -25,43 +25,27 @@ pub(in super::super) fn copy_body_id(body: &BodyId) -> Result<BodyId, CodecError
     BodyId::mint(body.as_str().to_owned()).map_err(CodecError::malformed)
 }
 
-/// The output bodies of features over one state of the scan and the IR, with
-/// the lookups that each feature repeats indexed once.
-///
-/// The part of a feature's outputs that the scan and the IR alone decide is
-/// computed once per feature and reused by every later query, so a caller that
-/// queries again after admitting more features pays only for the producer
-/// joins. The IR must not change while the index is alive.
 pub(in super::super) struct FeatureOutputIndex<'a, 's> {
     scan: &'a ContainerScan<'s>,
     ir: &'a CadIr,
     surface_rows: BTreeMap<u32, Vec<u32>>,
     entity_tables: BTreeMap<u32, Vec<&'a crate::feature::entity::FeatureEntityTable>>,
-    /// The body of each face whose shell and region are unique, by the face's
-    /// surface and in face order.
     surface_bodies: BTreeMap<&'a str, Vec<&'a BodyId>>,
     owners: TopologyOwners<'a>,
     own: RefCell<BTreeMap<u32, Rc<OwnOutputs>>>,
 }
 
-/// The outputs of one feature that do not depend on which features are
-/// admitted.
 struct OwnOutputs {
-    /// Evaluated sweep bodies, then the bodies of generated surfaces.
     bodies: Vec<BodyId>,
     edges: EdgeOutputs,
 }
 
 enum EdgeOutputs {
     None,
-    /// Bodies holding the current edges the feature selects.
     Current(Vec<BodyId>),
-    /// The features that generate the edges the feature selects.
     Generated(Vec<u32>),
 }
 
-/// The admitted features by identity; `None` marks an identity that two or
-/// more features carry.
 struct AdmittedFeatures<'f> {
     features: &'f [FeatureRecord],
     positions: &'f BTreeMap<String, Option<usize>>,
@@ -102,7 +86,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         }
     }
 
-    /// The output bodies of `feature_id` when `features` are admitted.
     #[cfg(test)]
     pub(in super::super) fn output_bodies(
         &self,
@@ -118,7 +101,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         HistoryOutputs::new(self, admitted).output_bodies(feature_id)
     }
 
-    /// Extend the identity index after an append. Duplicates invalidate earlier lookups.
     pub(in super::super) fn index_features(
         positions: &mut BTreeMap<String, Option<usize>>,
         features: &[FeatureRecord],
@@ -137,7 +119,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         duplicate
     }
 
-    /// Recompute only the suffix, resolving producers against the entire history.
     pub(in super::super) fn outputs_of_each_from(
         &self,
         features: &[FeatureRecord],
@@ -224,7 +205,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
     }
 }
 
-/// The features that `feature_id` consumes through its operands.
 fn consumed_features(admitted: &AdmittedFeatures<'_>, feature_id: u32) -> Vec<u32> {
     let feature_id_text = format!("creo:model:feature#{feature_id}");
     let Some(&Some(at)) = admitted.positions.get(feature_id_text.as_str()) else {
@@ -243,16 +223,12 @@ fn consumed_features(admitted: &AdmittedFeatures<'_>, feature_id: u32) -> Vec<u3
         .collect()
 }
 
-/// Output bodies over one set of admitted features. A feature states its own
-/// bodies, then the bodies of its producers in producer order, without repeats.
 struct HistoryOutputs<'q, 'a, 's> {
     index: &'q FeatureOutputIndex<'a, 's>,
     admitted: AdmittedFeatures<'q>,
-    /// Outputs of the queried features that do not reach themselves.
     acyclic: BTreeMap<u32, Vec<BodyId>>,
 }
 
-/// Bodies in the order that they are first stated.
 #[derive(Default)]
 struct DistinctBodies {
     stated: BTreeSet<BodyId>,
@@ -281,8 +257,6 @@ impl<'q, 'a, 's> HistoryOutputs<'q, 'a, 's> {
     fn output_bodies(&mut self, feature_id: u32) -> Result<Vec<BodyId>, CodecError> {
         let mut outputs = DistinctBodies::default();
         let mut reaches_itself = false;
-        // Each feature contributes once: a repeat visit can only repeat bodies
-        // that `outputs` already holds, or closes a cycle.
         let mut visited = BTreeSet::new();
         let mut pending = vec![feature_id];
         while let Some(id) = pending.pop() {
@@ -312,8 +286,6 @@ impl<'q, 'a, 's> HistoryOutputs<'q, 'a, 's> {
     }
 }
 
-/// The topology owners that joins from edges to bodies look up. `None` marks an
-/// identity that two or more entities carry.
 struct TopologyOwners<'a> {
     coedges_by_edge: BTreeMap<&'a str, Vec<&'a Coedge>>,
     wire_shells_by_edge: BTreeMap<&'a str, Vec<&'a ShellId>>,
@@ -364,7 +336,6 @@ impl<'a> TopologyOwners<'a> {
         }
     }
 
-    /// The region of `shell` when both identities are unique.
     fn region_of_shell(&self, shell: &ShellId) -> Option<&'a Region> {
         let shell = self.shells.get(shell.as_str()).copied().flatten()?;
         self.regions.get(shell.region.as_str()).copied().flatten()
@@ -574,7 +545,6 @@ fn extent_source(extent: crate::feature::rows::ReplayExtentSource) -> RowValue {
     )
 }
 
-/// The values of the rows that name the feature.
 pub(in super::super) fn feature_parameters(
     scan: &ContainerScan,
     feature_id: u32,
@@ -740,8 +710,6 @@ pub(in super::super) fn feature_reference_name<'a>(
         .then_some(record.name_bytes.as_slice())
 }
 
-/// Whether the file stores states of the feature and they agree on no
-/// operation.
 pub(in super::super) fn has_rejected_state(scan: &ContainerScan, feature_id: u32) -> bool {
     let features = &scan.features;
     features

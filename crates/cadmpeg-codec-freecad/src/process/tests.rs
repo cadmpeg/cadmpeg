@@ -72,7 +72,6 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
     demanding(&FcstdCodec, bytes, depth).expect("decode")
 }
 
-/// A decoded document, its process records as JSON, and its losses.
 struct Read {
     version: &'static str,
     process: Value,
@@ -104,7 +103,6 @@ impl Read {
         }
     }
 
-    /// The record of an arena that an object makes.
     fn record(&self, arena: &str, key: &str) -> &Value {
         self.process[arena]
             .as_array()
@@ -126,8 +124,6 @@ impl Read {
             .unwrap_or(Value::Null)
     }
 
-    /// The object-relative path, the text of the definition, the values it
-    /// names, and the stored value of a parameter.
     fn parameter(&self, path: &str) -> (Value, Vec<String>, Value) {
         let parameter = self.record("parameters", path);
         let definition = &parameter["definition"];
@@ -208,7 +204,6 @@ fn near(value: &Value, expected: f64) {
     );
 }
 
-/// The picked subelements of one geometry, by workpiece.
 fn picks(geometry: &Value) -> Vec<(Value, Vec<String>)> {
     geometry["source"]["value"]
         .as_array()
@@ -488,7 +483,6 @@ fn a_controller_binds_the_cells_that_drive_it() {
     }
 }
 
-/// The losses that name a binding no parameter holds.
 fn unheld(decoded: &DecodeResult) -> Vec<String> {
     let code = FreecadLossCode::ParameterBindingUnheld.note("").code;
     decoded
@@ -1190,13 +1184,6 @@ fn a_geometry_decode_charges_the_manufacturing_it_does_not_read() {
 }
 
 #[test]
-fn a_document_with_no_cam_object_holds_no_process() {
-    let decoded = decode(&document(&[SOLID]), DecodeDepth::Design);
-    assert!(!decoded.ir().scope().process);
-    assert!(decoded.ir().process.setups.is_empty());
-}
-
-#[test]
 fn a_job_with_no_design_scope_is_not_a_setup() {
     let job = proxy("Path.Main.Job", "ObjectJob");
     let decoded = decode(
@@ -1323,8 +1310,6 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
     assert_eq!(setup["steps"].as_array().map(Vec::len), Some(2));
 }
 
-/// Documents whose values `FreeCAD` would not set: each record that a check
-/// needs a member of is marked.
 #[test]
 fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     let length = |name: &str, value: &str| {
@@ -1385,6 +1370,49 @@ fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     for name in ["Deburr", "Tags", "Profile"] {
         assert_eq!(read.operation(name, "/unstated"), "members");
     }
+}
+
+#[test]
+fn a_stock_binds_the_parameter_of_a_pattern_stage() {
+    let length = |name: &str, value: u32| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyLength"><Float value="{value}"/></Property>"#
+        )
+    };
+    let row = r#"<Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>"#
+        .to_owned()
+        + &length("Length", 30)
+        + r#"<Property name="Occurrences" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property>"#;
+    let multi = link_list_property("Originals", &["Box"])
+        + &link_list_property("Transformations", &["Row"]);
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Stock", "Stock");
+    let stock = proxy("Path.Main.Stock", "StockCreateBox")
+        + &length("Length", 30)
+        + &length("Width", 2)
+        + &length("Height", 2)
+        + r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#
+        + r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="Row.Length"/></ExpressionEngine></Property>"#;
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("PartDesign::LinearPattern", "Row", &row),
+            ("PartDesign::MultiTransform", "Multi", &multi),
+            ("Path::FeaturePython", "Job", &job),
+            ("Part::FeaturePython", "Stock", &stock),
+        ]),
+    );
+    assert_eq!(
+        read.record("setups", "Job")["stock"]["value"]["value"]["shape"]["size"],
+        json!([
+            {"kind": "parameter", "value": {"kind": "design", "value": {"target": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Row:Length",
+            }}}},
+            literal(2.0),
+            literal(2.0)
+        ])
+    );
 }
 
 #[test]

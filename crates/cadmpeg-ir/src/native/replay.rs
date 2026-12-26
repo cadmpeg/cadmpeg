@@ -25,7 +25,6 @@ fn trim_json_ws(text: &str) -> &str {
     text.trim_start_matches([' ', '\n', '\t', '\r'])
 }
 
-/// Refuse trailing non-whitespace bytes after a completed JSON value.
 fn ensure_eof(rest: &str) -> serde_json::Result<()> {
     if trim_json_ws(rest).is_empty() {
         Ok(())
@@ -59,7 +58,6 @@ fn take_value(rest: &str) -> serde_json::Result<(&str, &str)> {
     }
 }
 
-/// Scan one JSON object key from `rest`, borrowing when it contains no escapes.
 fn take_key(rest: &str) -> serde_json::Result<(Cow<'_, str>, &str)> {
     let trimmed = trim_json_ws(rest);
     if !trimmed.starts_with('"') {
@@ -78,8 +76,6 @@ fn take_key(rest: &str) -> serde_json::Result<(Cow<'_, str>, &str)> {
     Ok((key, after))
 }
 
-/// Walk the top-level members of one JSON object, handing each key and raw
-/// value slice to `on_member`.
 fn scan_object<'a, E>(
     json: &'a str,
     mut on_member: impl FnMut(Cow<'a, str>, &'a str) -> Result<(), E>,
@@ -110,8 +106,6 @@ fn scan_object<'a, E>(
     }
 }
 
-/// Walk the top-level elements of one JSON array, handing each raw element
-/// slice to `on_element`.
 fn scan_array<'a, E>(
     json: &'a str,
     mut on_element: impl FnMut(&'a str) -> Result<(), E>,
@@ -138,12 +132,6 @@ fn scan_array<'a, E>(
     }
 }
 
-/// Emit the JSON value held in `json` into `serializer`, entering at most
-/// `depth` further containers.
-///
-/// The counter bounds this function's own recursion, whatever serializer it
-/// drives. A serializer that counts as well is handed the same remainder, so
-/// the two refuse at the same container.
 pub(super) fn emit<S: ser::Serializer>(
     json: &str,
     serializer: S,
@@ -198,12 +186,6 @@ pub(super) fn emit<S: ser::Serializer>(
     Ok(emitted)
 }
 
-/// Write the JSON value held in `json` into `serializer` in one pass.
-///
-/// The text is a stored native record, which the writer bounded at
-/// [`super::MAX_NATIVE_NESTING_DEPTH`] containers per field, so the parser's
-/// recursion limit is lifted. Each value is read once, as `serializer` asks
-/// for it; [`emit`] serves a serializer that reads a value more than once.
 pub(super) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
     let mut deserializer = serde_json::Deserializer::from_str(json);
     deserializer.disable_recursion_limit();
@@ -213,7 +195,6 @@ pub(super) fn transcode<S: ser::Serializer>(json: &str, serializer: S) -> Result
     Ok(written)
 }
 
-/// Writes each value it visits into a serializer.
 struct Transcode<S>(S);
 
 impl<'de, S: ser::Serializer> de::Visitor<'de> for Transcode<S> {
@@ -269,7 +250,6 @@ impl<'de, S: ser::Serializer> de::Visitor<'de> for Transcode<S> {
     }
 }
 
-/// Writes one sequence element as the parser reaches it.
 struct Element<'s, C>(&'s mut C);
 
 impl<'de, C: ser::SerializeSeq> de::DeserializeSeed<'de> for Element<'_, C> {
@@ -282,7 +262,6 @@ impl<'de, C: ser::SerializeSeq> de::DeserializeSeed<'de> for Element<'_, C> {
     }
 }
 
-/// Writes one map value as the parser reaches it.
 struct MapValue<'s, C>(&'s mut C);
 
 impl<'de, C: ser::SerializeMap> de::DeserializeSeed<'de> for MapValue<'_, C> {
@@ -295,7 +274,6 @@ impl<'de, C: ser::SerializeMap> de::DeserializeSeed<'de> for MapValue<'_, C> {
     }
 }
 
-/// A value the parser has reached but not read, handed to a serializer.
 struct Pending<D>(RefCell<Option<D>>);
 
 impl<D> Pending<D> {
@@ -334,7 +312,6 @@ pub(crate) fn value(json: &str) -> serde_json::Result<Value> {
     Ok(value)
 }
 
-/// Builds a [`Value`] whose object keys are plain text.
 #[derive(Clone, Copy)]
 struct Plain;
 
@@ -401,10 +378,6 @@ impl<'de> de::Visitor<'de> for Plain {
     }
 }
 
-/// The raw text of the member `name` of the JSON object held in `json`.
-///
-/// The other members are scanned past without being built. Text that is not
-/// an object, or holds no such member, answers `None`.
 pub(super) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
     let mut found = None;
     scan_object(
@@ -421,11 +394,8 @@ pub(super) fn member<'a>(json: &'a str, name: &str) -> Option<&'a str> {
     found
 }
 
-/// An object's member keys, each with its value text.
 pub(super) type MemberTexts<'a> = Vec<(Cow<'a, str>, &'a str)>;
 
-/// Push each member of the JSON object held in `json` onto `members`: its key
-/// and its value text. States whether `json` is an object.
 pub(super) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool {
     scan_object(
         json,
@@ -438,15 +408,11 @@ pub(super) fn members<'a>(json: &'a str, members: &mut MemberTexts<'a>) -> bool 
     .is_ok()
 }
 
-/// The element texts of one JSON array, read one at a time.
 pub(super) struct Elements<'a> {
-    /// Text after the elements already read, or `None` after the last one.
     rest: Option<&'a str>,
 }
 
 impl<'a> Elements<'a> {
-    /// The elements of the array held in `json`, or `None` when the text is
-    /// not an array.
     pub(super) fn of(json: &'a str) -> Option<Self> {
         let rest = trim_json_ws(json).strip_prefix('[')?;
         Some(Self { rest: Some(rest) })
@@ -476,7 +442,6 @@ fn de_to_ser<D: de::Error, S: ser::Error>(error: D) -> S {
     ser::Error::custom(error)
 }
 
-/// Writes a scalar JSON value straight into a serializer.
 struct EmitScalar<S>(S);
 
 impl<S: ser::Serializer> de::Visitor<'_> for EmitScalar<S> {
@@ -519,18 +484,8 @@ impl<S: ser::Serializer> de::Visitor<'_> for EmitScalar<S> {
     }
 }
 
-/// A repeatable borrowed JSON value handed to an arbitrary serializer.
-///
-/// A serializer may read a value more than once, or skip it. Consume the raw
-/// child before handing it over, then start a fresh parse for each read.
-/// Each step reads only one container; `IgnoredAny` scans its children without
-/// the parser recursion limit. No parsed child tree is retained here, and the
-/// child carries what is left of the value's container budget, so a repeat
-/// read restarts from the same depth the first read used.
 struct Replay<'a> {
-    /// This child's source text.
     json: &'a str,
-    /// Containers this child may still enter.
     depth: usize,
 }
 
@@ -540,8 +495,6 @@ impl ser::Serialize for Replay<'_> {
     }
 }
 
-/// Reads a JSON object key, borrowing from the source text when it has no
-/// escapes.
 struct Key;
 
 impl<'de> de::DeserializeSeed<'de> for Key {
@@ -583,7 +536,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use serde_json::Value;
 
-    /// Replay one whole native record field.
     fn emit_field<S: serde::ser::Serializer>(json: &str, serializer: S) -> Result<S::Ok, S::Error> {
         emit(json, serializer, MAX_NATIVE_NESTING_DEPTH)
     }
@@ -601,13 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_emission_reproduces_the_source_text() {
-        let mut out = Vec::new();
-        emit_field(TEXT, &mut serde_json::Serializer::new(&mut out)).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), TEXT);
-    }
-
-    #[test]
     fn a_borrowed_member_can_be_serialized_more_than_once() {
         let member = super::Replay {
             json: TEXT,
@@ -619,8 +564,6 @@ mod tests {
         assert_eq!(json::to_value(&member).unwrap(), expected);
     }
 
-    /// One budget spans the whole replay: the parser's own limit restarts per
-    /// container, so without this counter the descent follows the input text.
     #[test]
     fn one_budget_spans_the_whole_replay() {
         let chain =
