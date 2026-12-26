@@ -34,7 +34,7 @@ pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
 pub(crate) mod sketches;
-mod solved_relation;
+pub(crate) mod solved_relation;
 pub(crate) mod stored_results;
 #[cfg(test)]
 pub(crate) mod test_support;
