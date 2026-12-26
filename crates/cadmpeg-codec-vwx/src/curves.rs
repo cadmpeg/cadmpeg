@@ -404,9 +404,11 @@ impl Curve2d {
                     radius,
                 )
                 .ok()?;
-                let range = IncreasingParameterInterval::new([start_rad, end_rad])?;
-                let s = circle_pt(center, radius, start_rad);
-                let e = circle_pt(center, radius, end_rad);
+                let s0 = start_rad.rem_euclid(std::f64::consts::TAU);
+                let e0 = s0 + (end_rad - start_rad);
+                let range = IncreasingParameterInterval::new([s0, e0])?;
+                let s = circle_pt(center, radius, s0);
+                let e = circle_pt(center, radius, e0);
                 let p0 = FinitePoint3::new(Point3::new(s[0], s[1], z))?;
                 let p1 = FinitePoint3::new(Point3::new(e[0], e[1], z))?;
                 Some((InlineCurve::Circle(circle), Some(range), Some([p0, p1])))
@@ -428,9 +430,11 @@ impl Curve2d {
                 match range {
                     None => Some((InlineCurve::Ellipse(ellipse), None, None)),
                     Some([t0, t1]) => {
-                        let interval = IncreasingParameterInterval::new([t0, t1])?;
-                        let s = ellipse_pt(center, major, radii, t0);
-                        let e = ellipse_pt(center, major, radii, t1);
+                        let s0 = t0.rem_euclid(std::f64::consts::TAU);
+                        let e0 = s0 + (t1 - t0);
+                        let interval = IncreasingParameterInterval::new([s0, e0])?;
+                        let s = ellipse_pt(center, major, radii, s0);
+                        let e = ellipse_pt(center, major, radii, e0);
                         let p0 = FinitePoint3::new(Point3::new(s[0], s[1], z))?;
                         let p1 = FinitePoint3::new(Point3::new(e[0], e[1], z))?;
                         Some((

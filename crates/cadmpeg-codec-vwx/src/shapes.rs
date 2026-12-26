@@ -23,7 +23,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -407,11 +407,13 @@ impl ShapesDecoder<'_, '_, '_> {
                 tolerance: None,
             });
             let ids = wire_ids(&base_key);
+            let body_id = ids.body.clone();
             if ir
                 .geometry
                 .push_wire_body(ids, Vec::new(), vec![vertex_id])
                 .is_some()
             {
+                register_body_on_root(ir, body_id);
                 self.stats.wire_bodies += 1;
             }
             return Ok(());
@@ -474,7 +476,9 @@ impl ShapesDecoder<'_, '_, '_> {
             return Ok(());
         }
         let ids = wire_ids(&base_key);
+        let body_id = ids.body.clone();
         if ir.geometry.push_wire_body(ids, edges, Vec::new()).is_some() {
+            register_body_on_root(ir, body_id);
             self.stats.wire_bodies += 1;
         }
         Ok(())
@@ -490,13 +494,18 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         }
-        let (Some(frame), Some(bot), Some(top)) = (
+        let (Some((frame, mirrored)), Some(raw_bot), Some(raw_top)) = (
             read_frame(payload, self.ab + 0x40),
             read_finite_f64(payload, self.ab + 0xa4),
             read_finite_f64(payload, self.ab + 0xac),
         ) else {
             self.stats.damaged_steps += 1;
             return Ok(None);
+        };
+        let (bot, top) = if mirrored {
+            (-raw_bot, -raw_top)
+        } else {
+            (raw_bot, raw_top)
         };
 
         let profiles = self.collect_child_shapes(rec.index());
@@ -547,13 +556,18 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         }
-        let (Some(frame), Some(bot), Some(top)) = (
+        let (Some((frame, mirrored)), Some(raw_bot), Some(raw_top)) = (
             read_frame(payload, self.ab + 0x40),
             read_finite_f64(payload, self.ab + 0xa4),
             read_finite_f64(payload, self.ab + 0xac),
         ) else {
             self.stats.damaged_steps += 1;
             return Ok(None);
+        };
+        let (bot, top) = if mirrored {
+            (-raw_bot, -raw_top)
+        } else {
+            (raw_bot, raw_top)
         };
         let profiles = self.collect_child_shapes(rec.index());
         if profiles.is_empty() {
@@ -641,7 +655,7 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         }
-        let (Some(frame), Some(pitch), Some(start_deg), Some(arc_deg)) = (
+        let (Some((frame, mirrored)), Some(pitch), Some(start_deg), Some(arc_deg)) = (
             read_frame(payload, self.ab + 0x40),
             read_finite_f64(payload, self.ab + 0xb4),
             read_finite_f64(payload, self.ab + 0xc4),
@@ -650,6 +664,9 @@ impl ShapesDecoder<'_, '_, '_> {
             self.stats.damaged_steps += 1;
             return Ok(None);
         };
+        if mirrored {
+            self.stats.partial_csg_operands += 1;
+        }
         let profiles = self.collect_child_shapes(rec.index());
         if profiles.is_empty() {
             self.stats.damaged_steps += 1;
@@ -810,14 +827,15 @@ impl ShapesDecoder<'_, '_, '_> {
                         .map(|fid| picked(PickTarget::FeatureResult(fid.clone())))
                         .collect();
                     if tools.is_empty() {
-                        tools.push(picked(PickTarget::Native { within: None }));
+                        tools.push(picked_native("operand"));
                         self.stats.partial_csg_operands += 1;
                     }
                     let tool_sel = OrderedSelection {
                         at: Anchor::Input,
-                        picks: Picks::Named(Members::new(tools).unwrap_or_else(|_| {
-                            Members::one(picked(PickTarget::Native { within: None }))
-                        })),
+                        picks: Picks::Named(
+                            Members::new(tools)
+                                .unwrap_or_else(|_| Members::one(picked_native("operand"))),
+                        ),
                         native: None,
                     };
                     FeatureOperation::Combine(Box::new(Combine {
@@ -844,10 +862,7 @@ impl ShapesDecoder<'_, '_, '_> {
                         picked(PickTarget::FeatureResult(fid.clone())),
                     )
                 } else {
-                    OrderedSelection::one(
-                        Anchor::Input,
-                        picked(PickTarget::Native { within: None }),
-                    )
+                    OrderedSelection::one(Anchor::Input, picked_native("edges"))
                 };
                 FeatureOperation::Fillet(Box::new(Fillet {
                     sets: vec![FilletSet::Edges {
@@ -888,10 +903,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 });
                 FeatureOperation::Shell(Box::new(ShellFeature {
                     bodies,
-                    removed: SetSelection::one(
-                        Anchor::Input,
-                        picked(PickTarget::Native { within: None }),
-                    ),
+                    removed: SetSelection::one(Anchor::Input, picked_native("removed-faces")),
                     thickness: thick.map(|v| Thickness::OneSide {
                         value: Some(Dimension::Literal(v)),
                         side: None,
@@ -1376,33 +1388,67 @@ fn read_finite_f64(payload: &[u8], off: usize) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
-fn read_frame(payload: &[u8], off: usize) -> Option<FrameValue> {
-    let x = UnitVector3::new(Vector3::new(
+fn register_body_on_root(ir: &mut CadIr, body_id: BodyId) {
+    if ir.model.product_definitions.is_empty() {
+        ir.model.product_definitions.push(ProductDefinition::root(
+            crate::decode::root_definition_id(),
+            ExternalDocument::default(),
+        ));
+    }
+    if let Some(root) = ir.model.product_definitions.first_mut() {
+        root.bodies.push(body_id);
+    }
+}
+
+fn read_frame(payload: &[u8], off: usize) -> Option<(FrameValue, bool)> {
+    const ORTHO_MAX_DRIFT: f64 = 1e-2;
+    let x_raw = Vector3::new(
         read_finite_f64(payload, off)?,
         read_finite_f64(payload, off + 8)?,
         read_finite_f64(payload, off + 16)?,
-    ))?;
-    let y = UnitVector3::new(Vector3::new(
+    );
+    let y_raw = Vector3::new(
         read_finite_f64(payload, off + 24)?,
         read_finite_f64(payload, off + 32)?,
         read_finite_f64(payload, off + 40)?,
-    ))?;
-    let z = UnitVector3::new(Vector3::new(
+    );
+    let z_raw = Vector3::new(
         read_finite_f64(payload, off + 48)?,
         read_finite_f64(payload, off + 56)?,
         read_finite_f64(payload, off + 64)?,
-    ))?;
+    );
     let origin = FinitePoint3::new(Point3::new(
         read_finite_f64(payload, off + 72)?,
         read_finite_f64(payload, off + 80)?,
         read_finite_f64(payload, off + 88)?,
     ))?;
-    Some(FrameValue {
-        origin,
-        x_axis: x,
-        y_axis: y,
-        z_axis: z,
-    })
+    let x_unit = UnitVector3::normalized(x_raw)?;
+    let z_unit = UnitVector3::normalized(z_raw)?;
+    let y_unit = UnitVector3::normalized(y_raw)?;
+    let xv = *x_unit.as_raw();
+    let yv = *y_unit.as_raw();
+    let zv = *z_unit.as_raw();
+    if xv.dot(yv).abs() > ORTHO_MAX_DRIFT
+        || yv.dot(zv).abs() > ORTHO_MAX_DRIFT
+        || zv.dot(xv).abs() > ORTHO_MAX_DRIFT
+    {
+        return None;
+    }
+    let det = xv.cross(yv).dot(zv);
+    let mirrored = det < 0.0;
+    let z_rh = if mirrored { z_unit.negated() } else { z_unit };
+    // Re-orthogonalize cleanly to meet strict IR frame orthogonality tolerances.
+    let x_ortho = z_rh.perpendicular_direction(*x_unit.as_raw())?;
+    let y_ortho = UnitVector3::normalized(z_rh.as_raw().cross(*x_ortho.as_raw()))?;
+    Some((
+        FrameValue {
+            origin,
+            x_axis: x_ortho,
+            y_axis: y_ortho,
+            z_axis: z_rh,
+        },
+        mirrored,
+    ))
 }
 
 fn limit_length(val: f64) -> Limit<Length> {
@@ -1413,6 +1459,20 @@ fn new_solid_output() -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::NewBody),
+    }
+}
+
+fn picked_native(label: &str) -> Picked {
+    let native =
+        NonBlankString::new(label).map(|name| NativeName::text(cadmpeg_ir::codec_id!("vwx"), name));
+    Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
     }
 }
 
