@@ -67,6 +67,7 @@ use serde::Serialize;
 use super::Source;
 use crate::design::IntermediatePayload;
 use crate::loss::FreecadLossCode;
+use crate::native::element_map::NameResolver;
 use crate::native::{id_key, payload_of, ObjectRecord, PropertyRecord};
 
 mod key;
@@ -347,10 +348,7 @@ pub(crate) fn state(
     let mut drained = drain(&mut ir.geometry, &moving);
     close_carriers(ctx, &mut ir.geometry, &mut drained)?;
     populate_current_names(ir, element_maps, occurrences)?;
-    let maps_by_property = element_maps
-        .iter()
-        .map(|map| (map.property.as_str(), map))
-        .collect::<HashMap<_, _>>();
+    let maps_by_property = name_resolvers(element_maps);
     let mut occurrences_by_property =
         HashMap::<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>::default();
     for occurrence in occurrences {
@@ -700,10 +698,19 @@ impl<'a> EntityIds<'a> {
     }
 }
 
+fn name_resolvers(
+    element_maps: &[crate::native::element_map::ElementMapRecord],
+) -> HashMap<&str, NameResolver<'_>> {
+    element_maps
+        .iter()
+        .map(|map| (map.property.as_str(), NameResolver::new(&map.maps)))
+        .collect()
+}
+
 fn name_occurrence(
     entries: &mut BTreeMap<EntityRef, NameEntry>,
     held: &EntityIds<'_>,
-    map: &crate::native::element_map::ElementMapRecord,
+    map: &NameResolver<'_>,
     occurrence: &crate::topology_transfer::TopologyOccurrence,
     id: &str,
 ) -> Result<(), CodecError> {
@@ -716,10 +723,7 @@ fn name_occurrence(
     if !holds {
         return Ok(());
     }
-    let Some(mapped) = map
-        .maps
-        .resolve_name(occurrence.indexed_name, occurrence.source_index)
-    else {
+    let Some(mapped) = map.resolve(occurrence.indexed_name, occurrence.source_index) else {
         return Ok(());
     };
     let Some(text) = NonBlankString::new(mapped) else {
@@ -749,10 +753,7 @@ fn populate_current_names(
         &ir.geometry.edges,
         &ir.geometry.vertices,
     );
-    let maps = element_maps
-        .iter()
-        .map(|map| (map.property.as_str(), map))
-        .collect::<HashMap<_, _>>();
+    let maps = name_resolvers(element_maps);
     let mut entries = ir.design.names.entries().clone();
     for occurrence in occurrences {
         let Some(map) = maps.get(occurrence.property.as_str()) else {
@@ -792,7 +793,7 @@ fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, Na
 
 fn element_names_for_state(
     property: &str,
-    maps: &HashMap<&str, &crate::native::element_map::ElementMapRecord>,
+    maps: &HashMap<&str, NameResolver<'_>>,
     occurrences: &HashMap<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>,
     id_map: &IdMap,
     records: &Topology,
