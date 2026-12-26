@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::transforms::object;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -33,7 +34,7 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     });
     component.push(1);
     component.extend(id);
-    component.extend([0, 0, 0]); // absent component type, index, and name
+    component.extend([0, 0, 0]);
     let component = bytes::crc_chunk(archive, 0x4000_8002, &component);
     let units = match metadata {
         Metadata::InvalidCustomScale => bytes::unit_detail(archive, 11, 0.0),
@@ -85,7 +86,7 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     tail.push(1);
     tail.extend(1_i32.to_le_bytes());
     tail.extend(member);
-    tail.push(0); // no linked payload
+    tail.push(0);
     let kind = 1_u32.to_le_bytes();
     let direct = [versions.as_slice(), &kind, &tail].concat();
     let mut outer = [versions, component, kind.to_vec(), units, tail].concat();
@@ -104,21 +105,12 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
 }
 
 fn point(id: [u8; 16], x: f64) -> Vec<u8> {
-    let archive = ArchiveVersion::V8;
-    let mut attributes = bytes::tagged_attributes(&[], 0);
-    attributes[1..17].copy_from_slice(&id);
-    let body = [
-        bytes::short_chunk(archive, 0x8200_0071, 1),
-        bytes::class_wrapper(
-            archive,
-            bytes::POINT_CLASS,
-            &bytes::point_payload([x, 0.0, 0.0]),
-        ),
-        bytes::crc_chunk(archive, 0x0200_8072, &attributes),
-        bytes::short_chunk(archive, 0x8200_007f, 0),
-    ]
-    .concat();
-    bytes::nested_crc_chunk(archive, 0x2000_8070, &body)
+    object(
+        1,
+        bytes::POINT_CLASS,
+        id,
+        &bytes::point_payload([x, 0.0, 0.0]),
+    )
 }
 
 fn document(definitions: &[Vec<u8>], objects: &[Vec<u8>]) -> Vec<u8> {
@@ -277,8 +269,31 @@ fn bounded_definition_members_do_not_become_ordinary_geometry_after_metadata_fai
         }
         let reread = CadIr::from_json(&json::to_string(decoded.ir()).unwrap()).unwrap();
         for ir in [decoded.ir(), &reread] {
-            assert_eq!(ir.geometry.points.len(), 1, "{metadata:?}");
-            assert_eq!(ir.geometry.points[0].position().get().x, 9.0);
+            // A definition that reads and that no reference names holds its
+            // member itself. The root holds only the ordinary point.
+            let stated = usize::from(matches!(metadata, Metadata::Valid));
+            let (root, definitions): (Vec<_>, Vec<_>) = ir
+                .model
+                .product_definitions
+                .iter()
+                .partition(|definition| definition.is_root());
+            let holds = |product: &cadmpeg_ir::products::ProductDefinition, object: [u8; 16]| {
+                let [body] = product.bodies.as_slice() else {
+                    panic!("{metadata:?}: one body");
+                };
+                body.as_str().contains(&Uuid::from_wire(object).to_string())
+            };
+            assert!(holds(root[0], ordinary), "{metadata:?}");
+            assert_eq!(definitions.len(), stated, "{metadata:?}");
+            assert!(definitions.iter().all(|block| holds(block, member)));
+            let mut stored: Vec<_> = ir
+                .geometry
+                .points
+                .iter()
+                .map(|point| point.position().get().x)
+                .collect();
+            stored.sort_by(f64::total_cmp);
+            assert_eq!(stored, [3.0, 9.0][1 - stated..], "{metadata:?}");
         }
         assert!(
             scan.definitions

@@ -9,9 +9,6 @@ use syn::spanned::Spanned;
 use super::{positional_arguments, Declaration, GenericUse, TraitIndex, UseSite};
 
 impl TraitIndex {
-    /// Records each type with generic arguments that `ty` writes, at any
-    /// depth, as written at `site`: in a path's arguments, a function
-    /// pointer's signature, and the bounds of an `impl Trait` or `dyn Trait`.
     pub(super) fn record_uses(&mut self, ty: &syn::Type, site: usize) {
         match ty {
             syn::Type::Path(typed) => {
@@ -47,7 +44,6 @@ impl TraitIndex {
         }
     }
 
-    /// Records the uses every segment of `path` writes in its arguments.
     fn record_arguments(&mut self, path: &syn::Path, site: usize) {
         for segment in &path.segments {
             match &segment.arguments {
@@ -78,8 +74,6 @@ impl TraitIndex {
         }
     }
 
-    /// Records the uses `path` writes, and `path` itself when its last
-    /// segment states arguments.
     pub(super) fn record_path(&mut self, path: &syn::Path, site: usize) {
         self.record_arguments(path, site);
         let Some(last) = path.segments.last() else {
@@ -104,7 +98,6 @@ impl TraitIndex {
         });
     }
 
-    /// Records the uses the trait bounds `bounds` write.
     pub(super) fn record_bounds<'a>(
         &mut self,
         bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>,
@@ -117,8 +110,6 @@ impl TraitIndex {
         }
     }
 
-    /// Records the uses `generics` writes: each parameter's bounds and
-    /// default, and each where-clause predicate.
     pub(super) fn record_generics(&mut self, generics: &syn::Generics, site: usize) {
         for parameter in generics.type_params() {
             self.record_bounds(&parameter.bounds, site);
@@ -136,8 +127,6 @@ impl TraitIndex {
         }
     }
 
-    /// Records the uses a function signature writes: its inputs, its
-    /// return and its generics.
     pub(super) fn record_signature(&mut self, signature: &syn::Signature, site: usize) {
         for input in &signature.inputs {
             match input {
@@ -155,9 +144,6 @@ impl TraitIndex {
         self.record_generics(&signature.generics, site);
     }
 
-    /// A site that instantiates no declaration's parameters of its own: a
-    /// function, const, static or trait item, whose `generics` a document
-    /// read does not fill, so a use that forwards one of them states nothing.
     pub(super) fn signature_site(
         &mut self,
         relative: &str,
@@ -178,8 +164,6 @@ impl TraitIndex {
         site
     }
 
-    /// Records a const or static item: its type, the items its initializer
-    /// declares, and the initializer's tokens, read in place.
     pub(super) fn record_initialized(
         &mut self,
         relative: &str,
@@ -197,8 +181,6 @@ impl TraitIndex {
         self.collect(&initializer_items(expression), relative, scope);
     }
 
-    /// Records the uses a struct, enum or alias writes in its fields, its
-    /// parameter defaults and `types`.
     pub(super) fn record_declaration_uses<'a>(
         &mut self,
         owner: Declaration,
@@ -223,8 +205,6 @@ impl TraitIndex {
     }
 }
 
-/// The items a const or static initializer declares in its blocks, at any
-/// depth of nested blocks.
 pub(crate) fn initializer_items(expression: &syn::Expr) -> Vec<syn::Item> {
     let block = match expression {
         syn::Expr::Block(block) => &block.block,
@@ -243,8 +223,6 @@ pub(crate) fn initializer_items(expression: &syn::Expr) -> Vec<syn::Item> {
         .collect()
 }
 
-/// The items every arm of a `macro_rules!` body writes, or `None` when an
-/// arm does not parse as items, as one that spells a fragment does not.
 pub(super) fn transcribed_items(body: &TokenStream) -> Option<Vec<syn::Item>> {
     let trees: Vec<proc_macro2::TokenTree> = body.clone().into_iter().collect();
     let mut items = Vec::new();
@@ -277,7 +255,6 @@ pub(super) fn transcribed_items(body: &TokenStream) -> Option<Vec<syn::Item>> {
     Some(items)
 }
 
-/// The text of `text` that `span` covers.
 pub(super) fn span_text(text: &str, span: proc_macro2::Span) -> Option<&str> {
     let offset = |at: proc_macro2::LineColumn| {
         let start: usize = text

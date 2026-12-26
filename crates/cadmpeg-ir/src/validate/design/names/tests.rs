@@ -5,23 +5,22 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::container::{Container, OrderedKind, Rollback};
-use crate::design::feature::OperationFamily;
+use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::names::{NameEntry, NameTable, TopoName};
-use crate::design::refs::{EntityRef, Member};
+use crate::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
+use crate::design::refs::{EntityRef, Member, Position};
 use crate::design::scope::DesignScope;
-use crate::design::selection::{OccurrencePath, PathStep, StepRef};
+use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picks, SetSelection, StepRef};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use crate::validate::design::fixture::{
-    assert_finding, body, design_findings, document, feature, id, unresolved,
+    after, assert_finding, assert_no_finding, body, design_findings, document, feature, id,
+    unresolved,
 };
 use crate::CadIr;
 
-const UNORDERED: &str = "which the named state does not depend on";
+const UNORDERED: &str = "design.name-mentions-feature-named-state-does";
 
-/// The fixture whose first face is named by the feature `proto` of the
-/// definition `child`, and whose body is `instance` bodies of the occurrence
-/// of `child` where `instance` holds, and the part's own body otherwise.
 fn named_by_prototype(instance: bool) -> CadIr {
     let mut ir = document();
     let body = body(&ir);
@@ -92,7 +91,57 @@ fn a_name_on_an_instance_body_mentions_the_features_of_the_placed_prototype() {
     assert!(
         !findings
             .iter()
-            .any(|finding| finding.message.contains(UNORDERED)),
+            .any(|finding| finding.rule.as_str() == UNORDERED),
         "{findings:#?}"
     );
+}
+
+fn flat_pattern(position: Position) -> CadIr {
+    let mut ir = document();
+    let timeline = |key: &str, member: &str| Container::Ordered {
+        name: None,
+        id: id("container", key),
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(feature(member))],
+        folders: Vec::new(),
+        rollback: Some(Rollback::End),
+        placement: None,
+    };
+    ir.design.containers[0] = timeline("timeline", "fillet");
+    ir.design.containers.push(timeline("folded", "extrude"));
+    ir.design.scopes[0].roots.push(id("container", "folded"));
+    let fixed = SetSelection {
+        at: Anchor::Pinned(position),
+        picks: Picks::Unread,
+        native: None,
+    };
+    ir.design.features[1].definition.operation =
+        FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::FlatPattern { fixed: Some(fixed) },
+            allowance: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }));
+    let name: TopoName = json::from_value(cadmpeg_core::json!({
+        "kind": "generated",
+        "value": {"kind": "face", "feature": feature("extrude")},
+    }))
+    .unwrap();
+    ir.design.names = NameTable::from(BTreeMap::from([(
+        EntityRef::Face(ir.geometry.faces[0].id.clone()),
+        NameEntry {
+            name: Some(name),
+            native: None,
+        },
+    )]));
+    ir
+}
+
+#[test]
+fn a_selection_pinned_outside_its_container_depends_on_the_features_of_that_state() {
+    let folded = || Member::Container(id("container", "folded"));
+    assert_no_finding(&flat_pattern(Position::After(folded())), UNORDERED);
+    assert_no_finding(&flat_pattern(after("extrude")), UNORDERED);
+    let start = Position::Start(id("container", "folded"));
+    assert_finding(&flat_pattern(start), UNORDERED);
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::{Codec, DecodeOptions, SourceGeometryRole};
-use std::io::Cursor;
+use cadmpeg_ir::SourceGeometryRole;
+
+use crate::test_support::exchange::decode_source;
 
 #[test]
 fn failed_face_keeps_source_supports_without_exporting_them_as_roots() {
@@ -14,9 +15,7 @@ fn failed_face_keeps_source_supports_without_exporting_them_as_roots() {
         .replace("#7,#57,", "#7,#16,");
     let changed = source.replace("ADVANCED_FACE('',(#26)", "ADVANCED_FACE('',()");
     assert_ne!(changed, source);
-    let decoded = crate::StepCodec::default()
-        .decode(&mut Cursor::new(changed), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(changed);
     assert!(decoded.ir().geometry.faces.is_empty());
     assert_eq!(decoded.ir().geometry.surfaces.len(), 1);
     for source in decoded
@@ -74,9 +73,7 @@ fn an_explicit_source_geometry_root_remains_independent_of_a_failed_face() {
             "#90=GEOMETRIC_SET('',(#28));\nENDSEC;\nEND-ISO",
         );
     assert!(changed.contains("#90="));
-    let decoded = crate::StepCodec::default()
-        .decode(&mut Cursor::new(changed), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(changed);
     assert!(decoded.ir().geometry.faces.is_empty());
     assert_eq!(
         decoded.ir().geometry.surfaces[0]

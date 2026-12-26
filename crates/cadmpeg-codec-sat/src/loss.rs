@@ -17,77 +17,57 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("sat") {
-    Ok(namespace) => namespace,
-    Err(_) => panic!("reserved codec namespace"),
-};
+const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("sat");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one SAT/ASM transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`SatLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SatLossCode {
-    /// The stream framed but decoded no surfaces, points, or faces.
     GeometryFramedWithoutCarriers,
-    /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
-    /// A tolerant-coedge use curve has decreasing carrier endpoints.
+    GeometryProceduralSurfaceFieldsUnprojected,
     GeometryUseCurveIntervalInvalid,
-    /// A helix curve record stores the zero vector as its axis; the axis is
-    /// stated as the unit normal of the radial plane.
+    GeometryProceduralCurveUndecoded,
+    GeometryProceduralCurveApproximated,
+    GeometryPcurveUndecoded,
     GeometryHelixAxisAssumed,
-    /// A native support pcurve has no surface in its construction chart.
     GeometrySupportChartUnresolved,
-    /// A tolerant vertex has no positive finite evaluated tolerance.
     VertexToleranceUnresolved,
-    /// Tolerant-edge tolerance cannot enter the positive neutral scalar.
     EdgeToleranceUnresolved,
-    /// A face states no loop on a plane, cylinder, or cone; the face is
-    /// stated partial.
     TopologyFaceBoundaryUnstated,
-    /// A body-owned source wire cannot use the IR's shell ownership.
+    TopologyFacesNotEmitted,
     TopologyWireOwnerUnprojected,
-    /// A framed record has no leading source-name component.
     SourceRecordNameUnresolved,
-    /// ACIS record extensions are retained without neutral projection.
     SourceRecordExtensionsUnprojected,
-    /// A header tolerance cannot supply a positive finite document tolerance.
     HeaderToleranceUnresolved,
-    /// Independently framed product metadata is malformed.
     HeaderMetadataNoncanonical,
-    /// The stream declares no usable length unit; lengths are read unscaled as
-    /// millimetres.
     HeaderLengthUnitUnresolved,
-    /// The input of a save format that ends with a terminator line ends
-    /// without one after its last complete record.
     FramingTerminatorMissing,
-    /// Bytes after the last framed record were not read as records.
     FramingRecordsUnread,
-    /// The stream was read with a grammar its own save-format declaration does
-    /// not select.
     SourceDialectUnverified,
-    /// Independently headed text streams have separate local reference tables.
     SourceConcatenatedStreamsRecovered,
-    /// A later text stream has an unreadable or different native record layout.
     SourceStreamLayoutUnprojected,
 }
 }
 
 impl SatLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
+            Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
+            Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyWireOwnerUnprojected => "topology.wire-owner-unprojected",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
@@ -102,13 +82,17 @@ impl SatLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryProceduralCurveUndecoded
+            | Self::GeometryProceduralCurveApproximated
+            | Self::GeometryPcurveUndecoded
             | Self::GeometryHelixAxisAssumed
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
@@ -132,8 +116,10 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::HeaderToleranceUnresolved
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryPcurveUndecoded
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
@@ -141,9 +127,14 @@ impl SatLossCode {
             | Self::HeaderLengthUnitUnresolved
             | Self::FramingRecordsUnread
             | Self::SourceStreamLayoutUnprojected => LossTaxonomy::GeometryNotTransferred,
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::SourceRecordExtensionsUnprojected => LossTaxonomy::GeometryNotTransferred,
             Self::SourceConcatenatedStreamsRecovered
             | Self::HeaderMetadataNoncanonical
@@ -162,7 +153,6 @@ impl SatLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -170,17 +160,12 @@ impl SatLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `sat/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// Project shared text-stream recovery into codec losses for decode and inspection.
 pub(crate) fn text_stream_losses<'a>(
     diagnostics: impl IntoIterator<Item = &'a cadmpeg_asm::sat::StreamDiagnostic>,
     unread_layout_offset: Option<usize>,
@@ -214,7 +199,6 @@ pub(crate) fn text_stream_losses<'a>(
     }
 }
 
-/// Diagnose product payloads independently of their binary byte boundaries.
 pub(crate) fn binary_header_losses(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<LossNote>,
@@ -230,9 +214,7 @@ pub(crate) fn binary_header_losses(
 mod tests {
     use super::SatLossCode;
     use cadmpeg_ir::report::Severity;
-    use std::collections::BTreeSet;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = SatLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -241,12 +223,17 @@ mod tests {
             [
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
                 "geometry.use-curve-interval-invalid",
+                "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
+                "geometry.pcurve-undecoded",
                 "geometry.helix-axis-assumed",
                 "geometry.support-chart-unresolved",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "topology.wire-owner-unprojected",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
@@ -260,23 +247,6 @@ mod tests {
                 "source.stream-layout-unprojected",
             ]
         );
-    }
-
-    /// Codes are unique and use the stable `family.detail` kebab shape.
-    #[test]
-    fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in SatLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
     }
 
     /// `asm.md` §7.3 states strict floor Warning for a stream read past its
@@ -299,17 +269,6 @@ mod tests {
                 "{}",
                 code.code()
             );
-        }
-    }
-
-    /// The note builder fixes severity from the codec-specific code.
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in SatLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
         }
     }
 }

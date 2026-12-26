@@ -7,6 +7,7 @@
 //! cross-section radius at height `z` is `|z| / 2` and the slant length from
 //! the apex to a circle of radius `ρ` is `ρ·√5`.
 
+use super::closed_section;
 use std::f64::consts::PI;
 
 use cadmpeg_ir::topology::{BodyKind, Sense};
@@ -19,7 +20,6 @@ use crate::test_support::builders::{
 };
 use crate::value::Quantity;
 
-/// Rounding of exact angle arithmetic.
 const ANGLE_ROUNDING: f64 = 1.0e-12;
 
 fn faces() -> Selection {
@@ -36,7 +36,6 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The circle of the cone at height `z`.
 fn section(z: f64) -> Circle {
     Circle {
         frame: Frame::z_up([0.0, 0.0, z]),
@@ -48,21 +47,8 @@ fn cone(builder: &mut Builder) -> cadmpeg_ir::ids::SurfaceId {
     builder.cone(Frame::z_up([0.0, 0.0, 10.0]), 5.0, 0.5_f64.atan())
 }
 
-/// The lateral area between the apex and the circle of radius `rho`.
 fn tip_area(rho: f64) -> f64 {
     PI * rho * rho * 5.0_f64.sqrt()
-}
-
-fn closed_section(builder: &mut Builder, z: f64) -> cadmpeg_ir::ids::EdgeId {
-    let rho = z.abs() / 2.0;
-    let vertex = builder.vertex([rho, 0.0, z]);
-    builder.circle(
-        [0.0, 0.0, z],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        rho,
-        &vertex,
-    )
 }
 
 fn single_face(

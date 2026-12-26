@@ -8,7 +8,7 @@ use super::relation_geometry::{
     RELATION_PARAMETER_ROLE_REFERENCE,
 };
 use super::relation_loci::same_dimension_length;
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::selections::{
     variable_fillet_control_references, variable_fillet_dimension_index_for_feature,
 };
@@ -20,12 +20,15 @@ use crate::records::{
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 fn reference_name(source_name: &str, offset: Option<u64>, suffix: Option<u32>) -> String {
     let offset = offset
@@ -37,11 +40,9 @@ fn reference_name(source_name: &str, offset: Option<u64>, suffix: Option<u32>) -
     format!("{source_name}@reference{offset}{suffix}")
 }
 
-/// Design parameter names taken per owner.
 #[derive(Default)]
 struct ReferenceNames {
     taken: HashMap<cadmpeg_ir::design::ids::FeatureId, HashSet<String>>,
-    /// Where the offset search for an owner, source name and offset resumes.
     next_suffixes: HashMap<(cadmpeg_ir::design::ids::FeatureId, String, u64), u32>,
 }
 
@@ -56,13 +57,6 @@ impl ReferenceNames {
             .is_some_and(|names| names.contains(name))
     }
 
-    /// The plain reference name for `source_name` if `owner` has not taken it,
-    /// else the first free name with `offset`, then with `offset` and suffix
-    /// 1, 2, and so on.
-    ///
-    /// Names are never released, so every name a search passed over stays
-    /// taken and the next search for the same key resumes where this one
-    /// stopped.
     fn free(
         &mut self,
         owner: &cadmpeg_ir::design::ids::FeatureId,
@@ -95,11 +89,6 @@ impl ReferenceNames {
     }
 }
 
-/// Bind each sketch that `read_from_profiles` admits and whose one profile is
-/// one circle to the only sketch feature with a radius or diameter dimension
-/// of that circle, and give the sketch that feature's name. A sketch read from
-/// a feature's own records already has its feature, so `read_from_profiles`
-/// admits only the sketches read from profile streams.
 pub(super) fn bind_circular_profile_by_dimension(
     nodes: &mut [Node],
     sketches: &mut [Sketch],
@@ -142,15 +131,10 @@ pub(super) fn bind_circular_profile_by_dimension(
                 if parameter.owner.as_ref() != Some(&node.id) {
                     continue;
                 }
-                let Some(ParameterValue::Length(value)) = &parameter.value else {
-                    continue;
-                };
-                let expected = match parameter.display {
-                    Some(DimensionDisplay::Radius) => value.get(),
-                    Some(DimensionDisplay::Diameter) => value.get() * 0.5,
-                    None => continue,
-                };
-                if same_dimension_length(expected, radius) {
+                if parameter
+                    .radius()
+                    .is_some_and(|stated| same_dimension_length(stated, radius))
+                {
                     matches_dimension = true;
                     break;
                 }
@@ -192,7 +176,6 @@ pub(super) fn bind_circular_profile_by_dimension(
     }
 }
 
-/// Bind neutral parameters to uniquely owned native scalar records.
 pub(crate) fn bind_parameter_scalars<'a>(
     parameters: &mut [crate::design_read::parameters::Parameter],
     nodes: &[Node],
@@ -257,18 +240,14 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     .push(scalar);
             }
         }
-        let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::<(Option<u64>, &crate::records::Feature)>::new();
-        for feature in native_features.iter() {
-            let start = object_names.of(feature).map(|name| name.offset);
-            starts.push((start, feature));
-        }
-        starts.sort_by_key(|left| (left.0.is_none(), left.0));
-        for (index, &(start, native_feature)) in starts.iter().enumerate() {
-            let end = starts.get(index + 1).and_then(|next| next.0);
+        let objects = FeatureObjects::among(native_features.iter(), lane);
+        for native_feature in native_features.iter() {
             let Some(indices) = by_owner.get(native_feature.id.as_str()) else {
                 continue;
             };
+            let object = objects.interval(native_feature);
+            let start = object.map(|(start, _)| u64_from_index(start));
+            let end = object.and_then(|(_, end)| end).map(u64_from_index);
             for &index in indices {
                 let parameter = &mut parameters[index];
                 if parameter.native_ref.is_some() {
@@ -467,12 +446,6 @@ pub(crate) fn bind_parameter_scalars<'a>(
     Ok(())
 }
 
-/// Materialize evaluated relation dimensions that have no driving scalar.
-///
-/// A display scalar is a measurement, not a writable native parameter. Keep
-/// its relation and scalar identities in parameter properties so later
-/// relation projection can join the derived value without assigning a
-/// display record to `native_ref`.
 pub(crate) fn synthesize_display_relation_parameters<'a>(
     parameters: &mut Vec<Parameter>,
     nodes: &[Node],
@@ -517,7 +490,6 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
     }
 
     for lane in lane_refs {
-        // Name lookup keeps the first directory record at a repeated identity.
         let mut names_by_id = HashMap::<&str, &str>::new();
         for name in &lane.names {
             names_by_id
@@ -703,7 +675,6 @@ fn owned_driving_scalars<'a>(
     drivers
 }
 
-/// Apply relation-defined units and evaluated driving values to owned parameters.
 pub(crate) fn type_display_relation_parameters(
     parameters: &mut [crate::design_read::parameters::Parameter],
     nodes: &[Node],
@@ -772,7 +743,6 @@ pub(crate) fn type_display_relation_parameters(
         }
         match family {
             FeatureInputRelationFamily::Angle => {
-                // Every relation that owns the parameter is an angle relation.
                 if let Some(crate::design_read::parameters::ParameterValue::Real(value)) =
                     parameter.value
                 {
@@ -850,10 +820,6 @@ pub(crate) fn type_display_relation_parameters(
     Ok(())
 }
 
-/// Charge one loss for each fillet or chamfer of `features` whose stated edge
-/// picks do not all name their generators: a pick that keeps its native path,
-/// and a face beside or at the end of a picked edge that is a side face with
-/// no sketch generator or whose class has no established role.
 pub(crate) fn note_blend_edge_generators(
     features: &[cadmpeg_ir::design::feature::Feature],
     lanes: &[crate::records::FeatureInputLane],
@@ -911,7 +877,6 @@ pub(crate) fn note_blend_edge_generators(
     }
 }
 
-/// The picks `picks` names, none where it is unread or a rule.
 fn named_picks<O: cadmpeg_ir::design::selection::MemberOrder>(
     picks: &Picks<O>,
 ) -> &[cadmpeg_ir::design::selection::Picked] {
@@ -921,10 +886,6 @@ fn named_picks<O: cadmpeg_ir::design::selection::MemberOrder>(
     }
 }
 
-/// Why the pick `picked` of a blend edge does not name the generators of its
-/// faces: a pick that keeps its native path, and each face beside or at the
-/// end of its edge that is a side face with no sketch generator or whose
-/// class has no established role.
 fn unstated_generators(picked: &cadmpeg_ir::design::selection::Picked) -> Vec<String> {
     use cadmpeg_ir::design::names::{GenerationRole, TopoName};
     use cadmpeg_ir::design::selection::PickTarget;
@@ -955,10 +916,6 @@ fn unstated_generators(picked: &cadmpeg_ir::design::selection::Picked) -> Vec<St
     }
 }
 
-/// The selections of `selections` that are operands of their feature: those
-/// outside a `moPMarkRecord_c`, whose own edge references are the record's.
-/// In a feature with no selection outside a record, the record's references
-/// are the operands.
 pub(crate) fn operand_selections<'a>(
     selections: &[&'a FeatureInputEdgeSelection],
 ) -> Vec<&'a FeatureInputEdgeSelection> {
@@ -999,9 +956,6 @@ pub(crate) fn chamfer_record_edges<'a, H: PartialEq>(
     (repeats && several).then_some(records)
 }
 
-/// One radius of a variable fillet along the chain of its edges: the
-/// position, 0 at the start and 1 at the end, and the dimension that holds
-/// the radius.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RadiusStation {
     pub(crate) vertex: Option<Vec<crate::records::FeatureInputComponentPathEntry>>,
@@ -1010,48 +964,16 @@ pub(crate) struct RadiusStation {
     pub(crate) radius: PositiveLength,
 }
 
-/// The edges of a variable fillet that share their radii.
 #[derive(Debug)]
 pub(crate) struct RadiusSelectionGroup<'a> {
     pub(crate) stations: Vec<RadiusStation>,
     pub(crate) selections: Vec<&'a FeatureInputEdgeSelection>,
 }
 
-/// Variable fillet records and their histories' lane objects, indexed once
-/// for every fillet a projection pass resolves.
 pub(crate) struct VariableFilletObjects<'a> {
     lanes: &'a [FeatureInputLane],
-    /// The first history holding each record id, and the first variable
-    /// fillet with that id in it.
     fillets: HashMap<&'a str, (usize, &'a crate::records::Feature)>,
-    /// The named objects, in every lane, of each history that holds a
-    /// variable fillet.
-    lane_objects: HashMap<usize, Vec<LaneObjects<'a>>>,
-}
-
-/// One lane's named history objects sorted by offset, with each record id's
-/// first position.
-struct LaneObjects<'a> {
-    starts: Vec<(u64, &'a crate::records::Feature)>,
-    first: HashMap<&'a str, usize>,
-}
-
-impl<'a> LaneObjects<'a> {
-    fn new(features: &'a [crate::records::Feature], lane: &FeatureInputLane) -> Self {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for candidate in features {
-            if let Some(name) = names.of(candidate) {
-                starts.push((name.offset, candidate));
-            }
-        }
-        starts.sort_unstable_by_key(|(left, _)| *left);
-        let mut first = HashMap::new();
-        for (index, (_, candidate)) in starts.iter().enumerate() {
-            first.entry(candidate.id.as_str()).or_insert(index);
-        }
-        Self { starts, first }
-    }
+    lane_objects: HashMap<usize, Vec<FeatureObjects<'a, 'a>>>,
 }
 
 impl<'a> VariableFilletObjects<'a> {
@@ -1076,7 +998,9 @@ impl<'a> VariableFilletObjects<'a> {
             lane_objects.entry(*index).or_insert_with(|| {
                 let features = histories.get(*index).map(|history| &history.features[..]);
                 let features = features.unwrap_or_default();
-                let objects = lanes.iter().map(|lane| LaneObjects::new(features, lane));
+                let objects = lanes
+                    .iter()
+                    .map(|lane| FeatureObjects::among(features, lane));
                 objects.collect()
             });
         }
@@ -1091,23 +1015,16 @@ impl<'a> VariableFilletObjects<'a> {
         self.fillets.get(feature_ref).copied()
     }
 
-    /// Each lane that names `feature_ref` among the history's objects, with
-    /// the end of its object: the next object's start, else the payload end.
-    fn object_ends(&self, history: usize, feature_ref: &str) -> Vec<(&'a FeatureInputLane, usize)> {
+    fn spans<'s>(
+        &'s self,
+        history: usize,
+        fillet: &'s crate::records::Feature,
+    ) -> impl Iterator<Item = (&'a FeatureInputLane, Range<usize>)> + 's {
         let objects = self.lane_objects.get(&history).into_iter().flatten();
         self.lanes
             .iter()
             .zip(objects)
-            .filter_map(|(lane, objects)| {
-                let index = *objects.first.get(feature_ref)?;
-                let end = objects
-                    .starts
-                    .get(index + 1)
-                    .and_then(|(offset, _)| usize::try_from(*offset).ok())
-                    .unwrap_or(lane.native_payload.len());
-                Some((lane, end))
-            })
-            .collect()
+            .filter_map(|(lane, objects)| Some((lane, objects.span(fillet)?)))
     }
 }
 
@@ -1128,11 +1045,6 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
         return None;
     }
 
-    // A legacy VarFillet with exactly the two ordered controls 0 and 1 may
-    // omit endpoint markers entirely. Its three-reference edge-control
-    // roster supplies one feature-wide radius profile for every selected edge.
-    // Require that roster shape and reject any endpoint-bearing reference so a
-    // feature with several endpoint-specific profiles cannot enter this path.
     let has_legacy_edge_control_roster = selections.iter().any(|selection| {
         selection.references.len() == 3
             && selection.local_edge_ids.len() == selection.references.len()
@@ -1180,11 +1092,11 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     let mut control_names = HashSet::<String>::new();
     let mut non_vertex_control_names = HashSet::<String>::new();
     let mut non_vertex_controls = Vec::new();
-    for (lane, object_end) in objects.object_ends(history, feature_ref) {
+    for (lane, object) in objects.spans(history, feature) {
         if only.is_some_and(|only| only.id != lane.id) {
             continue;
         }
-        let Some(controls) = variable_fillet_control_references(feature, lane, object_end) else {
+        let Some(controls) = variable_fillet_control_references(feature, lane, &object) else {
             continue;
         };
         for super::selections::VariableFilletControl(name, references) in controls {
@@ -1337,11 +1249,7 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
                     return None;
                 };
                 let pair = [first_radius, second_radius];
-                let same = |candidate: &[&(PositiveLength, String); 2]| {
-                    candidate[0].0 == pair[0].0 && candidate[1].0 == pair[1].0
-                };
-                if let Some((_, grouped)) = groups.iter_mut().find(|(candidate, _)| same(candidate))
-                {
+                if let Some((_, grouped)) = groups.iter_mut().find(|(ends, _)| *ends == pair) {
                     grouped.push(selection);
                 } else {
                     groups.push((pair, vec![selection]));
@@ -1353,14 +1261,17 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             _ => return None,
         }
     }
-    if groups.len() == 1 {
-        groups[0].1.append(&mut unassigned);
-        groups[0].1.sort_unstable_by_key(|left| left.ordinal);
-    } else if !unassigned.is_empty() {
-        return None;
-    }
-    if groups.is_empty() {
-        return None;
+    let radii = |ends: &[&(PositiveLength, String); 2]| ends.map(|(radius, _)| *radius);
+    let (first, others) = groups.split_first_mut()?;
+    if !unassigned.is_empty() {
+        if others
+            .iter()
+            .any(|(ends, _)| radii(ends) != radii(&first.0))
+        {
+            return None;
+        }
+        first.1.append(&mut unassigned);
+        first.1.sort_unstable_by_key(|left| left.ordinal);
     }
     Some(
         groups
@@ -1402,9 +1313,6 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     )
 }
 
-/// The groups of endpoint-less selected-edge vectors whose last two
-/// references are the endpoints: each of two controls omits one of them and
-/// states the radius of the one that it keeps.
 fn roster_endpoint_groups<'a>(
     selections: &[&'a FeatureInputEdgeSelection],
     controls: &[(
@@ -1464,8 +1372,6 @@ fn roster_endpoint_groups<'a>(
     )
 }
 
-/// The indices of the controls of the two endpoints of `selected`, in endpoint
-/// order, with the endpoint references.
 fn roster_endpoints<'a>(
     selected: &'a [Vec<crate::records::FeatureInputComponentPathEntry>],
     controls: &[(
@@ -1488,7 +1394,6 @@ fn roster_endpoints<'a>(
     if controls.len() != 2 || !unique(selected) {
         return None;
     }
-    // The control that omits an endpoint states the radius of the other.
     let retaining = |omitted| {
         let mut matching = controls.iter().enumerate().filter(|(_, (_, references))| {
             references.len() + 1 == selected.len()
@@ -1506,8 +1411,6 @@ fn roster_endpoints<'a>(
     Some(([retaining(second)?, retaining(first)?], [first, second]))
 }
 
-/// The stations of a fillet whose dimensions are the radii of the two ends of
-/// its one chain, in order. The places of more radii are unread.
 fn ordered_stations(radii: Vec<(usize, String, PositiveLength)>) -> Option<Vec<RadiusStation>> {
     if radii.len() > 2 {
         return None;
@@ -1534,15 +1437,9 @@ fn summarize_generator_reasons(reasons: &[String]) -> String {
     for reason in reasons {
         *counts.entry(reason.as_str()).or_insert(0usize) += 1;
     }
-    let mut items = counts
-        .iter()
-        .take(8)
-        .map(|(reason, count)| {
-            format!("{} ({count})", reason.chars().take(160).collect::<String>())
-        })
-        .collect::<Vec<_>>();
-    if counts.len() > 8 {
-        items.push(format!("{} more reason kinds", counts.len() - 8));
-    }
-    items.join("; ")
+    NamedCount::of(counts.iter().map(|(reason, count)| {
+        format!("{} ({count})", reason.chars().take(160).collect::<String>())
+    }))
+    .separated("; ")
+    .to_string()
 }

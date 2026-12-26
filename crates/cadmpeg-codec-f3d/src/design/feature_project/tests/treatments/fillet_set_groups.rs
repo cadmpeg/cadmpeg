@@ -5,22 +5,19 @@ use super::{
     localized_fillet_scope_without_owners, named_fillet_parameter,
 };
 use crate::design::decode::operands::fillets::decode_fillet_radius_groups;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::identity::ReferenceRun;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::fillet::DesignFilletRadiusLaw;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusLaw;
 
 fn scope_with_references(references: &[u32]) -> DesignParameterScope {
     let mut scope = localized_fillet_scope_without_owners();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(references.to_vec());
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .expect("the scope fixture admits its reference table");
     scope
@@ -44,8 +41,6 @@ fn group_at(
     }
 }
 
-/// A `TangencyWeight` owner at each given record index and a `Radius` owner
-/// ten records after it, in owner-local order.
 fn set_parameters(sets: &[(u32, f64)]) -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
     let mut parameters = Vec::new();
     let mut owners = Vec::new();
@@ -127,7 +122,6 @@ fn a_group_after_the_last_radius_keeps_the_edge_group_pairing() {
 
 #[test]
 fn the_reference_order_of_the_sets_decides_over_the_owner_local_order() {
-    // Owner-local order lists the second set first.
     let references = [100, 200, 30, 40, 101, 201, 10, 20];
     let scope = scope_with_references(&references);
     let groups = [

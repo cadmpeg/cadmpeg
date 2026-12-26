@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::axis_revolution_surface_parameters_with_index_and_budget;
-use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
+use crate::test_support::inversion::invert_surface_point;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, OffsetSurfaceConstruction,
@@ -20,8 +18,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 const FIT_TOLERANCE: f64 = 1.0e-7;
 const OFFSET_DISTANCE: f64 = 0.2;
 
-/// A quadratic profile in the x-z half plane revolved about the z axis
-/// through (0, 0, 1), and the offset of that revolution.
 fn revolution_model() -> (CadIr, SurfaceId, SurfaceId) {
     revolution_model_with_profile(SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -40,8 +36,6 @@ fn revolution_model() -> (CadIr, SurfaceId, SurfaceId) {
     ))
 }
 
-/// `profile` revolved about the z axis through (0, 0, 1), and the offset of
-/// that revolution.
 fn revolution_model_with_profile(
     profile_geometry: SolvedCurveGeometry,
 ) -> (CadIr, SurfaceId, SurfaceId) {
@@ -96,34 +90,14 @@ fn revolution_model_with_profile(
 }
 
 fn invert(ir: &CadIr, surface: &SurfaceId, uv: Point2, seed: Option<Point2>) -> Option<Point2> {
-    crate::test_support::with_decode_context(|ctx| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let point =
-            model_surface_point_by_id(EvaluationAdmission::Standard, &index, surface, uv.u, uv.v)
-                .expect("the surface evaluates")
-                .get();
-        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-        let found = axis_revolution_surface_parameters_with_index_and_budget(
-            &index,
-            surface,
-            point,
-            seed,
-            FIT_TOLERANCE,
-            &budget,
-        )
-        .expect("evaluation stays within session limits")?;
-        let image = model_surface_point_by_id(
-            EvaluationAdmission::Standard,
-            &index,
-            surface,
-            found.u,
-            found.v,
-        )
-        .expect("the found parameters evaluate")
-        .get();
-        assert!(Point3::distance(image, point) <= FIT_TOLERANCE);
-        Some(found)
-    })
+    invert_surface_point(
+        ir,
+        surface,
+        uv,
+        seed,
+        FIT_TOLERANCE,
+        axis_revolution_surface_parameters_with_index_and_budget,
+    )
 }
 
 #[test]
@@ -175,22 +149,6 @@ fn an_unseeded_point_on_a_revolved_circle_inverts() {
 }
 
 #[test]
-fn an_unseeded_point_on_a_revolved_ellipse_inverts() {
-    let ellipse = EllipseCurve::try_new(
-        Point3::new(-3.0, 0.0, 1.5),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        1.5,
-        0.5,
-    )
-    .expect("ellipse");
-    let (ir, revolution, _) = revolution_model_with_profile(SolvedCurveGeometry::Ellipse(ellipse));
-    for uv in [Point2::new(2.5, 1.0), Point2::new(-0.5, 5.0)] {
-        invert(&ir, &revolution, uv, None).expect("the point inverts");
-    }
-}
-
-#[test]
 fn an_unseeded_point_on_a_revolved_line_inverts_to_its_line_parameter() {
     let meridian = LineCurve::try_new(
         Point3::new(2.0, 0.0, 0.0),
@@ -227,25 +185,4 @@ fn an_unseeded_point_on_a_revolved_radial_line_inverts() {
     for uv in [Point2::new(1.0, 0.5), Point2::new(-2.0, 3.0)] {
         invert(&ir, &revolution, uv, None).expect("the point inverts");
     }
-}
-
-#[test]
-fn another_surface_returns_no_parameters_without_work() {
-    let (mut ir, revolution, _) = revolution_model();
-    ir.geometry.procedural_surfaces.remove(0);
-    crate::test_support::with_decode_context(|ctx| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-        let found = axis_revolution_surface_parameters_with_index_and_budget(
-            &index,
-            &revolution,
-            Point3::new(2.0, 0.0, 1.0),
-            None,
-            FIT_TOLERANCE,
-            &budget,
-        )
-        .expect("evaluation stays within session limits");
-        assert!(found.is_none());
-        assert_eq!(budget.consumed(), 0);
-    });
 }

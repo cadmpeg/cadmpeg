@@ -3,50 +3,24 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::feature_tree::CatiaCompactClass;
 use super::{
-    entity_suffix_framing, entity_suffix_value, CatiaConstraintRange, CatiaDefinitionChainValue,
-    CatiaDefinitionSchemaSelection, CatiaDefinitionValue, CatiaEntityReference,
-    CatiaEntitySuffixFraming, CatiaEntitySuffixSchemaSelection, CatiaEntitySuffixValue,
-    CatiaEntityValueSchemaSelection, CatiaFormulaRelation, CatiaParameterValue, CatiaRangeInterval,
-    CatiaReferenceSignature, CatiaReferenceSignatureWire, CatiaRelationExpression,
-    CatiaRelationExpressionWire, CatiaRelationProgramInstance, CatiaRelationProgramInstanceWire,
-    CatiaRelationTypeSignature, CatiaSchemaConfigurationRecord, CatiaSchemaConfigurationRowLink,
+    CatiaDefinitionSchemaSelection, CatiaEntitySuffixFraming, CatiaEntityValueSchemaSelection,
+    CatiaFormulaRelation, CatiaRelationExpression,
 };
+use crate::wire::source_frame::compact;
 use crate::{entity_table, value_block};
 use serde::{Deserialize, Serialize};
 
-/// Complete production selected by the entity value and suffix frames.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CatiaEntityValueProduction {
-    RelationExpression(CatiaRelationExpression),
-    ParameterValue(CatiaParameterValue),
-    ConstraintRange(CatiaConstraintRange),
-    DefinitionValue(CatiaDefinitionValue),
-    DefinitionChainValue(CatiaDefinitionChainValue),
-}
-
-/// Complete production of the paired object payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CatiaEntityObjectProduction {
-    RelationProgramInstance(CatiaRelationProgramInstance),
-    SchemaConfigurationRecord(CatiaSchemaConfigurationRecord),
-    SchemaConfigurationRowLink(CatiaSchemaConfigurationRowLink),
-    FormulaRelation(CatiaFormulaRelation),
-}
-
-/// Inline or nested body of one `7C05` entity-table record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CatiaEntityRecordBody {
-    /// Complete alternate inline body, including its lead byte.
     Inline(Vec<u8>),
     /// Nested `7C06` definition and `7C07` value frames.
     Nested {
         /// Exact definition prefix before the `0xEA` identity delimiter.
         definition_prefix: Vec<u8>,
-        /// Exact definition bytes after the identity.
         definition_suffix: Vec<u8>,
         /// Exact nested `7C07` payload.
         value_payload: Vec<u8>,
@@ -55,17 +29,6 @@ pub(crate) enum CatiaEntityRecordBody {
     },
 }
 
-/// Exclusive occupant of an entity-record suffix.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CatiaEntityRecordSuffix {
-    /// Complete typed value production.
-    Value(CatiaEntitySuffixValue),
-    /// Complete non-value framing.
-    Framing(CatiaEntitySuffixFraming),
-}
-
-/// Cached tokenized value fields and packets populated once during native
-/// projection so reporting and wire serialization do not re-parse the payload.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CachedValueViews(
     Option<(
@@ -81,6 +44,8 @@ impl PartialEq for CachedValueViews {
 }
 
 impl Eq for CachedValueViews {}
+
+const COMPACT_PREFIX_STALE_FLAG: u8 = 0x04;
 
 /// One `7C05` entity-table record paired with a `7C09` object record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,18 +73,14 @@ pub(crate) struct CatiaEntityRecord {
     pub(crate) entity_id: u32,
     /// Value selectors resolved against the containing graph's source schema.
     pub(crate) value_schema_selections: Vec<CatiaEntityValueSchemaSelection>,
-    /// Mutually exclusive production of the paired object payload.
-    pub(crate) object_production: Option<CatiaEntityObjectProduction>,
-    /// Exclusive value/suffix production; the independent Range interval remains separate.
-    pub(crate) value_production: Option<CatiaEntityValueProduction>,
-    /// Complete source-schema `Range` interval production.
-    pub(crate) range_interval: Option<CatiaRangeInterval>,
+    /// Formula relation of the paired object payload.
+    pub(crate) formula_relation: Option<CatiaFormulaRelation>,
+    /// Expression text of a `Formula` entity.
+    pub(crate) relation_expression: Option<CatiaRelationExpression>,
     /// Complete reference signature when the entire `7C07` payload has that production.
-    pub(crate) reference_signature: Option<CatiaReferenceSignature>,
-    /// Exclusive suffix occupant.
-    pub(crate) suffix: Option<CatiaEntityRecordSuffix>,
-    /// Fixed-width suffix selector resolved through the containing graph's catalog.
-    pub(crate) suffix_schema_selection: Option<CatiaEntitySuffixSchemaSelection>,
+    pub(crate) reference_signature: Option<entity_table::ReferenceSignature>,
+    /// Complete framing of a suffix without a value.
+    pub(crate) suffix_framing: Option<CatiaEntitySuffixFraming>,
     /// Cached value fields and packets populated after native value projection.
     pub(crate) cached_value_views: CachedValueViews,
 }
@@ -137,7 +98,6 @@ impl CatiaEntityRecordBody {
 }
 
 impl CatiaEntityRecord {
-    /// Total framed byte length.
     pub(crate) fn byte_len(&self) -> u64 {
         match &self.body {
             CatiaEntityRecordBody::Inline(bytes) => 6 + u64_from_index(bytes.len()),
@@ -166,161 +126,66 @@ impl CatiaEntityRecord {
         entity_table::parse_numeric_pair(self.value_payload())
     }
 
-    pub(crate) fn relation_expression(&self) -> Option<&CatiaRelationExpression> {
-        match &self.value_production {
-            Some(CatiaEntityValueProduction::RelationExpression(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn relation_expression_mut(&mut self) -> Option<&mut CatiaRelationExpression> {
-        match &mut self.value_production {
-            Some(CatiaEntityValueProduction::RelationExpression(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn parameter_value(&self) -> Option<&CatiaParameterValue> {
-        match &self.value_production {
-            Some(CatiaEntityValueProduction::ParameterValue(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn parameter_value_mut(&mut self) -> Option<&mut CatiaParameterValue> {
-        match &mut self.value_production {
-            Some(CatiaEntityValueProduction::ParameterValue(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn constraint_range(&self) -> Option<&CatiaConstraintRange> {
-        match &self.value_production {
-            Some(CatiaEntityValueProduction::ConstraintRange(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn constraint_range_mut(&mut self) -> Option<&mut CatiaConstraintRange> {
-        match &mut self.value_production {
-            Some(CatiaEntityValueProduction::ConstraintRange(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn definition_value(&self) -> Option<&CatiaDefinitionValue> {
-        match &self.value_production {
-            Some(CatiaEntityValueProduction::DefinitionValue(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn definition_value_mut(&mut self) -> Option<&mut CatiaDefinitionValue> {
-        match &mut self.value_production {
-            Some(CatiaEntityValueProduction::DefinitionValue(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn definition_chain_value(&self) -> Option<&CatiaDefinitionChainValue> {
-        match &self.value_production {
-            Some(CatiaEntityValueProduction::DefinitionChainValue(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn definition_chain_value_mut(&mut self) -> Option<&mut CatiaDefinitionChainValue> {
-        match &mut self.value_production {
-            Some(CatiaEntityValueProduction::DefinitionChainValue(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn relation_program_instance(&self) -> Option<&CatiaRelationProgramInstance> {
-        match &self.object_production {
-            Some(CatiaEntityObjectProduction::RelationProgramInstance(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn relation_program_instance_mut(
-        &mut self,
-    ) -> Option<&mut CatiaRelationProgramInstance> {
-        match &mut self.object_production {
-            Some(CatiaEntityObjectProduction::RelationProgramInstance(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn schema_configuration_record(&self) -> Option<&CatiaSchemaConfigurationRecord> {
-        match &self.object_production {
-            Some(CatiaEntityObjectProduction::SchemaConfigurationRecord(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn schema_configuration_record_mut(
-        &mut self,
-    ) -> Option<&mut CatiaSchemaConfigurationRecord> {
-        match &mut self.object_production {
-            Some(CatiaEntityObjectProduction::SchemaConfigurationRecord(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn schema_configuration_row_link(&self) -> Option<&CatiaSchemaConfigurationRowLink> {
-        match &self.object_production {
-            Some(CatiaEntityObjectProduction::SchemaConfigurationRowLink(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn schema_configuration_row_link_mut(
-        &mut self,
-    ) -> Option<&mut CatiaSchemaConfigurationRowLink> {
-        match &mut self.object_production {
-            Some(CatiaEntityObjectProduction::SchemaConfigurationRowLink(value)) => Some(value),
-            _ => None,
-        }
-    }
-
     pub(crate) fn formula_relation(&self) -> Option<&CatiaFormulaRelation> {
-        match &self.object_production {
-            Some(CatiaEntityObjectProduction::FormulaRelation(value)) => Some(value),
-            _ => None,
-        }
+        self.formula_relation.as_ref()
     }
 
     #[cfg(test)]
     pub(super) fn formula_relation_mut(&mut self) -> Option<&mut CatiaFormulaRelation> {
-        match &mut self.object_production {
-            Some(CatiaEntityObjectProduction::FormulaRelation(value)) => Some(value),
-            _ => None,
-        }
+        self.formula_relation.as_mut()
     }
 
-    pub(super) fn inline_body(&self) -> Option<&[u8]> {
+    pub(crate) fn inline_body(&self) -> Option<&[u8]> {
         match &self.body {
             CatiaEntityRecordBody::Inline(bytes) => Some(bytes),
             CatiaEntityRecordBody::Nested { .. } => None,
         }
     }
 
-    pub(super) fn definition_prefix(&self) -> &[u8] {
+    pub(crate) fn definition_prefix(&self) -> &[u8] {
         match &self.body {
             CatiaEntityRecordBody::Inline(_) => &[],
             CatiaEntityRecordBody::Nested {
                 definition_prefix, ..
             } => definition_prefix,
         }
+    }
+
+    pub(crate) fn definition_class_and_keys(&self) -> Option<(u32, [Option<u32>; 2])> {
+        let CatiaEntityRecordBody::Nested {
+            definition_suffix, ..
+        } = &self.body
+        else {
+            return None;
+        };
+        let suffix = View::over_retained(definition_suffix);
+        let (at, class) = [2, 3].into_iter().find_map(|length| {
+            let at = suffix.end().checked_sub(length)?;
+            let mut tail = suffix.child(at, suffix.end())?;
+            let class = (tail.u8()? == 3).then(|| compact(&mut tail))??;
+            tail.is_empty().then_some((at, class))
+        })?;
+        let key = |length: usize| {
+            let mut words = suffix.child(at.checked_sub(length)?, at)?;
+            let mut word = || (words.u8()? == 0x80).then(|| words.u32_le())?;
+            let key = word()?;
+            word()?;
+            match length {
+                15 => word().map(|_| key),
+                _ => matches!(words.u8()?, 0x81 | 0x82).then_some(key),
+            }
+        };
+        Some((class, [key(15), key(11)]))
+    }
+
+    /// Whether the compact `7C06` definition prefix sets
+    /// [`COMPACT_PREFIX_STALE_FLAG`] (waiting for an update).
+    pub(crate) fn is_stale(&self) -> bool {
+        let prefix = self.definition_prefix();
+        crate::wire::tokens::compact_prefix(prefix, 0).is_some()
+            && prefix
+                .get(crate::layout::compact_definition_prefix_header::FLAGS)
+                .is_some_and(|flags| flags & COMPACT_PREFIX_STALE_FLAG != 0)
     }
 
     #[cfg(test)]
@@ -370,39 +235,6 @@ impl CatiaEntityRecord {
             CatiaEntityRecordBody::Nested { record_suffix, .. } => record_suffix,
         }
     }
-
-    pub(crate) fn suffix_value(&self) -> Option<&CatiaEntitySuffixValue> {
-        match &self.suffix {
-            Some(CatiaEntityRecordSuffix::Value(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn suffix_value_mut(&mut self) -> Option<&mut CatiaEntitySuffixValue> {
-        match &mut self.suffix {
-            Some(CatiaEntityRecordSuffix::Value(value)) => Some(value),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn suffix_framing(&self) -> Option<&CatiaEntitySuffixFraming> {
-        match &self.suffix {
-            Some(CatiaEntityRecordSuffix::Framing(framing)) => Some(framing),
-            _ => None,
-        }
-    }
-
-    pub(super) fn parse_suffix(&mut self) {
-        let suffix = self.record_suffix();
-        let value = entity_suffix_value(suffix);
-        let framing = entity_suffix_framing(suffix);
-        self.suffix = match (value, framing) {
-            (Some(value), _) => Some(CatiaEntityRecordSuffix::Value(value)),
-            (None, Some(framing)) => Some(CatiaEntityRecordSuffix::Framing(framing)),
-            (None, None) => None,
-        };
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -443,57 +275,7 @@ pub(super) struct CatiaEntityRecordWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_relation_expression"
     )]
-    relation_expression: Option<CatiaRelationExpressionWire>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_parameter_value"
-    )]
-    parameter_value: Option<CatiaParameterValue>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_range_interval"
-    )]
-    range_interval: Option<CatiaRangeInterval>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_constraint_range"
-    )]
-    constraint_range: Option<CatiaConstraintRange>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_definition_value"
-    )]
-    definition_value: Option<CatiaDefinitionValue>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_definition_chain_value"
-    )]
-    definition_chain_value: Option<CatiaDefinitionChainValue>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_relation_program_instance"
-    )]
-    relation_program_instance: Option<CatiaRelationProgramInstanceWire>,
-    #[serde(
-        default,
-        alias = "configuration_record",
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_schema_configuration_record"
-    )]
-    schema_configuration_record: Option<CatiaSchemaConfigurationRecord>,
-    #[serde(
-        default,
-        alias = "configuration_row_link",
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_schema_configuration_row_link"
-    )]
-    schema_configuration_row_link: Option<CatiaSchemaConfigurationRowLink>,
+    relation_expression: Option<CatiaRelationExpression>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -513,26 +295,14 @@ pub(super) struct CatiaEntityRecordWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_reference_signature"
     )]
-    reference_signature: Option<CatiaReferenceSignatureWire>,
+    reference_signature: Option<entity_table::ReferenceSignature>,
     record_suffix: NativeBytes<Vec<u8>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_suffix_value"
-    )]
-    suffix_value: Option<CatiaEntitySuffixValue>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_suffix_framing"
     )]
     suffix_framing: Option<CatiaEntitySuffixFraming>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_suffix_schema_selection"
-    )]
-    suffix_schema_selection: Option<CatiaEntitySuffixSchemaSelection>,
 }
 
 impl From<CatiaEntityRecord> for CatiaEntityRecordWire {
@@ -549,27 +319,7 @@ impl From<CatiaEntityRecord> for CatiaEntityRecordWire {
             let packets = entity_table::value_packets(payload, &fields);
             (fields, packets)
         };
-        let signature = match value.value_production.as_ref() {
-            Some(CatiaEntityValueProduction::RelationExpression(expression)) => {
-                expression.signature()
-            }
-            _ => None,
-        };
-        let output_entity = match value.object_production.as_ref() {
-            Some(CatiaEntityObjectProduction::RelationProgramInstance(instance)) => {
-                instance.output_entity().cloned()
-            }
-            _ => None,
-        };
-        let reference_signature = value.reference_signature.take().map(Into::into);
-        Self::from_with_views(
-            value,
-            value_fields,
-            value_packets,
-            signature,
-            output_entity,
-            reference_signature,
-        )
+        Self::from_with_views(value, value_fields, value_packets)
     }
 }
 
@@ -578,9 +328,6 @@ impl CatiaEntityRecordWire {
         value: CatiaEntityRecord,
         value_fields: Vec<value_block::ValueField>,
         value_packets: Vec<entity_table::EntityValuePacket>,
-        signature: Option<CatiaRelationTypeSignature>,
-        output_entity: Option<CatiaEntityReference>,
-        reference_signature: Option<CatiaReferenceSignatureWire>,
     ) -> Self {
         let byte_len = value.byte_len();
         let (
@@ -618,55 +365,6 @@ impl CatiaEntityRecordWire {
             ),
         };
         let numeric_pair = entity_table::parse_numeric_pair(&value_payload);
-        let (suffix_value, suffix_framing) = match value.suffix {
-            Some(CatiaEntityRecordSuffix::Value(suffix)) => (Some(suffix), None),
-            Some(CatiaEntityRecordSuffix::Framing(framing)) => (None, Some(framing)),
-            None => (None, None),
-        };
-        let (
-            relation_program_instance,
-            schema_configuration_record,
-            schema_configuration_row_link,
-            formula_relation,
-        ) = match value.object_production {
-            Some(CatiaEntityObjectProduction::RelationProgramInstance(value)) => {
-                (Some(value), None, None, None)
-            }
-            Some(CatiaEntityObjectProduction::SchemaConfigurationRecord(value)) => {
-                (None, Some(value), None, None)
-            }
-            Some(CatiaEntityObjectProduction::SchemaConfigurationRowLink(value)) => {
-                (None, None, Some(value), None)
-            }
-            Some(CatiaEntityObjectProduction::FormulaRelation(value)) => {
-                (None, None, None, Some(value))
-            }
-            None => (None, None, None, None),
-        };
-        let (
-            relation_expression,
-            parameter_value,
-            constraint_range,
-            definition_value,
-            definition_chain_value,
-        ) = match value.value_production {
-            Some(CatiaEntityValueProduction::RelationExpression(value)) => {
-                (Some(value), None, None, None, None)
-            }
-            Some(CatiaEntityValueProduction::ParameterValue(value)) => {
-                (None, Some(value), None, None, None)
-            }
-            Some(CatiaEntityValueProduction::ConstraintRange(value)) => {
-                (None, None, Some(value), None, None)
-            }
-            Some(CatiaEntityValueProduction::DefinitionValue(value)) => {
-                (None, None, None, Some(value), None)
-            }
-            Some(CatiaEntityValueProduction::DefinitionChainValue(value)) => {
-                (None, None, None, None, Some(value))
-            }
-            None => (None, None, None, None, None),
-        };
         Self {
             id: value.id,
             object_graph: value.object_graph,
@@ -686,27 +384,13 @@ impl CatiaEntityRecordWire {
             value_payload: (value_payload).into(),
             value_fields,
             value_schema_selections: value.value_schema_selections,
-            relation_expression: relation_expression.map(|expression| {
-                CatiaRelationExpressionWire::from_with_signature(expression, signature)
-            }),
-            parameter_value,
-            range_interval: value.range_interval,
-            constraint_range,
-            definition_value,
-            definition_chain_value,
-            relation_program_instance: relation_program_instance.map(|instance| {
-                CatiaRelationProgramInstanceWire::from_with_output(instance, output_entity)
-            }),
-            schema_configuration_record,
-            schema_configuration_row_link,
-            formula_relation,
+            relation_expression: value.relation_expression,
+            formula_relation: value.formula_relation,
             value_packets,
             numeric_pair,
-            reference_signature,
+            reference_signature: value.reference_signature,
             record_suffix: (record_suffix).into(),
-            suffix_value,
-            suffix_framing,
-            suffix_schema_selection: value.suffix_schema_selection,
+            suffix_framing: value.suffix_framing,
         }
     }
 }
@@ -767,60 +451,6 @@ impl TryFrom<CatiaEntityRecordWire> for CatiaEntityRecord {
         {
             return Err("entity record value views disagree with payload".to_owned());
         }
-        let suffix = match (wire.suffix_value, wire.suffix_framing) {
-            (Some(_), Some(_)) => {
-                return Err("entity record suffix cannot be both a value and a framing".to_owned());
-            }
-            (Some(value), None) => Some(CatiaEntityRecordSuffix::Value(value)),
-            (None, Some(framing)) => Some(CatiaEntityRecordSuffix::Framing(framing)),
-            (None, None) => None,
-        };
-        let object_production = match (
-            wire.relation_program_instance,
-            wire.schema_configuration_record,
-            wire.schema_configuration_row_link,
-            wire.formula_relation,
-        ) {
-            (Some(value), None, None, None) => Some(
-                CatiaEntityObjectProduction::RelationProgramInstance(value.try_into()?),
-            ),
-            (None, Some(value), None, None) => Some(
-                CatiaEntityObjectProduction::SchemaConfigurationRecord(value),
-            ),
-            (None, None, Some(value), None) => Some(
-                CatiaEntityObjectProduction::SchemaConfigurationRowLink(value),
-            ),
-            (None, None, None, Some(value)) => {
-                Some(CatiaEntityObjectProduction::FormulaRelation(value))
-            }
-            (None, None, None, None) => None,
-            _ => return Err("entity record has incompatible object payload productions".to_owned()),
-        };
-        let value_production = match (
-            wire.relation_expression,
-            wire.parameter_value,
-            wire.constraint_range,
-            wire.definition_value,
-            wire.definition_chain_value,
-        ) {
-            (Some(value), None, None, None, None) => {
-                Some(CatiaEntityValueProduction::RelationExpression(value.into()))
-            }
-            (None, Some(value), None, None, None) => {
-                Some(CatiaEntityValueProduction::ParameterValue(value))
-            }
-            (None, None, Some(value), None, None) => {
-                Some(CatiaEntityValueProduction::ConstraintRange(value))
-            }
-            (None, None, None, Some(value), None) => {
-                Some(CatiaEntityValueProduction::DefinitionValue(value))
-            }
-            (None, None, None, None, Some(value)) => {
-                Some(CatiaEntityValueProduction::DefinitionChainValue(value))
-            }
-            (None, None, None, None, None) => None,
-            _ => return Err("entity record has incompatible value/suffix productions".to_owned()),
-        };
         Ok(Self {
             id: wire.id,
             object_graph: wire.object_graph,
@@ -833,32 +463,26 @@ impl TryFrom<CatiaEntityRecordWire> for CatiaEntityRecord {
             compact_class: wire.compact_class,
             entity_id: wire.entity_id,
             value_schema_selections: wire.value_schema_selections,
-            object_production,
-            value_production,
-            range_interval: wire.range_interval,
-            reference_signature: wire
-                .reference_signature
-                .map(TryInto::try_into)
-                .transpose()?,
-            suffix,
-            suffix_schema_selection: wire.suffix_schema_selection,
+            formula_relation: wire.formula_relation,
+            relation_expression: wire.relation_expression,
+            reference_signature: wire.reference_signature,
+            suffix_framing: wire.suffix_framing,
             cached_value_views: CachedValueViews::default(),
         })
     }
 }
 #[cfg(test)]
 mod tests {
-    use super::{CatiaDefinitionValue, CatiaEntityRecord, CatiaSchemaConfigurationRowLink};
-    use crate::native::{CatiaEntityReference, CatiaNative};
-    use crate::test_support::test_formula::standard_catpart_with_formula_relation;
+    use super::CatiaEntityRecord;
+    use crate::native::CatiaNative;
     use crate::test_support::test_object_graph::{
-        sequential_entity_backed_object_graph, SeparatorField,
+        object_graph_record, sequential_entity_backed_object_graph,
     };
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn wire_rejects_noncanonical_entity_frame_lengths() {
-        let records = [SeparatorField::new(0x04, 0xa1, 1, 1, None).with_payload(&[0xfe])];
+        let records = [object_graph_record(&[0x14, 0x01, 0x82, 0x82], &[0xfe])];
         let native = CatiaNative::decode(&sequential_entity_backed_object_graph(&records));
         let entity = &native.entity_records[0];
         let wire = json::to_value(entity).expect("entity record serializes");
@@ -880,52 +504,53 @@ mod tests {
     }
 
     #[test]
-    fn wire_rejects_competing_object_productions() {
-        let native = CatiaNative::decode(&standard_catpart_with_formula_relation(0x63, false));
-        let entity = &native.entity_records[0];
-        assert!(entity.formula_relation().is_some());
-        let mut wire = json::to_value(entity).expect("serialize formula entity");
-        wire["schema_configuration_row_link"] = json::to_value(CatiaSchemaConfigurationRowLink {
-            class_reference: CatiaEntityReference::Unresolved { entity_id: 1 },
-            successor_payload_offset: 0,
-            successor: CatiaEntityReference::Unresolved { entity_id: 2 },
-        })
-        .expect("serialize row-link production");
-        let error = json::from_value::<CatiaEntityRecord>(wire)
-            .expect_err("formula and row-link productions require distinct object payloads");
-        assert!(error
-            .to_string()
-            .contains("incompatible object payload productions"));
-    }
-
-    #[test]
-    fn wire_rejects_competing_value_productions() {
-        use crate::native::{CatiaEntitySchemaValue, CatiaEntitySuffixPayload};
-
-        let native = CatiaNative::decode(&standard_catpart_with_formula_relation(0x63, false));
-        let entity = &native.entity_records[2];
-        assert!(entity.parameter_value().is_some());
-        let mut wire = json::to_value(entity).expect("serialize parameter entity");
-        wire["definition_value"] = json::to_value(CatiaDefinitionValue {
-            definition: CatiaEntitySchemaValue {
-                offset: 0,
-                ordinal: 1,
-                entry: "definition-entry".to_owned(),
-                value: "definition".to_owned(),
+    fn is_stale_reads_bit_04_only_in_a_compact_prefix() {
+        let mut entity = CatiaEntityRecord {
+            id: "e".to_owned(),
+            object_graph: "g".to_owned(),
+            object_record: "o".to_owned(),
+            ordinal: 0,
+            byte_offset: 0,
+            lead: 0,
+            body: super::CatiaEntityRecordBody::Nested {
+                definition_prefix: vec![0x00, 0x0c, 0x35, 0x36],
+                definition_suffix: Vec::new(),
+                value_payload: Vec::new(),
+                record_suffix: Vec::new(),
             },
-            payload: CatiaEntitySuffixPayload::Atom { value: 1 },
-            schema_selection: None,
-        })
-        .expect("serialize definition production");
-        let error = json::from_value::<CatiaEntityRecord>(wire)
-            .expect_err("a named parameter and a definition value require distinct value frames");
-        assert!(error
-            .to_string()
-            .contains("incompatible value/suffix productions"));
+            definition_schema_selections: Vec::new(),
+            compact_class: None,
+            entity_id: 1,
+            value_schema_selections: Vec::new(),
+            formula_relation: None,
+            relation_expression: None,
+            reference_signature: None,
+            suffix_framing: None,
+            cached_value_views: super::CachedValueViews::default(),
+        };
+        assert!(entity.is_stale());
+
+        for (prefix, expected) in [
+            (vec![0x00, 0x08, 0x35, 0x36], false),
+            (vec![0x00, 0x04, 0x35, 0x36], true),
+            (vec![0x00, 0x00, 0x35, 0x36], false),
+            (vec![0x35, 0x04, 0x35, 0x36], false),
+            (vec![0x00, 0x04, 0x35], false),
+        ] {
+            entity.body = super::CatiaEntityRecordBody::Nested {
+                definition_prefix: prefix,
+                definition_suffix: Vec::new(),
+                value_payload: Vec::new(),
+                record_suffix: Vec::new(),
+            };
+            assert_eq!(entity.is_stale(), expected);
+        }
+
+        entity.body = super::CatiaEntityRecordBody::Inline(vec![0x00, 0x04, 0x35, 0x36]);
+        assert!(!entity.is_stale());
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_inline_body,
     cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
@@ -938,48 +563,8 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_relation_expression,
-    CatiaRelationExpressionWire,
+    CatiaRelationExpression,
     "relation_expression"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_parameter_value,
-    CatiaParameterValue,
-    "parameter_value"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_range_interval,
-    CatiaRangeInterval,
-    "range_interval"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_constraint_range,
-    CatiaConstraintRange,
-    "constraint_range"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_definition_value,
-    CatiaDefinitionValue,
-    "definition_value"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_definition_chain_value,
-    CatiaDefinitionChainValue,
-    "definition_chain_value"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_relation_program_instance,
-    CatiaRelationProgramInstanceWire,
-    "relation_program_instance"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_schema_configuration_record,
-    CatiaSchemaConfigurationRecord,
-    "schema_configuration_record"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_schema_configuration_row_link,
-    CatiaSchemaConfigurationRowLink,
-    "schema_configuration_row_link"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_formula_relation,
@@ -993,21 +578,11 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_reference_signature,
-    CatiaReferenceSignatureWire,
+    entity_table::ReferenceSignature,
     "reference_signature"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_suffix_value,
-    CatiaEntitySuffixValue,
-    "suffix_value"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_suffix_framing,
     CatiaEntitySuffixFraming,
     "suffix_framing"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_suffix_schema_selection,
-    CatiaEntitySuffixSchemaSelection,
-    "suffix_schema_selection"
 );

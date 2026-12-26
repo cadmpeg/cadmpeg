@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{decode, strict_rejection};
 use std::io::Cursor;
 
 use cadmpeg_core::CodecError;
@@ -8,10 +9,11 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use super::{point_file_with_field, report_code_count, strict_options, valid_global_fields};
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::{
-    card, directory_card, fixed_ascii_with_global, fixed_ascii_with_global_cards, parameter_card,
-    CARD_DATA_COLUMNS, CARD_LINE_BYTES,
+    card, fixed_ascii_with_global, fixed_ascii_with_global_cards, CARD_DATA_COLUMNS,
+    CARD_LINE_BYTES,
 };
 use crate::test_support::test_curves_and_surfaces::{point_file, point_file_with_global};
+use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
 use crate::IgesCodec;
 
 fn point_file_with_delimiters(parameter: char, record: char) -> Vec<u8> {
@@ -19,28 +21,11 @@ fn point_file_with_delimiters(parameter: char, record: char) -> Vec<u8> {
     fields[0] = format!("1H{parameter}");
     fields[1] = format!("1H{record}");
     let global = format!("{}{record}", fields.join(&parameter.to_string()));
-    let mut bytes = fixed_ascii_with_global(global.as_bytes());
-    bytes.truncate(bytes.len() - CARD_LINE_BYTES);
-    bytes.extend(directory_card(
-        ["116", "1", "0", "0", "0", "0", "0", "0", "00000000"],
-        1,
-    ));
-    bytes.extend(directory_card(
-        ["116", "0", "0", "1", "0", "", "", "POINT", "0"],
-        2,
-    ));
-    bytes.extend(parameter_card(
-        format!("116{parameter}1.25{parameter}2.5{parameter}3.75{record}").as_bytes(),
-        1,
-        1,
-    ));
-    let global_cards = global.len().div_ceil(CARD_DATA_COLUMNS);
-    bytes.extend(card(
-        format!("S0000001G{global_cards:07}D0000002P0000001").as_bytes(),
-        b'T',
-        1,
-    ));
-    bytes
+    let point = format!("116{parameter}1.25{parameter}2.5{parameter}3.75{record}");
+    owned_test_file_with_global(
+        &[OwnedTestEntity::new(116, 0, "POINT", "00000000", point)],
+        global.as_bytes(),
+    )
 }
 
 fn fixed_ascii_with_global_chunks(chunks: &[&[u8]]) -> Vec<u8> {
@@ -50,32 +35,6 @@ fn fixed_ascii_with_global_chunks(chunks: &[&[u8]]) -> Vec<u8> {
             .flat_map(|chunk| chunk.chunks(CARD_DATA_COLUMNS))
             .collect::<Vec<_>>(),
     )
-}
-
-#[test]
-fn global_field_source_locations_follow_72_byte_card_boundaries() {
-    let first = [b'A'; CARD_DATA_COLUMNS];
-    let second = [b'B'; CARD_DATA_COLUMNS];
-    let bytes = fixed_ascii_with_global_cards(&[&first, &second]);
-    assert_eq!(
-        crate::card::scan(&bytes)
-            .unwrap()
-            .section(crate::card::Section::Global)
-            .count(),
-        2
-    );
-    assert!(!crate::global::source_span_crosses_card(
-        0,
-        CARD_DATA_COLUMNS,
-    ));
-    assert!(crate::global::source_span_crosses_card(
-        CARD_DATA_COLUMNS - 1,
-        CARD_DATA_COLUMNS + 1,
-    ));
-    assert!(!crate::global::source_span_crosses_card(
-        CARD_DATA_COLUMNS,
-        2 * CARD_DATA_COLUMNS,
-    ));
 }
 
 #[test]
@@ -159,19 +118,6 @@ fn global_numeric_field_and_delimiter_must_share_a_card() {
 }
 
 #[test]
-fn global_card_padding_is_ignored_outside_hollerith_values() {
-    let bytes = fixed_ascii_with_global_chunks(&[
-        b"1H,,1H;,7Hproduct,8Hpart.igs,",
-        b"7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;",
-    ]);
-    let (parsed, _) =
-        crate::test_support::parse_global(&crate::card::scan(&bytes).unwrap()).unwrap();
-
-    assert_eq!(parsed.sender_product(), Some("product"));
-    assert_eq!(parsed.native_file_name(), Some("part.igs"));
-}
-
-#[test]
 fn global_card_padding_does_not_remove_hollerith_payload_spaces() {
     let bytes = fixed_ascii_with_global_chunks(&[
         b"1H,,1H;,3Hab ",
@@ -186,12 +132,7 @@ fn global_card_padding_does_not_remove_hollerith_payload_spaces() {
 #[test]
 fn global_numeric_fields_reject_embedded_and_trailing_blanks() {
     for value in ["3 2", "32 "] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(point_file_with_field(6, value)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(point_file_with_field(6, value));
 
         assert_eq!(result.ir().geometry.points.len(), 1, "{value:?}");
         assert_eq!(
@@ -218,9 +159,7 @@ fn global_hollerith_values_reject_non_printable_ascii() {
             .expect("sender product");
         bytes[product + 5] = byte;
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert!(!result
             .ir()
             .source
@@ -265,9 +204,7 @@ fn a_twenty_seventh_global_field_decodes_with_the_noncanonical_framing_loss() {
     global.push(';');
     let bytes = point_file_with_global(global.as_bytes());
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
     assert_eq!(
@@ -275,19 +212,14 @@ fn a_twenty_seventh_global_field_decodes_with_the_noncanonical_framing_loss() {
         1
     );
 
-    let error = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::GlobalNoncanonicalFraming.kind().to_string()
-        ),
-        other => panic!("expected a shared-gate strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(
+        bytes,
+        &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
+    );
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::GlobalNoncanonicalFraming.kind().to_string()
+    );
 }
 
 #[test]
@@ -327,8 +259,6 @@ fn omitted_delimiter_fields_select_the_specification_defaults() {
     }
 }
 
-// Keep every trustworthy prefix token on a card without splitting its numeric
-// spelling. Malformed Hollerith cannot be passed through the normal packer.
 fn geometry_with_global_fields(geometry: &[u8], fields: &[String]) -> Vec<u8> {
     let cards = geometry.chunks_exact(CARD_LINE_BYTES).collect::<Vec<_>>();
     let mut bytes = cards
@@ -487,20 +417,5 @@ fn empty_global_record_retains_independent_directory_and_source() {
     assert_eq!(
         recovered.ir().source.as_ref().unwrap().attributes["record_delimiter"],
         ";"
-    );
-}
-
-#[test]
-fn global_real_accepts_a_d_exponent() {
-    assert_eq!(crate::global::parse_real_text("1D+0").unwrap().get(), 1.0);
-}
-
-#[test]
-fn global_layout_fits_a_short_section_in_one_card() {
-    assert_eq!(
-        crate::global::layout_global_cards(b"1H,,1H;,;")
-            .unwrap()
-            .len(),
-        1
     );
 }

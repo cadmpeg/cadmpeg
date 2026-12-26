@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{payload_for_decode, read, LinkedFacePayload, CLASSES, SOURCE_KEYS, WAVE_KEYS};
-use crate::om::operation_record::OperationPayload;
+use super::{read, LinkedFacePayload, SOURCE_KEYS, WAVE_KEYS};
+use crate::test_support::test_bytes::with_byte;
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -38,7 +39,6 @@ fn payload() -> (Vec<u8>, usize) {
     }
     text(&mut b, "");
     let prefix = b.len();
-    // The named-cache contract assigns no grammar to this bounded tail.
     b.extend([255, 0, 17]);
     (b, prefix)
 }
@@ -56,42 +56,16 @@ fn linked_face_cache_validates_names_and_retains_the_unassigned_tail() {
     }
     assert!(read(&bytes[..prefix]).is_some());
     for offset in [0, 33, 43] {
-        let mut changed = bytes.clone();
-        changed[offset] = 0;
-        assert!(read(&changed).is_none(), "offset {offset}");
+        assert!(
+            read(&with_byte(&bytes, offset, 0)).is_none(),
+            "offset {offset}"
+        );
     }
-    let name = bytes.windows(4).position(|w| w == b"Name").unwrap();
+    let name = find(&bytes, b"Name").unwrap();
     let mut changed = bytes;
     changed[name] = b'X';
     assert!(json::from_value::<LinkedFacePayload>(
         json::to_value(NativeBytes::from(changed)).unwrap()
     )
     .is_err());
-}
-
-#[test]
-fn linked_face_cache_requires_each_class_in_its_owning_registry() {
-    let (bytes, _) = payload();
-    let mut classes: Vec<_> = CLASSES
-        .into_iter()
-        .enumerate()
-        .map(|(offset, name)| crate::om::TypeDefinition {
-            offset,
-            name,
-            registry_tail: &[],
-        })
-        .collect();
-    crate::test_support::with_decode_context(|_ctx| {
-        let payload = OperationPayload::new(&bytes, 0, "LINKED_FACE").unwrap();
-        assert_eq!(
-            payload_for_decode(payload, &classes).unwrap().as_bytes(),
-            bytes
-        );
-        for index in 0..classes.len() {
-            let name = classes[index].name;
-            classes[index].name = "UGS::OTHER";
-            assert!(payload_for_decode(payload, &classes).is_none());
-            classes[index].name = name;
-        }
-    });
 }

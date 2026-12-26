@@ -1,0 +1,240 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "11606",
+        "crc32": "563740e1",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 62082,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 4293
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11664",
+        "crc32": "1477960e",
+        "data_offset": "4386",
+        "header_offset": "4335"
+      },
+      "expanded": 8865,
+      "kind": "deflate",
+      "name": "FullTurnBox.Shape.brp",
+      "role": "brep",
+      "stored": 735
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11731",
+        "crc32": "8532ff70",
+        "data_offset": "5164",
+        "header_offset": "5121"
+      },
+      "expanded": 228,
+      "kind": "deflate",
+      "name": "PlacementList",
+      "role": "auxiliary",
+      "stored": 64
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11790",
+        "crc32": "968eb3da",
+        "data_offset": "5273",
+        "header_offset": "5228"
+      },
+      "expanded": 10339,
+      "kind": "deflate",
+      "name": "Array.Shape.brp",
+      "role": "brep",
+      "stored": 844
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11851",
+        "crc32": "0d00daa4",
+        "data_offset": "6166",
+        "header_offset": "6117"
+      },
+      "expanded": 569,
+      "kind": "deflate",
+      "name": "Array.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 213
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11916",
+        "crc32": "42642c84",
+        "data_offset": "6435",
+        "header_offset": "6379"
+      },
+      "expanded": 8866,
+      "kind": "deflate",
+      "name": "FullTurnLinksBox.Shape.brp",
+      "role": "brep",
+      "stored": 736
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11988",
+        "crc32": "fce88fe2",
+        "data_offset": "7215",
+        "header_offset": "7171"
+      },
+      "expanded": 172,
+      "kind": "deflate",
+      "name": "PlacementList1",
+      "role": "auxiliary",
+      "stored": 80
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12048",
+        "crc32": "06f639f0",
+        "data_offset": "7334",
+        "header_offset": "7295"
+      },
+      "expanded": 76,
+      "kind": "deflate",
+      "name": "ScaleList",
+      "role": "auxiliary",
+      "stored": 9
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12103",
+        "crc32": "c0b9d437",
+        "data_offset": "7398",
+        "header_offset": "7343"
+      },
+      "expanded": 8866,
+      "kind": "deflate",
+      "name": "FullTurnBackBox.Shape.brp",
+      "role": "brep",
+      "stored": 736
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12174",
+        "crc32": "9ce760d4",
+        "data_offset": "8178",
+        "header_offset": "8134"
+      },
+      "expanded": 228,
+      "kind": "deflate",
+      "name": "PlacementList2",
+      "role": "auxiliary",
+      "stored": 80
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12234",
+        "crc32": "aa96b0de",
+        "data_offset": "8306",
+        "header_offset": "8258"
+      },
+      "expanded": 10354,
+      "kind": "deflate",
+      "name": "Array002.Shape.brp",
+      "role": "brep",
+      "stored": 896
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12298",
+        "crc32": "39912fed",
+        "data_offset": "9254",
+        "header_offset": "9202"
+      },
+      "expanded": 569,
+      "kind": "deflate",
+      "name": "Array002.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 214
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12366",
+        "crc32": "bef283a6",
+        "data_offset": "9519",
+        "header_offset": "9468"
+      },
+      "expanded": 8866,
+      "kind": "deflate",
+      "name": "HalfTurnBox.Shape.brp",
+      "role": "brep",
+      "stored": 736
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12433",
+        "crc32": "9c6363f5",
+        "data_offset": "10299",
+        "header_offset": "10255"
+      },
+      "expanded": 228,
+      "kind": "deflate",
+      "name": "PlacementList3",
+      "role": "auxiliary",
+      "stored": 94
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12493",
+        "crc32": "9e662cfc",
+        "data_offset": "10441",
+        "header_offset": "10393"
+      },
+      "expanded": 10353,
+      "kind": "deflate",
+      "name": "Array003.Shape.brp",
+      "role": "brep",
+      "stored": 900
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12557",
+        "crc32": "9cce8115",
+        "data_offset": "11393",
+        "header_offset": "11341"
+      },
+      "expanded": 569,
+      "kind": "deflate",
+      "name": "Array003.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 213
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part",
+    "object count=9",
+    "physical ledger spans=113 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

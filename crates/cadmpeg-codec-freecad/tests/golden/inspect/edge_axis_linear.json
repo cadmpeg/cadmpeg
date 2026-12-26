@@ -1,0 +1,188 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "7401",
+        "crc32": "7275ebcf",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 35519,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 3140
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7459",
+        "crc32": "cca9d3ff",
+        "data_offset": "3250",
+        "header_offset": "3182"
+      },
+      "expanded": 6098,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdgeBody.Shape.brp",
+      "role": "brep",
+      "stored": 627
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7543",
+        "crc32": "80e094a3",
+        "data_offset": "3949",
+        "header_offset": "3877"
+      },
+      "expanded": 250,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdgeBody.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 133
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7631",
+        "crc32": "682ef518",
+        "data_offset": "4156",
+        "header_offset": "4082"
+      },
+      "expanded": 8717,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdgeSeed.AddSubShape.brp",
+      "role": "brep",
+      "stored": 746
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7721",
+        "crc32": "6fc75892",
+        "data_offset": "4970",
+        "header_offset": "4902"
+      },
+      "expanded": 8943,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdgeSeed.Shape.brp",
+      "role": "brep",
+      "stored": 770
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7805",
+        "crc32": "00000000",
+        "data_offset": "5818",
+        "header_offset": "5740"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdgeSeed.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7899",
+        "crc32": "988eb3f3",
+        "data_offset": "5884",
+        "header_offset": "5820"
+      },
+      "expanded": 9591,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdge.Shape.brp",
+      "role": "brep",
+      "stored": 853
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7979",
+        "crc32": "6f136bed",
+        "data_offset": "6805",
+        "header_offset": "6737"
+      },
+      "expanded": 1381,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdge.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 376
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8063",
+        "crc32": "e0708a00",
+        "data_offset": "7225",
+        "header_offset": "7181"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8123",
+        "crc32": "e0708a00",
+        "data_offset": "7275",
+        "header_offset": "7230"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern2",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8184",
+        "crc32": "af12c5a0",
+        "data_offset": "7318",
+        "header_offset": "7280"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "Spacings",
+      "role": "auxiliary",
+      "stored": 7
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8238",
+        "crc32": "00000000",
+        "data_offset": "7399",
+        "header_offset": "7325"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearPatternForwardEdge.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=12",
+    "physical ledger spans=85 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

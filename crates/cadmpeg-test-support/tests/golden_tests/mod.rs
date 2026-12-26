@@ -99,10 +99,6 @@ fn every_golden_shape_refuses_an_unknown_key() {
         unexpected.join("\n")
     );
 
-    // Every listed shape is load-bearing: it is reached by a committed golden
-    // or by a hand-written document below that exercises it. An entry proven
-    // by neither is over-listing, and over-listing hides an entry that has
-    // stopped being free-form.
     for (name, document) in hand_written_documents() {
         let sweep = accepting_shapes(&document)
             .unwrap_or_else(|error| panic!("the {name} document reads back as a CadIr: {error}"));
@@ -174,12 +170,6 @@ fn every_golden_document_has_one_spelling() {
     );
 }
 
-/// Minimal documents that reach the free-form shapes no committed golden
-/// carries.
-///
-/// Each is a whole `CadIr` built from the IR's own types, so a field that
-/// stops being a free-form map stops reaching its shape here and the sweep
-/// says so.
 fn hand_written_documents() -> Vec<(&'static str, Value)> {
     use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 
@@ -220,27 +210,14 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
     )]
 }
 
-/// Whether `shape` is the one free-form map the document admits.
 fn is_free_form(shape: &str) -> bool {
     cadmpeg_test_support::unknown_keys::FREE_FORM_SHAPES.contains(&shape)
 }
 
-/// Member a golden harness stores a document under.
 const DOCUMENT_KEY: &str = "ir";
 
-/// Member every `CadIr` serializes, and the marker of a document root.
 const DOCUMENT_VERSION_KEY: &str = "ir_version";
 
-/// Whether this document's `native` arena is the elision block rather than a
-/// readable arena.
-///
-/// The key is the whole predicate. A `native` member is a map of codec
-/// namespaces, so a readable document reaches [`NATIVE_ELISION_KEY`] only
-/// through a namespace of that name, whose value is an object; a string there
-/// is written by nothing but the elision block. The marker's sentence is for a
-/// reader of the golden, and reading it here would make this answer depend on
-/// whether the `FreeCAD` harness ran before or after this binary in a
-/// regeneration that changes the sentence.
 fn states_native_elision(ir: &Value) -> bool {
     ir.get("native")
         .and_then(|native| native.get(NATIVE_ELISION_KEY))
@@ -264,17 +241,11 @@ fn the_elision_predicate_reads_the_key_and_not_its_text() {
     assert!(!states_native_elision(&cadmpeg_core::json!({
         "native": { "fcstd": { "objects": [] } }
     })));
-    // A namespace of that name is an object, not the block's sentence.
     assert!(!states_native_elision(&elided(cadmpeg_core::json!({
         "objects": []
     }))));
 }
 
-/// Every document root under `value`, with the pointer that reaches it, and
-/// every `ir` member that states a document yet carries no `ir_version`.
-///
-/// A document root holds no second document root, so its subtree is not
-/// descended.
 fn collect_documents<'a>(
     value: &'a Value,
     pointer: &mut String,
@@ -325,7 +296,6 @@ fn parsed_goldens() -> &'static [(PathBuf, Value)] {
     &GOLDENS
 }
 
-/// Every committed golden in the workspace.
 fn golden_files() -> Vec<PathBuf> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -335,9 +305,6 @@ fn golden_files() -> Vec<PathBuf> {
     let entries = std::fs::read_dir(&crates).expect("read crates directory");
     for entry in entries {
         let golden = entry.expect("crate entry").path().join("tests/golden");
-        // Several workspace crates have no golden tree.  An existing tree is
-        // required to remain readable once it is selected; recursive
-        // enumeration errors must not turn into an empty contribution.
         if golden.is_dir() {
             collect_goldens(&golden, &mut found)
                 .unwrap_or_else(|error| panic!("cannot collect {}: {error}", golden.display()));
@@ -347,7 +314,6 @@ fn golden_files() -> Vec<PathBuf> {
     found
 }
 
-/// Appends every `*.json` under `directory`, recursively.
 fn collect_goldens(directory: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = std::fs::read_dir(directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;

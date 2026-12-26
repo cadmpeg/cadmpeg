@@ -5,9 +5,10 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::super::uniqueness::exactly_one;
@@ -15,20 +16,17 @@ use super::super::counterbore::{cylinder_plane_boundary_circles, BoundaryCircle}
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::SourceUnitCarriers;
 
-/// A drilled hole read from its cylinders, cones, and boundary circles.
+/// Sine of the largest angle between two directions of one axis: their cosine
+/// is within `1e-9` of one.
+const AXIS_SINE: f64 = 4.472_135_953_881_545e-5;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct BoundaryDrilledHole {
-    /// Surface row of the plane the hole enters.
     pub(in crate::decode) entry_face: u32,
-    /// Center of the entry circle.
     pub(in crate::decode) position: Point3,
-    /// Unit direction from the entry toward the drill shoulder.
     pub(in crate::decode) direction: Vector3,
-    /// Bore diameter.
     pub(in crate::decode) diameter: f64,
-    /// Included drill-point angle in radians.
     pub(in crate::decode) point_angle: f64,
-    /// Distance from the entry to the drill shoulder.
     pub(in crate::decode) depth: f64,
 }
 
@@ -38,52 +36,19 @@ fn close(first: f64, second: f64) -> bool {
         .is_some_and(|(first, second)| approximately_equal(first, second))
 }
 
-fn dot(first: [f64; 3], second: [f64; 3]) -> f64 {
+/// Whether two axes, each a point and a direction, are one line.
+fn coaxial(axis: (Point3, UnitVector3), other: (Point3, UnitVector3)) -> bool {
+    parallel::lines(axis, other, AXIS_SINE).is_some_and(|(_, distance)| close(distance, 0.0))
+}
+
+fn same_point(first: Point3, second: Point3) -> bool {
+    let (first, second): ([f64; 3], [f64; 3]) = (first.into(), second.into());
     first
-        .iter()
+        .into_iter()
         .zip(second)
-        .map(|(left, right)| left * right)
-        .sum()
+        .all(|(first, second)| close(first, second))
 }
 
-fn parallel(first: [f64; 3], second: [f64; 3]) -> bool {
-    close(dot(first, second).abs(), 1.0)
-}
-
-fn axis_of(axis: &Vector3) -> [f64; 3] {
-    [axis.x, axis.y, axis.z]
-}
-
-fn raw(point: Point3) -> [f64; 3] {
-    [point.x, point.y, point.z]
-}
-
-fn difference(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
-    [
-        first[0] - second[0],
-        first[1] - second[1],
-        first[2] - second[2],
-    ]
-}
-
-/// Whether `point` lies on the line through `origin` along the unit `axis`.
-fn on_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> bool {
-    let offset = difference(point, origin);
-    let along = dot(offset, axis);
-    let across = [
-        offset[0] - along * axis[0],
-        offset[1] - along * axis[1],
-        offset[2] - along * axis[2],
-    ];
-    close(dot(across, across).sqrt(), 0.0)
-}
-
-/// The hole that two coaxial cylinder patches and two apex cones about the
-/// same axis describe, with the circle where the cylinder meets an entry
-/// plane and the center of the circle where it meets the cones. The entry is
-/// the far cylinder end, the direction runs to the shoulder, and the apex
-/// lies beyond the shoulder by `radius / tan(half angle)`. Any disagreement
-/// between the carriers gives `None`.
 pub(in crate::decode) fn drilled_hole_from_parts(
     cylinders: [&CylinderSurface; 2],
     cones: [&ConeSurface; 2],
@@ -92,17 +57,15 @@ pub(in crate::decode) fn drilled_hole_from_parts(
 ) -> Option<BoundaryDrilledHole> {
     let [first, second] = cylinders;
     let radius = first.radius().get();
-    let axis = axis_of(first.frame().axis().as_raw());
-    let origin = raw(first.origin().get());
+    let line = (first.origin().get(), *first.frame().axis());
     if !close(radius, second.radius().get())
-        || !parallel(axis, axis_of(second.frame().axis().as_raw()))
-        || !on_axis(raw(second.origin().get()), origin, axis)
+        || !coaxial(line, (second.origin().get(), *second.frame().axis()))
     {
         return None;
     }
     let [near, far] = cones;
     let half_angle = near.half_angle().get();
-    let apex = raw(near.origin().get());
+    let apex = near.origin().get();
     if half_angle <= 0.0
         || half_angle >= std::f64::consts::FRAC_PI_2
         || !close(half_angle, far.half_angle().get())
@@ -110,49 +73,37 @@ pub(in crate::decode) fn drilled_hole_from_parts(
         || !close(far.radius().get(), 0.0)
         || !close(near.ratio().get(), 1.0)
         || !close(far.ratio().get(), 1.0)
-        || !parallel(axis, axis_of(near.frame().axis().as_raw()))
-        || !parallel(axis, axis_of(far.frame().axis().as_raw()))
-        || !on_axis(apex, origin, axis)
-        || raw(far.origin().get())
-            .into_iter()
-            .zip(apex)
-            .any(|(far, near)| !close(far, near))
+        || !coaxial(line, (apex, *near.frame().axis()))
+        || !coaxial(line, (apex, *far.frame().axis()))
+        || !same_point(far.origin().get(), apex)
     {
         return None;
     }
     let (entry_face, entry_center, entry_axis) = entry;
-    let entry_center = raw(entry_center);
-    let junction = raw(junction);
-    if !parallel(axis, entry_axis)
-        || !on_axis(entry_center, origin, axis)
-        || !on_axis(junction, origin, axis)
+    let entry_axis = UnitVector3::normalized(Vector3::from(entry_axis))?;
+    if !coaxial(line, (entry_center, entry_axis)) {
+        return None;
+    }
+    let (direction, depth) =
+        UnitVector3::normalized_with_length(junction.vector_from(entry_center))?;
+    let depth = depth.get();
+    let tip = apex.vector_from(junction).dot(*direction.as_raw());
+    if close(depth, 0.0)
+        || !coaxial(line, (junction, direction))
+        || !close(tip, radius / half_angle.tan())
     {
-        return None;
-    }
-    let delta = difference(junction, entry_center);
-    let depth = dot(delta, delta).sqrt();
-    if depth.is_nan() || close(depth, 0.0) {
-        return None;
-    }
-    let direction = [delta[0] / depth, delta[1] / depth, delta[2] / depth];
-    let tip = dot(difference(apex, junction), direction);
-    if !parallel(axis, direction) || !close(tip, radius / half_angle.tan()) {
         return None;
     }
     Some(BoundaryDrilledHole {
         entry_face,
-        position: Point3::new(entry_center[0], entry_center[1], entry_center[2]),
-        direction: Vector3::new(direction[0], direction[1], direction[2]),
+        position: entry_center,
+        direction: *direction.as_raw(),
         diameter: 2.0 * radius,
         point_angle: 2.0 * half_angle,
         depth,
     })
 }
 
-/// The drilled hole that the simple-drilled recipe's own surfaces describe
-/// when no dimension tuple is stored for the feature. The recipe's two
-/// cylinder rows and two cone rows must have solved carriers. The cylinders
-/// must meet one plane in one circle each and the cones in one circle each.
 pub(in crate::decode) fn drilled_hole_from_boundaries(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -175,7 +126,6 @@ pub(in crate::decode) fn drilled_hole_from_boundaries(
     ) else {
         return Ok(None);
     };
-    // A table entry that names one surface row twice is one surface, not two.
     if cylinder_ids[0] == cylinder_ids[1] || cone_ids[0] == cone_ids[1] {
         return Ok(None);
     }
@@ -261,11 +211,7 @@ pub(in crate::decode) fn drilled_hole_from_boundaries(
     else {
         return Ok(None);
     };
-    if raw(first_junction)
-        .into_iter()
-        .zip(raw(second_junction))
-        .any(|(left, right)| !close(left, right))
-    {
+    if !same_point(first_junction, second_junction) {
         return Ok(None);
     }
     Ok(drilled_hole_from_parts(

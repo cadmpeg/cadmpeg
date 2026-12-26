@@ -9,8 +9,6 @@ use cadmpeg_ir::design::regions::{Arrangement, FaceUse};
 
 use super::super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
-/// One entry of the profile loop: a curve of the planned sketch, and whether
-/// the ring runs it from its end point to its start point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::writer::generate::design) struct LoopEntry {
     pub(in crate::writer::generate::design) curve: usize,
@@ -35,10 +33,8 @@ pub(in crate::writer::generate::design) struct ProfileLoop {
     pub(in crate::writer::generate::design) entries: Vec<LoopEntry>,
 }
 
-/// The region that a profile takes of its sketch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::writer::generate::design) struct ProfileRegion {
-    /// Its loops in stored order.
     pub(in crate::writer::generate::design) loops: Vec<ProfileLoop>,
     /// Whether a written curve of the sketch that bounds nothing runs inside
     /// it (f3d-open-items.md DR-654).
@@ -78,8 +74,6 @@ fn walk(mut entries: Vec<LoopEntry>, hole: bool) -> Vec<LoopEntry> {
     entries
 }
 
-/// The loop of a ring of a face of the sketch: each use is a whole curve
-/// that the sketch item writes.
 fn ring(
     sketch: &PlannedSketch<'_>,
     uses: &[FaceUse],

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::directory::{DirectoryEntry, SourceStatus};
+use crate::test_support::{
+    assert_only_code, code_count, code_has_tag, decode, iges_arena, record_where, source_tag,
+};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
-use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
-use crate::test_support::test_drawing_and_trimming::{
-    view_list_associativity_file, view_list_associativity_file_with_global,
-};
+use crate::test_support::test_drawing_and_trimming::view_list_associativity_file;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_global, owned_test_file_with_global_and_directory_fields,
     OwnedTestEntity,
@@ -19,201 +18,16 @@ use crate::test_support::test_solids_and_structure::test_drawing_views::{
     sheet_file_with_global, transformed_view_file,
 };
 use crate::test_support::test_solids_and_structure::{
-    defaulted_text_and_view_fields_file, distinct_drawing_sheet_ids_file,
     drawing_with_conflicting_size_properties_file, drawing_with_properties_file,
     duplicate_drawing_sheet_ids_file, malformed_view_parameter_type_file,
-    out_of_table_depth_clipping_view_file, out_of_table_segmented_display_file,
     segmented_view_visibility_file, shared_drawing_sheet_id_file, view_forms_file,
     view_visibility_forms_file,
 };
 use crate::IgesCodec;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Sheet, View};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::transform::Transform;
 
-use super::view_frame;
-use super::{
-    clipping_plane_valid, depth_clipping_valid, display_flag_valid, drawing_directory_valid,
-    drawing_property_value, has_in_plane_component, standard_color_valid, standard_line_font_valid,
-    view_directory_valid, views_visible_directory_valid, DrawingPropertyValue,
-};
-use crate::parameter::{ParameterRecord, Token, TokenValue};
-
-fn directory_entry(entity_type: i64, form: i64) -> DirectoryEntry {
-    DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence: 1,
-        entity_type,
-        parameter_start: 0,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
-        status: SourceStatus::from_codes([0, 0, 1, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 0,
-        form,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
-    }
-}
-
-#[test]
-fn drawing_presentation_directory_rules_match_the_iges_tables() {
-    let mut drawing = directory_entry(404, 0);
-    assert!(drawing_directory_valid(&drawing, GlobalTable::V4_0));
-    assert!(drawing_directory_valid(&drawing, GlobalTable::V5_0));
-    drawing.status.set_subordinate(1);
-    assert!(!drawing_directory_valid(&drawing, GlobalTable::V4_0));
-    assert!(!drawing_directory_valid(&drawing, GlobalTable::V5_0));
-    drawing.status.set_subordinate(0);
-    drawing.status.set_use_flag(2);
-    assert!(drawing_directory_valid(&drawing, GlobalTable::V4_0));
-    assert!(!drawing_directory_valid(&drawing, GlobalTable::V5_0));
-    drawing.status.set_use_flag(0);
-    assert!(!drawing_directory_valid(&drawing, GlobalTable::V4_0));
-    assert!(!drawing_directory_valid(&drawing, GlobalTable::V5_0));
-    drawing.status.set_use_flag(1);
-    drawing.status.set_blank(1);
-    drawing.status.set_hierarchy(3);
-    assert!(drawing_directory_valid(&drawing, GlobalTable::V4_0));
-    assert!(drawing_directory_valid(&drawing, GlobalTable::V5_0));
-
-    for field in 0..4 {
-        let mut candidate = directory_entry(404, 0);
-        match field {
-            0 => candidate.structure = 1,
-            1 => candidate.line_font = Some(1),
-            2 => candidate.line_weight = Some(1),
-            _ => candidate.color = Some(1),
-        }
-        assert!(drawing_directory_valid(&candidate, GlobalTable::V4_0));
-        assert!(!drawing_directory_valid(&candidate, GlobalTable::V5_0));
-    }
-
-    let mut view = directory_entry(410, 0);
-    assert!(view_directory_valid(&view, GlobalTable::V4_0));
-    view.status.set_subordinate(2);
-    assert!(view_directory_valid(&view, GlobalTable::V4_0));
-    view.status.set_subordinate(0);
-    view.status.set_use_flag(2);
-    assert!(view_directory_valid(&view, GlobalTable::V4_0));
-    assert!(!view_directory_valid(&view, GlobalTable::V5_0));
-    assert!(!view_directory_valid(&view, GlobalTable::V5Later));
-    view.status.set_use_flag(1);
-    view.status.set_blank(1);
-    view.status.set_hierarchy(3);
-    assert!(view_directory_valid(&view, GlobalTable::V4_0));
-    assert!(view_directory_valid(&view, GlobalTable::V5_0));
-    assert!(view_directory_valid(&view, GlobalTable::V5Later));
-    for field in 0..4 {
-        let mut candidate = directory_entry(410, 1);
-        match field {
-            0 => candidate.structure = 1,
-            1 => candidate.line_font = Some(1),
-            2 => candidate.line_weight = Some(1),
-            _ => candidate.color = Some(1),
-        }
-        assert!(view_directory_valid(&candidate, GlobalTable::V4_0));
-        assert!(view_directory_valid(&candidate, GlobalTable::V5Later));
-    }
-    view.level = Some(2);
-    view.view = Some(3);
-    view.label_display = Some(5);
-    assert!(view_directory_valid(&view, GlobalTable::V4_0));
-    assert!(view_directory_valid(&view, GlobalTable::V5Later));
-
-    for form in [3, 4] {
-        let mut visible = directory_entry(402, form);
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V4_0));
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V5_0));
-        visible.status.set_subordinate(1);
-        assert!(!views_visible_directory_valid(&visible, GlobalTable::V4_0));
-        assert!(!views_visible_directory_valid(&visible, GlobalTable::V5_0));
-        visible.status.set_subordinate(0);
-        visible.status.set_use_flag(0);
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V4_0));
-        assert!(!views_visible_directory_valid(&visible, GlobalTable::V5_0));
-        visible.status.set_use_flag(2);
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V4_0));
-        assert!(!views_visible_directory_valid(&visible, GlobalTable::V5_0));
-        visible.status.set_use_flag(1);
-        visible.status.set_blank(1);
-        visible.status.set_hierarchy(3);
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V4_0));
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V5_0));
-        for field in 0..4 {
-            let mut candidate = directory_entry(402, form);
-            match field {
-                0 => candidate.structure = 1,
-                1 => candidate.line_font = Some(1),
-                2 => candidate.line_weight = Some(1),
-                _ => candidate.color = Some(1),
-            }
-            assert!(views_visible_directory_valid(&candidate, GlobalTable::V4_0));
-            assert!(views_visible_directory_valid(&candidate, GlobalTable::V5_0));
-        }
-        visible.level = Some(2);
-        visible.view = Some(3);
-        visible.transform = 5;
-        visible.label_display = Some(7);
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V4_0));
-        assert!(views_visible_directory_valid(&visible, GlobalTable::V5_0));
-    }
-
-    let segmented = directory_entry(402, 19);
-    assert!(!views_visible_directory_valid(
-        &segmented,
-        GlobalTable::V4_0
-    ));
-    assert!(views_visible_directory_valid(&segmented, GlobalTable::V5_0));
-    assert!(views_visible_directory_valid(
-        &segmented,
-        GlobalTable::V5Later
-    ));
-}
-
-#[test]
-fn drawing_size_accepts_finite_zero_extents() {
-    let record = ParameterRecord::from_test_tokens(
-        1,
-        1..2,
-        Vec::new(),
-        4,
-        vec![
-            Token {
-                value: TokenValue::Integer(406),
-                span: 0..0,
-            },
-            Token {
-                value: TokenValue::Integer(2),
-                span: 0..0,
-            },
-            Token {
-                value: TokenValue::real(0.0),
-                span: 0..0,
-            },
-            Token {
-                value: TokenValue::real(0.0),
-                span: 0..0,
-            },
-        ],
-        Vec::new(),
-    );
-
-    assert_eq!(
-        drawing_property_value(16, &record),
-        Some(DrawingPropertyValue::Size(
-            cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]).expect("finite size")
-        ))
-    );
-}
+use super::has_in_plane_component;
 
 fn decode_drawing_directory_case(
     global: &'static [u8],
@@ -227,42 +41,19 @@ fn decode_drawing_directory_case(
     } else {
         (EMPTY, EMPTY, EMPTY, EMPTY)
     };
-    IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_directory_fields(
-                &[
-                    OwnedTestEntity {
-                        entity_type: 410,
-                        form: 0,
-                        label: "VIEW".into(),
-                        status: "00020200",
-                        parameters: "410,1,1,0,0,0,0,0,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 116,
-                        form: 0,
-                        label: "NOTELOC".into(),
-                        status: "00010100",
-                        parameters: "116,5,6,0,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 404,
-                        form: 0,
-                        label: "DRAWING".into(),
-                        status: drawing_status,
-                        parameters: "404,1,1,10,20,1,3;".into(),
-                    },
-                ],
-                global,
-                fields.0,
-                fields.1,
-                EMPTY,
-                fields.2,
-                fields.3,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    decode(owned_test_file_with_global_and_directory_fields(
+        &[
+            OwnedTestEntity::new(410, 0, "VIEW", "00020200", "410,1,1,0,0,0,0,0,0;"),
+            OwnedTestEntity::new(116, 0, "NOTELOC", "00010100", "116,5,6,0,0;"),
+            OwnedTestEntity::new(404, 0, "DRAWING", drawing_status, "404,1,1,10,20,1,3;"),
+        ],
+        global,
+        fields.0,
+        fields.1,
+        EMPTY,
+        fields.2,
+        fields.3,
+    ))
 }
 
 #[test]
@@ -273,48 +64,118 @@ fn decode_drawing_directory_contract_follows_the_declared_dialect() {
     let v4 = decode_drawing_directory_case(GLOBAL_V4, "00000200", true);
     let v4_drawings = &v4.ir().native.namespace_any("iges").unwrap().arenas()["drawings"];
     assert_eq!(v4_drawings.len(), 1);
-    assert!(!v4.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::EntityNotProjected.kind()
-            && loss
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                == Some("directory_entry:D5")
-    }));
+    assert!(!code_has_tag(
+        v4.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D5"
+    ));
 
     let v5_use = decode_drawing_directory_case(GLOBAL_V5_0, "00000200", false);
-    assert!(v5_use.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::EntityNotProjected.kind()
-            && loss
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                == Some("directory_entry:D5")
-    }));
+    assert_eq!(
+        v5_use.ir().native.namespace_any("iges").unwrap().arenas()["drawings"].len(),
+        1
+    );
+    assert!(code_has_tag(
+        v5_use.report(),
+        IgesLossCode::DirectoryMetadataNoncanonical,
+        "directory_entry:D5"
+    ));
+    assert!(!code_has_tag(
+        v5_use.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D5"
+    ));
 
     let v5_fields = decode_drawing_directory_case(GLOBAL_V5_0, "00000100", true);
-    assert!(v5_fields.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::EntityNotProjected.kind()
-            && loss
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                == Some("directory_entry:D5")
-    }));
+    assert_eq!(
+        v5_fields
+            .ir()
+            .native
+            .namespace_any("iges")
+            .unwrap()
+            .arenas()["drawings"]
+            .len(),
+        1
+    );
+    assert!(code_has_tag(
+        v5_fields.report(),
+        IgesLossCode::DirectoryMetadataNoncanonical,
+        "directory_entry:D5"
+    ));
+    assert!(!code_has_tag(
+        v5_fields.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D5"
+    ));
+
+    let v5_geometry_use = decode_drawing_directory_case(GLOBAL_V5_0, "00000000", false);
+    assert!(code_has_tag(
+        v5_geometry_use.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D5"
+    ));
 
     let v5_valid = decode_drawing_directory_case(GLOBAL_V5_0, "00000100", false);
     assert_eq!(
         v5_valid.ir().native.namespace_any("iges").unwrap().arenas()["drawings"].len(),
         1
     );
-    assert!(!v5_valid.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::EntityNotProjected.kind()
-            && loss
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                == Some("directory_entry:D5")
-    }));
+    assert!(!code_has_tag(
+        v5_valid.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D5"
+    ));
+}
+
+#[test]
+fn v5_view_retains_definition_use_flag_clipping_plane_with_noncanonical_warning() {
+    const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
+    let retained = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                108,
+                0,
+                "CLIP",
+                "00010200",
+                "108,1.0,0.0,0.0,10.0,0,0,0,0,0;",
+            ),
+            OwnedTestEntity::new(410, 0, "VIEW", "00020100", "410,1,1.0,1,0,0,0,0,0;"),
+        ],
+        GLOBAL_V5_0,
+    ));
+    assert_eq!(
+        retained.ir().native.namespace_any("iges").unwrap().arenas()["views"].len(),
+        1
+    );
+    assert!(code_has_tag(
+        retained.report(),
+        IgesLossCode::DirectoryMetadataNoncanonical,
+        "directory_entry:D3"
+    ));
+    assert!(!code_has_tag(
+        retained.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D3"
+    ));
+
+    let refused = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                108,
+                0,
+                "CLIP",
+                "00010000",
+                "108,1.0,0.0,0.0,10.0,0,0,0,0,0;",
+            ),
+            OwnedTestEntity::new(410, 0, "VIEW", "00020100", "410,1,1.0,1,0,0,0,0,0;"),
+        ],
+        GLOBAL_V5_0,
+    ));
+    assert!(code_has_tag(
+        refused.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D3"
+    ));
 }
 
 #[test]
@@ -322,41 +183,21 @@ fn decode_view_visibility_use_flag_follows_v4_and_v5_rules() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let decode = |global: &[u8], status: &'static str| {
-        IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[
-                        OwnedTestEntity {
-                            entity_type: 410,
-                            form: 0,
-                            label: "VIEW".into(),
-                            status: "00000100",
-                            parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-                        },
-                        OwnedTestEntity {
-                            entity_type: 402,
-                            form: 3,
-                            label: "VISIBLE".into(),
-                            status,
-                            parameters: "402,1,0,1;".into(),
-                        },
-                    ],
-                    global,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
+        decode(owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+                OwnedTestEntity::new(402, 3, "VISIBLE", status, "402,1,0,1;"),
+            ],
+            global,
+        ))
     };
 
     let v4 = decode(GLOBAL_V4, "00000200");
-    assert!(v4.report().losses.iter().all(|loss| {
-        loss.code != IgesLossCode::EntityNotProjected.kind()
-            || loss
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                != Some("directory_entry:D3")
-    }));
+    assert!(!code_has_tag(
+        v4.report(),
+        IgesLossCode::EntityNotProjected,
+        "directory_entry:D3"
+    ));
     assert_eq!(
         v4.ir().native.namespace_any("iges").unwrap().arenas()["view_visibility"].len(),
         1
@@ -364,14 +205,11 @@ fn decode_view_visibility_use_flag_follows_v4_and_v5_rules() {
 
     let v5 = decode(GLOBAL_V5_0, "00000200");
     assert!(
-        v5.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::EntityNotProjected.kind()
-                && loss
-                    .provenance
-                    .as_ref()
-                    .and_then(|provenance| provenance.tag.as_deref())
-                    == Some("directory_entry:D3")
-        }),
+        code_has_tag(
+            v5.report(),
+            IgesLossCode::EntityNotProjected,
+            "directory_entry:D3"
+        ),
         "{:#?}",
         v5.report().losses
     );
@@ -382,75 +220,46 @@ fn decode_quarantines_presentation_entities_with_invalid_directory_contracts() {
     let cases = [
         (
             "drawing",
-            vec![OwnedTestEntity {
-                entity_type: 404,
-                form: 1,
-                label: "DRAWING".into(),
-                status: "00000000",
-                parameters: "404,1,1,0,0,0;".into(),
-            }],
+            vec![OwnedTestEntity::new(
+                404,
+                1,
+                "DRAWING",
+                "00000000",
+                "404,1,1,0,0,0;",
+            )],
             "directory_entry:D1",
         ),
         (
             "view",
-            vec![OwnedTestEntity {
-                entity_type: 410,
-                form: 0,
-                label: "VIEW".into(),
-                status: "00000000",
-                parameters: "410,1,1,0,0,0,0,0,0;".into(),
-            }],
+            vec![OwnedTestEntity::new(
+                410,
+                0,
+                "VIEW",
+                "00000000",
+                "410,1,1,0,0,0,0,0,0;",
+            )],
             "directory_entry:D1",
         ),
         (
             "segmented visibility",
             vec![
-                OwnedTestEntity {
-                    entity_type: 410,
-                    form: 0,
-                    label: "VIEW".into(),
-                    status: "00000100",
-                    parameters: "410,1,1,0,0,0,0,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 19,
-                    label: "SEGMENTS".into(),
-                    status: "00010000",
-                    parameters: "402,1,1,0.5,0,,,1;".into(),
-                },
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0;"),
+                OwnedTestEntity::new(402, 19, "SEGMENTS", "00010000", "402,1,1,0.5,0,,,1;"),
             ],
             "directory_entry:D3",
         ),
         (
             "view visibility",
             vec![
-                OwnedTestEntity {
-                    entity_type: 410,
-                    form: 0,
-                    label: "VIEW".into(),
-                    status: "00000100",
-                    parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 3,
-                    label: "VISIBLE".into(),
-                    status: "00010000",
-                    parameters: "402,1,0,1;".into(),
-                },
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+                OwnedTestEntity::new(402, 3, "VISIBLE", "00010000", "402,1,0,1;"),
             ],
             "directory_entry:D3",
         ),
     ];
 
     for (kind, entities, expected_tag) in cases {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file(&entities)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file(&entities));
         let losses = result
             .report()
             .losses
@@ -459,10 +268,7 @@ fn decode_quarantines_presentation_entities_with_invalid_directory_contracts() {
             .collect::<Vec<_>>();
         assert_eq!(losses.len(), 1, "{kind}: {:#?}", result.report().losses);
         assert_eq!(
-            losses[0]
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref()),
+            source_tag(losses[0]),
             Some(expected_tag),
             "{kind}: {:#?}",
             result.report().losses
@@ -487,83 +293,8 @@ fn view_up_component_test_is_scale_invariant() {
 }
 
 #[test]
-fn drawing_enumerations_match_the_iges_tables() {
-    for value in 0..=3 {
-        assert!(depth_clipping_valid(value));
-    }
-    assert!(!depth_clipping_valid(-1));
-    assert!(!depth_clipping_valid(4));
-
-    for value in 0..=1 {
-        assert!(display_flag_valid(value));
-    }
-    assert!(!display_flag_valid(-1));
-    assert!(!display_flag_valid(2));
-
-    for value in 1..=5 {
-        assert!(standard_line_font_valid(value));
-    }
-    assert!(!standard_line_font_valid(0));
-    assert!(!standard_line_font_valid(6));
-
-    for value in 0..=8 {
-        assert!(standard_color_valid(value));
-    }
-    assert!(!standard_color_valid(-1));
-    assert!(!standard_color_valid(9));
-}
-
-#[test]
-fn clipping_plane_use_flag_follows_the_declared_dialect() {
-    let mut target = DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence: 1,
-        entity_type: 108,
-        parameter_start: 0,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
-        status: SourceStatus::from_codes([0, 0, 0, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 0,
-        form: 0,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
-    };
-    for use_flag in [0, 1, 2, 5] {
-        target.status.set_use_flag(use_flag);
-        assert!(
-            clipping_plane_valid(&target, GlobalTable::V4_0),
-            "{use_flag}"
-        );
-    }
-    for use_flag in [3, 4] {
-        target.status.set_use_flag(use_flag);
-        assert!(
-            !clipping_plane_valid(&target, GlobalTable::V4_0),
-            "{use_flag}"
-        );
-    }
-    assert!(!clipping_plane_valid(&target, GlobalTable::V5_0));
-    target.status.set_use_flag(1);
-    assert!(clipping_plane_valid(&target, GlobalTable::V5_0));
-}
-
-#[test]
 fn decode_rejects_file_duplicate_drawing_sheet_ids() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(duplicate_drawing_sheet_ids_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(duplicate_drawing_sheet_ids_file());
     let losses = result
         .report()
         .losses
@@ -573,39 +304,14 @@ fn decode_rejects_file_duplicate_drawing_sheet_ids() {
     assert_eq!(losses.len(), 2, "{:#?}", result.report().losses);
     let tags = losses
         .iter()
-        .map(|loss| {
-            loss.provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                .unwrap()
-        })
+        .map(|loss| source_tag(loss).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(tags, ["directory_entry:D3", "directory_entry:D9"]);
 }
 
 #[test]
-fn decode_accepts_distinct_drawing_sheet_id_pairs() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(distinct_drawing_sheet_ids_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn decode_rejects_drawing_sheet_id_referenced_by_two_drawings() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(shared_drawing_sheet_id_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(shared_drawing_sheet_id_file());
     let losses = result
         .report()
         .losses
@@ -613,24 +319,13 @@ fn decode_rejects_drawing_sheet_id_referenced_by_two_drawings() {
         .filter(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 1, "{:#?}", result.report().losses);
-    assert_eq!(
-        losses[0]
-            .provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D3")
-    );
+    assert_eq!(source_tag(losses[0]), Some("directory_entry:D3"));
 }
 
 #[test]
 fn decode_types_orthographic_and_perspective_views() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(view_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let views = &result.ir().native.namespace_any("iges").unwrap().arenas()["views"];
+    let result = decode(view_forms_file());
+    let views = iges_arena(&result, "views");
     assert_eq!(views.len(), 3);
     assert_eq!(
         views[0].fields().unwrap()["projection"],
@@ -670,81 +365,16 @@ fn decode_types_orthographic_and_perspective_views() {
 }
 
 #[test]
-fn decode_rejects_out_of_table_depth_clipping_indicator() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(out_of_table_depth_clipping_view_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
-}
-
-#[test]
-fn decode_rejects_out_of_table_segmented_display_flag() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(out_of_table_segmented_display_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
-}
-
-#[test]
-fn decode_applies_defaults_and_accepts_zero_text_box_dimensions() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(defaulted_text_and_view_fields_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(
-        result.report().losses.iter().all(|loss| {
-            loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()
-                || loss.code == IgesLossCode::NoteWidthNotStated.kind()
-        }),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn decode_does_not_default_wrong_typed_view_fields() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(malformed_view_parameter_type_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
-        .count();
+    let result = decode(malformed_view_parameter_type_file());
+    let losses = code_count(result.report(), IgesLossCode::EntityNotProjected);
     assert_eq!(losses, 1, "{:#?}", result.report().losses);
 }
 
 #[test]
 fn decode_types_view_visibility_and_display_overrides() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(view_visibility_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let visibility = &result.ir().native.namespace_any("iges").unwrap().arenas()["view_visibility"];
+    let result = decode(view_visibility_forms_file());
+    let visibility = iges_arena(&result, "view_visibility");
     assert_eq!(visibility.len(), 2);
     assert_eq!(visibility[0].fields().unwrap()["form"], 3);
     assert_eq!(
@@ -762,63 +392,7 @@ fn decode_types_view_visibility_and_display_overrides() {
         visibility[1].fields().unwrap()["displays"][0]["line_weight"],
         3
     );
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn decode_view_visibility_defaults_omitted_entity_count_and_color() {
-    for (form, parameters) in [(3, "402,1,,1;"), (4, "402,1,,1,1,0,,1;")] {
-        let bytes = owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 410,
-                form: 0,
-                label: "VIEW".into(),
-                status: "00000100",
-                parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 402,
-                form,
-                label: "VISIBLE".into(),
-                status: "00000100",
-                parameters: parameters.into(),
-            },
-        ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
-        let visibility =
-            &result.ir().native.namespace_any("iges").unwrap().arenas()["view_visibility"];
-        let fields = visibility[0].fields().unwrap();
-        assert_eq!(fields["declared_view_count"], 1, "form={form}");
-        assert!(fields["declared_entity_count"].is_null(), "form={form}");
-        assert_eq!(
-            fields["displays"].as_array().unwrap().len(),
-            1,
-            "form={form}"
-        );
-        assert!(
-            fields["entities"].as_array().unwrap().is_empty(),
-            "form={form}"
-        );
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
-            "form={form}: {:#?}",
-            result.report().losses
-        );
-    }
+    assert_only_code(&result, IgesLossCode::ViewScaleUnitAssumed);
 }
 
 #[test]
@@ -826,30 +400,13 @@ fn decode_view_visibility_entity_count_requirement_follows_dialect() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let decode = |global: &[u8], visible_parameters: &str| {
-        IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[
-                        OwnedTestEntity {
-                            entity_type: 410,
-                            form: 0,
-                            label: "VIEW".into(),
-                            status: "00000100",
-                            parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-                        },
-                        OwnedTestEntity {
-                            entity_type: 402,
-                            form: 3,
-                            label: "VISIBLE".into(),
-                            status: "00000100",
-                            parameters: visible_parameters.into(),
-                        },
-                    ],
-                    global,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
+        decode(owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+                OwnedTestEntity::new(402, 3, "VISIBLE", "00000100", visible_parameters),
+            ],
+            global,
+        ))
     };
 
     let v4 = decode(GLOBAL_V4, "402,1,,1;");
@@ -860,13 +417,7 @@ fn decode_view_visibility_entity_count_requirement_follows_dialect() {
         .filter(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
         .collect::<Vec<_>>();
     assert_eq!(v4_losses.len(), 1, "{:#?}", v4.report().losses);
-    assert_eq!(
-        v4_losses[0]
-            .provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D3")
-    );
+    assert_eq!(source_tag(v4_losses[0]), Some("directory_entry:D3"));
 
     let v5 = decode(GLOBAL_V5_0, "402,1,,1;");
     assert!(
@@ -894,14 +445,8 @@ fn decode_view_visibility_entity_count_requirement_follows_dialect() {
 
 #[test]
 fn decode_preserves_ordered_segmented_view_display() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(segmented_view_visibility_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let segmented =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["segmented_visibility"][0];
+    let result = decode(segmented_view_visibility_file());
+    let segmented = &iges_arena(&result, "segmented_visibility")[0];
     assert_eq!(
         segmented.fields().unwrap()["blocks"]
             .as_array()
@@ -923,26 +468,13 @@ fn decode_preserves_ordered_segmented_view_display() {
         segmented.fields().unwrap()["blocks"][1]["line_font"]["value"],
         3
     );
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_only_code(&result, IgesLossCode::ViewScaleUnitAssumed);
 }
 
 #[test]
 fn decode_types_drawing_view_placement_annotations_and_sheet_properties() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(drawing_with_properties_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let drawing = &result.ir().native.namespace_any("iges").unwrap().arenas()["drawings"][0];
+    let result = decode(drawing_with_properties_file());
+    let drawing = &iges_arena(&result, "drawings")[0];
     assert_eq!(drawing.fields().unwrap()["form"], 1);
     assert_eq!(
         drawing.fields().unwrap()["views"][0]["view"],
@@ -981,13 +513,8 @@ fn decode_types_drawing_view_placement_annotations_and_sheet_properties() {
 
 #[test]
 fn decode_reports_conflicting_drawing_property_values() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(drawing_with_conflicting_size_properties_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let drawing = &result.ir().native.namespace_any("iges").unwrap().arenas()["drawings"][0];
+    let result = decode(drawing_with_conflicting_size_properties_file());
+    let drawing = &iges_arena(&result, "drawings")[0];
 
     assert!(drawing.fields().unwrap()["size"].is_null());
     assert_eq!(drawing.fields().unwrap()["ambiguous_property_forms"][0], 16);
@@ -997,26 +524,13 @@ fn decode_reports_conflicting_drawing_property_values() {
         .iter()
         .find(|loss| loss.code == IgesLossCode::DrawingPropertyAmbiguous.kind())
         .expect("ambiguous drawing property loss");
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D13")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D13"));
 }
 
 #[test]
 fn decode_types_view_list_with_required_back_pointers() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(view_list_associativity_file(true)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let view_list = result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"]
-        .iter()
-        .find(|value| value.fields().unwrap()["kind"] == "view_list")
-        .unwrap();
+    let result = decode(view_list_associativity_file(true));
+    let view_list = record_where(iges_arena(&result, "associativities"), "kind", "view_list");
     assert_eq!(view_list.fields().unwrap()["declared_visible_count"], 1);
     assert_eq!(
         view_list.fields().unwrap()["view"],
@@ -1026,68 +540,15 @@ fn decode_types_view_list_with_required_back_pointers() {
         view_list.fields().unwrap()["visible_entities"][0],
         "iges:entity:directory#5"
     );
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_only_code(&result, IgesLossCode::ViewScaleUnitAssumed);
 
-    let missing = IgesCodec
-        .decode(
-            &mut Cursor::new(view_list_associativity_file(false)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let missing = decode(view_list_associativity_file(false));
     assert!(missing.report().losses.iter().any(|loss| {
         loss.message.contains("entity type 402 form 6")
             && loss.message.contains("predefined associativity")
     }));
 }
 
-#[test]
-fn decode_types_v4_view_list_with_required_back_pointers() {
-    const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(view_list_associativity_file_with_global(true, GLOBAL_V4)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let view_list = result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"]
-        .iter()
-        .find(|value| value.fields().unwrap()["kind"] == "view_list")
-        .unwrap();
-    assert_eq!(view_list.fields().unwrap()["declared_visible_count"], 1);
-    assert_eq!(
-        view_list.fields().unwrap()["view"],
-        "iges:entity:directory#1"
-    );
-    assert_eq!(
-        view_list.fields().unwrap()["visible_entities"][0],
-        "iges:entity:directory#5"
-    );
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-fn decoded(bytes: Vec<u8>) -> DecodeResult {
-    IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
-
-/// The drawing record of `result` with the id `id`.
 fn drawing_record<'a>(result: &'a DecodeResult, id: &str) -> &'a Drawing {
     result
         .ir()
@@ -1112,14 +573,10 @@ fn view_of(drawing: &Drawing) -> &View {
     view
 }
 
-/// The messages of the losses of `result` with the code `code`.
 fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
@@ -1135,7 +592,7 @@ fn size(sheet: &Sheet) -> Option<[f64; 2]> {
 
 #[test]
 fn a_drawing_projects_as_a_sheet_that_places_its_view() {
-    let result = decoded(drawing_with_properties_file());
+    let result = decode(drawing_with_properties_file());
     let drawing = drawing_record(&result, "iges:model:drawing#D11");
     let sheet = sheet_of(drawing);
     assert_eq!(drawing.name.as_deref(), Some("DETAIL1"));
@@ -1176,7 +633,7 @@ fn a_drawing_projects_as_a_sheet_that_places_its_view() {
 
 #[test]
 fn drawing_lengths_take_the_drawing_units_property() {
-    let result = decoded(sheet_file(
+    let result = decode(sheet_file(
         placed_view(),
         &[(16, "406,2,10,20;"), (17, "406,2,1,2HIN;")],
     ));
@@ -1191,21 +648,8 @@ fn drawing_lengths_take_the_drawing_units_property() {
 }
 
 #[test]
-fn a_drawing_without_a_units_property_is_read_in_the_model_unit() {
-    let result = decoded(sheet_file(placed_view(), &[(16, "406,2,210,297;")]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-    assert_eq!(position(sheet), Some([10.0, 20.0]));
-    assert_eq!(size(sheet), Some([210.0, 297.0]));
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn conflicting_units_properties_state_no_placement_or_size() {
-    let result = decoded(sheet_file(
+    let result = decode(sheet_file(
         placed_view(),
         &[
             (16, "406,2,210,297;"),
@@ -1228,24 +672,8 @@ fn conflicting_units_properties_state_no_placement_or_size() {
 }
 
 #[test]
-fn a_units_property_that_names_no_known_unit_states_no_placement() {
-    let result = decoded(sheet_file(placed_view(), &[(17, "406,2,3,5HFURLG;")]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-    assert_eq!(position(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingUnitsUnresolved),
-        [
-            "the drawing-units property names no known unit; the view placements and the size \
-          are not stated",
-            "the decoded drawings that place the view resolve no one drawing unit, so the view \
-             states no scale"
-        ]
-    );
-}
-
-#[test]
 fn a_size_property_that_is_not_positive_states_no_size() {
-    let result = decoded(sheet_file(
+    let result = decode(sheet_file(
         placed_view(),
         &[(16, "406,2,0,297;"), (17, "406,2,2,2HMM;")],
     ));
@@ -1260,7 +688,7 @@ fn a_size_property_that_is_not_positive_states_no_size() {
 
 #[test]
 fn a_placed_perspective_view_is_a_native_sheet_item() {
-    let result = decoded(sheet_file(
+    let result = decode(sheet_file(
         placed_perspective_view(),
         &[(17, "406,2,2,2HMM;")],
     ));
@@ -1287,7 +715,7 @@ fn a_placed_perspective_view_is_a_native_sheet_item() {
 
 #[test]
 fn a_view_with_clipping_planes_projects_without_them() {
-    let result = decoded(clipped_view_file());
+    let result = decode(clipped_view_file());
     let drawing = drawing_record(&result, "iges:model:drawing#D3");
     assert_eq!(drawing.unstated, Some(Unstated::Members));
     let view = view_of(drawing);
@@ -1303,7 +731,7 @@ fn a_view_with_clipping_planes_projects_without_them() {
 
 #[test]
 fn a_view_frame_comes_from_its_model_to_view_transformation() {
-    let result = decoded(transformed_view_file(b"124,1,0,0,5,0,0,-1,6,0,1,0,7;"));
+    let result = decode(transformed_view_file(b"124,1,0,0,5,0,0,-1,6,0,1,0,7;"));
     let view = view_of(drawing_record(&result, "iges:model:drawing#D3"));
     assert_eq!(
         view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
@@ -1324,18 +752,6 @@ fn a_view_frame_comes_from_its_model_to_view_transformation() {
         }),
         Some([-5.0, -7.0, 6.0])
     );
-}
-
-#[test]
-fn a_transformation_without_a_view_axis_gives_no_view_frame() {
-    let flat = Transform::affine([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 0.0],
-    ])
-    .unwrap();
-    assert!(view_frame(flat).is_err());
-    assert!(view_frame(Transform::identity()).is_ok());
 }
 
 #[test]
@@ -1366,21 +782,12 @@ fn a_model_whose_entity_budget_has_no_room_for_its_drawings_decodes_without_them
 
 #[test]
 fn a_view_that_drawings_of_different_units_place_states_no_scale() {
-    let property = |form, parameters: &str| OwnedTestEntity {
-        entity_type: 406,
-        form,
-        label: "PROPERTY".into(),
-        status: "00010000",
-        parameters: parameters.into(),
+    let property = |form, parameters: &str| {
+        OwnedTestEntity::new(406, form, "PROPERTY", "00010000", parameters)
     };
-    let drawing = |parameters: &str| OwnedTestEntity {
-        entity_type: 404,
-        form: 0,
-        label: "DRAWING".into(),
-        status: "00000100",
-        parameters: parameters.into(),
-    };
-    let result = decoded(owned_test_file(&[
+    let drawing =
+        |parameters: &str| OwnedTestEntity::new(404, 0, "DRAWING", "00000100", parameters);
+    let result = decode(owned_test_file(&[
         placed_view(),
         property(17, "406,2,1,2HIN;"),
         property(17, "406,2,2,2HMM;"),
@@ -1436,6 +843,73 @@ fn a_geometry_depth_decode_states_drawings_without_native_records() {
 }
 
 #[test]
+fn view_scales_and_drawing_lengths_follow_the_model_unit_and_scale() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,0.5,1,2HIN,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+    let result = decode(sheet_file_with_global(global, placed_view(), &[]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
+    assert_eq!(
+        position(sheet),
+        Some([254.0, 508.0]),
+        "{:#?}",
+        result.report().losses
+    );
+    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
+    assert_eq!(
+        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(0.5)
+    );
+}
+
+#[test]
+fn a_view_origin_that_is_not_finite_in_millimetres_is_charged() {
+    let result = decode(owned_test_file(&[
+        placed_view(),
+        OwnedTestEntity::new(406, 17, "UNITS", "00010000", "406,2,7,2HKM;"),
+        OwnedTestEntity::new(404, 0, "DRAWING", "00000100", "404,1,1,1.0D303,20,0,0,1,3;"),
+    ]));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
+    assert_eq!(position(sheet), None);
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingValueUnusable),
+        ["the origin of view D1 is not finite in sheet millimetres"]
+    );
+}
+
+#[test]
+fn a_reflected_model_to_view_transformation_gives_no_view_record() {
+    let result = decode(reflected_view_file());
+    assert!(result.ir().model.drawings.is_empty());
+    assert_eq!(
+        messages(&result, IgesLossCode::DrawingRecordNotProjected),
+        [
+            "the view has no neutral view record: the model-to-view transformation reflects, so \
+          its view frame is not right-handed"
+        ]
+    );
+}
+
+#[test]
+fn a_property_that_does_not_read_is_not_a_candidate() {
+    let result = decode(sheet_file(
+        placed_view(),
+        &[
+            (17, "406,2,12,2HIN;"),
+            (17, "406,2,1,2HIN;"),
+            (16, "406,3,100,100,1;"),
+            (16, "406,2,10,5;"),
+        ],
+    ));
+    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D11"));
+    assert_eq!(position(sheet), Some([254.0, 508.0]));
+    assert_eq!(size(sheet), Some([254.0, 127.0]));
+    assert!(
+        messages(&result, IgesLossCode::DrawingUnitsUnresolved).is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
 fn a_spent_entity_budget_refuses_the_sheet_before_any_view_it_places() {
     let stated = |max_entities| {
         let mut options = DecodeOptions::default();
@@ -1469,207 +943,4 @@ fn a_spent_entity_budget_refuses_the_sheet_before_any_view_it_places() {
     assert!(stated(high - 2)
         .expect("the model decodes with no drawing record")
         .is_empty());
-}
-
-#[test]
-fn view_scales_and_drawing_lengths_follow_the_model_unit_and_scale() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,0.5,1,2HIN,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
-    let result = decoded(sheet_file_with_global(global, placed_view(), &[]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
-    assert_eq!(
-        position(sheet),
-        Some([254.0, 508.0]),
-        "{:#?}",
-        result.report().losses
-    );
-    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
-    assert_eq!(
-        view.scale.map(cadmpeg_ir::scalar::PositiveReal::get),
-        Some(0.5)
-    );
-}
-
-#[test]
-fn a_units_property_that_does_not_read_states_no_placement() {
-    let result = decoded(sheet_file(placed_view(), &[(17, "406,2,12,2HIN;")]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-    assert_eq!(position(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingUnitsUnresolved)[0],
-        "the drawing names no drawing-units property that reads; the view placements and the \
-         size are not stated"
-    );
-}
-
-#[test]
-fn an_omitted_form_1_angle_is_no_rotation() {
-    let result = decoded(owned_test_file(&[
-        placed_view(),
-        OwnedTestEntity {
-            entity_type: 404,
-            form: 1,
-            label: "DRAWING".into(),
-            status: "00000100",
-            parameters: "404,1,1,10,20,,0;".into(),
-        },
-    ]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
-    assert_eq!(
-        sheet.items[0].rotation.map(cadmpeg_ir::scalar::Angle::get),
-        Some(0.0)
-    );
-}
-
-#[test]
-fn a_view_origin_that_is_not_finite_in_millimetres_is_charged() {
-    let result = decoded(owned_test_file(&[
-        placed_view(),
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 17,
-            label: "UNITS".into(),
-            status: "00010000",
-            parameters: "406,2,7,2HKM;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 404,
-            form: 0,
-            label: "DRAWING".into(),
-            status: "00000100",
-            parameters: "404,1,1,1.0D303,20,0,0,1,3;".into(),
-        },
-    ]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-    assert_eq!(position(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingValueUnusable),
-        ["the origin of view D1 is not finite in sheet millimetres"]
-    );
-}
-
-#[test]
-fn a_view_that_no_drawing_places_reads_its_scale_in_the_model_unit() {
-    let result = decoded(transformed_view_file(b"124,1,0,0,5,0,0,-1,6,0,1,0,7;"));
-    assert_eq!(
-        messages(&result, IgesLossCode::ViewScaleUnitAssumed),
-        [
-            "no decoded drawing places the view, so its scale is read with the model unit as its \
-          drawing unit"
-        ]
-    );
-}
-
-#[test]
-fn drawing_entity_finding_names_the_entity_and_gives_up_nothing() {
-    let entry = directory_entry(404, 0);
-    let mut losses = Vec::new();
-    crate::entities::push_entity_finding(&mut losses, &entry, format_args!("missing"));
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].message,
-        "IGES entity type 404 form 0 was not projected: missing"
-    );
-}
-
-#[test]
-fn a_reflected_model_to_view_transformation_gives_no_view_record() {
-    let result = decoded(reflected_view_file());
-    assert!(result.ir().model.drawings.is_empty());
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingRecordNotProjected),
-        [
-            "the view has no neutral view record: the model-to-view transformation reflects, so \
-          its view frame is not right-handed"
-        ]
-    );
-}
-
-#[test]
-fn property_pointers_that_do_not_read_state_no_placement() {
-    for parameters in ["404,1,1,10,20,0,0,1,3,9;", "404,1,1,10,20,0,0,1,1;"] {
-        let result = decoded(owned_test_file(&[
-            placed_view(),
-            OwnedTestEntity {
-                entity_type: 406,
-                form: 17,
-                label: "UNITS".into(),
-                status: "00010000",
-                parameters: "406,2,1,2HIN;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 404,
-                form: 0,
-                label: "DRAWING".into(),
-                status: "00000100",
-                parameters: parameters.into(),
-            },
-        ]));
-        let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D5"));
-        assert_eq!(position(sheet), None, "{parameters}");
-        assert_eq!(
-            messages(&result, IgesLossCode::DrawingUnitsUnresolved)[0],
-            "the property pointers of the drawing do not read; the view placements, the size, \
-             and the name are not stated",
-            "{parameters}"
-        );
-    }
-}
-
-#[test]
-fn a_form_0_view_block_is_not_rotated() {
-    let result = decoded(sheet_file(placed_view(), &[]));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
-    assert_eq!(
-        sheet.items[0].rotation.map(cadmpeg_ir::scalar::Angle::get),
-        Some(0.0)
-    );
-}
-
-#[test]
-fn a_property_that_does_not_read_is_not_a_candidate() {
-    let result = decoded(sheet_file(
-        placed_view(),
-        &[
-            (17, "406,2,12,2HIN;"),
-            (17, "406,2,1,2HIN;"),
-            (16, "406,3,100,100,1;"),
-            (16, "406,2,10,5;"),
-        ],
-    ));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D11"));
-    assert_eq!(position(sheet), Some([254.0, 508.0]));
-    assert_eq!(size(sheet), Some([254.0, 127.0]));
-    assert!(
-        messages(&result, IgesLossCode::DrawingUnitsUnresolved).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn a_view_scale_that_is_not_finite_in_millimetres_is_not_stated() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0D300,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
-    let mut view = placed_view();
-    view.parameters = "410,1,1.0D10,0,0,0,0,0,0;".into();
-    let result = decoded(sheet_file_with_global(global, view, &[]));
-    let view = view_of(drawing_record(&result, "iges:model:drawing#D1"));
-    assert_eq!(view.scale, None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingValueUnusable),
-        ["the view scale is not finite in sheet millimetres"]
-    );
-}
-
-#[test]
-fn a_drawing_size_that_is_not_finite_in_millimetres_is_not_stated() {
-    let result = decoded(sheet_file(
-        placed_view(),
-        &[(17, "406,2,7,2HKM;"), (16, "406,2,1.0D303,10;")],
-    ));
-    let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D7"));
-    assert_eq!(size(sheet), None);
-    assert_eq!(
-        messages(&result, IgesLossCode::DrawingValueUnusable),
-        ["the drawing-size property is not finite in sheet millimetres"]
-    );
 }

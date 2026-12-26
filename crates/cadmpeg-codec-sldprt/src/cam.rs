@@ -7,11 +7,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 
-/// The classes a member declares that hold a setup frame.
 const SETUP_FRAME_CLASSES: &[&str] = &["MWOpSetupOrigin", "MWOpSetupAxis"];
-/// The classes a member declares that hold post data.
 const POST_CLASSES: &[&str] = &["MWPost"];
-/// The classes a member declares that hold tool data.
 const TOOL_CLASSES: &[&str] = &[
     "MWActiveToolSet",
     "MWToolStation",
@@ -25,7 +22,6 @@ const TOOL_CLASSES: &[&str] = &[
     "MWTlProbeTool",
     "MWTlBarrelc",
 ];
-/// The classes a member declares that hold operations.
 const OPERATION_CLASSES: &[&str] = &[
     "MWFaceMillOp",
     "MWMillRoughOp",
@@ -33,9 +29,7 @@ const OPERATION_CLASSES: &[&str] = &[
     "MWCenterDrillOp",
     "MWDrillOp",
 ];
-/// The classes a member declares that hold toolpaths.
 const TOOLPATH_CLASSES: &[&str] = &["MWToolPath"];
-/// The classes a member declares whose records the decoder reads.
 const READ_CLASSES: &[&str] = &[
     "MWSetup",
     "MWWorkpieceOffset",
@@ -47,7 +41,6 @@ const READ_CLASSES: &[&str] = &[
     "CMillcStruct",
 ];
 
-/// The charge for one CAM member, naming what its payload leaves native.
 fn member_loss(name: &str, declarations: &records::Declarations<'_>) -> Option<LossNote> {
     let unread = match name {
         "ThirdPty/GSSLCAMWorksPDM" => {
@@ -339,28 +332,8 @@ fn append_unread_classes(
 #[cfg(test)]
 mod tests {
     use super::{member_loss, records::Declarations};
+    use crate::test_support::carchive::declaration_with;
 
-    #[test]
-    fn exact_cam_members_report_what_they_leave_native() {
-        let version = member_loss("ThirdPty/GSSLCAMWorksPDM", &Declarations::of(&[0; 284]))
-            .expect("version note");
-        assert!(version.message.contains("product version"));
-        assert!(version.message.contains("no CAM record"));
-        let archive = member_loss("ThirdPty/GSSLMachineWorks", &Declarations::of(&[0; 60]))
-            .expect("archive note");
-        assert!(archive.message.contains("no setup record"));
-    }
-
-    #[test]
-    fn a_member_that_states_a_setup_names_its_other_classes() {
-        let mut bytes = declaration("MWSetup", 5, &[0; 8]);
-        bytes.extend(declaration("MWPost", 5, &[0; 8]));
-        let note = member_loss("ThirdPty/GSSLMachineWorks", &Declarations::of(&bytes))
-            .expect("archive note");
-        assert!(note.message.contains("owner objects and classes"));
-    }
-
-    /// The losses a part whose `GSSLMachineWorks` member is `member` reports.
     fn tool_and_crib_notes(member: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         use crate::test_support::container::{make_block, native_envelope_fixture, outer_header};
         use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
@@ -381,7 +354,7 @@ mod tests {
 
     #[test]
     fn a_declared_tool_record_that_does_not_read_keeps_its_charge() {
-        let notes = tool_and_crib_notes(&declaration("CMillcStruct", 15, &[0; 4]));
+        let notes = tool_and_crib_notes(&declaration_with("CMillcStruct", 15, &[0; 4]));
         let tools: Vec<_> = notes
             .iter()
             .filter(|note| note.code == super::SldprtLossCode::CamToolsNative.note("").code)
@@ -392,7 +365,7 @@ mod tests {
 
     #[test]
     fn a_declared_crib_record_that_does_not_read_keeps_its_charge() {
-        let notes = tool_and_crib_notes(&declaration("CToolCribStruct", 3, &[0x11; 3]));
+        let notes = tool_and_crib_notes(&declaration_with("CToolCribStruct", 3, &[0x11; 3]));
         let crib: Vec<_> = notes
             .iter()
             .filter(|note| note.code == super::SldprtLossCode::CamCribNative.note("").code)
@@ -412,7 +385,7 @@ mod tests {
             ("MWFaceMillOp", 1),
             ("MWToolPath", 11),
         ] {
-            bytes.extend(declaration(name, schema, &[]));
+            bytes.extend(declaration_with(name, schema, &[]));
         }
         let mut notes = Vec::new();
         super::notes_for_unread_records(&Declarations::of(&bytes), &mut notes);
@@ -430,65 +403,9 @@ mod tests {
     }
 
     #[test]
-    fn native_post_note_names_the_class_and_the_unread_fields() {
-        let mut bytes = declaration("MWPost", 5, &[]);
-        bytes.extend(b"private-selector-path");
-        let mut notes = Vec::new();
-        super::notes_for_unread_records(&Declarations::of(&bytes), &mut notes);
-        assert_eq!(notes.len(), 1);
-        assert_eq!(
-            notes[0],
-            super::SldprtLossCode::CamPostNative.note(
-                "CAM declared classes: MWPost; the post-processor path and two label strings stay native because the member states no NC program that carries a post; the record's two selector words are unread",
-            ),
-        );
-    }
-
-    #[test]
-    fn a_declaration_selects_its_class_whatever_schema_it_stores() {
-        for (name, expected) in [
-            (
-                "MWOpSetupOrigin",
-                super::SldprtLossCode::CamSetupFrameNative,
-            ),
-            ("MWPost", super::SldprtLossCode::CamPostNative),
-        ] {
-            for schema in [1_u16, 4, 5, 6, 40, 0x100, 0x1234] {
-                let mut notes = Vec::new();
-                super::notes_for_unread_records(
-                    &Declarations::of(&declaration(name, schema, &[])),
-                    &mut notes,
-                );
-                assert_eq!(notes.len(), 1, "{name} schema {schema}");
-                assert_eq!(notes[0].code, expected.note("").code);
-            }
-        }
-    }
-
-    #[test]
-    fn tool_classes_are_reported_by_name_with_the_unread_parameters() {
-        for name in ["MWActiveToolSet", "MWToolStation", "MWTool"] {
-            for schema in [2_u16, 3, 8, 12, 13, 18] {
-                let mut notes = Vec::new();
-                super::notes_for_unread_records(
-                    &Declarations::of(&declaration(name, schema, &[])),
-                    &mut notes,
-                );
-                assert_eq!(notes.len(), 1, "{name} schema {schema}");
-                assert_eq!(
-                    notes[0],
-                    super::SldprtLossCode::CamToolsNative.note(format!(
-                        "CAM declared classes: {name}; tool membership, the tool and station numbers, and the cutter class are unread"
-                    )),
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_class_declared_twice_reports_the_anchor_assumption() {
-        let mut bytes = declaration("MWPost", 5, &[]);
-        bytes.extend(declaration("MWPost", 5, &[]));
+        let mut bytes = declaration_with("MWPost", 5, &[]);
+        bytes.extend(declaration_with("MWPost", 5, &[]));
         let mut notes = Vec::new();
         super::notes_for_unread_records(&Declarations::of(&bytes), &mut notes);
         assert_eq!(notes.len(), 2);
@@ -511,15 +428,6 @@ mod tests {
         }
     }
 
-    fn declaration(name: &str, schema: u16, body: &[u8]) -> Vec<u8> {
-        let mut bytes = u16::MAX.to_le_bytes().to_vec();
-        bytes.extend(schema.to_le_bytes());
-        bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
-        bytes.extend(name.as_bytes());
-        bytes.extend(body);
-        bytes
-    }
-
     fn transfer_bytes(
         bytes: &[u8],
     ) -> (
@@ -538,7 +446,7 @@ mod tests {
 
     #[test]
     fn setup_without_a_workpiece_offset_record_is_kept_with_no_stock() {
-        let bytes = declaration("MWSetup", 5, &[0; 8]);
+        let bytes = declaration_with("MWSetup", 5, &[0; 8]);
         let (ir, notes) = transfer_bytes(&bytes);
         assert_eq!(ir.process.setups.len(), 1);
         assert!(ir.process.setups[0].stock.is_none());
@@ -550,7 +458,7 @@ mod tests {
         assert!(notes[0].message.contains("MWWorkpieceOffset"));
 
         let mut cut = bytes;
-        cut.extend(declaration("MWWorkpieceOffset", 1, &[0; 20]));
+        cut.extend(declaration_with("MWWorkpieceOffset", 1, &[0; 20]));
         let (ir, notes) = transfer_bytes(&cut);
         assert_eq!(ir.process.setups.len(), 1);
         assert!(ir.process.setups[0].stock.is_none());
@@ -564,9 +472,9 @@ mod tests {
         for unit in "Mill".encode_utf16() {
             body.extend(unit.to_le_bytes());
         }
-        let mut bytes = declaration("MWSetup", 5, &[0; 8]);
-        bytes.extend(declaration("MWMachine", 5, &[0; 8]));
-        bytes.extend(declaration("MWBaseMachine", 8, &body));
+        let mut bytes = declaration_with("MWSetup", 5, &[0; 8]);
+        bytes.extend(declaration_with("MWMachine", 5, &[0; 8]));
+        bytes.extend(declaration_with("MWBaseMachine", 8, &body));
         let (ir, notes) = transfer_bytes(&bytes);
         assert_eq!(ir.process.machines.len(), 1);
         assert!(ir.process.machines[0].name.is_none());

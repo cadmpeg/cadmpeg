@@ -12,8 +12,6 @@ use crate::loss::SldprtLossCode;
 use crate::test_support::mirror::{assembly, configuration, resolved_features, tree, x_plane};
 use crate::SldprtCodec;
 
-/// The copy of the seed across the plane x = 0, reversed along the seed's Z
-/// axis through the seed-frame point (20, 12.5, 12.5).
 const COPY_Z: &str = "-1 0 0 0 0 1 0 0 0 0 -1 0 -0.06 0.03 0.04 1";
 
 fn decode(tree: &str, code: u16, stamps: &[u32]) -> DecodeResult {
@@ -28,13 +26,13 @@ fn decode(tree: &str, code: u16, stamps: &[u32]) -> DecodeResult {
 }
 
 fn untyped_messages(decoded: &DecodeResult) -> Vec<String> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::AssemblyMirrorNotTyped.kind())
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &decoded.report().losses,
+        &SldprtLossCode::AssemblyMirrorNotTyped.kind(),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 fn assert_valid(decoded: &DecodeResult) {
@@ -91,11 +89,17 @@ fn a_result_of_another_component_model_is_an_opposite_hand_result() {
     assert_eq!(result.orientation, None);
 }
 
-fn assert_unresolved(decoded: &DecodeResult, why: &str) {
+#[track_caller]
+fn sole_feature(decoded: &DecodeResult) -> &cadmpeg_ir::design::feature::Feature {
     assert_valid(decoded);
     let [feature] = decoded.ir().design.features.as_slice() else {
         panic!("one feature: {:?}", decoded.ir().design.features);
     };
+    feature
+}
+
+fn assert_unresolved(decoded: &DecodeResult, why: &str) {
+    let feature = sole_feature(decoded);
     assert_eq!(
         feature.definition.operation,
         FeatureOperation::unresolved(OperationFamily::MirrorComponents)
@@ -105,10 +109,7 @@ fn assert_unresolved(decoded: &DecodeResult, why: &str) {
 }
 
 fn assert_unjoined(decoded: &DecodeResult, why: &str) {
-    assert_valid(decoded);
-    let [feature] = decoded.ir().design.features.as_slice() else {
-        panic!("one feature: {:?}", decoded.ir().design.features);
-    };
+    let feature = sole_feature(decoded);
     let FeatureOperation::Native { kind, .. } = &feature.definition.operation else {
         panic!("a native operation: {:?}", feature.definition.operation);
     };

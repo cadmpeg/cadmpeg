@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{admit_constraint_row, emitted_entity_views};
-use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
-use crate::decode::section::{SectionEntity, SectionGeometry};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 
 fn empty_section_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -60,44 +55,60 @@ fn empty_section_transfer_preserves_the_section() {
     assert!(carriers.features().is_empty());
 }
 
-fn fixed_constraint() -> SectionRelation {
-    SectionRelation::new(
-        SketchConstraintId::mint("creo:model:sketch_constraint#1").expect("constraint id"),
-        SectionRelationKind::Fixed {
-            entity: SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id"),
-        },
-        None,
-    )
-    .expect("fixed relation")
-}
-
 #[test]
-fn admit_constraint_row_appends_one_row() {
-    let mut rows = Vec::new();
+fn a_saved_spline_without_a_unique_identifier_is_one_section_curve() {
+    let spline = |entity_id, offset| {
+        crate::feature::definitions::FeatureSavedEntity::Spline(
+            crate::feature::definitions::FeatureSavedSpline {
+                entity_id,
+                declared_point_count: Some(2),
+                interpolation_points: vec![[2.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
+                interpolation_points_body: Vec::new(),
+                endpoint_tangents: Some(crate::feature::definitions::DecodedField {
+                    value: [[0.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+                    body: Vec::new(),
+                }),
+                parameters: Some(crate::feature::definitions::DecodedField {
+                    value: vec![0.0, 1.0],
+                    body: Vec::new(),
+                }),
+                offset,
+            },
+        )
+    };
+    let mut scan = empty_section_scan();
+    scan.features.definitions[0]
+        .saved_section
+        .as_mut()
+        .expect("saved section")
+        .entities = vec![spline(None, 10), spline(Some(4), 20), spline(Some(4), 30)];
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     crate::decode::with_service_context(|ctx| {
-        admit_constraint_row(ctx, &mut rows, fixed_constraint())
+        super::transfer_sketches(
+            ctx,
+            &scan,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
+            &mut carriers,
+        )
     })
-    .expect("admit the constraint row");
-    assert_eq!(rows.len(), 1);
-}
-
-fn fixture() -> SectionEntity {
-    let entity = SketchEntityId::mint("creo:model:sketch_entity#1").expect("entity id");
-    SectionEntity {
-        id: entity,
-        geometry: SectionGeometry::Native {
-            native_kind: NonBlankString::new("native").expect("kind"),
-        },
-        construction: false,
-        endpoint_refs: Vec::new(),
-        native_ref: None,
-    }
-}
-
-#[test]
-fn emitted_entity_views_hold_one_geometry() {
-    let (_, geometry) = emitted_entity_views(&[fixture()]);
-    assert_eq!(geometry.len(), 1);
+    .expect("transfer the sketches");
+    let [section] = carriers.sections() else {
+        panic!("one section expected");
+    };
+    assert_eq!(
+        section
+            .curves
+            .iter()
+            .map(|curve| curve.stored.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "creo:featdefs:saved_spline#7:saved:offset:10",
+            "creo:featdefs:saved_spline#7:saved:offset:20",
+            "creo:featdefs:saved_spline#7:saved:offset:30",
+        ]
+    );
 }
 
 fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {
@@ -112,16 +123,6 @@ fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {
         .body
         .extend_from_slice(b"\x01\x04\x11\x12\xf6\xf2\xf7\x39\x99\x88\xe0\x02scale\0\x99\x88");
     (scan, row_start)
-}
-
-#[test]
-fn equation_header_uses_definition_source_base() {
-    let (scan, _) = equation_scan();
-    let headers =
-        { crate::decode::sketch_ids::sketch_table_headers(&scan.features.definitions[0]) }
-            .expect("headers");
-    assert_eq!(headers.len(), 1);
-    assert_eq!(headers[0].offset, 1020);
 }
 
 #[test]
@@ -177,4 +178,164 @@ fn definition_body_position_refuses_out_of_bounds_and_source_overflow() {
         definition.body_position(1).expect("body position").source(),
         Err(CodecError::Malformed(_))
     ));
+}
+
+fn retained_circle_scan() -> crate::container::ContainerScan<'static> {
+    let mut scan = empty_section_scan();
+    let definition = &mut scan.features.definitions[0];
+    definition.identity = crate::feature::definitions::DefinitionIdentity::Parsed {
+        schema_id: std::num::NonZeroU32::new(917),
+        owner_feature_id: Some(7),
+    };
+    definition.saved_section = None;
+    definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
+        declared_count: 1,
+        has_elided_prototype: false,
+        entity_ref: None,
+        rows: std::iter::once(crate::feature::segment_rows::SegmentRow::Circle(
+            crate::feature::definitions::FeatureCircleSegment {
+                center_id: 0,
+                radius_ref: 0,
+                external_id: 11,
+                offset: 0,
+            },
+        ))
+        .collect(),
+        offset: 0,
+    });
+    let entry =
+        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
+            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
+            entity_id,
+            prefixed: false,
+            offset: 0,
+            end_offset: 0,
+        };
+    scan.features.entity_tables.push(
+        crate::feature::entity::FeatureEntityTable::new(
+            7,
+            29,
+            vec![
+                entry(29, 204, None),
+                entry(30, 203, None),
+                entry(41, 200, Some(3)),
+                entry(42, 200, Some(4)),
+                entry(31, 200, Some(11)),
+                entry(32, 200, None),
+            ],
+            &std::collections::BTreeSet::new(),
+            0,
+        )
+        .with_surface_ids([29, 30, 32]),
+    );
+    for (id, kind) in [
+        (29, crate::surface::SurfaceKind::Plane),
+        (30, crate::surface::SurfaceKind::Plane),
+        (32, crate::surface::SurfaceKind::Cylinder),
+    ] {
+        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+            id,
+            kind,
+            feature_id: 7,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code01,
+            next_surface: 0,
+            offset: 0,
+        });
+    }
+    scan
+}
+
+fn assert_retained_circle_is_the_profile(scan: &crate::container::ContainerScan<'_>) {
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_sketches(
+            ctx,
+            scan,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut carriers,
+        )
+    })
+    .expect("transfer the sketches");
+    let [section] = carriers.sections() else {
+        panic!("one section expected");
+    };
+    let circle = section
+        .curves
+        .iter()
+        .find(|curve| curve.stored.id.as_str().ends_with(":11"))
+        .expect("circle 11");
+    assert!(!circle.stored.construction);
+    assert!(section
+        .profiles
+        .iter()
+        .flatten()
+        .any(|used| used.entity == circle.stored.id));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::FeatureSweepProfileInferred.kind()));
+}
+
+#[test]
+fn a_solved_retained_table_circle_is_the_profile() {
+    let mut scan = retained_circle_scan();
+    let row = |variable_type, value| crate::feature::definitions::FeatureVariableRow {
+        variable_type,
+        key: 0,
+        value: crate::feature::definitions::ScalarLane::Value(value),
+        value_body: Vec::new(),
+        guess: crate::feature::definitions::ScalarLane::Undefined,
+        guess_body: Vec::new(),
+        known: None,
+        homogeneity: None,
+        uvar_id: None,
+        offset: 0,
+    };
+    scan.features.definitions[0].variables =
+        Some(crate::feature::definitions::FeatureVariableTable {
+            declared_count: 3,
+            entity_ref: None,
+            rows: vec![
+                row(crate::feature::definitions::VariableType::U, 0.0),
+                row(crate::feature::definitions::VariableType::V, 0.0),
+                row(crate::feature::definitions::VariableType::Radius, 2.0),
+            ],
+            rows_end: 0,
+            offset: 0,
+        });
+    assert_retained_circle_is_the_profile(&scan);
+}
+
+#[test]
+fn a_saved_retained_table_circle_is_the_profile() {
+    let mut scan = retained_circle_scan();
+    let definition = &mut scan.features.definitions[0];
+    definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
+        declared_count: 1,
+        has_prototype: false,
+        entity_ref: None,
+        rows: vec![crate::feature::definitions::FeatureOrderRow {
+            external_id: 11,
+            internal_id: 1,
+            bitmask: 0,
+            offset: 0,
+        }],
+        offset: 0,
+    });
+    definition.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
+        entities: vec![crate::feature::definitions::FeatureSavedEntity::Circle(
+            crate::feature::definitions::FeatureSavedCircle {
+                entity_id: 1,
+                center: [Some(0.0), Some(0.0), Some(0.0)],
+                radius: Some(2.0),
+                body: Vec::new(),
+                offset: 0,
+            },
+        )],
+        offset: 0,
+    });
+    assert_retained_circle_is_the_profile(&scan);
 }

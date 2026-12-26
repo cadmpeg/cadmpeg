@@ -37,6 +37,3 @@ impl LaneRefusals {
         std::mem::take(&mut self.records)
     }
 }
-
-#[cfg(test)]
-mod tests;

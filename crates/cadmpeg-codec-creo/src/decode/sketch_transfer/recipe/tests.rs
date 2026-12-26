@@ -1,24 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{feature_row_schema_classes, feature_schema_class, FeatureSchemaClasses};
+use super::FeatureSchemaClasses;
 use crate::feature::schema::SchemaClass;
+use crate::test_support::feature_row;
 
 fn row(schema_class: SchemaClass) -> crate::feature::rows::FeatureRow {
     feature_row(40, Some(schema_class))
-}
-
-fn feature_row(
-    feature_id: u32,
-    root_schema_class: Option<SchemaClass>,
-) -> crate::feature::rows::FeatureRow {
-    crate::feature::rows::FeatureRow {
-        feature_id,
-        root_schema_class,
-        stream_offset: 0,
-        body: vec![0; 2].try_into().expect("row body"),
-        body_offset: 0,
-        offset: 0,
-    }
 }
 
 fn operation(
@@ -39,29 +26,8 @@ fn operation(
 }
 
 #[test]
-fn feature_schema_classes_keep_distinct_sorted_values() {
+fn a_feature_class_comes_from_its_operation_then_its_rows_then_a_legacy_round() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(row(SchemaClass::Round));
-    scan.features
-        .depdb_recipe_rows
-        .push(row(SchemaClass::Round));
-    scan.features
-        .depdb_recipe_rows
-        .push(row(SchemaClass::Chamfer));
-    let classes = feature_row_schema_classes(&scan, 40);
-    assert_eq!(classes.len(), 2);
-    assert!(classes.contains(&SchemaClass::Round));
-    assert!(classes.contains(&SchemaClass::Chamfer));
-}
-
-#[test]
-fn indexed_feature_schema_classes_match_the_per_feature_scan() {
-    let mut scan = crate::test_support::empty_container_scan();
-    // 1: conflicting current and operation classes abstain; 2: duplicate operations
-    // fall back to the rows; 3: operation without a class falls back to the
-    // rows; 4: conflicting rows fall back to a legacy round; 5: agreeing rows
-    // across both row lists; 6: classless rows only; 7: legacy round only;
-    // 8: conflicting rows with no fallback.
     scan.features.operations.extend([
         operation(1, Some(SchemaClass::Protrusion)),
         operation(2, Some(SchemaClass::Cut)),
@@ -99,12 +65,19 @@ fn indexed_feature_schema_classes_match_the_per_feature_scan() {
             });
     }
     let classes = FeatureSchemaClasses::new(&scan);
-    for feature_id in 0..=9 {
-        assert_eq!(
-            classes.get(feature_id),
-            feature_schema_class(&scan, feature_id),
-            "{feature_id}"
-        );
+    for (feature_id, expected) in [
+        (0, None),
+        (1, None),
+        (2, Some(SchemaClass::Chamfer)),
+        (3, Some(SchemaClass::Surface)),
+        (4, Some(SchemaClass::Round)),
+        (5, Some(SchemaClass::Cut)),
+        (6, None),
+        (7, Some(SchemaClass::Round)),
+        (8, None),
+        (9, None),
+    ] {
+        assert_eq!(classes.get(feature_id), expected, "{feature_id}");
     }
 }
 
@@ -166,7 +139,6 @@ fn current_material_rows_reject_a_conflicting_creation_recipe() {
             super::feature_section_sweep_semantics_conflict(&scan, 40),
             !agrees
         );
-        assert_eq!(feature_schema_class(&scan, 40), agrees.then_some(current));
         assert_eq!(
             FeatureSchemaClasses::new(&scan).get(40),
             agrees.then_some(current)

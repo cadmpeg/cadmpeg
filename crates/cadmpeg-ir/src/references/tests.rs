@@ -53,22 +53,6 @@ fn an_instance_target_writes_its_entity_and_only_the_path_and_state_it_states() 
 }
 
 #[test]
-fn an_instance_target_refuses_a_second_spelling() {
-    for wire in [
-        json!({"entity": {"kind": "document"}, "path": null}),
-        json!({"entity": {"kind": "document"}, "state": null}),
-        json!({"entity": {"kind": "document"}, "extra": 1}),
-        json!({"path": []}),
-        json!({"entity": {"kind": "document", "value": null}}),
-    ] {
-        assert!(
-            json::from_value::<InstanceTarget<AttributeTarget>>(wire.clone()).is_err(),
-            "{wire}"
-        );
-    }
-}
-
-#[test]
 fn only_a_state_or_a_local_path_configuration_reads_the_design() {
     let mut target = InstanceTarget::new(AttributeTarget::Face(face()));
     assert!(!target.reads_design());

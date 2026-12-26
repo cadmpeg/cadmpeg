@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn circular_arc_trim_disambiguates_coincident_planar_supports() {
@@ -50,24 +50,15 @@ fn circular_arc_trim_disambiguates_coincident_planar_supports() {
         ));
     }
     set_shell_faces(&mut ir, &[target.clone(), competitor]);
-    ir.model.tessellations.push(
-        Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
-                "synthetic:test:tessellation#arc-trim-mesh",
-            )
-            .expect("valid identity"),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(0.25, -0.75, 0.0),
-                    Point3::new(1.75, -0.75, 0.0),
-                    Point3::new(1.0, -0.25, 0.0),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .expect("valid tessellation"),
-    );
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#arc-trim-mesh",
+        vec![
+            Point3::new(0.25, -0.75, 0.0),
+            Point3::new(1.75, -0.75, 0.0),
+            Point3::new(1.0, -0.25, 0.0),
+        ],
+        vec![[0, 1, 2]],
+    ));
 
     assert_eq!(
         assign_unique_surface_owners!(&mut ir).unwrap(),
@@ -76,6 +67,6 @@ fn circular_arc_trim_disambiguates_coincident_planar_supports() {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![target]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
 }

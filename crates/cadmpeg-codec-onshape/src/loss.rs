@@ -7,6 +7,7 @@ cadmpeg_ir::loss_codes! {
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
     SheetMetalControlsAssumed,
+    HemPlacementAssumed,
     SheetMetalFlangePlacementAssumed,
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
@@ -111,6 +112,7 @@ impl OnshapeLossCode {
             Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
             Self::SheetMetalControlsAssumed => "sheet-metal.controls-assumed",
+            Self::HemPlacementAssumed => "sheet-metal.hem-placement-assumed",
             Self::SheetMetalFlangePlacementAssumed => "sheet-metal.flange-placement-assumed",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",

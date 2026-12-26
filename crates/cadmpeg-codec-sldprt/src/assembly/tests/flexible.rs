@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    codes, ctx, display_record, named_block, occurrence, owned, prototype, reference,
+    codes, ctx, display_record, named_block, occurrence, owned, project_of, prototype, reference,
     synthetic_scan, tree_with, IDENTITY, ROTATED, SHIFTED_X, SHIFTED_X_10, TURN_X, TURN_Z, TURN_ZX,
 };
-use crate::assembly::{placement, project, project_with_display};
+use crate::assembly::{placement, project_with_display};
 use crate::loss::SldprtLossCode;
 
 #[test]
@@ -29,7 +29,7 @@ fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() 
         placed("11", r#" swFlexible="YES""#),
     ]
     .concat();
-    let projection = project(&ctx(), &tree_with(&references, &sub_assembly)).expect("project");
+    let projection = project_of(&references, &sub_assembly);
     let messages = projection
         .losses()
         .iter()
@@ -48,11 +48,10 @@ fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() 
     );
 
     let rigid = [placed("7", r#" swFlexible="NO""#), placed("10", "")].concat();
-    let projection = project(&ctx(), &tree_with(&rigid, &sub_assembly)).expect("project");
+    let projection = project_of(&rigid, &sub_assembly);
     assert!(!codes(&projection).contains(&flexible));
 }
 
-/// Assert that the occurrence `id` has the placement `rows`, in millimetres.
 fn assert_placed(projection: &crate::assembly::AssemblyProjection, id: &str, rows: [[f64; 4]; 3]) {
     let actual = occurrence(projection, id)
         .transform
@@ -72,8 +71,6 @@ fn sub_instance(id: &str, name: &str, model: &str, flexible: &str, transform: &s
     )
 }
 
-/// Sub-assembly model 5 places `Pin-14` 3 mm along x and `Pin-15` at the
-/// origin.
 fn two_pins() -> String {
     format!(
         r#"<swModel id="5" swFileRef="6">{}{}</swModel>"#,
@@ -82,8 +79,6 @@ fn two_pins() -> String {
     )
 }
 
-/// A flexible instance `Sub-4`, turned about z, and a rigid instance `Sub-7`
-/// of model 5.
 fn one_flexible_tree() -> String {
     let references = [
         sub_instance("4", "Sub", "5", "YES", ROTATED),
@@ -93,8 +88,6 @@ fn one_flexible_tree() -> String {
     tree_with(&references, &two_pins())
 }
 
-/// `Sub-4` moved `Pin-14` to 5 mm along x, and turned `Pin-15` about x and
-/// moved it 7 mm along z. The records hold placements from the root.
 fn moved_records() -> [Vec<u8>; 3] {
     [
         display_record("Sub-4@Top", Some(TURN_Z), [0.0, 0.02, 0.0]),
@@ -248,8 +241,6 @@ fn a_flexible_instance_that_the_display_data_places_elsewhere_is_not_solved() {
     }
 }
 
-/// Model 20 places `Sub-21`, a flexible instance of model 5, and the root
-/// places it as `Hub-30` (rigid) and `Hub-31` (flexible).
 #[test]
 fn flexible_instances_in_sub_assemblies_are_solved_for_each_path() {
     let models = format!(
@@ -316,7 +307,7 @@ fn a_rigid_instance_that_no_record_reaches_below_is_reported() {
         sub_instance("21", "Sub", "5", "YES", IDENTITY)
     );
     let references = sub_instance("30", "Hub", "20", "NO", SHIFTED_X_10);
-    let projection = project(&ctx(), &tree_with(&references, &models)).expect("project");
+    let projection = project_of(&references, &models);
 
     let messages = flexible_loss_messages(&projection);
     assert_eq!(messages.len(), 1, "{messages:?}");

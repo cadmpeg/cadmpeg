@@ -157,6 +157,22 @@ pub struct MassProperties {
     pub material: Option<PhysicalMaterialId>,
 }
 
+impl MassProperties {
+    /// A record that states nothing of `target` yet.
+    #[must_use]
+    pub const fn new(id: MassPropertiesId, target: InstanceTarget<PhysicsTarget>) -> Self {
+        Self {
+            id,
+            target,
+            mass: None,
+            density: None,
+            center_of_mass: None,
+            inertia: None,
+            material: None,
+        }
+    }
+}
+
 /// A target that moves as one rigid body in a simulation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -333,7 +349,6 @@ mod identity_rewrite;
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_density, PositiveReal, "density");
 cadmpeg_core::named_optional_field!(

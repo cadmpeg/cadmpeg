@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Golden serialized decode/inspect snapshots. NX snapshots are code-built and
-//! regenerated with `UPDATE_GOLDEN=1 cargo test-fast golden` (workspace build).
-//! A package-only build can select a different flate2 backend and change the zlib bytes.
+//! Golden serialized decode/inspect snapshots of code-built NX files.
 
 #![allow(clippy::default_trait_access)]
 
@@ -11,7 +9,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_cfb::legacy_cfb_with_ug_part;
 use crate::test_support::test_deltas::bspline_curve_replacement_partition_stream;
-use crate::test_support::test_deltas::bspline_partition_stream;
 use crate::test_support::test_deltas::bspline_surface_replacement_partition_stream;
 use crate::test_support::test_deltas::circle_topology_partition_stream;
 use crate::test_support::test_deltas::cone_topology_partition_stream;
@@ -37,7 +34,6 @@ use crate::test_support::test_deltas::deltas_surface_curve_partition_stream;
 use crate::test_support::test_deltas::deltas_torus_partition_stream;
 use crate::test_support::test_deltas::deltas_trimmed_curve_partition_stream;
 use crate::test_support::test_deltas::ellipse_topology_partition_stream;
-use crate::test_support::test_deltas::extended_bspline_surface_stream;
 use crate::test_support::test_deltas::forward_trimmed_curve_chain_stream;
 use crate::test_support::test_deltas::mismatched_trimmed_topology_partition_stream;
 use crate::test_support::test_deltas::offset_surface_with_fully_extended_common_header;
@@ -52,8 +48,6 @@ use crate::test_support::test_deltas::topology_with_extended_face_attribute_refe
 use crate::test_support::test_deltas::topology_with_extended_internal_topology_references;
 use crate::test_support::test_deltas::topology_with_fully_extended_geometry_headers;
 use crate::test_support::test_deltas::torus_topology_partition_stream;
-use crate::test_support::test_deltas::trimmed_topology_partition_stream;
-use crate::test_support::test_deltas::variable_status_framed_deltas_stream;
 use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_om::multi_section_feature_history_payload;
 use crate::test_support::test_om::offset_only_indexed_om_section;
@@ -86,25 +80,18 @@ use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::topology_part_prt;
 use crate::test_support::test_prt::topology_with_missing_tolerances;
-use crate::test_support::test_streams::blend_bound_charted_intersection_curve_stream;
-use crate::test_support::test_streams::blend_surface_topology_partition_stream;
 use crate::test_support::test_streams::blend_surface_with_extended_support_reference;
 use crate::test_support::test_streams::blend_surface_with_forward_blend_support;
 use crate::test_support::test_streams::blend_surface_with_intersection_spine;
-use crate::test_support::test_streams::charted_intersection_curve_topology_partition_stream;
 use crate::test_support::test_streams::charted_intersection_with_approximated_term_stream;
-use crate::test_support::test_streams::charted_intersection_with_edge_endpoint_witnesses_stream;
 use crate::test_support::test_streams::charted_intersection_without_uv_stream;
-use crate::test_support::test_streams::deltas_intersection_curve_stream;
 use crate::test_support::test_streams::display_jt_basic_stream;
 use crate::test_support::test_streams::display_jt_scene_graph_stream;
 use crate::test_support::test_streams::display_jt_shape_lod_stream;
 use crate::test_support::test_streams::display_jt_string_property_stream;
-use crate::test_support::test_streams::ext11_charted_intersection_curve_stream;
 use crate::test_support::test_streams::external_reference_stream;
 use crate::test_support::test_streams::inline_descriptor_intersection_curve_stream;
 use crate::test_support::test_streams::intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::offset_surface_topology_partition_stream;
 use crate::test_support::test_streams::parasolid_entity_records_stream;
 use crate::test_support::test_streams::parasolid_group_partition_stream;
 use crate::test_support::test_streams::partial_ext11_charted_intersection_curve_stream;
@@ -113,10 +100,21 @@ use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::shared_region_shells_partition_stream;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_bound_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_curve_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_with_edge_endpoint_witnesses_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::deltas_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::extended_bspline_surface_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::trimmed_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
+use cadmpeg_parasolid::test_support::fixed_streams::variable_status_framed_deltas_stream;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::sync::LazyLock;
@@ -127,7 +125,6 @@ use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
 
 use crate::NxCodec;
 
-/// Arena names the native catalogue can emit.
 const KNOWN_ARENAS: &[&str] = &[
     "assembly_placements",
     "class_definitions",
@@ -384,10 +381,9 @@ const KNOWN_ARENAS: &[&str] = &[
     "string_values",
 ];
 
-/// Minimum distinct arenas the golden fixtures must collectively populate.
 const ARENA_COVERAGE_FLOOR: usize = 126;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-nx golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "prt", REGENERATE)
@@ -400,22 +396,15 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// Covering fixture set as `(golden name, full `.prt` bytes)`.
 fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut f: Vec<(&'static str, Vec<u8>)> = Vec::new();
 
-    // The legacy CFB container. Every other input here is a SPLMSSTR image, so
-    // this is the only golden that pins the `nx:legacy-cfb` row, its `cfb`
-    // container kind, and a decode that retains records without transferring
-    // geometry. The payload is uncompressed, so this snapshot pins no
-    // compressor output.
     f.push(("legacy_cfb_with_ug_part", legacy_cfb_with_ug_part()));
     f.push((
         "final_member_registry_heads",
         crate::test_support::final_member_registry::prt(),
     ));
 
-    // Self-contained `.prt` images.
     f.push(("single_part_prt", single_part_prt()));
     f.push((
         "studio_complete_storage_allocation",
@@ -519,7 +508,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_weak_rmfastload_overlap(),
     ));
 
-    // Parasolid neutral-binary attribute/entity records in a partition stream.
     f.push((
         "parasolid_entity_records",
         prt_with_partition(&parasolid_entity_records_stream()),
@@ -529,7 +517,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_partition(&parasolid_group_partition_stream()),
     ));
 
-    // Embedded DisplayJT stream: outer index, one JT document, one segment.
     f.push((
         "display_jt_basic",
         prt_with_named_payloads(&[
@@ -562,8 +549,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         ]),
     ));
 
-    // Offset-store control blocks: the plain form resolves class-registry
-    // ordinals; the handle form carries two adjacent persistent handles.
     f.push((
         "data_block_control_class_references",
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]),
@@ -582,7 +567,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
             offset_only_indexed_om_section_with_index_values(),
         )]),
     ));
-    // EXTREFSTREAM index, string table, and handle-set records.
     f.push((
         "external_reference_stream",
         prt_with_named_payloads(&[
@@ -601,7 +585,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         )])
     }));
 
-    // OM record areas / feature history, wrapped as a named UG_PART payload.
     f.push((
         "om_record_area",
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_om_record_area_payload())]),
@@ -677,7 +660,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
     }));
 
-    // Lone partition streams, each wrapped with `prt_with_partition`.
     let partitions: Vec<(&'static str, Vec<u8>)> = vec![
         (
             "topology_with_missing_tolerances",
@@ -856,7 +838,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         f.push((name, prt_with_partition(&stream)));
     }
 
-    // Deltas streams paired with an equal-schema partition via `prt_with_streams`.
     let deltas_pairs: Vec<(&'static str, Vec<u8>, Vec<u8>)> = vec![
         (
             "deltas_edge",
@@ -987,7 +968,6 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
     f
 }
 
-/// Serialize decode + inspect output as stable pretty JSON. Errors are frozen.
 fn snapshot(bytes: &[u8]) -> String {
     let decode = match NxCodec.decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default()) {
         Ok(result) => {
@@ -1013,7 +993,6 @@ fn golden_snapshots_are_byte_identical() {
     harness().check_inputs(&inputs(), &[Branch::root(snapshot)]);
 }
 
-/// Export only the code-built inputs for independent executable comparisons.
 #[test]
 #[ignore = "requires CADMPEG_NX_FIXTURE_DIR for explicit fixture export"]
 fn export_golden_fixture_inputs() {
@@ -1026,14 +1005,11 @@ fn export_golden_fixture_inputs() {
     }
 }
 
-/// Guards against nondeterministic codec output (`HashMap` iteration order,
-/// timestamps): decoding the same bytes twice must produce identical JSON.
 #[test]
 fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &[Branch::root(snapshot)]);
 }
 
-/// Union of `nx`-namespace arenas the fixture set populates.
 static COVERED_ARENAS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     let mut covered = BTreeSet::new();
     for (_, bytes) in fixtures() {
@@ -1051,8 +1027,6 @@ static COVERED_ARENAS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     covered
 });
 
-/// Every arena a fixture populates must be a name production actually writes,
-/// and collective arena coverage across the fixture set must meet the floor.
 #[test]
 fn arena_coverage_is_a_subset_and_meets_floor() {
     let covered = &*COVERED_ARENAS;
@@ -1089,8 +1063,6 @@ fn arena_coverage_is_a_subset_and_meets_floor() {
     );
 }
 
-/// Every catalogue arena appears once, and the catalogue arena set equals
-/// `KNOWN_ARENAS`.
 #[test]
 fn catalogue_arenas_match_known_arenas() {
     use crate::native::catalogue::CATALOGUE;
@@ -1122,8 +1094,6 @@ fn catalogue_arenas_match_known_arenas() {
     );
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary =

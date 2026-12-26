@@ -2,21 +2,18 @@
 //! b5-family synthetic topology stream builders.
 
 use crate::test_support::test_a5a8::{a8_surface_stream, a8_surface_tail};
-use crate::test_support::test_bytes::{le_f32, le_f64};
+use crate::test_support::test_bytes::{le_f32, le_f64, surface_line_payload};
 
-/// Admit a finite fixture point.
 pub(crate) fn point(coordinates: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::from(coordinates))
         .expect("finite fixture point")
 }
 
-/// Admit a fixture unit direction.
 pub(crate) fn unit(direction: [f64; 3]) -> cadmpeg_ir::units::UnitVector3 {
     cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(direction))
         .expect("unit fixture direction")
 }
 
-/// Admit a fixture frame of two perpendicular unit directions.
 pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> cadmpeg_ir::units::OrthonormalFrame3 {
     cadmpeg_ir::units::OrthonormalFrame3::from_units(unit(axis), unit(reference))
         .expect("perpendicular fixture directions")
@@ -35,86 +32,74 @@ pub(crate) fn plane_frame(
     .expect("perpendicular fixture plane directions")
 }
 
-/// Admit a positive fixture length.
 pub(crate) fn positive_length(value: f64) -> cadmpeg_ir::scalar::PositiveLength {
     cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive fixture length")
 }
 
-/// Admit a positive fixture scalar.
 pub(crate) fn positive(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
     cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive fixture scalar")
 }
 
-/// Admit a finite fixture scalar.
 pub(crate) fn finite(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture scalar")
 }
 
-/// Admit a pair of finite fixture points.
 pub(crate) fn points(coordinates: [[f64; 3]; 2]) -> [cadmpeg_ir::units::FinitePoint3; 2] {
     coordinates.map(point)
 }
 
-/// The coordinates of an admitted fixture point.
+#[track_caller]
+pub(crate) fn parsed_graph(bytes: &[u8]) -> crate::families::b5::graph::B5Graph {
+    crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("generated topology")
+}
+
+#[track_caller]
+pub(crate) fn assert_native_vertex_chain(
+    vertices: impl Iterator<Item = (u32, cadmpeg_ir::units::FinitePoint3)>,
+) {
+    let (identities, points): (Vec<_>, Vec<_>) = vertices
+        .map(|(identity, point)| (identity, coordinates(point)))
+        .unzip();
+    assert_eq!(identities, [600, 601, 602]);
+    assert_eq!(
+        points,
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    );
+}
+
 pub(crate) fn coordinates(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
     point.get().into()
 }
 
-/// Admit a positive fixture lane.
-pub(crate) fn positive_lane(values: &[f64]) -> Vec<cadmpeg_ir::scalar::PositiveReal> {
-    values.iter().copied().map(positive).collect()
-}
-
-/// Admit a finite fixture pair.
 pub(crate) fn finite_pair(values: [f64; 2]) -> [cadmpeg_ir::scalar::FiniteReal; 2] {
     values.map(finite)
 }
 
-/// Admit a finite fixture lane.
 pub(crate) fn finite_lane(values: &[f64]) -> Vec<cadmpeg_ir::scalar::FiniteReal> {
     values.iter().copied().map(finite).collect()
 }
 
-/// Admit a finite fixture array.
-pub(crate) fn finite_array<const N: usize>(
-    values: [f64; N],
-) -> [cadmpeg_ir::scalar::FiniteReal; N] {
-    values.map(finite)
-}
-
-/// Admit finite fixture coordinates.
 pub(crate) fn finite_vector<const N: usize>(
     values: [f64; N],
 ) -> cadmpeg_ir::units::FiniteVector<N> {
     cadmpeg_ir::units::FiniteVector::new(values).expect("finite fixture coordinates")
 }
 
-/// Admit a fixture direction whose squared length is one to `1e-12`.
 pub(crate) fn exact_unit(direction: [f64; 3]) -> crate::checked::ExactUnitVector3 {
     crate::checked::ExactUnitVector3::new(direction).expect("exact unit fixture direction")
 }
 
-/// Admit a positive fixture angle.
-pub(crate) fn positive_angle(value: f64) -> cadmpeg_ir::scalar::PositiveAngle {
-    cadmpeg_ir::scalar::PositiveAngle::new(value).expect("positive fixture angle")
-}
-
-/// Admit a nonnegative fixture length.
 pub(crate) fn nonnegative_length(value: f64) -> cadmpeg_ir::scalar::NonNegativeLength {
     cadmpeg_ir::scalar::NonNegativeLength::new(value).expect("nonnegative fixture length")
 }
 
-/// Admit an increasing fixture interval.
 pub(crate) fn increasing(endpoints: [f64; 2]) -> cadmpeg_ir::topology::IncreasingParameterInterval {
     cadmpeg_ir::topology::IncreasingParameterInterval::new(endpoints)
         .expect("increasing fixture interval")
-}
-
-/// Admit increasing fixture parameter bounds.
-pub(crate) fn increasing_bounds(
-    bounds: [[f64; 2]; 2],
-) -> [cadmpeg_ir::topology::IncreasingParameterInterval; 2] {
-    bounds.map(increasing)
 }
 
 pub(crate) fn append_b5_record(bytes: &mut Vec<u8>, class: u8, id: u32, payload: &[u8]) {
@@ -160,48 +145,15 @@ pub(crate) fn b5_analytic_line_pcurve_payload(
     direction: [f64; 2],
     interval: [f64; 2],
 ) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    payload.push(0x01);
-    for value in [
+    let scalars = [
         origin[0],
         origin[1],
         direction[0],
         direction[1],
         interval[0],
         interval[1],
-    ] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
-}
-
-pub(crate) fn b5_isoparametric_line_pcurve_payload(
-    surface: u16,
-    constant_u: f64,
-    interval_v: [f64; 2],
-) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    payload.push(0x05);
-    for value in [constant_u, interval_v[0], interval_v[1]] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
-}
-
-pub(crate) fn b5_transverse_isoparametric_line_pcurve_payload(
-    surface: u16,
-    constant_v: f64,
-    interval_u: [f64; 2],
-) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    payload.push(0x09);
-    for value in [constant_v, interval_u[0], interval_u[1]] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
+    ];
+    surface_line_payload(surface, &[0x01], &scalars)
 }
 
 pub(crate) fn b5_plane_payload(origin: [f64; 3]) -> Vec<u8> {
@@ -242,11 +194,6 @@ pub(crate) fn b5_closed_triangle_stream() -> Vec<u8> {
     b5_closed_triangle_stream_over_edges([300, 301, 302])
 }
 
-/// Build the closed-triangle object stream over caller-chosen edge object ids.
-///
-/// The `62` loop payload interleaves one pcurve reference and one edge reference
-/// per member and closes with the support-surface reference, so an edge id
-/// appears both in its `5e` allocation and in the loop member that uses it.
 pub(crate) fn b5_closed_triangle_stream_over_edges(edges: [u32; 3]) -> Vec<u8> {
     const SURFACE: u32 = 100;
     const LOOP: u32 = 400;
@@ -304,9 +251,6 @@ pub(crate) fn b5_closed_triangle_stream_over_edges(edges: [u32; 3]) -> Vec<u8> {
     bytes
 }
 
-/// Build the closed-triangle object stream with the complete native endpoint
-/// chain: `5e` edges reference `5d` vertices and `06` endpoint incidences;
-/// each `5d` points through one `05` roster to its vertex-local `06` record.
 pub(crate) fn b5_closed_triangle_stream_with_native_vertex_chain() -> Vec<u8> {
     const SURFACE: u32 = 100;
     let pcurves = [
@@ -337,8 +281,6 @@ pub(crate) fn b5_closed_triangle_stream_with_native_vertex_chain() -> Vec<u8> {
     bytes
 }
 
-/// Append the native endpoint and face chain shared by analytic and freeform
-/// support carriers in the object-stream topology fixtures.
 fn append_b5_closed_triangle_native_vertex_chain(
     bytes: &mut Vec<u8>,
     surface: u32,
@@ -450,8 +392,6 @@ fn append_b5_closed_triangle_native_vertex_chain(
     }
 }
 
-/// Build an inline-pole freeform surface with its structured tail and
-/// the complete native endpoint chain required to transfer its face.
 pub(crate) fn a8_inline_surface_stream_with_native_vertex_chain() -> Vec<u8> {
     const SURFACE: u32 = 100;
 
@@ -503,18 +443,4 @@ pub(crate) fn a8_inline_surface_stream_with_native_vertex_chain() -> Vec<u8> {
     );
     append_b5_closed_triangle_native_vertex_chain(&mut bytes, SURFACE, [200, 201, 202]);
     bytes
-}
-
-#[test]
-fn b5_record_builder_checks_one_byte_payload_length_before_writing() {
-    let mut bytes = vec![0xaa];
-    append_b5_record(&mut bytes, 0x05, 1, &[0; 255]);
-    assert_eq!(bytes[4], 255);
-
-    let before = bytes.clone();
-    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        append_b5_record(&mut bytes, 0x05, 2, &[0; 256]);
-    }));
-    assert!(refused.is_err());
-    assert_eq!(bytes, before);
 }

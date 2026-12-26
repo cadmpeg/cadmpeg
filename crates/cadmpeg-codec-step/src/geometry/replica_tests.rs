@@ -69,7 +69,9 @@ fn reflected_conic_pcurves_keep_schema_complete_replica_operators() {
     let conics = [
         PcurveGeometry::Circle(CirclePcurve::try_new(center, x, y, 3.0).expect("circle")),
         PcurveGeometry::Ellipse(EllipsePcurve::try_new(center, x, y, 3.0, 2.0).expect("ellipse")),
-        PcurveGeometry::Parabola(ParabolaPcurve::try_new(center, x, y, 2.0).expect("parabola")),
+        PcurveGeometry::Parabola(
+            ParabolaPcurve::with_curve_parameter(center, x, y, 2.0).expect("parabola"),
+        ),
         PcurveGeometry::Hyperbola(
             HyperbolaPcurve::try_new(center, x, y, 3.0, 2.0).expect("hyperbola"),
         ),

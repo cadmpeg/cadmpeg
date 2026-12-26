@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::*;
+use crate::test_support::decode;
 
 #[test]
 fn family_replacement_entries_keep_occurrences_with_an_assumption_note() {

@@ -15,14 +15,12 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::body::{Source, MM_PER_CM};
 use crate::loss::F3dLossCode;
-use crate::records::feature::rib::DesignRibOperation;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::rib::DesignRibOperation;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const CURVES: &str = "the curves of the wall";
 const BODY: &str = "the body that the wall joins";
 
-/// The wall of a `Rib`, which grows in the sketch plane of its curves, or of a
-/// `Web`, which grows normal to that plane.
 pub(super) fn rib(
     stored: &DesignRibOperation,
     growth: RibGrowth,
@@ -66,7 +64,8 @@ pub(super) fn rib(
             depth.map(Limit::Amount)
         }
     };
-    let native_options = wall_finish(stored, source);
+    let mut native_options = wall_finish(stored, source);
+    wall_controls(stored, source, &mut native_options);
     let targets = if grouped(source, stored.body_group.value, DesignOperandRole::BODIES_A) {
         source.listed([stored.body_group.value], BODY)
     } else {
@@ -93,7 +92,6 @@ pub(super) fn rib(
     }))
 }
 
-/// Whether `record` is a group of the scope with `role`.
 fn grouped(source: &Source<'_>, record: u32, role: DesignOperandRole) -> bool {
     source
         .read
@@ -102,8 +100,6 @@ fn grouped(source: &Source<'_>, record: u32, role: DesignOperandRole) -> bool {
         .any(|group| group.record_index == record && group.role() == role)
 }
 
-/// The value of owner record `record`, unless a parameter of another role
-/// holds it.
 fn owned<T>(
     source: &mut Source<'_>,
     record: u32,
@@ -120,10 +116,6 @@ fn owned<T>(
     source.scalar(record, quantity, literal)
 }
 
-/// The draft angle and the root fillet radius. A zero value is the wall finish
-/// that `draft: None` and `root_fillet: None` state, so the native options keep
-/// only its parameter. The native options keep every other value, and the
-/// draft or the root fillet stays unstated.
 fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOptions {
     let mut options = NativeOptions::new();
     let mut kept = Vec::new();
@@ -182,9 +174,40 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
     options
 }
 
-/// Whether `stated`, the value of owner record `record`, is 0: the owner record
-/// stores the evaluated value 0, and a parameter that states the value is the
-/// literal 0.
+fn wall_controls(
+    stored: &DesignRibOperation,
+    source: &mut Source<'_>,
+    options: &mut NativeOptions,
+) {
+    let names = [
+        ("0", cadmpeg_ir::codec_name!("f3d:wall_control_0")),
+        ("2", cadmpeg_ir::codec_name!("f3d:wall_control_2")),
+        ("4", cadmpeg_ir::codec_name!("f3d:wall_control_4")),
+    ];
+    let mut set = Vec::new();
+    for ((byte, name), control) in names.into_iter().zip(&stored.wall_controls) {
+        if control.value {
+            set.push(byte);
+            options.insert(name, NativeOption::Bool(Dimension::Literal(true)));
+        }
+    }
+    if stored.curves.iter().any(|curve| !curve.flag.value) {
+        source.assume(
+            F3dLossCode::FeatureRibWallControlAssumed,
+            "the wall is read as if every curve entry stored flag 1 (DR-1250)",
+        );
+    }
+    if !set.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureRibWallControlAssumed,
+            format_args!(
+                "the wall is read as if wall-control byte {} were 0 (DR-1250)",
+                set.join(" and ")
+            ),
+        );
+    }
+}
+
 fn states_zero<T>(
     source: &Source<'_>,
     record: u32,
@@ -205,8 +228,7 @@ fn states_zero<T>(
         }
 }
 
-/// Whether `parameter` is defined as the literal 0 and caches 0.
-fn literal_zero(parameter: &DesignParameter) -> bool {
+pub(super) fn literal_zero(parameter: &DesignParameter) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
         && matches!(
             &parameter.definition,

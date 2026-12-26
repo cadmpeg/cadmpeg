@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::construction_groups::RecordFrame;
-use crate::design::decode::meta;
 use crate::metastream::indexed_record_header_at;
 use crate::metastream::MetaStream;
-use crate::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
 pub(super) fn registered_companion(
     bytes: &[u8],
@@ -63,7 +62,7 @@ fn registered_type<'a>(
     if header.record_index != index {
         return None;
     }
-    let (ordinal, row) = meta::dynamic_type(metadata, &header.class_tag)?;
+    let (ordinal, row) = metadata.tagged_type(header.class_tag.as_str())?;
     let mut registrations = metadata
         .types
         .iter()

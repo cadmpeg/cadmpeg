@@ -53,13 +53,20 @@ impl<'base> SparseAnnotationTransaction<'base> {
         &self.changes
     }
 
-    /// Copy one identity's annotations once, then edit them.
-    /// The callback may change or remove only entries at `id`.
     fn edit<T>(&mut self, id: &str, apply: impl FnOnce(&mut Annotations) -> T) -> T {
         if self.selected.insert(id.to_owned()) {
             copy_identity(self.base, &mut self.changes, id);
         }
         apply(&mut self.changes)
+    }
+
+    fn build<T>(&mut self, id: &str, apply: impl FnOnce(&mut AnnotationBuilder) -> T) -> T {
+        self.edit(id, |annotations| {
+            let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+            let result = apply(&mut builder);
+            *annotations = builder.build();
+            result
+        })
     }
 
     pub(crate) fn select(&mut self, id: &str) {
@@ -78,11 +85,8 @@ impl<'base> SparseAnnotationTransaction<'base> {
         exactness: Exactness,
     ) -> Result<(), super::AnnotationFieldError> {
         let key = key.into();
-        self.edit(key.as_str(), |annotations| {
-            let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
-            let result = builder.field_exactness(&key, field, exactness).map(|_| ());
-            *annotations = builder.build();
-            result
+        self.build(key.as_str(), |builder| {
+            builder.field_exactness(&key, field, exactness).map(|_| ())
         })
     }
 
@@ -95,10 +99,8 @@ impl<'base> SparseAnnotationTransaction<'base> {
         tag: Option<&str>,
     ) {
         let key = key.into();
-        self.edit(key.as_str(), |annotations| {
-            let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+        self.build(key.as_str(), |builder| {
             builder.note(&key, stream, offset, tag);
-            *annotations = builder.build();
         });
     }
 
@@ -113,10 +115,8 @@ impl<'base> SparseAnnotationTransaction<'base> {
     /// Set exactness while preserving existing field overrides at the selected identity.
     pub fn exactness(&mut self, key: impl Into<AnnotationKey>, exactness: Exactness) {
         let key = key.into();
-        self.edit(key.as_str(), |annotations| {
-            let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+        self.build(key.as_str(), |builder| {
             builder.exactness(&key, exactness);
-            *annotations = builder.build();
         });
     }
 

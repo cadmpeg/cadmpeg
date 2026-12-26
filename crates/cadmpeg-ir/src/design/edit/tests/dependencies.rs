@@ -120,6 +120,69 @@ fn pinned_input_and_current_reads_follow_different_history_prefixes() {
     }
 }
 
+/// A state in the inner of two containers holds the members before it, the
+/// members before each container above, and those that a rollback leaves.
+#[test]
+fn a_state_holds_the_features_before_it_in_each_container_around_it() {
+    let ordered = |key: u32, members: Vec<Member>, rollback| Container::Ordered {
+        name: None,
+        id: container(key),
+        kind: OrderedKind::Body,
+        members,
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    };
+    let nested = |key: u32| Member::Container(container(key));
+    let mut document = timeline();
+    document.design.containers = vec![
+        ordered(
+            1,
+            vec![member(1), nested(3), member(2), nested(2), member(6)],
+            Some(Rollback::Before(member(6))),
+        ),
+        ordered(2, vec![member(3), nested(4), member(7)], None),
+        ordered(
+            3,
+            vec![member(4), member(5)],
+            Some(Rollback::Before(member(5))),
+        ),
+        Container::Unordered {
+            id: container(4),
+            name: None,
+            kind: UnorderedKind::Group,
+            members: BTreeSet::from([member(8), member(9)]),
+        },
+    ];
+    let index = document.design_dependencies().unwrap();
+    let start = |key: u32| Position::Start(container(key));
+    let after_container = |key: u32| Position::After(nested(key));
+    for (at, held) in [
+        (start(1), &[][..]),
+        (after(1), &[1]),
+        (after(5), &[1, 4, 5]),
+        (after_container(3), &[1, 4]),
+        (start(2), &[1, 2, 4]),
+        (after(3), &[1, 2, 3, 4]),
+        (after(8), &[1, 2, 3, 4, 8]),
+        (after(7), &[1, 2, 3, 4, 7, 8, 9]),
+        (after_container(2), &[1, 2, 3, 4, 7, 8, 9]),
+        (after_container(1), &[1, 2, 3, 4, 7, 8, 9]),
+    ] {
+        let expected = held.iter().copied().map(feature).collect::<BTreeSet<_>>();
+        assert_eq!(index.features_at(&at), Some(expected), "{at:?}");
+    }
+    assert_eq!(index.features_at(&after(10)), None);
+    document.design.containers[2] = Container::Unstated {
+        id: container(3),
+        members: BTreeSet::from([member(4), member(5)]),
+    };
+    let index = document.design_dependencies().unwrap();
+    assert_eq!(index.features_at(&after(1)), Some([feature(1)].into()));
+    assert_eq!(index.features_at(&after(2)), None);
+    assert_eq!(index.features_at(&after(4)), None);
+}
+
 #[test]
 fn state_reads_keep_peers_and_prior_features_but_exclude_the_reader() {
     for (mut document, at) in [
@@ -550,6 +613,54 @@ fn pinned_container_reads_reach_the_rollback_state_and_its_delta_base() {
             BTreeSet::from([id("evaluation", 2), id("evaluation", 4)])
         );
     }
+}
+
+#[test]
+fn named_outside_holds_references_and_the_states_of_other_scopes() {
+    let mut document = timeline();
+    document.design.features.push(unresolved(4));
+    document
+        .design
+        .containers
+        .push(ordered(2, vec![member(4)], None));
+    let mut other = document.design.scopes[0].clone();
+    other.definition = id("product-definition", 2);
+    other.roots = vec![container(2)];
+    other.current.clear();
+    document.design.scopes.push(other);
+    document.design.features[2].driven_by =
+        Some(crate::design::feature::Driver::Feature(feature(2)));
+    let mut outside = |at| {
+        document.design.parameters[1] = length(
+            2,
+            neutral("$0 + @0", &[reference(1)], &[measure(at, 1.0)]),
+            None,
+        );
+        document.design_dependencies().unwrap()
+    };
+    let none = BTreeSet::new();
+    let index = outside(after(3));
+    assert_eq!(
+        index.named_outside(&[feature(3)], &none),
+        DependencyImpact {
+            features: BTreeSet::from([feature(2)]),
+            parameters: BTreeSet::from([parameter_id(1), parameter_id(2)]),
+            ..DependencyImpact::default()
+        }
+    );
+    assert_eq!(
+        index.named_outside(&[feature(3)], &BTreeSet::from([feature(2)])),
+        DependencyImpact {
+            features: BTreeSet::from([feature(2)]),
+            ..DependencyImpact::default()
+        }
+    );
+    assert_eq!(
+        outside(after(4))
+            .named_outside(&[feature(2)], &none)
+            .features,
+        BTreeSet::from([feature(4)])
+    );
 }
 
 #[test]

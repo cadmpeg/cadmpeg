@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Copious point, linear-path, and presentation tuple projection.
 
-use super::geometry::{resolve_transform, source_object};
+use super::free_edge::{FreeEdge, FreeSpan};
+use super::geometry::entry_transform;
 use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -12,13 +13,13 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve},
-    Curve, CurveGeometry, SolvedCurveGeometry,
+    CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -41,8 +42,6 @@ fn copious_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote 
     )
 }
 
-/// Pushes the loss of a copious entity that the projection gives up for
-/// `cause`.
 fn push_copious_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -92,8 +91,6 @@ fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
-/// Whether a Type 106 entity of `form` carries model geometry: points or a
-/// path.
 pub(crate) fn geometry_form(form: i64) -> bool {
     expected_interpretation(form).is_some() && !presentation_form(form)
 }
@@ -328,37 +325,32 @@ pub(super) fn project(
             || (matches!(entry.form, 11..=13)
                 && tuple_count == 1
                 && matches!(global.global_table(), GlobalTable::V4_0));
-        let transform = match resolve_transform(
-            entry.transform,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            &mut BTreeSet::new(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                let stem = crate::ids::Stem::directory(entry.sequence);
-                let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form) {
-                    None
-                } else if projects_as_points {
-                    (tuple_count == 1).then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
-                } else {
-                    Some(crate::ids::curve(&stem).into())
-                };
-                super::give_up_needing(
-                    &mut losses,
-                    entry,
-                    record,
-                    message.needs(),
-                    message.cause(),
-                    copious_note(entry, format_args!("{message}")),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    let stem = crate::ids::Stem::directory(entry.sequence);
+                    let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form)
+                    {
+                        None
+                    } else if projects_as_points {
+                        (tuple_count == 1)
+                            .then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
+                    } else {
+                        Some(crate::ids::curve(&stem).into())
+                    };
+                    super::give_up_needing(
+                        &mut losses,
+                        entry,
+                        record,
+                        message.needs(),
+                        message.cause(),
+                        copious_note(entry, format_args!("{message}")),
+                    );
+                    continue;
+                }
+            };
         let (tuple_start, tuple_width, common_z) = match interpretation {
             1 => {
                 let Some(z) = record.number(3).and_then(FiniteReal::new) else {
@@ -484,8 +476,6 @@ pub(super) fn project(
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
         if entry.form == 63 && !points_coincident(points[0], points[points.len() - 1], resolution) {
-            // The Global coincidence rule tests the closure against a
-            // positive field 19; a zero resolution states no tolerance.
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {
@@ -566,45 +556,6 @@ pub(super) fn project(
         let parameter_end = knots[knots.len() - 1];
         let start = positions[0];
         let end = positions[positions.len() - 1];
-        let stem = crate::ids::Stem::directory(entry.sequence);
-        let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-        sequences.record_point(&start_point, &stem);
-        let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-        sequences.record_point(&end_point, &stem);
-        let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-        let end_vertex = if entry.form == 63 {
-            start_vertex.clone()
-        } else {
-            crate::ids::vertex(&stem.tail(crate::ids::Word::End))
-        };
-        let curve = crate::ids::curve(&stem);
-        let edge = crate::ids::edge(&stem);
-
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry
-            .points
-            .push(Point::new(start_point.clone(), start, None));
-
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry.vertices.push(Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance: topology_tolerance,
-        });
-        if entry.form != 63 {
-            ctx.charge_entities(1, "iges_geometry_copious")?;
-            ir.geometry
-                .points
-                .push(Point::new(end_point.clone(), end, None));
-
-            ctx.charge_entities(1, "iges_geometry_copious")?;
-            ir.geometry.vertices.push(Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: topology_tolerance,
-            });
-        }
-        sequences.record_curve(&curve, entry.sequence);
         let knots = knots
             .into_iter()
             .map(FiniteReal::new)
@@ -615,32 +566,21 @@ pub(super) fn project(
         let nurbs = KnotVector::new(raw_knots)
             .and_then(|knots| NurbsCurve::from_checked_lanes(1, knots, positions, None, false));
 
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs.map_err(
-                |error| CodecError::malformed(format_args!("copious-data curve: {error}")),
-            )?)),
-            source_object: Some(source_object(entry)?),
-        });
-
-        ctx.charge_entities(1, "iges_geometry_copious")?;
-        ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve),
-                Some([0.0, parameter_end]),
-            )
-            .map_err(CodecError::malformed)?,
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                start_vertex,
-                end_vertex,
-            )),
-            tolerance: topology_tolerance,
-        });
-
-        wire_edges.push(edge);
+        let nurbs = nurbs
+            .map_err(|error| CodecError::malformed(format_args!("copious-data curve: {error}")))?;
+        let staged = FreeEdge::stage(
+            ctx,
+            "iges_geometry_copious",
+            entry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            FreeSpan {
+                start,
+                end: (entry.form != 63).then_some(end),
+                parameter_range: Some([0.0, parameter_end]),
+                tolerance: topology_tolerance,
+            },
+        )?;
+        wire_edges.push(staged.push(ir, sequences));
         decoded.insert(entry.sequence);
     }
 

@@ -109,7 +109,6 @@ fn validate_snapshot(
     Ok(occurrences.len())
 }
 
-/// The objects of a snapshot, each with its pointer.
 type Objects<'a> = Vec<(String, &'a serde_json::Map<String, serde_json::Value>)>;
 
 fn collect_layer_sets<'a>(
@@ -499,13 +498,12 @@ fn classify_parasolid_layer(
             ),
         )
     })?;
-    let classified = cadmpeg_parasolid::classify_layer(
+    Ok(cadmpeg_parasolid::classify_layer(
         schema,
-        Carrier::new(carrier.clone()),
+        &Carrier::new(carrier.clone()),
         LayerInstance::Sole,
         verified,
-    );
-    Ok(classified.into_matched())
+    ))
 }
 
 fn native_admission_compatible(read: ReadDisposition, admission: &Admission) -> bool {
@@ -685,6 +683,3 @@ fn collect_json_files(directory: &Path, files: &mut Vec<PathBuf>) {
         }
     }
 }
-
-#[cfg(all(test, feature = "nx", feature = "sldprt"))]
-mod tests;

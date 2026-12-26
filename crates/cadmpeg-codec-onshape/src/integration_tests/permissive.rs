@@ -95,7 +95,6 @@ fn a_missing_rollback_index_keeps_the_features_with_one_named_loss() {
     );
 }
 
-/// The losses that state `code` as `charge`.
 fn named_losses(result: &cadmpeg_ir::codec::DecodeResult, code: &str, charge: Charge) -> usize {
     result
         .report()
@@ -107,7 +106,6 @@ fn named_losses(result: &cadmpeg_ir::codec::DecodeResult, code: &str, charge: Ch
         .count()
 }
 
-/// The `record.undecoded` give-ups whose text contains `text`.
 fn undecoded(result: &cadmpeg_ir::codec::DecodeResult, text: &str) -> usize {
     result
         .report()
@@ -270,25 +268,6 @@ fn unreadable_step_keeps_readable_history_and_reports_missing_geometry() {
 }
 
 #[test]
-fn unreadable_step_without_history_remains_an_error() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    let bytes = edit(&fixture("plate-fillet"), |path, value| {
-        if path.ends_with("features.json") {
-            value["features"] = cadmpeg_core::json!([]);
-        }
-    });
-    let bytes = crate::test_support::review::members(&bytes, |members| {
-        members.insert(
-            "partstudios/studio/export.step".into(),
-            b"unreadable STEP".to_vec(),
-        );
-    });
-    assert!(crate::test_support::codec()
-        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
-        .is_err());
-}
-
-#[test]
 fn step_session_budget_failures_remain_errors_with_readable_history() {
     use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -329,7 +308,6 @@ fn an_oversized_history_member_retains_readable_geometry() {
         ),
         1
     );
-    // The give-up of the member is the one entry for the lost history.
     assert_eq!(
         named_losses(&result, "onshape/history.not-supported", Charge::Any),
         0

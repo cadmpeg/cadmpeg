@@ -7,16 +7,19 @@
 //! walk down an evaluation's chain of bases, so no state is materialized.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::CodecError;
+
+use crate::design::edit::{EditError, ExtentIndex};
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Topology};
-use crate::ids::ProductDefinitionId;
+use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
-use crate::topology::EdgeCarrier;
 
 use super::records::PositionKey;
 use super::resolved::{records, Arena};
@@ -24,13 +27,11 @@ use super::resolved::{records, Arena};
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
-/// The records of one `Topology`, by id.
 fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let topology_records = records(topology);
     let mut map =
         FastMap::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
     for (arena, id, offset) in topology_records {
-        // Preserve first-match scans for ambiguous IDs during validation.
         map.entry(id)
             .and_modify(|entry| *entry = (arena, None))
             .or_insert((arena, Some(offset)));
@@ -38,27 +39,28 @@ fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     map
 }
 
-/// One evaluation's own records and removals.
 struct Layer<'a> {
     evaluation: &'a Evaluation,
     entities: FastMap<&'a str, (Arena, Option<usize>)>,
     removed: FastSet<&'a str>,
 }
 
-/// The extent of one current state: the records its bodies reach.
 pub(super) struct Extent<'a> {
     pub(super) scope: &'a str,
     pub(super) state: &'a CurrentState,
     pub(super) records: FastSet<&'a str>,
 }
 
-/// The records one `instance_bodies` entry of the current geometry reaches.
 pub(super) struct Instance<'a> {
     pub(super) path: &'a OccurrencePath,
     pub(super) records: HashSet<&'a str>,
 }
 
-/// The resolved states of a document's evaluations and current states.
+enum Reached<'a> {
+    Scope(FastSet<&'a str>, Vec<Arc<Extent<'a>>>),
+    Definition(Vec<Instance<'a>>),
+}
+
 pub(in crate::validate) struct States<'a> {
     ir: &'a CadIr,
     geometry: FastMap<&'a str, (Arena, Option<usize>)>,
@@ -67,19 +69,16 @@ pub(in crate::validate) struct States<'a> {
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
     extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
-    /// The records the unproduced bodies of each scope reach.
     unproduced: FastMap<&'a str, FastSet<&'a str>>,
+    /// Why the records that some bodies reach could not be read.
+    refused: Option<EditError>,
 }
 
-/// A stored evaluation's chain of deltas, from its own down.
 pub(super) struct Chain<'s, 'a> {
-    /// Each delta's records and the records it removes from its base.
     pub(super) layers: Vec<(&'a Topology, &'s FastSet<&'a str>)>,
-    /// The current state's extent the chain ends on, where it ends on one.
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
-/// Where a lookup in an evaluation's chain stops.
 enum Bottom<'s, 'a> {
     Empty,
     Current(&'s Extent<'a>),
@@ -109,40 +108,15 @@ impl<'a> States<'a> {
                 },
             ))
         };
-        let eval_count = ir.design.evaluations.len();
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && eval_count >= 16 {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let slots: Vec<std::sync::Mutex<Option<(&'a str, Layer<'a>)>>> = (0..eval_count)
-                .map(|_| std::sync::Mutex::new(None))
-                .collect();
-            let worker = || loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if idx >= eval_count {
-                    break;
-                }
-                if let Some(entry) = build_layer(&ir.design.evaluations[idx]) {
-                    *slots[idx]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entry);
-                }
-            };
-            let helpers = (workers - 1).min(eval_count - 1);
-            cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-            for slot in slots {
-                if let Some((id, layer)) = slot
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                {
-                    layers.entry(id).or_insert(layer);
-                }
-            }
-        } else {
-            for evaluation in &ir.design.evaluations {
-                if let Some((id, layer)) = build_layer(evaluation) {
-                    layers.entry(id).or_insert(layer);
-                }
-            }
+        let evaluations = &ir.design.evaluations;
+        let workers = Schedule::at_once(cadmpeg_core::parallelism());
+        for (id, layer) in workers
+            .when(evaluations.len() >= 16)
+            .map(evaluations.len(), |at| build_layer(&evaluations[at]))
+            .into_iter()
+            .flatten()
+        {
+            layers.entry(id).or_insert(layer);
         }
         let has_extents = ir
             .design
@@ -153,120 +127,73 @@ impl<'a> States<'a> {
         let mut instances: Vec<Instance<'a>> = Vec::new();
         let mut unproduced: FastMap<&'a str, FastSet<&'a str>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        if has_extents {
-            let reach = Reach::new(&ir.geometry);
-            let scope_count = ir.design.scopes.len();
-            let def_count = ir.model.product_definitions.len();
-            let workers = cadmpeg_core::parallelism();
-            if workers > 1 && scope_count + def_count >= 4 {
-                type ScopeExtentsSlot<'s> =
-                    std::sync::Mutex<Option<(FastSet<&'s str>, Vec<Arc<Extent<'s>>>)>>;
-                let total_tasks = scope_count + def_count;
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let scope_slots: Vec<ScopeExtentsSlot<'a>> = (0..scope_count)
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let def_slots: Vec<std::sync::Mutex<Option<Vec<Instance<'a>>>>> = (0..def_count)
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let worker = || loop {
-                    let task = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if task >= total_tasks {
-                        break;
-                    }
-                    if task < scope_count {
-                        let scope = &ir.design.scopes[task];
-                        let unprod = reach
-                            .reached_from(scope.unproduced.iter().map(crate::ids::BodyId::as_str));
-                        let mut scope_extents = Vec::with_capacity(scope.current.len());
-                        for state in &scope.current {
-                            scope_extents.push(Arc::new(Extent {
-                                scope: scope.definition.as_str(),
-                                state,
-                                records: reach.reached_from(
-                                    state.bodies.iter().map(crate::ids::BodyId::as_str),
-                                ),
-                            }));
-                        }
-                        *scope_slots[task]
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some((unprod, scope_extents));
-                    } else {
-                        let def_idx = task - scope_count;
-                        let definition = &ir.model.product_definitions[def_idx];
-                        let mut def_instances =
-                            Vec::with_capacity(definition.instance_bodies.len());
-                        for entry in &definition.instance_bodies {
-                            def_instances.push(Instance {
-                                path: &entry.occurrence,
-                                records: reach
-                                    .reached_from(
-                                        entry.bodies.iter().map(crate::ids::BodyId::as_str),
-                                    )
-                                    .into_iter()
-                                    .collect(),
-                            });
-                        }
-                        *def_slots[def_idx]
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some(def_instances);
-                    }
-                };
-                let helpers = workers.min(total_tasks) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-                for (scope, slot) in ir.design.scopes.iter().zip(scope_slots) {
-                    if let Some((unprod, scope_extents)) = slot
-                        .into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    {
-                        unproduced
-                            .entry(scope.definition.as_str())
-                            .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
-                            .extend(unprod);
-                        extents.extend(scope_extents);
-                    }
-                }
-                for slot in def_slots {
-                    if let Some(def_instances) = slot
-                        .into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    {
-                        instances.extend(def_instances);
-                    }
-                }
-            } else {
-                for scope in &ir.design.scopes {
-                    unproduced
-                        .entry(scope.definition.as_str())
-                        .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
-                        .extend(
-                            reach.reached_from(
-                                scope.unproduced.iter().map(crate::ids::BodyId::as_str),
-                            ),
-                        );
-                    for state in &scope.current {
-                        extents.push(Arc::new(Extent {
-                            scope: scope.definition.as_str(),
-                            state,
-                            records: reach
-                                .reached_from(state.bodies.iter().map(crate::ids::BodyId::as_str)),
-                        }));
-                    }
-                }
-                for definition in &ir.model.product_definitions {
-                    for entry in &definition.instance_bodies {
-                        instances.push(Instance {
-                            path: &entry.occurrence,
-                            records: reach
-                                .reached_from(entry.bodies.iter().map(crate::ids::BodyId::as_str))
+        let mut refused = None;
+        let index = has_extents.then(|| ExtentIndex::new(&ir.geometry));
+        let index = index.transpose().unwrap_or_else(|error| {
+            refused = Some(error);
+            None
+        });
+        if let Some(index) = index {
+            let refusal = OnceLock::new();
+            let reached_from = |bodies: &mut dyn Iterator<Item = &'a BodyId>| {
+                index.ids(bodies).unwrap_or_else(|error| {
+                    refusal.get_or_init(|| error);
+                    Vec::new()
+                })
+            };
+            let scopes = &ir.design.scopes;
+            let definitions = &ir.model.product_definitions;
+            let reached = workers.when(scopes.len() + definitions.len() >= 4).map(
+                scopes.len() + definitions.len(),
+                |at| match at.checked_sub(scopes.len()) {
+                    None => {
+                        let scope = &scopes[at];
+                        Reached::Scope(
+                            reached_from(&mut scope.unproduced.iter())
                                 .into_iter()
                                 .collect(),
-                        });
+                            scope
+                                .current
+                                .iter()
+                                .map(|state| {
+                                    Arc::new(Extent {
+                                        scope: scope.definition.as_str(),
+                                        state,
+                                        records: reached_from(&mut state.bodies.iter())
+                                            .into_iter()
+                                            .collect(),
+                                    })
+                                })
+                                .collect(),
+                        )
                     }
+                    Some(at) => Reached::Definition(
+                        definitions[at]
+                            .instance_bodies
+                            .iter()
+                            .map(|entry| Instance {
+                                path: &entry.occurrence,
+                                records: reached_from(&mut entry.bodies.iter())
+                                    .into_iter()
+                                    .collect(),
+                            })
+                            .collect(),
+                    ),
+                },
+            );
+            for (at, reached) in reached.into_iter().enumerate() {
+                match reached {
+                    Reached::Scope(records, current) => {
+                        unproduced
+                            .entry(scopes[at].definition.as_str())
+                            .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
+                            .extend(records);
+                        extents.extend(current);
+                    }
+                    Reached::Definition(found) => instances.extend(found),
                 }
             }
+            refused = refusal.into_inner();
         }
         let mut extents_by_scope: FastMap<&'a str, Vec<usize>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
@@ -287,10 +214,21 @@ impl<'a> States<'a> {
             extent_by_scope_position,
             instances,
             unproduced,
+            refused,
         }
     }
 
-    /// Whether `entity` is a record the unproduced bodies of `scope` reach.
+    /// Checks that the records of each current state could be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the reference walk.
+    pub(in crate::validate) fn check_read(&self) -> Result<(), CodecError> {
+        self.refused
+            .as_ref()
+            .map_or(Ok(()), |refused| Err(CodecError::malformed(refused)))
+    }
+
     pub(super) fn unproduced_holds(&self, scope: &str, entity: &EntityRef) -> bool {
         self.geometry_holds(entity)
             && self
@@ -299,21 +237,18 @@ impl<'a> States<'a> {
                 .is_some_and(|records| records.contains(entity.id()))
     }
 
-    /// The extent of `scope`'s current state at `at`.
     fn extent_ref(&self, scope: &str, at: PositionKey<'_>) -> Option<&Extent<'a>> {
         self.extent_by_scope_position
             .get(&(scope, at))
             .map(|&i| self.extents[i].as_ref())
     }
 
-    /// The extent of `scope`'s current state at `at`.
     pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Arc<Extent<'a>>> {
         self.extent_by_scope_position
             .get(&(scope, at))
             .map(|&i| self.extents[i].clone())
     }
 
-    /// Every current-state extent of `scope`, in arena order.
     pub(super) fn extents_for_scope(&self, scope: &str) -> Vec<Arc<Extent<'a>>> {
         self.extents_by_scope
             .get(scope)
@@ -322,8 +257,6 @@ impl<'a> States<'a> {
             })
     }
 
-    /// Every entity of the current geometry within `extents` that
-    /// `Design.names` names, with its entry.
     pub(super) fn extent_table(
         &self,
         extents: &[Arc<Extent<'a>>],
@@ -341,13 +274,10 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// Whether the geometry holds the entity in its arena.
     pub(super) fn geometry_holds(&self, entity: &EntityRef) -> bool {
         self.geometry.get(entity.id()).map(|entry| entry.0) == Some(Arena::of_entity(entity).0)
     }
 
-    /// Whether the resolved state of a stored evaluation holds the entity in
-    /// its arena. `None` where the chain of bases does not resolve.
     pub(super) fn holds(&self, evaluation: &str, entity: &EntityRef) -> Option<bool> {
         self.holds_id(evaluation, Arena::of_entity(entity).0.label(), entity.id())
     }
@@ -438,8 +368,6 @@ impl<'a> States<'a> {
         None
     }
 
-    /// Every entity the resolved state of a stored evaluation names, with its
-    /// entry. `None` where the chain of bases does not resolve.
     pub(super) fn table(&self, evaluation: &str) -> Option<BTreeMap<&'a EntityRef, &'a NameEntry>> {
         let mut seen: BTreeMap<&'a EntityRef, Option<&'a NameEntry>> = BTreeMap::new();
         let mut at = self.layers.get(evaluation)?;
@@ -470,15 +398,10 @@ impl<'a> States<'a> {
         )
     }
 
-    /// The current geometry.
     pub(super) const fn geometry(&self) -> &'a Topology {
         &self.ir.geometry
     }
 
-    /// The deltas of a stored evaluation's chain of bases, its own first, each
-    /// with the records it removes from its base, and the extent the chain
-    /// ends on where it ends on a current state. `None` where the chain does
-    /// not resolve.
     pub(super) fn chain(&self, evaluation: &str) -> Option<Chain<'_, 'a>> {
         let mut chain = Chain {
             layers: Vec::new(),
@@ -503,8 +426,6 @@ impl<'a> States<'a> {
         None
     }
 
-    /// The instance paths with bodies in the resolved state of a stored
-    /// evaluation, down to the first base outside the evaluations.
     pub(super) fn instance_paths(&self, evaluation: &str) -> Vec<&'a OccurrencePath> {
         let (paths, _) = self.merged(evaluation, |delta| &delta.instance_bodies);
         paths
@@ -513,8 +434,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// The owner of each occurrence that the resolved state of a stored
-    /// evaluation restates in `members`.
     pub(super) fn members(&self, evaluation: &str) -> BTreeMap<&'a str, &'a ProductDefinitionId> {
         let (members, _) = self.merged(evaluation, |delta| &delta.members);
         members
@@ -523,8 +442,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// The paths with a pose in the resolved state of a stored evaluation,
-    /// the poses of the current state its chain ends on included.
     pub(super) fn pose_paths(&self, evaluation: &str) -> Vec<&'a OccurrencePath> {
         let (mut poses, bottom) = self.merged(evaluation, |delta| &delta.poses);
         if let Some(extent) = bottom {
@@ -538,9 +455,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// Each key of one delta map in a stored evaluation's chain, with its
-    /// entry in the topmost delta that states it (`None` removes it), and the
-    /// current state's extent the chain ends on, where it ends on one.
     fn merged<K: Ord, V>(
         &self,
         evaluation: &str,
@@ -578,64 +492,5 @@ impl<'a> States<'a> {
     }
 }
 
-/// The child records of each record of one `Topology`, through the parent
-/// pointers and the edges, vertices, and carriers they use.
-struct Reach<'a> {
-    children: FastMap<&'a str, Vec<&'a str>>,
-}
-
-impl<'a> Reach<'a> {
-    fn new(topology: &'a Topology) -> Self {
-        let cap = topology.regions.len()
-            + topology.shells.len()
-            + topology.faces.len()
-            + topology.loops.len()
-            + topology.coedges.len()
-            + topology.edges.len();
-        let mut children: FastMap<&'a str, Vec<&'a str>> =
-            FastMap::with_capacity_and_hasher(cap, FastBuildHasher::default());
-        let mut add =
-            |parent: &'a str, child: &'a str| children.entry(parent).or_default().push(child);
-        for region in &topology.regions {
-            add(region.body.as_str(), region.id.as_str());
-        }
-        for shell in &topology.shells {
-            add(shell.region.as_str(), shell.id.as_str());
-            for member in &shell.members {
-                add(shell.id.as_str(), member.as_str());
-            }
-        }
-        for face in &topology.faces {
-            add(face.shell.as_str(), face.id.as_str());
-            add(face.id.as_str(), face.surface.as_str());
-        }
-        for record in &topology.loops {
-            add(record.face.as_str(), record.id.as_str());
-        }
-        for coedge in &topology.coedges {
-            add(coedge.owner_loop.as_str(), coedge.id.as_str());
-            add(coedge.id.as_str(), coedge.edge.as_str());
-        }
-        for edge in &topology.edges {
-            if let Some(ends) = &edge.ends {
-                add(edge.id.as_str(), ends.start.as_str());
-                add(edge.id.as_str(), ends.end.as_str());
-            }
-            if let EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _) = &edge.carrier {
-                add(edge.id.as_str(), curve.as_str());
-            }
-        }
-        Self { children }
-    }
-
-    fn reached_from(&self, bodies: impl Iterator<Item = &'a str>) -> FastSet<&'a str> {
-        let mut found = FastSet::with_hasher(FastBuildHasher::default());
-        let mut stack: Vec<&'a str> = bodies.collect();
-        while let Some(record) = stack.pop() {
-            if found.insert(record) {
-                stack.extend(self.children.get(record).into_iter().flatten().copied());
-            }
-        }
-        found
-    }
-}
+#[cfg(test)]
+mod tests;

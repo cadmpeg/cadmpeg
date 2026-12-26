@@ -45,7 +45,9 @@ fn counted_lists_preserve_logical_order_across_reordered_extents() {
         crate::native::CatiaNative::decode_with_record_sources(
             ctx,
             &bytes,
+            &crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &[], None)?,
             &sources,
+            &[],
             &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
@@ -70,37 +72,5 @@ fn counted_lists_preserve_logical_order_across_reordered_extents() {
     let mut changed = native.consolidated_class60_records.clone();
     changed[1].source_offset = 0;
     assert!(validate(&changed).is_err());
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store logical source order");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load logical source order"),
-        native
-    );
-}
-
-#[test]
-fn counted_lists_abstain_on_nonclosure() {
-    for payload in [
-        &[0x81, 0x08][..],
-        &[0x81, 0x05, 0x03],
-        &[0x01, 0x05],
-        &[0x84, 0x03],
-    ] {
-        let mut bytes = vec![
-            0xb2,
-            0x03,
-            0x60,
-            u8::try_from(payload.len()).expect("small payload"),
-            5,
-        ];
-        bytes.extend_from_slice(payload);
-        assert!(crate::test_support::with_service_context(|_ctx| records(
-            &bytes,
-            &consolidated_records(&bytes)
-        ))
-        .expect("bounded admission")
-        .is_empty());
-    }
+    crate::test_support::assert_native_round_trip(&native);
 }

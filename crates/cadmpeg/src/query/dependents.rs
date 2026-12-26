@@ -18,6 +18,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
+use super::history::position_text;
 use super::semantic::{self, Cell, Table};
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{select_feature, select_parameter, select_scope, DesignIndex};
@@ -56,7 +57,6 @@ pub(crate) struct DependentsArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query dependents`.
 pub(super) fn run(inputs: &InputCatalog, args: &DependentsArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "dependents")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -115,9 +115,6 @@ impl Query<'_> {
         self.scope.is_none_or(|wanted| scope == Some(wanted))
     }
 
-    /// Whether an evaluation of `of` belongs in the result. Downstream, the
-    /// evaluation's state reads a reached feature. Upstream, the state is
-    /// not the seed's own output.
     fn keeps(&self, impact: &DependencyImpact, of: &Evaluated) -> bool {
         if !self.upstream {
             return self.dependencies.invalidates(&impact.features, of);
@@ -272,19 +269,5 @@ fn edge_label(kind: DependencyEdgeKind) -> &'static str {
         DependencyEdgeKind::OverrideRef => "override_ref",
         DependencyEdgeKind::ProgramRef => "program_ref",
         _ => "transitive",
-    }
-}
-
-fn position_text(position: &Position) -> String {
-    match position {
-        Position::Start(id) => format!("start:{}", id.as_str()),
-        Position::After(member) => format!("after:{}", member_text(member)),
-    }
-}
-
-fn member_text(member: &Member) -> &str {
-    match member {
-        Member::Feature(id) => id.as_str(),
-        Member::Container(id) => id.as_str(),
     }
 }

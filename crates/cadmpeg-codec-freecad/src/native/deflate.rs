@@ -3,7 +3,6 @@
 
 use flate2::{Decompress, FlushDecompress, Status};
 
-/// Bytes expanded at a time.
 const CHUNK: usize = 1 << 14;
 
 /// Give the bytes raw-DEFLATE `stream` expands to to `sink`, in order and in

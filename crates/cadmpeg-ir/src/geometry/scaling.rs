@@ -50,7 +50,17 @@ impl From<cadmpeg_core::CodecError> for ScalingError {
         Self::Resource(error)
     }
 }
-/// `point` times `scale`, refused with `field` when a coordinate overflows.
+fn settled<T>(
+    scaled: T,
+    outcome: Result<(), ScalingError>,
+) -> Result<Result<T, ScaleRefusal>, cadmpeg_core::CodecError> {
+    match outcome {
+        Ok(()) => Ok(Ok(scaled)),
+        Err(ScalingError::Geometry(error)) => Ok(Err(error)),
+        Err(ScalingError::Resource(error)) => Err(error),
+    }
+}
+
 fn scaled_point(
     point: FinitePoint3,
     scale: PositiveReal,
@@ -59,8 +69,6 @@ fn scaled_point(
     point.scaled(scale).ok_or(ScaleRefusal::Field(field))
 }
 
-/// `length` times `scale`, refused with `field` when the product overflows or
-/// rounds to zero.
 fn scaled_positive(
     length: PositiveLength,
     scale: PositiveReal,
@@ -69,8 +77,6 @@ fn scaled_positive(
     PositiveLength::new(length.get() * scale.get()).ok_or(ScaleRefusal::Field(field))
 }
 
-/// `length` times `scale`, refused with `field` when the product overflows or
-/// rounds to zero.
 fn scaled_nonzero(
     length: NonZeroLength,
     scale: PositiveReal,
@@ -120,11 +126,8 @@ impl SolvedCurveGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        match self.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(self)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = self.scale_in_place(ctx, scale);
+        settled(self, outcome)
     }
 
     fn scale_in_place(
@@ -167,11 +170,8 @@ impl InlineCurve {
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
         let mut scaled = self.clone();
-        match scaled.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(scaled)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = scaled.scale_in_place(ctx, scale);
+        settled(scaled, outcome)
     }
 
     fn scale_in_place(
@@ -286,11 +286,8 @@ impl SolvedSurfaceGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        match self.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(self)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = self.scale_in_place(ctx, scale);
+        settled(self, outcome)
     }
 
     fn scale_in_place(
@@ -322,11 +319,8 @@ impl InlineSurface {
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
         let mut scaled = self.clone();
-        match scaled.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(scaled)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = scaled.scale_in_place(ctx, scale);
+        settled(scaled, outcome)
     }
 
     fn scale_in_place(
@@ -427,11 +421,12 @@ fn scaled_torus(torus: &TorusSurface, scale: PositiveReal) -> Result<TorusSurfac
         scale,
         "TorusSurface.minor_radius must be finite and nonzero",
     )?;
-    Ok(TorusSurface::new(
+    Ok(TorusSurface::with_parameter_frame_reversed(
         center,
         *torus.frame(),
         major_radius,
         minor_radius,
+        torus.parameter_frame_reversed(),
     ))
 }
 
@@ -450,8 +445,6 @@ fn scale_nurbs_surface(value: &mut NurbsSurface, scale: PositiveReal) -> Result<
     Ok(())
 }
 
-// Keep the recursive placement walk separate from the carrier match. Its
-// analytic construction temporaries otherwise occupy every recursive frame.
 impl PlacedCurve {
     fn scale_in_place(
         &mut self,

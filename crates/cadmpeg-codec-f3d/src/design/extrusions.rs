@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The extrusions of a design, as their records state them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::design::profiles::ProfileRef;
 use cadmpeg_core::decode::DecodeContext;
@@ -9,32 +9,39 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
+use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
-use crate::design::unique;
-use crate::ids::native_stream;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
-/// One extrusion. The resolvers narrow its profile to what the sketches and
-/// the states of the design show that it selects.
 #[derive(Clone)]
 pub(crate) struct Extrusion<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) feature: FeatureId,
     pub(crate) profile: ProfileRef,
-    /// Whether a resolver narrowed the profile under an assumption.
     pub(crate) inferred: bool,
     pub(crate) travel: ExtrudeTravel,
-    /// What the states show beside the profile.
+    pub(crate) absent_curves: Option<AbsentProfileCurves>,
+    /// The places of its component and of the component that holds its profile,
+    /// when its sole profile group stores them.
+    pub(crate) profile_places: Option<DesignProfilePlaces>,
     pub(crate) properties: BTreeMap<NonBlankString, String>,
 }
 
-/// The records of the extrusions of a design.
+#[derive(Clone)]
+pub(crate) struct AbsentProfileCurves {
+    pub(crate) identities: BTreeSet<u64>,
+    pub(crate) tracked: Vec<TrackedCurve>,
+}
+
 pub(crate) struct Sources<'a> {
     pub(crate) timelines: &'a [DesignFeatureTimeline],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
@@ -44,15 +51,13 @@ pub(crate) struct Sources<'a> {
     pub(crate) parameters: &'a [DesignParameter],
 }
 
-/// The extrusions that the timelines hold, where the records give their
-/// prologue and their profile.
 pub(crate) fn read<'a>(
     ctx: &DecodeContext<'_>,
     scopes: &'a [DesignParameterScope],
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
     let authored = crate::design::features::ordinals(scopes, sources.timelines).positions;
-    let parameters = unique(sources.parameters.iter().map(|parameter| {
+    let parameters = unique_index(sources.parameters.iter().map(|parameter| {
         let key = (native_stream(&parameter.id), parameter.record_index);
         (key, parameter)
     }));
@@ -73,7 +78,7 @@ pub(crate) fn read<'a>(
     for scope in scopes {
         let stream = native_stream(&scope.id);
         let key = (
-            stream.unwrap_or(crate::ids::DEFAULT_STREAM),
+            stream.unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM),
             scope.record_index,
         );
         if scope.extrude_prologue().is_none() || !authored.contains_key(&key) {
@@ -98,6 +103,8 @@ pub(crate) fn read<'a>(
                 profile,
                 inferred: false,
                 travel,
+                absent_curves: None,
+                profile_places: None,
                 properties: BTreeMap::new(),
             });
         }

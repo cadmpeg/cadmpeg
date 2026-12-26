@@ -71,13 +71,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Input state | Write behavior |
 | --- | --- |
-| Retained FCStd document | Patches supported leaf properties in `Document.xml` and repacks side entries. Preserves the declared schema, including schemas 2 and 3. |
-| No retained archive, with design history | Synthesizes `fcstd:schema-4` from supported history without cached shapes. Refuses unsupported history instead of substituting stored bodies. |
+| Retained FCStd document | Patches supported leaf properties in `Document.xml` and repacks side entries. Preserves the declared schema, including schemas 2 and 3. A schema-4 document with an edit that the patch does not write is synthesized where synthesis holds its complete design history or, without a history, each body; otherwise the edit stays as stored and reports `export:edit.dropped`. |
+| No retained archive, with design history | Synthesizes `fcstd:schema-4` from supported history without cached shapes. For unsupported history, writes the stored bodies as `Part::Feature` objects and reports `fcstd/writer.history-omitted`. Refuses when no body can be written. |
 | Geometry-only decode with bodies, or neutral bodies without history or a retained archive | Writes supported topology as `Part::Feature` objects with B-rep side entries in `fcstd:schema-4`. |
 
 Parametric synthesis accepts one design scope. It maps supported parameters to spreadsheet cells, planar sketches and constraints to Sketcher, and blind new-body and cut extrusions to PartDesign pads and pockets. It does not require a stored body. Assemblies, configurations, and suppressed features are outside this subset.
 
-Only parametric synthesis reports feature mappings in `export.lowering`. An `editable` row identifies a native target feature. The CLI edit tier for `fcstd` remains `unverified_history`.
+Only synthesis from a design history reports feature mappings in `export.lowering`. An `editable` row identifies a native target feature. The CLI edit tier for `fcstd` remains `unverified_history`.
 
 For retained documents, `Encoder::plan` reads the codec digest and untyped records from `SourceFidelity` when supplied. It reports `NotConsumed` and marks carried records with `export:source.carried` or `export:source.unchecked`.
 

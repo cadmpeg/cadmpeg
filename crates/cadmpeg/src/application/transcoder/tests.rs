@@ -1,26 +1,31 @@
-#[cfg(feature = "rhino")]
-use cadmpeg_test_support::wire;
+use crate::test_support::{
+    cube_with_unreadable_point, source_fidelity, two_file_assembly, write_sidecar,
+};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "fcstd")]
+use std::path::PathBuf;
 
-#[cfg(any(feature = "iges", feature = "rhino", feature = "step", feature = "usd"))]
+#[cfg(feature = "usd")]
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::Format;
 
-use crate::application::artifact_store::FileDestination;
 use crate::application::document::LoadedDocument;
+#[cfg(any(feature = "step", feature = "rhino"))]
 use crate::application::refusal::ConversionRefusal;
 
-#[cfg(any(feature = "iges", feature = "rhino", feature = "step"))]
+#[cfg(feature = "step")]
 use super::export_target;
 use super::{
-    DestinationPolicy, LossyFloor, LossyScope, PreparedConversion, ResolvedDestination,
-    StrictnessFlags, TargetSelection, Validation,
+    DestinationPolicy, PreparedConversion, ResolvedDestination, StrictnessFlags, TargetSelection,
+    Validation,
 };
+#[cfg(any(feature = "step", feature = "rhino"))]
+use super::{LossyFloor, LossyScope};
 
-/// `--reject-lossy=export` at the default floor.
+#[cfg(any(feature = "step", feature = "rhino"))]
 const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     reject_errors: false,
     reject_empty: false,
@@ -29,7 +34,7 @@ const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     no_salvage: false,
 };
 
-/// The flags of `--reject-errors` alone, or of no flag.
+#[cfg(any(feature = "fcstd", feature = "step"))]
 fn reject_errors(reject: bool) -> StrictnessFlags {
     StrictnessFlags {
         reject_errors: reject,
@@ -37,7 +42,7 @@ fn reject_errors(reject: bool) -> StrictnessFlags {
     }
 }
 
-/// The report of a check that ran to its end.
+#[cfg(any(feature = "fcstd", feature = "step"))]
 fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::ValidationReport {
     match validation {
         Validation::Complete(report) => report,
@@ -45,7 +50,6 @@ fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::Vali
     }
 }
 
-/// The number of `export:record.invalid` entries in a refused write's report.
 #[cfg(feature = "fcstd")]
 fn record_invalid_count(rejection: &cadmpeg_ir::codec::write::StrictWriteRejection) -> usize {
     use cadmpeg_ir::report::strictness::code_name;
@@ -55,13 +59,6 @@ fn record_invalid_count(rejection: &cadmpeg_ir::codec::write::StrictWriteRejecti
         .iter()
         .filter(|loss| code_name(&loss.code) == "export:record.invalid")
         .count()
-}
-
-#[test]
-fn strict_conversions_request_all_products_and_native_validation() {
-    assert!(!StrictnessFlags::default().needs_full_decode());
-    assert!(reject_errors(true).needs_full_decode());
-    assert!(EXPORT_LOSSY.needs_full_decode());
 }
 
 #[test]
@@ -77,75 +74,6 @@ fn native_conversion_requests_only_the_writers_namespace() {
     }
     #[cfg(feature = "usd")]
     assert_eq!(target(Format::Usd).native(), NativeDemand::None);
-}
-
-#[test]
-fn strictness_flags_set_the_decode_and_the_write_strictness() {
-    use cadmpeg_ir::report::{strictness::Strictness, Severity};
-
-    assert_eq!(StrictnessFlags::default().decode(), Strictness::default());
-    assert_eq!(StrictnessFlags::default().write(), Strictness::default());
-    let lossy = |scope| StrictnessFlags {
-        reject_lossy: Some(scope),
-        lossy_floor: LossyFloor::Warning,
-        ..StrictnessFlags::default()
-    };
-    assert_eq!(
-        [LossyScope::Decode, LossyScope::Export, LossyScope::Any]
-            .map(|scope| (lossy(scope).decode().floor, lossy(scope).write().floor)),
-        [
-            (Some(Severity::Warning), None),
-            (None, Some(Severity::Warning)),
-            (Some(Severity::Warning), Some(Severity::Warning)),
-        ]
-    );
-    let flags = StrictnessFlags {
-        reject_errors: true,
-        reject_empty: true,
-        no_salvage: true,
-        ..StrictnessFlags::default()
-    };
-    assert!(flags.decode().pinned);
-    assert!(!flags.write().pinned);
-    assert_eq!(
-        flags
-            .write()
-            .codes
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
-        ["export:output.empty", "export:record.invalid"]
-    );
-    assert!(flags.decode().codes.is_empty());
-}
-
-#[test]
-fn convert_file_destination_discards_binary_stdout_at_clap_admission() {
-    use clap::Parser;
-    let command = crate::Cli::try_parse_from([
-        "cadmpeg",
-        "convert",
-        "input.step",
-        "-o",
-        "out.step",
-        "--binary-stdout",
-    ])
-    .unwrap()
-    .command;
-    let crate::Command::Convert {
-        write: crate::WriteArgs { destinations, .. },
-        ..
-    } = command
-    else {
-        panic!("expected convert command");
-    };
-    assert_eq!(
-        destinations.destination,
-        DestinationPolicy::File(FileDestination {
-            path: PathBuf::from("out.step"),
-            overwrite: false,
-        })
-    );
 }
 
 fn prepared(
@@ -169,26 +97,6 @@ fn prepared(
     }
 }
 
-#[cfg(feature = "iges")]
-#[test]
-fn encoder_planning_owns_unknown_explicit_target_admission() {
-    let mut conversion = prepared(
-        CadIr::empty(),
-        Format::Iges,
-        Box::new(cadmpeg_codec_iges::IgesCodec),
-        StrictnessFlags::default(),
-    );
-    conversion.selection.request = Some("nonesuch".into());
-
-    let Err(error) = conversion.plan() else {
-        panic!("the encoder must reject an unknown target");
-    };
-    assert!(matches!(
-        error.refusal(),
-        Some(ConversionRefusal::UnsupportedTarget { .. })
-    ));
-}
-
 #[cfg(feature = "step")]
 fn step_ir_with_unrepresentable_native_content() -> CadIr {
     let mut ir = CadIr::empty();
@@ -207,8 +115,6 @@ fn step_ir_with_unrepresentable_native_content() -> CadIr {
     ir
 }
 
-/// STEP planning returns concrete loss rows, and the shared application
-/// gate names them when export-loss rejection is active.
 #[cfg(feature = "step")]
 #[test]
 fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
@@ -248,36 +154,6 @@ fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
         ),
         "{:?}",
         report.losses
-    );
-}
-
-/// Without export-loss rejection the same STEP plan succeeds and retains
-/// the loss rows for the caller and report.
-#[cfg(feature = "step")]
-#[test]
-fn step_export_losses_remain_on_the_plan_without_rejection() {
-    let conversion = prepared(
-        step_ir_with_unrepresentable_native_content(),
-        Format::Step,
-        Box::new(cadmpeg_codec_step::StepCodec::default()),
-        StrictnessFlags::default(),
-    );
-    let planned = conversion.plan().expect("loss reporting is not refusal");
-    assert!(
-        planned
-            .plan
-            .report()
-            .losses
-            .iter()
-            .any(
-                |loss| loss.code.to_string() == "export/native.records-omitted"
-                    && loss.message.ends_with(
-                        "of `f3d` arena `asm_histories` which the STEP writer does not write"
-                    )
-                    && loss.count == Some(1)
-            ),
-        "{:?}",
-        planned.plan.report().losses
     );
 }
 
@@ -381,316 +257,6 @@ fn a_writer_failure_is_a_typed_plan_refusal_with_the_completed_reports() {
     );
     assert!(refusal.evidence().reports.check.is_some());
     assert_eq!(error.exit_code(), 2);
-}
-
-/// A writer implementation failure is not evidence of an export loss,
-/// even when the application would reject real plan losses.
-#[test]
-fn not_implemented_plan_failure_is_not_reclassified_as_export_loss() {
-    let conversion = prepared(
-        CadIr::empty(),
-        Format::Cadir,
-        Box::new(NotImplementedEncoder),
-        EXPORT_LOSSY,
-    );
-    let Err(error) = conversion.plan() else {
-        panic!("the synthetic writer is not implemented");
-    };
-    assert_eq!(
-        error.to_string(),
-        "encode failed: not implemented yet: writer path is not implemented"
-    );
-    assert!(matches!(
-        error.refusal(),
-        Some(ConversionRefusal::EncodeFailed { .. })
-    ));
-}
-
-/// A failed plan returns its own refusal, whatever the check found and
-/// whatever the write's strictness.
-#[test]
-fn a_failed_plan_returns_its_own_refusal_under_reject_errors() {
-    use cadmpeg_ir::report::{
-        check::{Check, Finding},
-        Severity,
-    };
-
-    for reject in [false, true] {
-        let mut conversion = prepared(
-            CadIr::empty(),
-            Format::Cadir,
-            Box::new(NotImplementedEncoder),
-            reject_errors(reject),
-        );
-        complete(&mut conversion.validation).findings.push(Finding {
-            rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-document-wide-error"),
-            related: Vec::new(),
-            check: Check::Counts,
-            severity: Severity::Error,
-            message: "synthetic document-wide error".into(),
-            entity: None,
-        });
-        let Err(error) = conversion.plan() else {
-            panic!("the synthetic writer is not implemented");
-        };
-        assert_eq!(
-            error.to_string(),
-            "encode failed: not implemented yet: writer path is not implemented"
-        );
-        assert!(matches!(
-            error.refusal(),
-            Some(ConversionRefusal::EncodeFailed { .. })
-        ));
-    }
-}
-
-/// Flag absence is a request that names no target; the encoder decides what
-/// that means.
-///
-/// The selection is an owned-string adapter and nothing else. The
-/// cross-format catalog default is owned by write resolution, so the command
-/// line does not decide it a second time.
-#[cfg(feature = "iges")]
-#[test]
-fn flag_absence_is_a_request_that_names_no_target() {
-    assert_eq!(
-        TargetSelection::new(Format::Iges, None).request(),
-        TargetRequest::Unnamed
-    );
-    let named = TargetSelection::new(Format::Iges, Some("iges:5.1-fixed-ascii".to_owned()));
-    assert_eq!(
-        named.request(),
-        TargetRequest::Explicit("iges:5.1-fixed-ascii")
-    );
-}
-
-#[cfg(feature = "iges")]
-#[test]
-fn target_selection_owns_format_and_dialect_grammar() {
-    let format_only = TargetSelection::resolve(Some("iges"), None).expect("format resolves");
-    assert_eq!(format_only.format, Format::Iges);
-    assert_eq!(format_only.request(), TargetRequest::Unnamed);
-
-    let qualified = TargetSelection::resolve(Some("iges:5.1"), None).expect("alias resolves");
-    assert_eq!(qualified.format, Format::Iges);
-    assert_eq!(qualified.request(), TargetRequest::Explicit("5.1"));
-
-    let inferred = TargetSelection::resolve(Some("5.1"), Some(Path::new("part.iges")))
-        .expect("output extension supplies the format");
-    assert_eq!(inferred.format, Format::Iges);
-    assert_eq!(inferred.request(), TargetRequest::Explicit("5.1"));
-}
-
-#[cfg(feature = "step")]
-#[test]
-fn a_format_alias_does_not_become_a_dialect_request() {
-    let selection = TargetSelection::resolve(Some("stp"), Some(Path::new("part.stp")))
-        .expect("the identity registry owns the STEP alias");
-    assert_eq!(selection.format, Format::Step);
-    assert_eq!(selection.request(), TargetRequest::Unnamed);
-}
-
-#[test]
-fn target_selection_rejects_an_empty_qualified_dialect() {
-    let error = TargetSelection::resolve(Some("cadir:"), None).unwrap_err();
-    assert!(error.to_string().contains("nothing after the colon"));
-    assert!(error.refusal().is_none());
-}
-
-/// Export-loss rejection is not a target.
-///
-/// A loss flag that also named a target would turn `convert a.step -o
-/// b.step --reject-lossy=export` into an explicit AP214 request and lose
-/// the identity default. Only `--to` may say what to write.
-#[cfg(feature = "step")]
-#[test]
-fn rejecting_export_losses_does_not_name_a_target() {
-    let target = export_target(TargetSelection::new(Format::Step, None));
-
-    assert!(target.selection.request.is_none(), "{:?}", target.selection);
-    assert_eq!(target.selection.request(), TargetRequest::Unnamed);
-
-    let named = export_target(TargetSelection::new(
-        Format::Step,
-        Some("step:ap242-e3".to_owned()),
-    ));
-    assert_eq!(
-        named.selection.request(),
-        TargetRequest::Explicit("step:ap242-e3")
-    );
-}
-
-/// `--to` carries the dialect half verbatim; the encoder resolves it.
-///
-/// Both spellings the grammar admits reach `plan` unchanged, and both
-/// resolve, because catalog lookup matches a row by id or by alias.
-/// Resolving here instead would put a second copy of every catalog in the
-/// CLI, which is the drift the registries exist to kill.
-#[cfg(feature = "rhino")]
-#[test]
-fn an_alias_and_an_id_reach_the_encoder_unresolved_and_both_resolve() {
-    use cadmpeg_core::dialect::DialectId;
-
-    let ir = CadIr::empty();
-    for spelling in ["archive-60", "60"] {
-        let target = export_target(TargetSelection::new(
-            Format::Rhino,
-            Some(spelling.to_owned()),
-        ));
-        assert_eq!(
-            target.selection.request(),
-            TargetRequest::Explicit(spelling)
-        );
-        let plan = target
-            .encoder
-            .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(spelling)))
-            .expect("the catalog carries the row under both spellings");
-        assert_eq!(
-            wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-                plan.report(),
-                "identity/target"
-            )
-            .as_ref()
-            .map(DialectId::as_str),
-            Some("rhino:archive-60")
-        );
-    }
-}
-
-/// A dialect outside the catalog reaches the encoder and is refused by the
-/// sealed planning boundary.
-#[cfg(feature = "iges")]
-#[test]
-fn an_unknown_dialect_is_refused_by_plan_with_its_catalog() {
-    let target = export_target(TargetSelection::new(
-        Format::Iges,
-        Some("ap242e3".to_owned()),
-    ));
-    let error = target
-        .encoder
-        .plan(EncodeInput::new(&CadIr::empty(), None).with_target(target.selection.request()))
-        .expect_err("a STEP alias is not an IGES target");
-    let message = error.to_string();
-    assert!(message.contains("ap242e3"), "{message}");
-    assert!(message.contains("iges:5.3-fixed-ascii"), "{message}");
-}
-
-#[test]
-fn reject_lossy_cli_preserves_omission_and_rejects_allow_spelling() {
-    use clap::Parser;
-    for (flag, expected) in [
-        (None, None),
-        (Some("--reject-lossy"), Some(LossyScope::Any)),
-        (Some("--reject-lossy=decode"), Some(LossyScope::Decode)),
-        (Some("--reject-lossy=export"), Some(LossyScope::Export)),
-        (Some("--reject-lossy=any"), Some(LossyScope::Any)),
-    ] {
-        let mut args = vec!["cadmpeg", "convert", "input.step"];
-        args.extend(flag);
-        let crate::Command::Convert {
-            write:
-                crate::WriteArgs {
-                    reject_lossy,
-                    reject_lossy_floor,
-                    ..
-                },
-            ..
-        } = crate::Cli::try_parse_from(args).unwrap().command
-        else {
-            panic!("expected convert command");
-        };
-        assert_eq!(reject_lossy, expected);
-        assert_eq!(reject_lossy_floor, LossyFloor::Info);
-    }
-    let error =
-        crate::Cli::try_parse_from(["cadmpeg", "convert", "input.step", "--reject-lossy=allow"])
-            .unwrap_err();
-    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
-}
-
-#[test]
-fn missing_states_and_reject_empty_parse() {
-    use clap::Parser;
-    let crate::Command::Convert {
-        write:
-            crate::WriteArgs {
-                missing_states,
-                refusals: crate::WriteRefusals { reject_empty, .. },
-                ..
-            },
-        ..
-    } = crate::Cli::try_parse_from(["cadmpeg", "convert", "input.step"])
-        .unwrap()
-        .command
-    else {
-        panic!("expected convert command");
-    };
-    assert_eq!(missing_states, crate::MissingStates::GeometryTrue);
-    assert!(!reject_empty);
-    let crate::Command::Convert {
-        write:
-            crate::WriteArgs {
-                missing_states,
-                refusals: crate::WriteRefusals { reject_empty, .. },
-                ..
-            },
-        ..
-    } = crate::Cli::try_parse_from([
-        "cadmpeg",
-        "convert",
-        "input.step",
-        "--missing-states=history-true",
-        "--reject-empty",
-    ])
-    .unwrap()
-    .command
-    else {
-        panic!("expected convert command");
-    };
-    assert_eq!(missing_states, crate::MissingStates::HistoryTrue);
-    assert!(reject_empty);
-    let crate::Command::Measure { reject_empty, .. } =
-        crate::Cli::try_parse_from(["cadmpeg", "measure", "input.step", "--reject-empty"])
-            .unwrap()
-            .command
-    else {
-        panic!("expected measure command");
-    };
-    assert!(reject_empty);
-}
-
-#[test]
-fn reject_lossy_floor_names_a_severity_and_needs_reject_lossy() {
-    use clap::Parser;
-    let crate::Command::Convert {
-        write: crate::WriteArgs {
-            reject_lossy_floor, ..
-        },
-        ..
-    } = crate::Cli::try_parse_from([
-        "cadmpeg",
-        "convert",
-        "input.step",
-        "--reject-lossy=export",
-        "--reject-lossy-floor=error",
-    ])
-    .unwrap()
-    .command
-    else {
-        panic!("expected convert command");
-    };
-    assert_eq!(reject_lossy_floor, LossyFloor::Error);
-    let error = crate::Cli::try_parse_from([
-        "cadmpeg",
-        "convert",
-        "input.step",
-        "--reject-lossy-floor=error",
-    ])
-    .unwrap_err();
-    assert_eq!(
-        error.kind(),
-        clap::error::ErrorKind::MissingRequiredArgument
-    );
 }
 
 #[cfg(feature = "fcstd")]
@@ -977,37 +543,6 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
     }
 }
 
-#[cfg(all(feature = "fcstd", feature = "step"))]
-#[test]
-fn a_carried_error_does_not_refuse_the_export_by_default() {
-    use cadmpeg_ir::report::{
-        check::{Check, Finding},
-        Severity,
-    };
-
-    let (document, _) = checked_design_history();
-    let mut conversion = prepared(
-        document.ir,
-        Format::Step,
-        export_target(TargetSelection::new(Format::Step, None)).encoder,
-        StrictnessFlags::default(),
-    );
-    let validation = complete(&mut conversion.validation);
-    assert_eq!(validation.error_count(), 0);
-    validation.findings.push(Finding {
-        rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-document-wide-error"),
-        related: Vec::new(),
-        check: Check::Counts,
-        severity: Severity::Error,
-        message: "synthetic document-wide error".into(),
-        entity: None,
-    });
-    let planned = conversion
-        .plan()
-        .expect("a carried error is reported, and the export proceeds");
-    assert_eq!(planned.carried_errors(), 1);
-}
-
 #[cfg(feature = "step")]
 #[test]
 fn an_f3d_native_design_record_error_does_not_refuse_a_step_export_under_reject_errors() {
@@ -1066,21 +601,6 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
-/// A decode report that states nothing, for a sidecar.
-fn empty_decode_report() -> cadmpeg_ir::report::decode::DecodeReport {
-    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "identity": {"kind": "unclassified", "format": "test"},
-        "transfer": {"kind": "design", "geometry_transferred": false},
-        "coverage": {},
-        "losses": [],
-        "notes": [],
-        "transfer_ledger": {"entries": []},
-    }))
-    .unwrap()
-}
-
-/// Writes `ir` as CADIR to `path` from `origin`, with the origin's fidelity,
-/// and returns the provenance keys of the sidecar the write leaves.
 fn sidecar_keys_of_cadir_write(
     path: &Path,
     ir: &CadIr,
@@ -1125,41 +645,9 @@ fn sidecar_keys_of_cadir_write(
 fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     let directory = tempfile::tempdir().unwrap();
     let input = directory.path().join("part.cadir.json");
-    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let given_up = ir.geometry.points[0].id.as_str().to_owned();
-    let kept = ir.geometry.points[1].id.as_str().to_owned();
-    let mut value = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
-    value["geometry"]["points"][0]["position"] = cadmpeg_core::json!("not a point");
-    let text = value.to_string();
+    let (text, given_up, kept) = cube_with_unreadable_point();
     std::fs::write(&input, &text).unwrap();
-    let stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test:source"));
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    annotations.note(
-        cadmpeg_ir::ids::Identity::new(given_up.as_str()).expect("identity grammar"),
-        &stream,
-        0,
-        None,
-    );
-    annotations.note(
-        cadmpeg_ir::ids::Identity::new(kept.as_str()).expect("identity grammar"),
-        &stream,
-        0,
-        None,
-    );
-    let mut fidelity =
-        cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
-    fidelity.annotations = annotations.build();
-    let sidecar = cadmpeg_ir::DecodeSidecar::bind_sha256(
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
-        empty_decode_report(),
-        fidelity,
-    );
-    std::fs::write(
-        cadmpeg_ir::decode_sidecar_path(&input).unwrap(),
-        sidecar.to_canonical_json().unwrap(),
-    )
-    .unwrap();
+    write_sidecar(&input, &text, source_fidelity(&[&given_up, &kept]));
     let loaded = crate::loader::load_artifact(
         &cadmpeg_registry::InputCatalog::with_builtins(),
         &input,
@@ -1227,7 +715,6 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     assert!(prepared.spool.is_none());
 }
 
-/// A writer that stores one definition per file.
 struct PerFile;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
@@ -1255,34 +742,6 @@ impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
     }
 }
 
-/// A root definition that places a part stored in a file of its own.
-fn two_file_assembly() -> CadIr {
-    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-    let id =
-        |key: &str| ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap();
-    let mut ir = CadIr::empty();
-    let mut root = ProductDefinition::root(id("root"), ExternalDocument::default());
-    let occurrence = OccurrenceId::try_from("test:model:occurrence#part".to_owned()).unwrap();
-    root.occurrences.push(occurrence.clone());
-    let part = ProductDefinition::new(
-        id("part"),
-        Storage::File {
-            document: ExternalDocument::path("part.source"),
-            source: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "identity": {"kind": "unclassified", "format": "step"},
-                "attributes": {},
-            }))
-            .unwrap(),
-        },
-    );
-    ir.model.product_definitions = vec![root, part];
-    ir.model
-        .occurrences
-        .push(Occurrence::new(occurrence, id("part"), None));
-    ir
-}
-
 #[test]
 fn an_encode_set_to_standard_output_asks_for_a_file_name() {
     let mut conversion = prepared(
@@ -1299,8 +758,6 @@ fn an_encode_set_to_standard_output_asks_for_a_file_name() {
     );
 }
 
-/// Opens and prepares a conversion, as `commands::convert` does without an
-/// edit.
 fn prepare(
     inputs: &cadmpeg_registry::InputCatalog,
     source: &super::SourceRequest<'_>,

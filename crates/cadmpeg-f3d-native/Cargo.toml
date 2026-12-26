@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-f3d-native"
+description = "Autodesk Fusion .f3d native record, history, and arena data types."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+# Golden snapshots and repository-only tests are excluded from the published
+# crate. The excluded tests require repo-only `cadmpeg-test-support` and run
+# from the git checkout.
+exclude = [
+  "tests/golden/**",
+  "src/integration_tests/**",
+  "src/integration_tests.rs",
+  "src/test_support/**",
+  "src/test_support.rs",
+  "src/golden_tests/**",
+  "src/golden_tests.rs",
+  "src/**/tests/**",
+  "src/**/tests.rs",
+  "src/**/*_tests/**",
+  "src/**/*_tests.rs",
+  "src/**/test_support/**",
+  "src/**/test_support.rs",
+]
+readme = "README.md"
+documentation = "https://docs.rs/cadmpeg-f3d-native"
+keywords = ["cad", "fusion-360", "f3d", "records"]
+categories = ["encoding", "parser-implementations", "graphics"]
+
+[dependencies]
+cadmpeg-asm.workspace = true
+cadmpeg-core.workspace = true
+cadmpeg-derive.workspace = true
+cadmpeg-ir.workspace = true
+memchr.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+cadmpeg-asm = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
+cadmpeg-test-support.workspace = true
+
+[lints]
+workspace = true

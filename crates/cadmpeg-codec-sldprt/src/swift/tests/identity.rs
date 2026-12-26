@@ -1,4 +1,5 @@
 use super::entity;
+use super::feature_index;
 use super::reference;
 use crate::swift::positions_by_id_prefix;
 use crate::swift::project_with_topology;
@@ -7,10 +8,11 @@ use crate::swift::FeatureIndex;
 use crate::swift::RelatedObject;
 use crate::swift::TopologyIdentityIndex;
 use crate::swift::ROOT_CLASS;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn id_prefix_positions_match_the_prefix_filter() {
@@ -133,15 +135,6 @@ fn compound_hole_fixture(
     compound
 }
 
-fn target_features(features: &[(String, Entity)]) -> FeatureIndex<'_> {
-    FeatureIndex::new(
-        features
-            .iter()
-            .map(|(id, entity)| (id.as_str(), entity))
-            .collect(),
-    )
-}
-
 fn face_target(suffix: &str) -> PmiTarget {
     PmiTarget::Face {
         face: FaceId::mint(format!("sldprt:brep:face#{suffix}")).expect("face identity grammar"),
@@ -200,11 +193,140 @@ fn pattern_fixture(children: &[(&str, &str)]) -> Entity {
     pattern
 }
 
+fn face_topology(suffixes: &[u64]) -> TopologyIdentityIndex {
+    let mut topology = TopologyIdentityIndex::default();
+    for suffix in suffixes {
+        topology
+            .entries
+            .insert(*suffix, vec![face_target(&suffix.to_string())]);
+    }
+    topology
+}
+
+fn select_targets(
+    features: &[(String, Entity)],
+    annotation: &Entity,
+    topology: Option<&TopologyIdentityIndex>,
+) -> (Option<Vec<PmiTarget>>, bool) {
+    target_selection(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        annotation,
+        &feature_index(features),
+        topology,
+    )
+}
+
+fn feature_root(features: &[(String, Entity)]) -> Entity {
+    let mut root = Entity {
+        class: ROOT_CLASS.into(),
+        ..Entity::default()
+    };
+    for (id, feature) in features {
+        root.features
+            .references
+            .push(reference(id, crate::swift::short_class(&feature.class)));
+        root.features.entities.push(feature.clone());
+    }
+    root
+}
+
+fn push_position(root: &mut Entity, id: &str, mut position: Entity) {
+    position.doubles.insert("Tolerance".into(), 0.1);
+    root.annotations
+        .references
+        .push(reference(id, "GdtPosition"));
+    root.annotations.entities.push(position);
+}
+
+fn root_feature_index(root: &Entity, work_limit: usize) -> FeatureIndex<'_> {
+    crate::swift::FeatureIndex::with_work_limit(
+        root.features
+            .references
+            .iter()
+            .zip(&root.features.entities)
+            .map(|(reference, feature)| (reference.id.as_str(), feature))
+            .collect(),
+        work_limit,
+    )
+}
+
+#[track_caller]
+fn assert_retained_position<'a>(
+    projection: &'a crate::swift::AnnotationProjection,
+    aspect: &str,
+) -> &'a cadmpeg_ir::pmi::PmiAnnotation {
+    let [annotation] = projection.annotations.as_slice() else {
+        panic!("position annotation is retained")
+    };
+    assert_eq!(
+        annotation
+            .targets
+            .iter()
+            .map(|target| target.entity.clone())
+            .collect::<Vec<_>>(),
+        vec![shape_aspect(aspect)]
+    );
+    assert_eq!(projection.unresolved_position_targets, 1);
+    annotation
+}
+
+#[track_caller]
+fn assert_position_kept_unresolved(
+    features: &[(String, Entity)],
+    position: Entity,
+    topology: Option<&TopologyIdentityIndex>,
+    annotation_id: &str,
+    aspect: &str,
+) {
+    assert_eq!(
+        select_targets(features, &position, topology),
+        (Some(vec![shape_aspect(aspect)]), true)
+    );
+
+    let mut root = feature_root(features);
+    push_position(&mut root, annotation_id, position);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let projection = project_with_topology(&ctx, &root, topology, &[])
+        .expect("unresolved position target stays a projection result");
+    assert_retained_position(&projection, aspect);
+    let mut losses = Vec::new();
+    projection.append_losses(&mut losses);
+    assert!(losses
+        .iter()
+        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
+}
+
+#[track_caller]
+fn assert_position_retained_at_cap(root: &Entity, work_limit: usize) {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let feature_index = root_feature_index(root, work_limit);
+    let projection = crate::swift::project_with_feature_index_and_displays(
+        &ctx,
+        root,
+        None,
+        &[],
+        &feature_index,
+        &[],
+        &[],
+    )
+    .expect("work cap is a projection result");
+    assert_retained_position(&projection, "hole");
+    assert!(projection.unsupported.is_empty());
+    assert_eq!(projection.walk_caps.work, 1);
+    let mut losses = Vec::new();
+    projection.append_losses(&mut losses);
+    assert_eq!(losses.len(), 2, "work limit {work_limit}");
+    assert!(losses
+        .iter()
+        .any(|loss| { loss.code.local_code() == "pmi.swift-feature-walk-capped" }));
+    assert!(losses
+        .iter()
+        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
+}
+
 #[test]
 fn cad_identifier_binds_unique_primary_topology_and_preserves_fallback() {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("empty root fits policy");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut datum = entity("GdtDatum");
     datum.strings.insert("DatumIdentifier".into(), "A".into());
     datum.features.references.push(reference("F10", "GdtPlane"));
@@ -225,7 +347,7 @@ fn cad_identifier_binds_unique_primary_topology_and_preserves_fallback() {
     index.sequence_targets.insert(
         42,
         Some(PmiTarget::Face {
-            face: FaceId::mint("sldprt:brep:face#42").expect("identity grammar"),
+            face: mint::<FaceId>("sldprt:brep:face#42"),
         }),
     );
     let projected = project_with_topology(&ctx, &root, Some(&index), &[])
@@ -280,7 +402,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     use cadmpeg_ir::topology::{Body, BodyKind, Edge, Face, Sense, Vertex};
 
     let body = Body {
-        id: BodyId::mint("sldprt:brep:body#11").expect("identity grammar"),
+        id: mint::<BodyId>("sldprt:brep:body#11"),
         kind: BodyKind::default(),
         transform: None,
         name: None,
@@ -289,9 +411,9 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
         unstated: None,
     };
     let face = Face {
-        id: FaceId::mint("sldprt:brep:face#22").expect("identity grammar"),
-        shell: ShellId::mint("sldprt:brep:shell#1").expect("identity grammar"),
-        surface: SurfaceId::mint("sldprt:brep:surf#22").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#22"),
+        shell: mint::<ShellId>("sldprt:brep:shell#1"),
+        surface: mint::<SurfaceId>("sldprt:brep:surf#22"),
         sense: Sense::Forward,
         loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
         name: None,
@@ -299,17 +421,17 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
         tolerance: None,
     };
     let edge = Edge {
-        id: EdgeId::mint("sldprt:brep:edge#33").expect("identity grammar"),
+        id: mint::<EdgeId>("sldprt:brep:edge#33"),
         carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            VertexId::mint("sldprt:brep:vertex#1").expect("identity grammar"),
-            VertexId::mint("sldprt:brep:vertex#2").expect("identity grammar"),
+            mint::<VertexId>("sldprt:brep:vertex#1"),
+            mint::<VertexId>("sldprt:brep:vertex#2"),
         )),
         tolerance: None,
     };
     let vertex = Vertex {
-        id: VertexId::mint("sldprt:brep:vertex#44").expect("identity grammar"),
-        point: PointId::mint("sldprt:brep:point#44").expect("identity grammar"),
+        id: mint::<VertexId>("sldprt:brep:vertex#44"),
+        point: mint::<PointId>("sldprt:brep:point#44"),
         tolerance: None,
     };
     let index = TopologyIdentityIndex::from_model(
@@ -363,7 +485,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     );
 
     let qualified_alternate = Face {
-        id: FaceId::mint("sldprt:brep:face#22@alternate").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#22@alternate"),
         ..face.clone()
     };
     let active_with_alternate = TopologyIdentityIndex::from_model(
@@ -387,7 +509,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     assert!(index.resolve("11").is_none());
 
     let collision = Face {
-        id: FaceId::mint("sldprt:brep:face#11").expect("identity grammar"),
+        id: mint::<FaceId>("sldprt:brep:face#11"),
         ..face.clone()
     };
     let index = TopologyIdentityIndex::from_model(
@@ -445,7 +567,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             faces: &[
                 face.clone(),
                 Face {
-                    id: FaceId::mint("sldprt:brep:face#23").expect("identity grammar"),
+                    id: mint::<FaceId>("sldprt:brep:face#23"),
                     ..face.clone()
                 },
             ],
@@ -508,18 +630,10 @@ fn position_compound_hole_targets_only_applied_cylinders() {
         ("cone".into(), cad_feature("GdtCone", "schema:103")),
         ("support".into(), cad_feature("GdtPlane", "schema:104")),
     ];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    for suffix in [100, 101, 102, 103, 104] {
-        topology
-            .entries
-            .insert(suffix, vec![face_target(&suffix.to_string())]);
-    }
-    let position = position_target("hole");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let topology = face_topology(&[100, 101, 102, 103, 104]);
 
     assert_eq!(
-        target_selection(&ctx, &position, &index, Some(&topology)),
+        select_targets(&features, &position_target("hole"), Some(&topology)),
         (Some(vec![face_target("100"), face_target("101")]), false)
     );
 }
@@ -539,15 +653,10 @@ fn position_compound_hole_keeps_distinct_identifiers_from_one_cylinder() {
     ]));
     let features: Vec<(String, Entity)> =
         vec![("hole".into(), compound), ("cylinder".into(), cylinder)];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(700, vec![face_target("700")]);
-    topology.entries.insert(701, vec![face_target("701")]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let position = position_target("hole");
+    let topology = face_topology(&[700, 701]);
 
     assert_eq!(
-        target_selection(&ctx, &position, &index, Some(&topology)),
+        select_targets(&features, &position_target("hole"), Some(&topology)),
         (Some(vec![face_target("700"), face_target("701")]), false)
     );
 }
@@ -630,14 +739,10 @@ fn position_compound_hole_keeps_cylinder_targets_with_ambiguous_ownership() {
         ("cylinder".into(), cad_feature("GdtCylinder", "schema:501")),
         ("plane".into(), cad_feature("GdtPlane", "schema:501")),
     ];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(501, vec![face_target("501")]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let position = position_target("hole");
+    let topology = face_topology(&[501]);
 
     assert_eq!(
-        target_selection(&ctx, &position, &index, Some(&topology)),
+        select_targets(&features, &position_target("hole"), Some(&topology)),
         (
             Some(vec![face_target("501"), shape_aspect("schema:501")]),
             true
@@ -652,7 +757,7 @@ fn position_compound_hole_preserves_missing_and_ambiguous_identifiers() {
         ("hole".into(), missing),
         ("cylinder".into(), cad_feature("GdtCylinder", "")),
     ];
-    let missing_index = target_features(&missing_features);
+    let missing_index = feature_index(&missing_features);
     let position = position_target("hole");
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert_eq!(
@@ -665,7 +770,7 @@ fn position_compound_hole_preserves_missing_and_ambiguous_identifiers() {
         ("hole".into(), ambiguous),
         ("cylinder".into(), cad_feature("GdtCylinder", "schema:502")),
     ];
-    let ambiguous_index = target_features(&ambiguous_features);
+    let ambiguous_index = feature_index(&ambiguous_features);
     let mut topology = TopologyIdentityIndex::default();
     topology
         .entries
@@ -678,42 +783,13 @@ fn position_compound_hole_preserves_missing_and_ambiguous_identifiers() {
 
 #[test]
 fn position_missing_compound_hole_reference_preserves_aspect_and_loss() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let feature_index = target_features(&[]);
-    let mut position = position_target("missing-hole");
-    assert_eq!(
-        target_selection(&ctx, &position, &feature_index, None),
-        (Some(vec![shape_aspect("missing-hole")]), true)
+    assert_position_kept_unresolved(
+        &[],
+        position_target("missing-hole"),
+        None,
+        "A90",
+        "missing-hole",
     );
-
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A90", "GdtPosition"));
-    root.annotations.entities.push(position);
-    let projection = project_with_topology(&ctx, &root, None, &[])
-        .expect("missing compound-hole feature stays a projection result");
-    let [annotation] = projection.annotations.as_slice() else {
-        panic!("position annotation is retained")
-    };
-    assert_eq!(
-        annotation
-            .targets
-            .iter()
-            .map(|target| target.entity.clone())
-            .collect::<Vec<_>>(),
-        vec![shape_aspect("missing-hole")]
-    );
-    assert_eq!(projection.unresolved_position_targets, 1);
-    let mut losses = Vec::new();
-    projection.append_losses(&mut losses);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
 }
 
 #[test]
@@ -725,238 +801,21 @@ fn position_compound_hole_rejects_non_face_topology_targets() {
         ("hole".into(), compound),
         ("cylinder".into(), cad_feature("GdtCylinder", "schema:505")),
     ];
-    let index = target_features(&features);
     let mut topology = TopologyIdentityIndex::default();
     topology.entries.insert(
         505,
         vec![PmiTarget::Body {
-            body: BodyId::mint("sldprt:brep:body#505").expect("body identity grammar"),
+            body: mint::<BodyId>("sldprt:brep:body#505"),
         }],
     );
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut position = position_target("hole");
 
-    assert_eq!(
-        target_selection(&ctx, &position, &index, Some(&topology)),
-        (Some(vec![shape_aspect("schema:505")]), true)
+    assert_position_kept_unresolved(
+        &features,
+        position_target("hole"),
+        Some(&topology),
+        "A95",
+        "schema:505",
     );
-
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    for (id, feature) in &features {
-        root.features
-            .references
-            .push(reference(id, crate::swift::short_class(&feature.class)));
-        root.features.entities.push(feature.clone());
-    }
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A95", "GdtPosition"));
-    root.annotations.entities.push(position);
-    let projection = project_with_topology(&ctx, &root, Some(&topology), &[])
-        .expect("non-face topology target stays a projection result");
-    let [annotation] = projection.annotations.as_slice() else {
-        panic!("position annotation is retained")
-    };
-    assert_eq!(
-        annotation
-            .targets
-            .iter()
-            .map(|target| target.entity.clone())
-            .collect::<Vec<_>>(),
-        vec![shape_aspect("schema:505")]
-    );
-    assert_eq!(projection.unresolved_position_targets, 1);
-    let mut losses = Vec::new();
-    projection.append_losses(&mut losses);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
-}
-
-#[test]
-fn position_compound_hole_reference_class_mismatch_preserves_the_reference() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:506"]);
-    let features = vec![
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:506")),
-    ];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(506, vec![face_target("506")]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut position = position_target("hole");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("hole", "GdtPlane").class;
-
-    assert_eq!(
-        target_selection(&ctx, &position, &index, Some(&topology)),
-        (Some(vec![shape_aspect("hole")]), true)
-    );
-
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    for (id, feature) in &features {
-        root.features
-            .references
-            .push(reference(id, crate::swift::short_class(&feature.class)));
-        root.features.entities.push(feature.clone());
-    }
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A94", "GdtPosition"));
-    root.annotations.entities.push(position);
-    let projection = project_with_topology(&ctx, &root, Some(&topology), &[])
-        .expect("mismatched compound reference stays a projection result");
-    let [annotation] = projection.annotations.as_slice() else {
-        panic!("position annotation is retained")
-    };
-    assert_eq!(
-        annotation
-            .targets
-            .iter()
-            .map(|target| target.entity.clone())
-            .collect::<Vec<_>>(),
-        vec![shape_aspect("hole")]
-    );
-    assert_eq!(projection.unresolved_position_targets, 1);
-    let mut losses = Vec::new();
-    projection.append_losses(&mut losses);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
-}
-
-#[test]
-fn position_pattern_mismatched_subfeature_reference_preserves_pattern_aspect() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:507"]);
-    let pattern = pattern_fixture(&[("hole", "GdtPlane")]);
-    let features = vec![
-        ("pattern".into(), pattern),
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:507")),
-    ];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(507, vec![face_target("507")]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut position = position_target("pattern");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("pattern", "GdtPattern").class;
-
-    assert_eq!(
-        target_selection(&ctx, &position, &index, Some(&topology)),
-        (Some(vec![shape_aspect("pattern")]), true)
-    );
-
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    for (id, feature) in &features {
-        root.features
-            .references
-            .push(reference(id, crate::swift::short_class(&feature.class)));
-        root.features.entities.push(feature.clone());
-    }
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A92", "GdtPosition"));
-    root.annotations.entities.push(position);
-    let projection = project_with_topology(&ctx, &root, Some(&topology), &[])
-        .expect("mismatched pattern child reference stays a projection result");
-    let [annotation] = projection.annotations.as_slice() else {
-        panic!("position annotation is retained")
-    };
-    assert_eq!(
-        annotation
-            .targets
-            .iter()
-            .map(|target| target.entity.clone())
-            .collect::<Vec<_>>(),
-        vec![shape_aspect("pattern")]
-    );
-    assert_eq!(projection.unresolved_position_targets, 1);
-    let mut losses = Vec::new();
-    projection.append_losses(&mut losses);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
-}
-
-#[test]
-fn position_pattern_reference_class_mismatch_preserves_pattern_aspect() {
-    let compound = compound_hole_fixture(&[("cylinder", "GdtCylinder")], &[], &["schema:508"]);
-    let pattern = pattern_fixture(&[("hole", "GdtCompoundHole")]);
-    let features = vec![
-        ("pattern".into(), pattern),
-        ("hole".into(), compound),
-        ("cylinder".into(), cad_feature("GdtCylinder", "schema:508")),
-    ];
-    let index = target_features(&features);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut position = position_target("pattern");
-    position
-        .features
-        .references
-        .first_mut()
-        .expect("position target reference")
-        .class = reference("pattern", "GdtPlane").class;
-
-    assert_eq!(
-        target_selection(&ctx, &position, &index, None),
-        (Some(vec![shape_aspect("pattern")]), true)
-    );
-
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    for (id, feature) in &features {
-        root.features
-            .references
-            .push(reference(id, crate::swift::short_class(&feature.class)));
-        root.features.entities.push(feature.clone());
-    }
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A91", "GdtPosition"));
-    root.annotations.entities.push(position);
-    let projection = project_with_topology(&ctx, &root, None, &[])
-        .expect("mismatched pattern reference stays a projection result");
-    let [annotation] = projection.annotations.as_slice() else {
-        panic!("position annotation is retained")
-    };
-    assert_eq!(
-        annotation
-            .targets
-            .iter()
-            .map(|target| target.entity.clone())
-            .collect::<Vec<_>>(),
-        vec![shape_aspect("pattern")]
-    );
-    assert_eq!(projection.unresolved_position_targets, 1);
-    let mut losses = Vec::new();
-    projection.append_losses(&mut losses);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
 }
 
 #[test]
@@ -1011,8 +870,6 @@ fn malformed_position_pattern_class_edges_preserve_pattern_aspect() {
             ("hole".into(), compound),
             ("cylinder".into(), cad_feature("GdtCylinder", "schema:509")),
         ];
-        let feature_index = target_features(&features);
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut position = position_target("pattern");
         position
             .features
@@ -1020,45 +877,7 @@ fn malformed_position_pattern_class_edges_preserve_pattern_aspect() {
             .first_mut()
             .expect("position target reference")
             .class = reference("pattern", "GdtPattern").class;
-        assert_eq!(
-            target_selection(&ctx, &position, &feature_index, None),
-            (Some(vec![shape_aspect("pattern")]), true)
-        );
-
-        let mut root = Entity {
-            class: ROOT_CLASS.into(),
-            ..Entity::default()
-        };
-        for (id, feature) in &features {
-            root.features
-                .references
-                .push(reference(id, crate::swift::short_class(&feature.class)));
-            root.features.entities.push(feature.clone());
-        }
-        position.doubles.insert("Tolerance".into(), 0.1);
-        root.annotations
-            .references
-            .push(reference(&format!("A{index}"), "GdtPosition"));
-        root.annotations.entities.push(position);
-        let projection = project_with_topology(&ctx, &root, None, &[])
-            .expect("malformed pattern classes stay a projection result");
-        let [annotation] = projection.annotations.as_slice() else {
-            panic!("position annotation is retained")
-        };
-        assert_eq!(
-            annotation
-                .targets
-                .iter()
-                .map(|target| target.entity.clone())
-                .collect::<Vec<_>>(),
-            vec![shape_aspect("pattern")]
-        );
-        assert_eq!(projection.unresolved_position_targets, 1);
-        let mut losses = Vec::new();
-        projection.append_losses(&mut losses);
-        assert!(losses
-            .iter()
-            .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
+        assert_position_kept_unresolved(&features, position, None, &format!("A{index}"), "pattern");
     }
 }
 
@@ -1088,8 +907,6 @@ fn duplicate_position_pattern_subfeature_names_preserve_pattern_aspect() {
         ("hole-a".into(), entity("GdtCompoundHole")),
         ("hole-b".into(), entity("GdtCompoundHole")),
     ];
-    let feature_index = target_features(&features);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut position = position_target("pattern");
     position
         .features
@@ -1097,45 +914,8 @@ fn duplicate_position_pattern_subfeature_names_preserve_pattern_aspect() {
         .first_mut()
         .expect("position target reference")
         .class = reference("pattern", "GdtPattern").class;
-    assert_eq!(
-        target_selection(&ctx, &position, &feature_index, None),
-        (Some(vec![shape_aspect("pattern")]), true)
-    );
 
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    for (id, feature) in &features {
-        root.features
-            .references
-            .push(reference(id, crate::swift::short_class(&feature.class)));
-        root.features.entities.push(feature.clone());
-    }
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A89", "GdtPosition"));
-    root.annotations.entities.push(position);
-    let projection = project_with_topology(&ctx, &root, None, &[])
-        .expect("duplicate pattern relation names stay a projection result");
-    let [annotation] = projection.annotations.as_slice() else {
-        panic!("position annotation is retained")
-    };
-    assert_eq!(
-        annotation
-            .targets
-            .iter()
-            .map(|target| target.entity.clone())
-            .collect::<Vec<_>>(),
-        vec![shape_aspect("pattern")]
-    );
-    assert_eq!(projection.unresolved_position_targets, 1);
-    let mut losses = Vec::new();
-    projection.append_losses(&mut losses);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
+    assert_position_kept_unresolved(&features, position, None, "A89", "pattern");
 }
 
 #[test]
@@ -1145,14 +925,10 @@ fn position_compound_hole_uses_child_ids_and_preserves_unknown_aggregate_ids() {
         ("hole".into(), compound),
         ("cylinder".into(), cad_feature("GdtCylinder", "schema:503")),
     ];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(503, vec![face_target("503")]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let position = position_target("hole");
+    let topology = face_topology(&[503]);
 
     assert_eq!(
-        target_selection(&ctx, &position, &index, Some(&topology)),
+        select_targets(&features, &position_target("hole"), Some(&topology)),
         (
             Some(vec![face_target("503"), shape_aspect("schema:999")]),
             true
@@ -1173,19 +949,12 @@ fn non_position_annotations_keep_generic_compound_hole_targets() {
         ("floor".into(), cad_feature("GdtPlane", "schema:602")),
         ("support".into(), cad_feature("GdtPlane", "schema:603")),
     ];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    for suffix in [601, 602, 603] {
-        topology
-            .entries
-            .insert(suffix, vec![face_target(&suffix.to_string())]);
-    }
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let topology = face_topology(&[601, 602, 603]);
     let mut annotation = position_target("hole");
     annotation.class = "PrizMetrik.GdtAnalysis.GdtFlatness".into();
 
     assert_eq!(
-        target_selection(&ctx, &annotation, &index, Some(&topology)),
+        select_targets(&features, &annotation, Some(&topology)),
         (
             Some(vec![
                 face_target("601"),
@@ -1208,9 +977,7 @@ fn generic_target_walk_preserves_per_feature_duplicate_behavior() {
         .related
         .push(cad_reference_collection(&["schema:610"]));
     let features = vec![("first".into(), first), ("second".into(), second)];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(610, vec![face_target("610")]);
+    let topology = face_topology(&[610]);
     let mut annotation = entity("GdtFlatness");
     annotation
         .features
@@ -1222,12 +989,7 @@ fn generic_target_walk_preserves_per_feature_duplicate_behavior() {
         .push(reference("second", "GdtCylinder"));
 
     assert_eq!(
-        target_selection(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &annotation,
-            &index,
-            Some(&topology),
-        ),
+        select_targets(&features, &annotation, Some(&topology)),
         (Some(vec![face_target("610"), face_target("610")]), false)
     );
 }
@@ -1251,10 +1013,7 @@ fn position_compound_and_generic_leaf_duplicates_are_order_independent() {
             cad_feature("GdtCylinder", "schema:612"),
         ),
     ];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(612, vec![face_target("612")]);
-    topology.entries.insert(613, vec![face_target("613")]);
+    let topology = face_topology(&[612, 613]);
     let orders = [
         [
             ("first", "GdtCylinder"),
@@ -1291,12 +1050,7 @@ fn position_compound_and_generic_leaf_duplicates_are_order_independent() {
             ]
         };
         assert_eq!(
-            target_selection(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                &position,
-                &index,
-                Some(&topology),
-            ),
+            select_targets(&features, &position, Some(&topology)),
             (Some(expected), false)
         );
     }
@@ -1305,9 +1059,7 @@ fn position_compound_and_generic_leaf_duplicates_are_order_independent() {
 #[test]
 fn position_non_compound_leaf_keeps_generic_targets() {
     let features = vec![("cylinder".into(), cad_feature("GdtCylinder", "schema:611"))];
-    let index = target_features(&features);
-    let mut topology = TopologyIdentityIndex::default();
-    topology.entries.insert(611, vec![face_target("611")]);
+    let topology = face_topology(&[611]);
     let mut position = position_target("cylinder");
     *position
         .features
@@ -1316,12 +1068,7 @@ fn position_non_compound_leaf_keeps_generic_targets() {
         .expect("position target reference") = reference("cylinder", "GdtCylinder");
 
     assert_eq!(
-        target_selection(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &position,
-            &index,
-            Some(&topology),
-        ),
+        select_targets(&features, &position, Some(&topology)),
         (Some(vec![face_target("611")]), false)
     );
 }
@@ -1436,35 +1183,18 @@ fn malformed_position_compound_hole_ownership_retains_semantic_pmi() {
             ("cylinder".into(), cad_feature("GdtCylinder", "schema:504")),
             ("unknown".into(), cad_feature("GdtSphere", "schema:505")),
         ];
-        let index = target_features(&features);
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let position = position_target("hole");
         assert_eq!(
-            target_selection(&ctx, &position, &index, None),
+            select_targets(&features, &position, None),
             (Some(vec![shape_aspect("hole")]), true)
         );
 
-        let mut root = Entity {
-            class: ROOT_CLASS.into(),
-            ..Entity::default()
-        };
-        for (id, feature) in &features {
-            root.features
-                .references
-                .push(reference(id, crate::swift::short_class(&feature.class)));
-            root.features.entities.push(feature.clone());
-        }
-        let mut position = position_target("hole");
-        position.doubles.insert("Tolerance".into(), 0.1);
-        root.annotations
-            .references
-            .push(reference("A99", "GdtPosition"));
-        root.annotations.entities.push(position);
+        let mut root = feature_root(&features);
+        push_position(&mut root, "A99", position);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let projection = project_with_topology(&ctx, &root, None, &[])
             .expect("malformed target ownership stays a projection result");
-        let [annotation] = projection.annotations.as_slice() else {
-            panic!("position annotation is retained")
-        };
+        let annotation = assert_retained_position(&projection, "hole");
         assert!(matches!(
             &annotation.definition,
             PmiDefinition::GeometricTolerance {
@@ -1472,16 +1202,7 @@ fn malformed_position_compound_hole_ownership_retains_semantic_pmi() {
                 ..
             }
         ));
-        assert_eq!(
-            annotation
-                .targets
-                .iter()
-                .map(|target| target.entity.clone())
-                .collect::<Vec<_>>(),
-            vec![shape_aspect("hole")]
-        );
         assert!(projection.unsupported.is_empty());
-        assert_eq!(projection.unresolved_position_targets, 1);
         let mut losses = Vec::new();
         projection.append_losses(&mut losses);
         assert_eq!(losses.len(), 1);
@@ -1512,53 +1233,20 @@ fn position_compound_hole_without_applied_cylinder_retains_semantic_pmi() {
             (child_id.into(), cad_feature(child_class, child_identifier)),
             ("support".into(), cad_feature("GdtPlane", "schema:802")),
         ];
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let position = position_target("hole");
-        let mut topology = TopologyIdentityIndex::default();
-        topology
-            .entries
-            .insert(suffix, vec![face_target(&suffix.to_string())]);
+        let topology = face_topology(&[suffix]);
         assert_eq!(
-            target_selection(
-                &ctx,
-                &position,
-                &target_features(&features),
-                Some(&topology),
-            ),
+            select_targets(&features, &position, Some(&topology)),
             (Some(vec![shape_aspect("hole")]), true)
         );
 
-        let mut root = Entity {
-            class: ROOT_CLASS.into(),
-            ..Entity::default()
-        };
-        for (id, feature) in &features {
-            root.features
-                .references
-                .push(reference(id, crate::swift::short_class(&feature.class)));
-            root.features.entities.push(feature.clone());
-        }
-        let mut position = position_target("hole");
-        position.doubles.insert("Tolerance".into(), 0.1);
-        root.annotations
-            .references
-            .push(reference("A98", "GdtPosition"));
-        root.annotations.entities.push(position);
+        let mut root = feature_root(&features);
+        push_position(&mut root, "A98", position);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let projection = project_with_topology(&ctx, &root, Some(&topology), &[])
             .expect("plane-only or cone-only target selection stays a projection result");
-        let [annotation] = projection.annotations.as_slice() else {
-            panic!("position annotation is retained")
-        };
-        assert_eq!(
-            annotation
-                .targets
-                .iter()
-                .map(|target| target.entity.clone())
-                .collect::<Vec<_>>(),
-            vec![shape_aspect("hole")]
-        );
+        assert_retained_position(&projection, "hole");
         assert!(projection.unsupported.is_empty());
-        assert_eq!(projection.unresolved_position_targets, 1);
         let mut losses = Vec::new();
         projection.append_losses(&mut losses);
         assert_eq!(
@@ -1596,62 +1284,9 @@ fn compound_hole_applied_and_cad_reference_caps_retain_position_and_record_the_c
         );
         assert_eq!(feature_index.caps().work, 1, "work limit {work_limit}");
 
-        let mut root = Entity {
-            class: ROOT_CLASS.into(),
-            ..Entity::default()
-        };
-        for (id, feature) in &features {
-            root.features
-                .references
-                .push(reference(id, crate::swift::short_class(&feature.class)));
-            root.features.entities.push(feature.clone());
-        }
-        root.annotations
-            .references
-            .push(reference("A97", "GdtPosition"));
-        root.annotations.entities.push(position.clone());
-        let projection_index = crate::swift::FeatureIndex::with_work_limit(
-            root.features
-                .references
-                .iter()
-                .zip(&root.features.entities)
-                .map(|(reference, feature)| (reference.id.as_str(), feature))
-                .collect(),
-            work_limit,
-        );
-        let projection = crate::swift::project_with_feature_index_and_displays(
-            &ctx,
-            &root,
-            None,
-            &[],
-            &projection_index,
-            &[],
-            &[],
-        )
-        .expect("relation cap preserves the position annotation");
-        let [annotation] = projection.annotations.as_slice() else {
-            panic!("position annotation is retained")
-        };
-        assert_eq!(
-            annotation
-                .targets
-                .iter()
-                .map(|target| target.entity.clone())
-                .collect::<Vec<_>>(),
-            vec![shape_aspect("hole")]
-        );
-        assert!(projection.unsupported.is_empty());
-        assert_eq!(projection.unresolved_position_targets, 1);
-        assert_eq!(projection.walk_caps.work, 1);
-        let mut losses = Vec::new();
-        projection.append_losses(&mut losses);
-        assert_eq!(losses.len(), 2, "work limit {work_limit}");
-        assert!(losses
-            .iter()
-            .any(|loss| { loss.code.local_code() == "pmi.swift-feature-walk-capped" }));
-        assert!(losses
-            .iter()
-            .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
+        let mut root = feature_root(&features);
+        push_position(&mut root, "A97", position.clone());
+        assert_position_retained_at_cap(&root, work_limit);
     }
 }
 
@@ -1711,66 +1346,10 @@ fn compound_hole_applied_child_scan_cap_retains_position_and_records_the_cap() {
             .zip(identifiers)
             .map(|((id, class), identifier)| ((*id).into(), cad_feature(class, identifier))),
     );
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    for (id, feature) in &features {
-        root.features
-            .references
-            .push(reference(id, crate::swift::short_class(&feature.class)));
-        root.features.entities.push(feature.clone());
-    }
-    let mut position = position_target("hole");
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A93", "GdtPosition"));
-    root.annotations.entities.push(position);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let feature_index = crate::swift::FeatureIndex::with_work_limit(
-        root.features
-            .references
-            .iter()
-            .zip(&root.features.entities)
-            .map(|(reference, feature)| (reference.id.as_str(), feature))
-            .collect(),
-        11,
-    );
+    let mut root = feature_root(&features);
+    push_position(&mut root, "A93", position_target("hole"));
 
-    let projection = crate::swift::project_with_feature_index_and_displays(
-        &ctx,
-        &root,
-        None,
-        &[],
-        &feature_index,
-        &[],
-        &[],
-    )
-    .expect("applied-child work cap is a projection result");
-    let [annotation] = projection.annotations.as_slice() else {
-        panic!("position annotation is retained")
-    };
-    assert_eq!(
-        annotation
-            .targets
-            .iter()
-            .map(|target| target.entity.clone())
-            .collect::<Vec<_>>(),
-        vec![shape_aspect("hole")]
-    );
-    assert!(projection.unsupported.is_empty());
-    assert_eq!(projection.unresolved_position_targets, 1);
-    assert_eq!(projection.walk_caps.work, 1);
-    let mut losses = Vec::new();
-    projection.append_losses(&mut losses);
-    assert_eq!(losses.len(), 2);
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-feature-walk-capped" }));
-    assert!(losses
-        .iter()
-        .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
+    assert_position_retained_at_cap(&root, 11);
 }
 
 #[test]
@@ -1797,37 +1376,16 @@ fn multi_compound_pattern_global_cap_keeps_existing_unsupported_behavior() {
             cad_feature("GdtCylinder", "schema:911"),
         ),
     ];
-    let mut root = Entity {
-        class: ROOT_CLASS.into(),
-        ..Entity::default()
-    };
-    for (id, feature) in &features {
-        root.features
-            .references
-            .push(reference(id, crate::swift::short_class(&feature.class)));
-        root.features.entities.push(feature.clone());
-    }
+    let mut root = feature_root(&features);
     let mut position = position_target("pattern");
     *position
         .features
         .references
         .first_mut()
         .expect("position target reference") = reference("pattern", "GdtPattern");
-    position.doubles.insert("Tolerance".into(), 0.1);
-    root.annotations
-        .references
-        .push(reference("A96", "GdtPosition"));
-    root.annotations.entities.push(position);
+    push_position(&mut root, "A96", position);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let feature_index = crate::swift::FeatureIndex::with_work_limit(
-        root.features
-            .references
-            .iter()
-            .zip(&root.features.entities)
-            .map(|(reference, feature)| (reference.id.as_str(), feature))
-            .collect(),
-        15,
-    );
+    let feature_index = root_feature_index(&root, 15);
 
     let projection = crate::swift::project_with_feature_index_and_displays(
         &ctx,

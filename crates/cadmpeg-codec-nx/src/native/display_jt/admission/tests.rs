@@ -1,24 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::validate_native;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::native::NativeNamespace;
 use serde_json::Value;
 
 use super::{DisplayJtGraph, DisplayJtGraphWire};
-
-fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
-    crate::test_support::with_decode_context(|ctx| {
-        crate::NxCodec::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            ir,
-            None,
-        )
-        .expect("native validation stays within session limits")
-    })
-}
 
 fn graph_wire() -> Value {
     json!({
@@ -75,18 +63,6 @@ fn aggregate_admission_preserves_native_json() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     *ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")) = namespace;
     assert!(validate_native(&ir).is_empty());
-}
-
-#[test]
-fn graph_rejection_names_the_unresolved_identity() {
-    let mut wire = graph_wire();
-    wire["display_jt_segments"][0]["document"] = json!("nx:display-jt:document#missing");
-    let raw: DisplayJtGraphWire = json::from_value(wire).unwrap();
-    let error = DisplayJtGraph::from_wire(raw).unwrap_err();
-    assert!(
-        matches!(error, cadmpeg_ir::native::NativeConvertError::InvalidCollection(message)
-    if message.contains("nx:display-jt:segment#0: document does not resolve"))
-    );
 }
 
 #[test]

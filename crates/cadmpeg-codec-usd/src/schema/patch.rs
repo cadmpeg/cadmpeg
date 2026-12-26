@@ -11,42 +11,31 @@ use crate::stage::{Prim, Resolved};
 pub(crate) struct TrimCurve {
     pub(crate) degree: u32,
     pub(crate) knots: Vec<f64>,
-    /// Parameter-space positions `(u, v)`.
     pub(crate) points: Vec<[f64; 2]>,
     pub(crate) weights: Vec<f64>,
     pub(crate) range: Option<[f64; 2]>,
 }
 
-/// A patch read in scene units, its grid in rows of constant `u` index.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PatchData {
     pub(crate) u_degree: u32,
     pub(crate) v_degree: u32,
     pub(crate) u_knots: Vec<f64>,
     pub(crate) v_knots: Vec<f64>,
-    /// `rows[i][j]` is the control point at U index `i` and V index `j`.
     pub(crate) rows: Vec<Vec<[f64; 3]>>,
     pub(crate) weights: Option<Vec<Vec<f64>>>,
     pub(crate) left_handed: bool,
-    /// The authored `uRange` and `vRange`.
     pub(crate) ranges: [Option<[f64; 2]>; 2],
-    /// Trim loops, each a list of curves.
     pub(crate) trims: Vec<Vec<TrimCurve>>,
-    /// The trim attributes do not describe their curves.
     pub(crate) trims_malformed: bool,
 }
 
-/// The count that attribute `name` states: undecoded where the prim states
-/// none, unreadable where the value is malformed or negative.
 fn count(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Result<usize, Cause> {
     let since = issues.malformed.len();
     let value = integer(prim, name, issues).ok_or_else(|| issues.cause_since(since))?;
     index(value).ok_or(Cause::Unreadable)
 }
 
-/// Reads a `NurbsPatch` prim, or returns why it states no surface: it is
-/// unreadable where a value is malformed or its counts and arrays disagree,
-/// and undecoded where it states no value that the surface needs.
 pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<PatchData, Cause> {
     let u_count = count(prim, "uVertexCount", issues)?;
     let v_count = count(prim, "vVertexCount", issues)?;
@@ -105,7 +94,6 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<PatchData, Ca
     })
 }
 
-/// The trim loops of a patch and whether the trim attributes are malformed.
 fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
     let Some(loop_counts) = integers(prim, "trimCurve:counts", issues) else {
         return (Vec::new(), false);

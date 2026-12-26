@@ -4,6 +4,8 @@ use super::test_fixtures::{
     acis_sphere_kernel_stream, primary_envelope_fixture_with_design_version, push_u16, push_u32,
     push_utf16,
 };
+use crate::test_support::reference_list::push_reference_list;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn guid(value: &str) -> [u8; 16] {
     std::array::from_fn(|index| {
@@ -20,25 +22,13 @@ fn packed(index: u32) -> u32 {
 }
 
 fn references(bytes: &mut Vec<u8>, values: &[u32]) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
-    let count = u32::try_from(values.len()).expect("synthetic count");
-    push_u32(bytes, count);
-    if count != 0 {
-        push_u32(bytes, count);
-        push_u32(bytes, 0);
-    }
-    for &index in values {
-        push_u32(bytes, packed(index));
-    }
+    let packed: Vec<_> = values.iter().map(|&index| packed(index)).collect();
+    push_reference_list(bytes, &packed);
 }
 
 fn header() -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 16);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:0 u16:16 u32:0 u32:0");
     bytes
 }
 
@@ -95,13 +85,9 @@ fn unit(base: u32) -> Vec<u8> {
     for value in [3, 0x3000] {
         push_u16(&mut bytes, value);
     }
-    push_u32(&mut bytes, 1);
-    push_u16(&mut bytes, 1);
-    push_u16(&mut bytes, 0);
+    push_fields(&mut bytes, "u32:1 u16:1 u16:0");
     push_u32(&mut bytes, packed(base));
-    push_u16(&mut bytes, 3);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:3 u16:0x3000 u32:0");
     bytes.push(1);
     push_u32(&mut bytes, 0);
     bytes
@@ -144,10 +130,6 @@ pub(crate) fn offset_fixture_with_controls(
     operation: u16,
 ) -> Vec<u8> {
     build_fixture(slot_two, slot_sixteen, operation, true, 19)
-}
-
-pub(crate) fn offset_fixture_at_version(version: u8) -> Vec<u8> {
-    build_fixture(false, true, 3, true, version)
 }
 
 fn build_fixture(
@@ -310,11 +292,7 @@ fn build_fixture(
         }
         face.extend_from_slice(&(-1i32).to_le_bytes());
         let mut dimension = Vec::new();
-        push_u32(&mut dimension, 0);
-        push_u16(&mut dimension, 16);
-        push_u32(&mut dimension, 0x3000_0002);
-        push_u32(&mut dimension, 0);
-        dimension.extend_from_slice(&[0; 5]);
+        push_fields(&mut dimension, "u32:0 u16:16 u32:0x30000002 u32:0 00*5");
         push_u32(&mut dimension, packed(26));
         records.extend([
             (guid("f1b2bc24d01121dd0008d0bc0663dc09"), faces),

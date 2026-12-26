@@ -2,36 +2,55 @@
 //! The operation of each compact feature class (`catia.md` §7.3.2, Feature
 //! classes).
 
-use crate::operation::{BooleanKind, Curve, Effect, Operation};
+use cadmpeg_ir::design::feature::OperationFamily;
 
-/// The class of a sketch record.
+use crate::operation::{BooleanKind, Curve, Effect, Operation, PrincipalPlane};
+
 pub(crate) const SKETCH: &str = "PRTSketch";
 
-/// The class of the part's own planes and of a plane its tree lists with no
-/// construction kind.
+pub(crate) const EARLY_SKETCH: &str = "Sketch";
+
+pub(crate) const SKETCH_SUPPORTS: [&str; 2] = ["SketchSupport", "AbsoluteAxis"];
+
+pub(crate) fn is_sketch(class: &str) -> bool {
+    matches!(class, SKETCH | EARLY_SKETCH)
+}
+
+/// The class of the record that holds a pattern's copies of its features.
+pub(crate) const GENERATIVE_TOOL: &str = "GenerativeTool";
+
+pub(crate) const STORED_SOLID: &str = "Solid";
+
 pub(crate) const PLANE: &str = "GSMPlane";
 
-/// The classes of plane records.
-pub(crate) const PLANES: [&str; 9] = [
+pub(crate) const EXTREMUM: &str = "GSMExtremum";
+
+pub(crate) const RESULT_LIST: &str = "GSMMultiSel";
+
+pub(crate) const AXIS_SYSTEM: &str = "AxisSystem";
+
+pub(crate) const PRINCIPAL_PLANES: [&str; 3] = ["xy-plane", "yz-plane", "zx-plane"];
+
+pub(crate) const PLANES: [&str; 11] = [
     PLANE,
     "GSMPlane2Lines",
+    "GSMPlane3Points",
     "GSMPlaneAngle",
     "GSMPlaneBetween",
     "GSMPlaneEquation",
+    "GSMPlaneMean",
     "GSMPlaneNormal",
     "GSMPlaneOffset",
     "GSMPlaneOffsetPt",
     "GSMPlaneTangent",
 ];
 
-/// The operation of each feature class. A class with none here holds no
-/// operation the decoder knows.
-pub(super) fn operation(class: &str) -> Operation {
+pub(crate) fn operation(class: &str) -> Operation {
     match class {
-        SKETCH => Operation::UnreadSketch,
+        SKETCH | EARLY_SKETCH => Operation::UnreadSketch,
         "GSMPoint" | "GSMPointBetween" | "GSMPointCenter" | "GSMPointCoord" | "GSMPointOnCurve"
-        | "GSMPointOnPlane" | "GSMPointOnSurface" => Operation::Point,
-        "AxisSystem" => Operation::AxisSystem,
+        | "GSMPointOnPlane" | "GSMPointOnSurface" | EXTREMUM => Operation::Point,
+        AXIS_SYSTEM => Operation::AxisSystem,
         "GSMLine" | "GSMLinePtDir" | "GSMLinePtPt" | "GSMAxisLine" => Operation::Curve(Curve::Line),
         "GSMHelix" => Operation::Curve(Curve::Helix),
         "GSMSpiral" => Operation::Curve(Curve::Spiral),
@@ -40,11 +59,9 @@ pub(super) fn operation(class: &str) -> Operation {
         "GSMCombine" => Operation::Curve(Curve::Combined),
         "Pad" => Operation::Extrude {
             effect: Effect::Add,
-            profile: None,
         },
-        "Pocket" => Operation::Extrude {
+        "Pocket" | "CATSmCutOut" => Operation::Extrude {
             effect: Effect::Remove,
-            profile: None,
         },
         "GSMExtrude" => Operation::SurfaceExtrude,
         "Shaft" => Operation::Revolve {
@@ -60,40 +77,54 @@ pub(super) fn operation(class: &str) -> Operation {
             effect: Effect::Remove,
         },
         "Stiffener" => Operation::Stiffener,
-        "GSMLoft" => Operation::Loft,
-        "EdgeFillet" => Operation::EdgeFillet,
+        "GSMLoft" | "GSMBlend" => Operation::Loft,
+        "EdgeFillet" | "CATSmCorner" => Operation::EdgeFillet,
         "TritangentFillet" => Operation::TritangentFillet,
-        "Chamfer" => Operation::Chamfer,
+        "FaceFillet" => Operation::FaceFillet,
+        "Chamfer" | "CATSmChamfer" => Operation::Chamfer,
         "Shell" => Operation::Shell,
         "Draft" => Operation::Draft,
         "ThickSurface" => Operation::ThickSurface,
         "GSMOffset" => Operation::OffsetSurface,
         "Thickness" => Operation::Thickness,
-        "Hole" | "CATSm_Hole3D" => Operation::Hole,
+        "Hole" | "CATSm_Hole3D" | "CATSmHole" => Operation::Hole,
+        "xy-plane" => Operation::Origin {
+            plane: PrincipalPlane::Xy,
+        },
+        "yz-plane" => Operation::Origin {
+            plane: PrincipalPlane::Yz,
+        },
+        "zx-plane" => Operation::Origin {
+            plane: PrincipalPlane::Zx,
+        },
         "Thread" => Operation::Thread,
-        "RectPattern" | "CircPattern" | "UserPattern" | "Mirror" => Operation::Pattern,
+        "RectPattern" | "CircPattern" | "UserPattern" | "Mirror" | "CATSHM_RectPattern"
+        | "CATSHM_CircPattern" | "CATSHM_Mirror" => Operation::Pattern,
         "UdfFeature" => Operation::Template,
         "Split" => Operation::Split,
         "GSMSplit" => Operation::SurfaceSplit,
         "GSMTrim" => Operation::Trim,
         "RemoveFace" => Operation::RemoveFace,
-        "GSMFill" => Operation::Fill,
-        "GSMAssemble" => Operation::Join,
+        "GSMFill" | "StFillFeature" => Operation::Fill,
+        "GSMAssemble" | "GSMHealing" => Operation::Join,
         "CloseSurface" => Operation::CloseSurface,
         "SewSurface" => Operation::SewSurface,
-        "GSMExtract" | "GSMBoundary" => Operation::Extract,
+        "GSMExtract" | "GSMMultiExtract" | "GSMBoundary" | "GSMNear" | "GSMInverse" => {
+            Operation::Extract
+        }
         "GSMExtrapol" => Operation::Extrapolate,
-        "GSMTranslate" | "GSMRotate" | "GSMSymmetry" => Operation::Transform,
+        "GSMTranslate" | "GSMRotate" | "GSMSymmetry" | "GSMScaling" | "GSMAxisToAxis" => {
+            Operation::Transform
+        }
+        "GSMSweep" => Operation::Shape(OperationFamily::Sweep),
+        "GSMRevol" => Operation::Shape(OperationFamily::Revolve),
+        "GSMFillet" => Operation::Shape(OperationFamily::Fillet),
+        "GSMCircle" | "GSMCurve" | "GSMCorner" | "GSMCurvePar" | "GSMConnect"
+        | "GSMCurveSmooth" | "St3DCurveFeature" => Operation::Shape(OperationFamily::Curve),
+        "GSMBiDim" | "GSMMonoDim" | "GSMZeroDim" => Operation::Stored,
+        STORED_SOLID => Operation::StoredSolid,
         "CATSmd_Wall" => Operation::Wall,
-        "ShePart"
-        | "PredefinedFlange"
-        | "CATSmd_Stamp"
-        | "CATSmCorner"
-        | "CATSmCutOut"
-        | "CATSmd_Extrusion"
-        | "CATSmd_NewWallOnEdge"
-        | "CATSm_ExtrudedHolePunch"
-        | "CATSmd_BendExtremity" => Operation::SheetMetal,
+        class if SHEET_METAL.contains(&class) => Operation::SheetMetal,
         class if PLANES.contains(&class) => Operation::Plane,
         class => boolean(class).map_or_else(
             || Operation::Native {
@@ -104,8 +135,44 @@ pub(super) fn operation(class: &str) -> Operation {
     }
 }
 
-/// The solid feature classes: a set that lists one of them is a body.
-pub(super) const BODY_FEATURES: [&str; 21] = [
+pub(crate) fn states_datum(class: &str) -> bool {
+    matches!(class, "GSMPoint" | PLANE | AXIS_SYSTEM | "GSMLine") || defines_itself(class)
+}
+
+pub(super) fn defines_itself(class: &str) -> bool {
+    !matches!(class, "GSMPoint" | PLANE | "GSMLine")
+        && matches!(
+            operation(class),
+            Operation::Point | Operation::Plane | Operation::Curve(Curve::Line)
+        )
+}
+
+pub(super) const SHEET_METAL: [&str; 22] = [
+    "ShePart",
+    "PredefinedFlange",
+    "CATSmd_Stamp",
+    "CATSmCorner",
+    "CATSmChamfer",
+    "CATSmCutOut",
+    "CATSmHole",
+    "CATSm_Hole3D",
+    "CATSmd_Extrusion",
+    "CATSmd_Wall",
+    "CATSmd_NewWallOnEdge",
+    "CATSmd_WallOnEdge",
+    "CATSma_Web",
+    "CATSmd_Bend",
+    "CATSm_FlatBend",
+    "CATSm_Unfold",
+    "CATSm_Fold",
+    "CATSm_ExtrudedHolePunch",
+    "CATSmd_BendExtremity",
+    "CATSHM_RectPattern",
+    "CATSHM_CircPattern",
+    "CATSHM_Mirror",
+];
+
+pub(super) const BODY_FEATURES: [&str; 22] = [
     "Pad",
     "Pocket",
     "Shaft",
@@ -116,6 +183,7 @@ pub(super) const BODY_FEATURES: [&str; 21] = [
     "Stiffener",
     "EdgeFillet",
     "TritangentFillet",
+    "FaceFillet",
     "Chamfer",
     "Draft",
     "Shell",
@@ -129,7 +197,6 @@ pub(super) const BODY_FEATURES: [&str; 21] = [
     "Mirror",
 ];
 
-/// The combination of a Boolean feature class.
 pub(crate) fn boolean(class: &str) -> Option<BooleanKind> {
     match class {
         "Add" => Some(BooleanKind::Add),
@@ -140,7 +207,6 @@ pub(crate) fn boolean(class: &str) -> Option<BooleanKind> {
     }
 }
 
-/// The class of a record that a compact class names. A blank entry names none.
 pub(crate) fn read(name: &str) -> Option<&str> {
     (!name.trim().is_empty()).then_some(name)
 }

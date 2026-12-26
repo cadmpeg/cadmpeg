@@ -25,11 +25,12 @@ pub(super) fn classes(names: &[&'static str]) -> Vec<&'static str> {
         .collect()
 }
 
-pub(crate) fn extent_document(
+fn extent_document_as(
     function: &str,
     frame: &ProfileFrame,
     members: &[Member2d],
     slots: Slots,
+    form: ProfileForm,
 ) -> Vec<u8> {
     super::extent_document_with_classes(
         function,
@@ -38,7 +39,7 @@ pub(crate) fn extent_document(
         slots,
         &[],
         &classes(&super::EXTENT_CLASSES),
-        ProfileForm::Current,
+        form,
     )
 }
 
@@ -61,7 +62,6 @@ pub(super) enum ProfileForm {
     Current,
     Extended,
     Both,
-    WrongMarkers,
 }
 
 pub(super) fn profile_body(frame: &ProfileFrame, members: u32, plane: u32) -> Vec<u8> {
@@ -82,34 +82,10 @@ pub(crate) fn extended_extent_document(
     slots: Slots,
     current_reference: bool,
 ) -> Vec<u8> {
-    super::extent_document_with_classes(
-        function,
-        frame,
-        members,
-        slots,
-        &[],
-        &classes(&super::EXTENT_CLASSES),
-        if current_reference {
-            ProfileForm::Both
-        } else {
-            ProfileForm::Extended
-        },
-    )
-}
-
-pub(crate) fn invalid_extended_extent_document(
-    function: &str,
-    frame: &ProfileFrame,
-    members: &[Member2d],
-    slots: Slots,
-) -> Vec<u8> {
-    super::extent_document_with_classes(
-        function,
-        frame,
-        members,
-        slots,
-        &[],
-        &classes(&super::EXTENT_CLASSES),
-        ProfileForm::WrongMarkers,
-    )
+    let form = if current_reference {
+        ProfileForm::Both
+    } else {
+        ProfileForm::Extended
+    };
+    extent_document_as(function, frame, members, slots, form)
 }

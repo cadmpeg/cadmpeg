@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scene rows compose with document occurrence ownership and archive scope.
 
-use crate::records::scene::SceneBinding;
 use crate::test_support::scene::{override_row, with_world};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::scene::SceneBinding;
 
 #[test]
 fn native_scene_visibility_preserves_geometry_and_the_source_image() {
@@ -126,4 +127,86 @@ fn scene_fully_tagged_local_paths_bind_without_changing_stored_placements() {
         original.ir().design.features,
         displayed.ir().design.features
     );
+}
+
+fn bind_below_the_external_occurrence(
+    bytes: Vec<u8>,
+) -> (
+    cadmpeg_test_support::EditableDecodeResult,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let decoded = super::decode(with_world(bytes, &override_row(&[3, 17, 3, 29])));
+    let mut ir = decoded.ir().clone();
+    let [occurrence] = ir.model.occurrences.as_slice() else {
+        panic!("one external occurrence: {:?}", ir.model.occurrences)
+    };
+    let carrier = occurrence.native_ref.as_ref().unwrap().as_str().to_owned();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut losses = Vec::new();
+    crate::scene::bind(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &crate::scene::Sources::from([(carrier, [3, 17])]),
+        &std::collections::BTreeMap::new(),
+        &mut losses,
+    )
+    .unwrap();
+    (decoded, losses)
+}
+
+#[test]
+fn a_row_of_an_unread_document_is_charged_with_and_without_an_assembly() {
+    use crate::loss::F3dLossCode;
+    use crate::test_support::assembly_fixture::{f3d_without_brep_with_xref_placement, XREF_ROLE};
+    for assembly in [false, true] {
+        let doc_type = if assembly {
+            "assembly-design"
+        } else {
+            "part-design"
+        };
+        let mut bytes = f3d_without_brep_with_xref_placement(
+            doc_type,
+            "root.f3d",
+            "child.f3d",
+            XREF_ROLE,
+            crate::xref::IDENTITY_ROWS,
+        );
+        if !assembly {
+            bytes = with_own_brep(bytes);
+        }
+        let (decoded, losses) = bind_below_the_external_occurrence(bytes);
+        assert_eq!(decoded.ir().geometry.bodies.is_empty(), assembly);
+        assert_eq!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == F3dLossCode::AssemblyComponentsExternal.kind()),
+            assembly
+        );
+        assert_eq!(losses.len(), 1, "{losses:?}");
+        assert_eq!(
+            losses[0].code,
+            F3dLossCode::SceneOverrideDocumentUnread.kind()
+        );
+        assert!(losses[0].message.starts_with("1 display override"));
+    }
+}
+
+fn with_own_brep(bytes: Vec<u8>) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(bytes)).unwrap();
+    zip.start_file(
+        "FusionAssetName[Active]/Breps.BlobParts/BREP.own.smbh",
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    std::io::Write::write_all(
+        &mut zip,
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+    )
+    .unwrap();
+    zip.finish().unwrap().into_inner()
 }

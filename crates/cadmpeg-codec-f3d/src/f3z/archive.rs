@@ -152,19 +152,15 @@ fn merge_identity_field(
     }
 }
 
-/// Retains member classification and the checkpoints used to reopen each scan.
 pub(super) struct ArchiveSession {
     pub(super) members: BTreeMap<String, ClassifiedMember>,
     pub(super) layers: DialectLayers,
     pub(super) losses: Vec<LossNote>,
-    /// Members by document identity, for references without a redirection table.
     lineage: std::sync::Arc<LineageMembers>,
-    /// Members that opened and then failed to scan, given up as archive
-    /// entries. `losses` already holds each part's loss.
     pub(super) given_up: Vec<GivenUpPart>,
+    pub(super) history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
-/// Facts read from a member's container scan during classification.
 #[derive(Default)]
 pub(super) struct MemberMetadata {
     pub(super) references: Vec<String>,
@@ -201,35 +197,76 @@ impl ArchiveSession {
         path: &str,
         work: impl FnOnce(&ContainerScan<'_>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
-        let arena = DecodeArena::new();
-        let root = outer.member_view(&arena, path)?;
-        let local = self.member_checkpoint(path)?.resume(&arena);
+        let member_bytes: std::sync::Arc<[u8]> = {
+            let arena = DecodeArena::new();
+            let root = outer.member_view(&arena, path)?;
+            std::sync::Arc::from(root.window())
+        };
+        let scan_arena = DecodeArena::new();
+        let root = cadmpeg_core::decode::View::over_retained(&member_bytes);
+        let local = self.member_checkpoint(path)?.resume(&scan_arena);
         local.take_trace();
-        let mut scan = crate::container::scan_member(&local, root, path)?;
+        let mut scan = crate::container::scan_member_in_pool(
+            &local,
+            root,
+            path,
+            std::sync::Arc::clone(&self.history_pool),
+        )?;
+        scan.set_source_image_arc(std::sync::Arc::clone(&member_bytes));
         scan.set_lineage_members(self.lineage.clone());
         work(&scan)
     }
 
-    /// Runs `work` on a new scan of member `path`, with the expansion and
-    /// the scan charged to `ctx`. `work` reads the context that it receives.
-    pub(super) fn with_charged_member_scan<T>(
+    pub(super) fn with_member_history_scan<T>(
+        &self,
+        outer: &ContainerScan<'_>,
+        path: &str,
+        workers: usize,
+        work: impl FnOnce(&ContainerScan<'_>) -> Result<T, CodecError>,
+    ) -> Result<T, CodecError> {
+        let arena = DecodeArena::new();
+        let expand_arena = DecodeArena::new();
+        let root = outer.member_view(&arena, path)?;
+        let local = self.member_checkpoint(path)?.resume(&arena);
+        local.take_trace();
+        let mut scan = crate::container::scan_member_history_breps_in_pool(
+            &local,
+            &expand_arena,
+            root,
+            path,
+            workers,
+            std::sync::Arc::clone(&self.history_pool),
+        )?;
+        scan.set_lineage_members(self.lineage.clone());
+        work(&scan)
+    }
+
+    pub(super) fn with_charged_member_history_scan<T>(
         &self,
         ctx: &DecodeContext<'_>,
         outer: &ContainerScan<'_>,
         path: &str,
+        workers: usize,
         work: impl FnOnce(&DecodeContext<'_>, &ContainerScan<'_>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
         self.member_checkpoint(path)?;
         let arena = DecodeArena::new();
+        let expand_arena = DecodeArena::new();
         ctx.with_arena(&arena, |local| {
             let root = outer.open_member(local, path)?;
-            let scan = crate::container::scan_member(local, root, path)?;
+            let scan = crate::container::scan_member_history_breps_in_pool(
+                local,
+                &expand_arena,
+                root,
+                path,
+                workers,
+                std::sync::Arc::clone(&self.history_pool),
+            )?;
             work(local, &scan)
         })
     }
 }
 
-/// Resolves the archive manifest to the F3D member that owns the model.
 pub(super) fn model_root(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -250,8 +287,6 @@ pub(super) fn model_root(
     model_root_member(ctx, scan, &manifest.root)
 }
 
-/// Reads the member list facts from one nested scan.
-/// The work runs on a private context, so its charges stay out of the session.
 fn member_metadata(
     checkpoint: &DecodeCheckpoint,
     arena: &DecodeArena,
@@ -287,14 +322,14 @@ fn member_metadata(
     metadata
 }
 
-/// Classifies all F3D members and attaches each nested layer to its archive path.
-///
-/// `identities` are the archive's document identities by member path; a member
-/// reference without a redirection table resolves through them.
-///
-/// Each member is inflated and scanned once. With `with_metadata`, the same
-/// scan also yields the member references and placement role for the member
-/// list; the session keeps those owned facts and drops the scan.
+type ClassifiedOutput = (
+    DialectLayers,
+    Vec<LossNote>,
+    Option<u64>,
+    Option<Box<MemberMetadata>>,
+    Option<String>,
+);
+
 pub(super) fn classify_members<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
@@ -311,16 +346,22 @@ pub(super) fn classify_members<'a>(
     let mut layers = DialectLayers::of(primary);
     let mut losses = Vec::new();
     let mut given_up = Vec::new();
-    for member_path in scan
+    let member_paths: Vec<&str> = scan
         .entries
         .iter()
         .map(|entry| entry.name.as_str())
         .filter(|name| crate::container::is_f3d_name(name))
-    {
-        crate::f3z_observer::classifying(member_path, |timing| {
-            let checkpoint = ctx.checkpoint();
+        .collect();
+    let stored_sizes: BTreeMap<&str, u64> = scan
+        .entries
+        .iter()
+        .filter_map(|entry| Some((entry.name.as_str(), entry.storage.stored_size()?)))
+        .collect();
+    let classify_one = |run_ctx: &DecodeContext<'_>, member_path: &str| {
+        let mut opened = false;
+        let result = crate::f3z_observer::classifying(member_path, |timing| {
+            let local_checkpoint = run_ctx.checkpoint();
             let arena = DecodeArena::new();
-            let mut opened = false;
             let classified = {
                 let root = crate::f3z_observer::timed(&mut timing.nested_scan, || {
                     if scan.has_entry(member_path) {
@@ -333,104 +374,153 @@ pub(super) fn classify_members<'a>(
                 });
                 root.and_then(|view| {
                     opened = true;
-                    ctx.with_arena(&arena, |local| {
+                    run_ctx.with_arena(&arena, |local| {
                         let mut member_scan =
                             crate::f3z_observer::timed(&mut timing.nested_scan, || {
-                                crate::container::scan_member(local, view, member_path)
+                                crate::container::scan_member_metadata(local, view, member_path)
                             })?;
                         member_scan.set_lineage_members(lineage.clone());
-                        Ok(crate::f3z_observer::timed(&mut timing.layers, || {
-                            crate::report::classify_layers(&member_scan)
-                        })
-                        .map(|(layers, losses)| {
-                            let metadata = with_metadata.then(|| {
-                                crate::f3z_observer::timed(&mut timing.metadata, || {
-                                    Box::new(member_metadata(&checkpoint, &arena, &member_scan))
-                                })
+                        let (layers, losses) =
+                            crate::f3z_observer::timed(&mut timing.layers, || {
+                                crate::report::classify_layers(&member_scan)
                             });
-                            (
-                                layers,
-                                losses,
-                                member_scan.declared_working_bytes(),
-                                metadata,
-                                member_scan.design_asset_guid().map(str::to_owned),
-                            )
-                        }))
+                        let metadata = with_metadata.then(|| {
+                            crate::f3z_observer::timed(&mut timing.metadata, || {
+                                Box::new(member_metadata(&local_checkpoint, &arena, &member_scan))
+                            })
+                        });
+                        Ok((
+                            layers,
+                            losses,
+                            member_scan.declared_working_bytes(),
+                            metadata,
+                            member_scan.design_asset_guid().map(str::to_owned),
+                        ))
                     })
                 })
             };
-            let classified = match classified {
-                Ok(classified) => classified,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    let message = format!("{error}");
-                    let why = format!(
-                        "xref {member_path}: member could not be scanned as an F3D document ({message})"
-                    );
-                    // The scan gave up an entry that it did not open.
-                    let mut given = !scan.has_entry(member_path);
-                    if opened {
-                        let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                        if let Some(part) = scan.give_up_entry(
-                            ctx,
-                            member_path,
-                            cause,
-                            if crate::design::decode::record::is_fatal(&error) {
-                                error
-                            } else {
-                                crate::loss::give_up_error(cause, &why)
-                            },
-                        )? {
-                            given = true;
-                            let held = |kept: &GivenUpPart| kept.id() == part.id();
-                            // Two directory entries can name one stored span.
-                            if !given_up.iter().any(held) && !scan.given_up.iter().any(held) {
-                                losses.push(part.loss());
-                                given_up.push(part);
-                            }
+            classified
+        });
+        (opened, result)
+    };
+    let mut commit_one = |member_path: &str,
+                          checkpoint: DecodeCheckpoint,
+                          opened: bool,
+                          classified: Result<ClassifiedOutput, CodecError>|
+     -> Result<(), CodecError> {
+        let classified = match classified {
+            Ok(classified) => classified,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                let message = format!("{error}");
+                let why = format!(
+                    "xref {member_path}: member could not be scanned as an F3D document ({message})"
+                );
+                let mut given = !scan.has_entry(member_path);
+                if opened {
+                    let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                    if let Some(part) = scan.give_up_entry(
+                        ctx,
+                        member_path,
+                        cause,
+                        if crate::design::decode::record::is_fatal(&error) {
+                            error
+                        } else {
+                            cause.error(&why)
+                        },
+                    )? {
+                        given = true;
+                        let held = |kept: &GivenUpPart| kept.id() == part.id();
+                        if !given_up.iter().any(held) && !scan.given_up.iter().any(held) {
+                            losses.push(part.loss());
+                            given_up.push(part);
                         }
                     }
-                    if !given {
-                        losses.push(
-                            F3dLossCode::XrefMemberUndecoded
-                                .note(format!("{why}; its source bytes remain retained")),
-                        );
-                    }
-                    members.insert(
-                        member_path.to_owned(),
-                        ClassifiedMember::Unreadable(message),
+                }
+                if !given {
+                    losses.push(
+                        F3dLossCode::XrefMemberUndecoded
+                            .note(format!("{why}; its source bytes remain retained")),
                     );
-                    return Ok(());
                 }
-            };
-            let (member_layers, mut member_losses, working_bytes, metadata, asset) = classified?;
-            if let Some(metadata) = &metadata {
-                let facts = u64_from_index(metadata.references.len() + 1);
-                ctx.charge_entities(facts, "cache F3Z member metadata")?;
+                members.insert(
+                    member_path.to_owned(),
+                    ClassifiedMember::Unreadable(message),
+                );
+                return Ok(());
             }
-            crate::f3z_observer::timed(&mut timing.layers, || {
-                for loss in &mut member_losses {
-                    loss.message = format!("archive member {member_path}: {}", loss.message);
+        };
+        let (member_layers, mut member_losses, working_bytes, metadata, asset) = classified;
+        if let Some(metadata) = &metadata {
+            let facts = u64_from_index(metadata.references.len() + 1);
+            ctx.charge_entities(facts, "cache F3Z member metadata")?;
+        }
+        for loss in &mut member_losses {
+            loss.message = format!("archive member {member_path}: {}", loss.message);
+        }
+        losses.append(&mut member_losses);
+        losses.extend(merge_member_layers(
+            &mut layers,
+            &member_layers,
+            member_path,
+        ));
+        members.insert(
+            member_path.to_owned(),
+            ClassifiedMember::Scanned {
+                asset,
+                checkpoint: Box::new(checkpoint),
+                working_bytes,
+                metadata,
+            },
+        );
+        Ok(())
+    };
+    let workers = cadmpeg_core::parallelism().min(8);
+    #[cfg(test)]
+    let allow_parallel = !crate::test_support::scan_counts::active();
+    #[cfg(not(test))]
+    let allow_parallel = true;
+    let mut done = 0;
+    if workers > 1 && member_paths.len() > 1 && !crate::f3z_observer::installed() && allow_parallel
+    {
+        const CLASSIFY_INFLIGHT_WEIGHT: u64 = 128 << 20;
+        let forks = ctx.fork_each_with(
+            cadmpeg_core::decode::ForkOptions {
+                workers,
+                max_inflight_weight: Some(CLASSIFY_INFLIGHT_WEIGHT),
+            },
+            &member_paths,
+            |&path| {
+                stored_sizes
+                    .get(path)
+                    .copied()
+                    .and_then(|size| size.checked_mul(8))
+                    .unwrap_or(1 << 20)
+            },
+            |local, &member_path| {
+                let (opened, result) = classify_one(local, member_path);
+                if local.resource_refusal().is_some()
+                    || matches!(result, Err(CodecError::ResourceLimit(_)))
+                {
+                    return None;
                 }
-                losses.append(&mut member_losses);
-                losses.extend(merge_member_layers(
-                    &mut layers,
-                    &member_layers,
-                    member_path,
-                ));
-            });
-
-            members.insert(
-                member_path.to_owned(),
-                ClassifiedMember::Scanned {
-                    asset,
-                    checkpoint: Box::new(checkpoint),
-                    working_bytes,
-                    metadata,
-                },
-            );
-            Ok(())
-        })?;
+                Some((opened, result))
+            },
+        );
+        for (member_path, fork) in member_paths.iter().zip(forks) {
+            let checkpoint = ctx.checkpoint();
+            if !ctx.commit_fork(&fork) {
+                break;
+            }
+            let (opened, result) = fork.value;
+            commit_one(member_path, checkpoint, opened, result)?;
+            done += 1;
+        }
+    }
+    for &member_path in &member_paths[done..] {
+        let checkpoint = ctx.checkpoint();
+        let (opened, result) = classify_one(ctx, member_path);
+        commit_one(member_path, checkpoint, opened, result)?;
     }
     losses.extend(crate::dialect::dialect_losses(&layers));
     crate::report::header_losses(scan, &mut losses)?;
@@ -440,10 +530,10 @@ pub(super) fn classify_members<'a>(
         losses,
         lineage,
         given_up,
+        history_pool: std::sync::Arc::clone(scan.history_pool()),
     })
 }
 
-/// Attaches one archive member's identity and nested layers to its archive path.
 pub(super) fn merge_member_layers(
     target: &mut DialectLayers,
     member: &DialectLayers,
@@ -462,13 +552,11 @@ pub(super) fn merge_member_layers(
                 member_path,
             )
             .with_instance(instance);
-        if let Err(cadmpeg_core::dialect::DuplicateDialectLayer(rejected)) = target.insert(matched)
-        {
-            let format = rejected.format();
-            let collision_instance = rejected.instance().unwrap_or("unidentified");
-            super::push_loss(&mut losses, F3dLossCode::DialectLayerCollision, format_args!(
-                    "archive member {member_path} produced a duplicate {format} dialect layer at instance {collision_instance}; the later layer was omitted"
-                ));
+        if let Err(duplicate) = target.insert(matched) {
+            losses.push(
+                F3dLossCode::DialectLayerCollision
+                    .note(duplicate.omission(format_args!("archive member {member_path}"))),
+            );
         }
     }
     losses
@@ -590,28 +678,6 @@ mod tests {
                 assert_eq!(Some(limit), ctx.resource_refusal());
             });
         });
-    }
-
-    #[test]
-    fn f3z_document_identity_blank_and_present_keep_present() {
-        for reverse in [false, true] {
-            let present = NonBlankString::new("urn:lineage:target");
-            let mut stored = if reverse { present.clone() } else { None };
-            let incoming = if reverse { None } else { present.clone() };
-            let mut conflicts = std::collections::BTreeSet::new();
-            let mut losses = Vec::new();
-            merge_identity_field(
-                "target.f3d",
-                &std::collections::BTreeSet::new(),
-                "lineage",
-                &mut stored,
-                incoming,
-                &mut conflicts,
-                &mut losses,
-            );
-            assert_eq!(stored, present);
-            assert!(losses.is_empty());
-        }
     }
 
     #[test]

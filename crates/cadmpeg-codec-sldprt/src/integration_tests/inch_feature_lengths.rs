@@ -2,6 +2,7 @@
 //! Feature lengths of the NIST inch specimens: each is the stored metres
 //! value of its dimension, in millimetres.
 
+use crate::test_support::design::operation;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -16,16 +17,6 @@ use crate::test_support::nist::{ftc_06, ftc_08};
 
 const MM_PER_INCH: f64 = 25.4;
 const LENGTH_TOLERANCE_MM: f64 = 1.0e-9;
-
-fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
-    &ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("missing feature {name}"))
-        .definition
-        .operation
-}
 
 fn length(ir: &CadIr, value: &Dimension<Length>) -> f64 {
     let parameter = |id: &cadmpeg_ir::design::ids::ParameterId| {

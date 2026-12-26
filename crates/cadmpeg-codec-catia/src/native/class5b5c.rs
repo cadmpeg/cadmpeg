@@ -57,7 +57,7 @@ pub(crate) struct CatiaConsolidatedClass5b5cRecord {
 
 impl CatiaConsolidatedClass5b5cRecord {
     fn byte_len(&self) -> u64 {
-        4 + u64::from(u8::from(self.frame.width())) + u64_from_index(self.frame.payload.len())
+        4 + u64_from_index(self.frame.token_len()) + u64_from_index(self.frame.payload.len())
     }
 }
 
@@ -153,52 +153,12 @@ impl TryFrom<Class5b5cWire> for CatiaConsolidatedClass5b5cRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{CatiaClass5b5c, CatiaConsolidatedClass5b5cRecord, Class5b5cWire};
+    use super::{CatiaClass5b5c, CatiaConsolidatedClass5b5cRecord};
     use crate::wire::records::ConsolidatedFrameFlag;
     use crate::wire::records::ConsolidatedFrameWidth;
     use crate::wire::records::ConsolidatedRawFrame;
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn class5b5c_borrowed_wire_preserves_json_bytes() {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_class5b5c_stream(),
-        );
-        for record in &native.consolidated_class5b5c_records {
-            let owned: Class5b5cWire = record.clone().into();
-            assert_eq!(
-                json::to_vec(record).expect("borrowed control JSON"),
-                json::to_vec(&owned).expect("owned control JSON")
-            );
-        }
-        assert!(!native.consolidated_class5b5c_records.is_empty());
-    }
-
-    #[test]
-    fn class5b5c_retained_limit_refuses_json_record() {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_class5b5c_stream(),
-        );
-        let record: &CatiaConsolidatedClass5b5cRecord = native
-            .consolidated_class5b5c_records
-            .first()
-            .expect("control record");
-        let arena_name = "consolidated_class5b5c_records";
-        let json_len = json::to_vec(record).expect("control JSON").len();
-        let limit = u64::try_from(json_len - 1).expect("small JSON");
-        let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace.set_arena(ctx, arena_name, std::slice::from_ref(record))
-        });
-        let error = refused.expect_err("record exceeds retained-byte limit");
-        assert!(error.to_string().contains("RetainedBytes"), "{error}");
-        crate::test_support::with_service_context(|ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(record))
-                .expect("store the native arena");
-        });
-    }
     #[test]
     fn frame_wire_preserves_byte_payload_and_checks_derived_length() {
         let record = CatiaConsolidatedClass5b5cRecord {

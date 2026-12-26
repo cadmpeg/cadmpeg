@@ -5,7 +5,7 @@ use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
 #[allow(clippy::panic)]
-fn compact(value: &Value) -> String {
+pub(crate) fn compact(value: &Value) -> String {
     match value {
         Value::String(s) => format!("S{:x}${s}", s.len()),
         Value::Number(n) => {

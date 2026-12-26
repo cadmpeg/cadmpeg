@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Option types that the operations of the feature vocabulary share.
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -12,12 +13,28 @@ use serde::{Deserialize, Serialize};
 use super::construction::{kinds, Construction, FrameValue};
 use super::dimension::Dimension;
 use super::names::CodecName;
+use super::parameter::DesignParameter;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
+use super::units::{Quantity, ValueKind};
+use crate::pmi::{PmiQuantity, PmiValue};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
+
+/// States `value` under `name` where `options` hold no other value of that
+/// name. Returns whether `options` now hold `value`: a producer reports a
+/// value that they do not.
+pub fn state_option(options: &mut NativeOptions, name: CodecName, value: NativeOption) -> bool {
+    match options.entry(name) {
+        Entry::Vacant(entry) => {
+            entry.insert(value);
+            true
+        }
+        Entry::Occupied(entry) => *entry.get() == value,
+    }
+}
 
 pub(crate) fn rewrite_options(
     options: NativeOptions,
@@ -69,6 +86,59 @@ pub enum NativeOption {
     Frame(FrameValue),
     /// Values in source order.
     List(Vec<NativeOption>),
+}
+
+impl NativeOption {
+    /// The option that `parameter` drives, or `None` where its kind has no
+    /// option form.
+    #[must_use]
+    pub fn of_parameter(parameter: &DesignParameter) -> Option<Self> {
+        let id = parameter.id.clone();
+        Some(match parameter.kind.as_ref()? {
+            ValueKind::Quantity(Quantity::LENGTH) => Self::Length(Dimension::Parameter(id)),
+            ValueKind::Quantity(Quantity::ANGLE) => Self::Angle(Dimension::Parameter(id)),
+            ValueKind::Quantity(Quantity::REAL) => Self::Real(Dimension::Parameter(id)),
+            ValueKind::Integer => Self::Integer(Dimension::Parameter(id)),
+            ValueKind::Boolean => Self::Bool(Dimension::Parameter(id)),
+            ValueKind::Text => Self::Text(Dimension::Parameter(id)),
+            ValueKind::Quantity(_) | ValueKind::Native(_) => return None,
+        })
+    }
+
+    /// The literal option of `text`, a blank text where it holds white space
+    /// only.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        let text = text.into();
+        match NonBlankString::new(text.as_str()) {
+            Some(text) => Self::Text(Dimension::Literal(text)),
+            None => Self::Blank(BlankText(text)),
+        }
+    }
+
+    /// The literal integer `value`, else its decimal text where it is above
+    /// the range of an integer.
+    #[must_use]
+    pub fn unsigned(value: u64) -> Self {
+        match i64::try_from(value) {
+            Ok(value) => Self::Integer(Dimension::Literal(value)),
+            Err(_) => Self::text(value.to_string()),
+        }
+    }
+
+    /// The literal option of a measured value. A ratio and an area are reals.
+    #[must_use]
+    pub fn measured(value: PmiValue) -> Self {
+        match value.quantity {
+            PmiQuantity::Length => {
+                Self::Length(Dimension::Literal(Length::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Angle => {
+                Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Ratio | PmiQuantity::Area => Self::Real(Dimension::Literal(value.value)),
+        }
+    }
 }
 
 /// A text of white space only, the empty text included.

@@ -112,10 +112,6 @@ fn inspect_codec(
     Ok(codec.inspect(source, options))
 }
 
-/// Reads the detection window and leaves `source` at the start.
-///
-/// Bounded by the inspection's own input limit as well as the window: a
-/// caller that capped the input has capped what detection may look at too.
 fn read_prefix(ctx: &DecodeContext<'_>, source: &mut dyn ReadSeek) -> Result<Vec<u8>, CodecError> {
     source.seek(SeekFrom::Start(0))?;
     let prefix = read_detection_prefix(ctx, source, DETECTION_PREFIX_LEN)?;
@@ -130,6 +126,8 @@ mod tests {
     use cadmpeg_core::decode::{InspectOptions, ResourceLimits};
     #[cfg(feature = "nx")]
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
+    #[cfg(feature = "nx")]
+    use cadmpeg_test_support::compound::directory_entry;
 
     use super::{resolve_and_inspect_with, InspectError, Inspected};
     use crate::InputCatalog;
@@ -196,48 +194,23 @@ mod tests {
         }
         put_u32(&mut file, 76, 1);
 
-        directory_entry(&mut file[SECTOR..SECTOR * 2], 0, "Root Entry", 5, FREE, 1);
-        directory_entry(&mut file[SECTOR..SECTOR * 2], 1, "UG_PART", 1, FREE, 2);
-        directory_entry(&mut file[SECTOR..SECTOR * 2], 2, "UG_PART", 2, END, FREE);
+        directory_entry(
+            &mut file[SECTOR..SECTOR * 2],
+            0,
+            "Root Entry",
+            5,
+            1,
+            FREE,
+            0,
+        );
+        directory_entry(&mut file[SECTOR..SECTOR * 2], 1, "UG_PART", 1, 2, FREE, 0);
+        directory_entry(&mut file[SECTOR..SECTOR * 2], 2, "UG_PART", 2, FREE, END, 0);
         file[SECTOR * 2..].fill(0xff);
         put_u32(&mut file, SECTOR * 2, END);
         put_u32(&mut file, SECTOR * 2 + 4, FAT);
         file
     }
 
-    #[cfg(feature = "nx")]
-    fn directory_entry(
-        directory: &mut [u8],
-        index: usize,
-        name: &str,
-        kind: u8,
-        start: u32,
-        child: u32,
-    ) {
-        const FREE: u32 = 0xffff_ffff;
-        let entry = &mut directory[index * 128..(index + 1) * 128];
-        let mut encoded = name.encode_utf16().collect::<Vec<_>>();
-        encoded.push(0);
-        for (offset, word) in encoded.iter().enumerate() {
-            put_u16(entry, offset * 2, *word);
-        }
-        put_u16(
-            entry,
-            64,
-            u16::try_from(encoded.len() * 2).expect("test name length fits u16"),
-        );
-        entry[66] = kind;
-        entry[67] = 1;
-        put_u32(entry, 68, FREE);
-        put_u32(entry, 72, FREE);
-        put_u32(entry, 76, child);
-        put_u32(entry, 116, start);
-    }
-
-    /// The per-format fixture table and the case it drives.
-    ///
-    /// Gated once, on the features that contribute a fixture, so a build
-    /// carrying none of them compiles without an empty table to walk.
     #[cfg(any(
         feature = "rhino",
         feature = "iges",
@@ -254,7 +227,6 @@ mod tests {
         use super::{inspection, run, InputCatalog, Inspected};
         use crate::Selection;
 
-        /// One fixture and the dialect its codec classifies.
         struct Case {
             bytes: &'static [u8],
             format: &'static str,
@@ -330,8 +302,6 @@ mod tests {
             ]
         }
 
-        /// One fixture per format: identification names the resolver's winner
-        /// and settles its dialect.
         #[test]
         fn a_fixture_of_each_format_identifies_to_its_codec_dialect() {
             let cases = cases();
@@ -416,12 +386,6 @@ mod tests {
         );
     }
 
-    /// A budget too small to rebuild the container keeps the prefix evidence
-    /// and reports no dialect.
-    ///
-    /// The prefix still names the format at high confidence; only the
-    /// reconstruction that would settle the dialect is refused. Reporting a
-    /// dialect here would be reporting one nothing read.
     #[cfg(feature = "rhino")]
     #[test]
     fn an_exhausted_budget_keeps_the_format_and_reports_the_failure() {
@@ -432,8 +396,6 @@ mod tests {
         let bytes = include_bytes!("../../cadmpeg-codec-rhino/tests/golden/fixtures/arc.3dm");
         let starved = InspectOptions {
             limits: ResourceLimits {
-                // Enough for the 32-byte archive header the prefix detector
-                // reads, far short of the whole file the inspection acquires.
                 max_input_bytes: 64,
                 ..ResourceLimits::desktop()
             },
@@ -453,8 +415,6 @@ mod tests {
         assert_eq!(*confidence, Confidence::High);
         assert!(matches!(error, CodecError::ResourceLimit(_)), "{error}");
 
-        // The same bytes under the default budget do settle the dialect, so
-        // the difference above is the budget and not the fixture.
         assert!(run(bytes, &inspection()).is_ok());
     }
 
@@ -469,7 +429,6 @@ mod tests {
         }
     }
 
-    /// Bytes no codec recognizes produce no candidates at all.
     #[test]
     fn an_unrecognized_prefix_names_nothing() {
         assert!(matches!(

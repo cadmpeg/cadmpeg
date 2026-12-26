@@ -4,12 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, PickTarget};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::decode::feature_record::{FeatureRecord, GeneratedEntity, RowValue};
@@ -48,12 +47,12 @@ pub(super) fn options(
         .any(|parent| !names.precedes(parent, &record.id));
     let parents = parents
         .into_iter()
-        .map(|parent| selections::picked(PickTarget::Feature(parent.clone())))
+        .map(|parent| Picked::new(PickTarget::Feature(parent.clone())))
         .collect::<Vec<_>>();
     let section = owners
         .held(&record.id)
         .into_iter()
-        .map(|sketch| selections::picked(PickTarget::Sketch(sketch.clone())))
+        .map(|sketch| Picked::new(PickTarget::Sketch(sketch.clone())))
         .collect::<Vec<_>>();
     for (name, picks) in [("parents", parents), ("section", section)] {
         if picks.is_empty() {
@@ -71,7 +70,7 @@ pub(super) fn options(
         if !is_typed(&parameter.value, &record.operation) {
             rows.entry(&parameter.name)
                 .or_default()
-                .extend(value(&parameter.value));
+                .push(value(&parameter.value));
         }
     }
     if let Some(class) = record.class {
@@ -95,13 +94,10 @@ pub(super) fn options(
     Ok(options)
 }
 
-/// The stored recipe name, an encoding of the operation rather than a new operand.
 pub(super) fn source_settings(record: &FeatureRecord) -> Result<NativeOptions, CodecError> {
     let mut settings = NativeOptions::new();
     if let Some(recipe) = record.recipe {
-        if let Some(value) = text(recipe.name()) {
-            settings.insert(key("recipe")?, value);
-        }
+        settings.insert(key("recipe")?, NativeOption::text(recipe.name()));
     }
     Ok(settings)
 }
@@ -117,41 +113,28 @@ fn integer(value: u32) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(i64::from(value)))
 }
 
-fn text(value: &str) -> Option<NativeOption> {
-    NonBlankString::new(value.to_owned())
-        .map(|text| NativeOption::Text(Dimension::Literal(text)))
-        .or_else(|| BlankText::new(value.to_owned()).map(NativeOption::Blank))
-}
-
-fn list(values: Vec<Option<NativeOption>>) -> Option<NativeOption> {
-    Some(NativeOption::List(
-        values.into_iter().collect::<Option<_>>()?,
-    ))
-}
-
-fn value(value: &RowValue) -> Option<NativeOption> {
+fn value(value: &RowValue) -> NativeOption {
     match value {
-        RowValue::Blank => text(""),
-        RowValue::Integer(value) => Some(integer(*value)),
-        RowValue::Integers(values) => list(values.iter().map(|id| Some(integer(*id))).collect()),
-        RowValue::Reals(values) => list(
+        RowValue::Blank => NativeOption::text(""),
+        RowValue::Integer(value) => integer(*value),
+        RowValue::Integers(values) => {
+            NativeOption::List(values.iter().map(|id| integer(*id)).collect())
+        }
+        RowValue::Reals(values) => NativeOption::List(
             values
                 .iter()
                 .map(|value| match FiniteReal::new(*value) {
-                    Some(value) => Some(NativeOption::Real(Dimension::Literal(value))),
-                    None => text(&value.to_string()),
+                    Some(value) => NativeOption::Real(Dimension::Literal(value)),
+                    None => NativeOption::text(value.to_string()),
                 })
                 .collect(),
         ),
-        RowValue::Entity { id, .. } => Some(integer(*id)),
-        RowValue::Text(value) => text(value),
-        RowValue::FullTurn => text("full_turn"),
-        RowValue::Generated(entities) => list(
-            entities
-                .iter()
-                .map(|entity| Some(generated(entity)))
-                .collect(),
-        ),
+        RowValue::Entity { id, .. } => integer(*id),
+        RowValue::Text(value) => NativeOption::text(value.as_str()),
+        RowValue::FullTurn => NativeOption::text("full_turn"),
+        RowValue::Generated(entities) => {
+            NativeOption::List(entities.iter().map(generated).collect())
+        }
     }
 }
 

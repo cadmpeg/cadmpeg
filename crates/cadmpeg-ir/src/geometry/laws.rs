@@ -11,8 +11,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One recursively framed native law formula.
-// A source states raw values; a law store holds the admitted formula, whose
-// scalars, vectors and points are checked.
 #[derive(
     Debug,
     Clone,
@@ -85,11 +83,8 @@ impl FiniteLawFormula {
     }
 }
 
-/// Refusal of a law formula that carries a non-finite scalar.
 pub(super) const LAW_FORMULA_NOT_FINITE: &str = "law formula constants must be finite";
 
-/// Recursion bound of the law-expression walk. An expression nested deeper than
-/// this is refused.
 pub(super) const LAW_EXPRESSION_DEPTH_LIMIT: usize = 64;
 
 /// Complete recursive construction stored by a native law spline surface.

@@ -2,66 +2,36 @@
 
 use super::*;
 
+mod absent_curves;
 mod compact_binding;
 mod compact_exterior;
+mod kind_zero_rings;
+mod lengthened_lines;
 mod lost_member_binding;
+mod new_body_sections;
+mod own_rings;
+mod placed_profile;
+mod ring_before_cap;
+mod transition_rings;
 mod union_groups;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
-
-fn selection(
-    record_index: u32,
-    ordinal: u32,
-    primary: u64,
-    outer: bool,
-) -> DesignProfileCurveSelection {
-    let identity_record_offset = 500;
-    let mut selection = DesignProfileCurveSelection {
-        id: format!("stream:profile-{record_index}"),
-        scope_record_index: 7,
-        group_record_index: 9,
-        group_member_ordinal: ordinal,
-        record_index,
-        byte_offset: 100,
-        owner_text: "42".into(),
-        owner_text_offset: 200,
-        sketch_scope_record_index: 7,
-        sketch_scope_offset: 300,
-        scope_sketch_containers: Vec::new(),
-        identity_record_offset,
-        identity_end_offset: 629,
-        lost_reference_records: Vec::new(),
-        groups: vec![
-            crate::records::topology::entity_selection::DesignProfileRegionGroup {
-                region: vec![DesignProfileCurveLoop {
-                    outer,
-                    entries: vec![DesignProfileCurveEntry {
-                        primary_id: primary,
-                        primary_id_offset: 588,
-                        secondary_id: 0,
-                        entry_fields: [1, 1, 1],
-                        assumed_kind: None,
-                    }],
-                }],
-                further: vec![],
-            },
-        ],
-    };
-    selection.identity_end_offset = selection.lists_end().unwrap_or(0);
-    selection
-}
 
 #[test]
 fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
-    let curves = [curve(31, 11, 0), curve(32, 12, 0), curve(33, 13, 0)];
+    let curves = [
+        stream_sketch_curve(31, 11, 0),
+        stream_sketch_curve(32, 12, 0),
+        stream_sketch_curve(33, 13, 0),
+    ];
     let entities: Vec<_> = [(11, 9.0), (12, 2.0), (13, 1.0)]
         .into_iter()
         .map(|(id, radius)| {
@@ -95,13 +65,13 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
             .collect::<Vec<_>>(),
         native_ref: None,
     }];
-    let mut first = selection(10, 0, 11, true);
-    let mut hole = selection(10, 0, 12, true).groups[0].region[0].clone();
+    let mut first = loop_selection(10, 0, &[11], true);
+    let mut hole = loop_selection(10, 0, &[12], true).groups[0].region[0].clone();
     hole.outer = false;
     first.groups[0].region.push(hole);
     first.groups[0].region[1].entries[0].primary_id_offset = 633;
     first.identity_end_offset = first.lists_end().unwrap();
-    let second = selection(11, 1, 13, true);
+    let second = loop_selection(11, 1, &[13], true);
     let mut selections = [first, second];
     let resolve = |sketches: &[Sketch], selections: &[DesignProfileCurveSelection]| {
         let mut resolution =
@@ -152,13 +122,16 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
 fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_names() {
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let mut unscoped = placement();
     unscoped.scope_record_index = None;
     let sketch_id = neutral_sketch_id(&unscoped);
-    let curves = [curve(31, 11, 0), curve(32, 12, 0)];
+    let curves = [
+        stream_sketch_curve(31, 11, 0),
+        stream_sketch_curve(32, 12, 0),
+    ];
     let entities: Vec<_> = [(11, 2.0), (12, 1.0)]
         .into_iter()
         .map(|(id, radius)| {
@@ -193,7 +166,10 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
         native_ref: None,
     }];
     let resolve = |placements: &[DesignSketchPlacement], containers: Vec<u32>| {
-        let mut selections = [selection(10, 0, 11, true), selection(11, 1, 12, true)];
+        let mut selections = [
+            loop_selection(10, 0, &[11], true),
+            loop_selection(11, 1, &[12], true),
+        ];
         for selection in &mut selections {
             selection.scope_sketch_containers = containers.clone();
         }
@@ -212,16 +188,12 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
         )
         .unwrap(),
     ));
-    // The scope record names the Sketch container whose suffix is the owner text.
     assert_eq!(resolve(&[unscoped.clone()], vec![41, 42]), expected);
-    // A scope record that does not name that container joins nothing.
     assert!(resolve(&[unscoped.clone()], vec![41]).is_none());
     assert!(resolve(&[unscoped.clone()], vec![]).is_none());
-    // A placement with its own Sketch scope is not joined through the record.
     let mut scoped = unscoped.clone();
     scoped.scope_record_index = Some(9);
     assert!(resolve(&[scoped], vec![42]).is_none());
-    // A placement that carries the named scope joins as before.
     assert_eq!(resolve(&[placement()], vec![]), expected);
 }
 
@@ -231,12 +203,16 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     const ANGULAR_TOLERANCE: f64 = 1.0e-9;
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
-    let curves = [curve(31, 11, 0), curve(32, 12, 0), curve(33, 13, 0)];
+    let curves = [
+        stream_sketch_curve(31, 11, 0),
+        stream_sketch_curve(32, 12, 0),
+        stream_sketch_curve(33, 13, 0),
+    ];
     let entities: Vec<_> = [(11, 9.0), (12, 2.0), (13, 1.0)]
         .into_iter()
         .map(|(id, radius)| {
@@ -271,8 +247,8 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
         native_ref: None,
     }];
 
-    let mut first = selection(10, 0, 13, true);
-    let mut second = selection(11, 1, 11, true);
+    let mut first = loop_selection(10, 0, &[13], true);
+    let mut second = loop_selection(11, 1, &[11], true);
     for value in [&mut first, &mut second] {
         value.groups[0].region[0].entries[0].primary_id_offset -= 40;
         value.identity_end_offset -= 40;
@@ -334,7 +310,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     });
     assert!(work.losses().is_empty());
     let mut holed = selections.clone();
-    let mut hole = selection(11, 1, 12, false)
+    let mut hole = loop_selection(11, 1, &[12], false)
         .groups
         .remove(0)
         .region
@@ -356,7 +332,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
             .unwrap(),
         )),
     );
-    let mut third = selection(11, 1, 12, true).groups.remove(0);
+    let mut third = loop_selection(11, 1, &[12], true).groups.remove(0);
     third.region[0].entries[0].primary_id_offset = selections[1].identity_end_offset + 12;
     selections[1].groups.push(third);
     selections[1].identity_end_offset = selections[1].lists_end().unwrap();
@@ -375,8 +351,6 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     assert!(resolve(&selections).is_none());
 }
 
-/// A profile group with members 10 and 11 and a placed Sketch whose circle
-/// curves 11 and 12 carry profiles 0 and 1.
 fn two_circle_profile_fixture() -> (
     DesignConstructionOperandGroup,
     [DesignSketchPlacement; 1],
@@ -387,12 +361,15 @@ fn two_circle_profile_fixture() -> (
 ) {
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
-    let curves = [curve(31, 11, 0), curve(32, 12, 0)];
+    let curves = [
+        stream_sketch_curve(31, 11, 0),
+        stream_sketch_curve(32, 12, 0),
+    ];
     let entities: Vec<_> = [(11, 2.0), (12, 1.0)]
         .into_iter()
         .map(|(id, x)| {
@@ -404,90 +381,193 @@ fn two_circle_profile_fixture() -> (
             )
         })
         .collect();
-    let sketches = [Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: entities
+    let sketches = [crate::design::test_support::sketch_of_loops(
+        sketch_id.clone(),
+        entities
             .iter()
-            .map(|entity| {
-                vec![SketchEntityUse {
-                    entity: entity.id().clone(),
-                    reversed: false,
-                }]
-            })
-            .collect::<Vec<_>>(),
-        native_ref: None,
-    }];
+            .map(|entity| vec![entity.id().clone()])
+            .collect(),
+    )];
     (group, placements, sketch_id, curves, entities, sketches)
 }
 
 #[test]
-fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
+fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
     let (group, placements, sketch_id, curves, entities, sketches) = two_circle_profile_fixture();
-    // Member 11 names curve 99, which no curve record of the Sketch carries.
-    let mut selections = [selection(10, 0, 11, true), selection(11, 1, 99, true)];
-    let resolve = |group: &DesignConstructionOperandGroup,
-                   selections: &[DesignProfileCurveSelection]| {
-        let mut resolution =
-            planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
-        resolution.profile_curves = selections;
-        resolve_entity_selection_profile(group, &resolution)
+    let selections = [
+        loop_selection(10, 0, &[11], true),
+        loop_selection(11, 1, &[12], true),
+    ];
+    let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities[..1]);
+    resolution.profile_curves = &selections;
+    assert!(resolve_entity_selection_profile(&group, &resolution.path_resolution()).is_none());
+    let (sketch, named) = super::super::named_curves::named_curves(&group, &resolution).unwrap();
+    assert_eq!(sketch, sketch_id);
+    assert!(named.contains(entities[0].id()));
+}
+
+fn typed_region_scope(
+    regions: &[serde_json::Value],
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     };
-    assert!(resolve(&group, &selections).is_none());
-    assert!(super::super::live_profile_members(&group, &selections).is_none());
+    let operand: DesignSketchProfileOperand = cadmpeg_core::serde_erase::json::from_value(
+        cadmpeg_core::json!({
+            "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
+            "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+            "asset_id_offset": 20, "entity_id": "Sketch_42", "entity_suffix": 42,
+            "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
+            "region_selection": {
+                "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
+                "regions": regions,
+                "companion_class_tag": "260", "companion_byte_offset": 700,
+            }
+        }),
+    )
+    .unwrap();
+    let mut scope = DesignParameterScope::try_empty(
+        "stream:scope#7",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: Some(operand),
+            ..Default::default()
+        })),
+        7,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 124;
+            draft.paired_byte_offset = 124;
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.previous_history_state_id_offset = Some(78);
+        })
+        .unwrap();
+    scope
+}
 
-    selections[1].lost_reference_records = vec![120];
-    let live = super::super::live_profile_members(&group, &selections).expect("lost member");
-    assert_eq!(live.lost_members, [11]);
-    assert_eq!(
-        live.group
-            .members()
-            .iter()
-            .map(|member| member.value)
-            .collect::<Vec<_>>(),
-        [10]
-    );
-    assert_eq!(
-        resolve(&live.group, &live.profile_curves),
-        Some(crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_regions(
+fn bind_typed_region(
+    shapes: &[(u64, SketchGeometry)],
+    profile: &[u64],
+    states: Vec<crate::test_support::history::State>,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    travel: Option<crate::design::extrude_travel::TravelSides>,
+    linear_tolerance: f64,
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let work = ProfileGeometryWork::new();
+    bind_changed_region(
+        &work,
+        shapes,
+        profile,
+        states,
+        scope,
+        linear_tolerance,
+        |extrusion| {
+            if let Some(sides) = travel {
+                extrusion.travel.sides = sides;
+            }
+        },
+    )
+}
+
+fn bind_changed_region(
+    work: &ProfileGeometryWork,
+    shapes: &[(u64, SketchGeometry)],
+    profile: &[u64],
+    states: Vec<crate::test_support::history::State>,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    linear_tolerance: f64,
+    change: impl FnOnce(&mut crate::design::extrusions::Extrusion<'_>),
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    use crate::design::profile_select::{
+        bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+    };
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    let placements = [placement()];
+    let sketch_id = neutral_sketch_id(&placements[0]);
+    let curves = (1..)
+        .zip(shapes)
+        .map(|(record, (id, _))| stream_sketch_curve(record, *id, 0))
+        .collect::<Vec<_>>();
+    let entities = shapes
+        .iter()
+        .map(|(id, geometry)| {
+            SketchEntity::new(
+                neutral_sketch_curve_id(&sketch_id, *id, 0),
                 sketch_id.clone(),
-                vec![SketchProfileRegion::loops(0, vec![]).unwrap()],
+                geometry.clone(),
             )
-            .unwrap()
-        ))
+        })
+        .collect::<Vec<_>>();
+    let sketches = [Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: vec![profile
+            .iter()
+            .map(|id| SketchEntityUse {
+                entity: neutral_sketch_curve_id(&sketch_id, *id, 0),
+                reversed: false,
+            })
+            .collect()],
+    }];
+    let histories = [crate::test_support::history::history(
+        "stream:history".into(),
+        0,
+        None,
+        false,
+        states,
+    )];
+    let mut extrusion = crate::test_support::extrusion::new_body(
+        scope,
+        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
     );
-
-    // A lost first member renumbers the remaining member to ordinal zero.
-    let mut reordered = [selection(10, 0, 99, true), selection(11, 1, 12, true)];
-    reordered[0].lost_reference_records = vec![120];
-    let live = super::super::live_profile_members(&group, &reordered).expect("lost member");
-    assert_eq!(live.lost_members, [10]);
-    assert_eq!(live.profile_curves.len(), 1);
-    assert_eq!(live.profile_curves[0].group_member_ordinal, 0);
-    assert_eq!(
-        resolve(&live.group, &live.profile_curves),
-        Some(crate::design::profiles::ProfileRef::Planar(
-            crate::design::profiles::PlanarProfileRef::sketch_regions(
-                sketch_id,
-                vec![SketchProfileRegion::loops(1, vec![]).unwrap()],
-            )
-            .unwrap()
-        ))
-    );
-
-    // A group whose members are all lost keeps no member.
-    let mut all_lost = selections.clone();
-    all_lost[0].lost_reference_records = vec![121];
-    let live = super::super::live_profile_members(&group, &all_lost).expect("lost members");
-    assert!(live.group.members().is_empty());
-    assert_eq!(live.lost_members, [10, 11]);
+    change(&mut extrusion);
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &ExtrudeBindInputs {
+                groups: &[],
+                members: &[],
+                sketches: &sketches,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &placements,
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &histories,
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: work,
+                    ctx,
+                },
+            },
+        )
+    })
+    .unwrap();
+    (extrusion.profile, extrusion.inferred, losses)
 }

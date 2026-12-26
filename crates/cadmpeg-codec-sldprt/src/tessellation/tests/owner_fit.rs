@@ -15,6 +15,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_test_support::ids::mint;
 
 fn xorshift(state: &mut u64) -> u64 {
     *state ^= *state << 13;
@@ -245,11 +246,10 @@ fn owner_rows_count_tables_that_already_have_an_owner() {
     let open_only = tessellation_owner_rows(&ir);
     let mut owned = super::persistent_mesh("synthetic:test:tessellation#owned");
     owned.of = cadmpeg_ir::tessellation::Meshed::Body {
-        body: cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#owned").expect("identity grammar"),
-        faces: vec![
-            cadmpeg_ir::ids::FaceId::mint("synthetic:test:face#face-owned")
-                .expect("identity grammar"),
-        ],
+        body: mint::<cadmpeg_ir::ids::BodyId>("synthetic:test:body#owned"),
+        faces: vec![mint::<cadmpeg_ir::ids::FaceId>(
+            "synthetic:test:face#face-owned",
+        )],
     };
     ir.model.tessellations.push(owned);
     assert_eq!(open_only, Some(4));
@@ -264,24 +264,15 @@ fn tessellation_owner_parallel_matches_serial() {
         for i in 0..72_usize {
             let x = f64::from(u32::try_from(i).unwrap()) * 4.0;
             faces.push(super::add_square_face(&mut ir, &format!("f{i}"), x));
-            ir.model.tessellations.push(
-                cadmpeg_ir::tessellation::Tessellation::new(
-                    cadmpeg_ir::tessellation::TessellationId::mint(format!(
-                        "synthetic:test:tessellation#m{i}"
-                    ))
-                    .unwrap(),
-                    cadmpeg_ir::tessellation::TessellationMesh::List {
-                        vertices: vec![
-                            Point3::new(x + 0.5, 0.0, 0.0),
-                            Point3::new(x + 1.0, 0.0, 0.0),
-                            Point3::new(x + 0.5, 0.5, 0.0),
-                        ],
-                        triangles: vec![[0, 1, 2]],
-                    },
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+            ir.model.tessellations.push(super::mesh_from(
+                format!("synthetic:test:tessellation#m{i}"),
+                vec![
+                    Point3::new(x + 0.5, 0.0, 0.0),
+                    Point3::new(x + 1.0, 0.0, 0.0),
+                    Point3::new(x + 0.5, 0.5, 0.0),
+                ],
+                vec![[0, 1, 2]],
+            ));
         }
         super::set_shell_faces(&mut ir, &faces);
         ir
@@ -321,7 +312,6 @@ fn tessellation_owner_parallel_matches_serial() {
         parallel_ir.model.tessellations
     );
 
-    // Tight work cap: parallel fallback must match serial refusal/capped counts.
     let mut serial_capped_ir = build_ir();
     let mut parallel_capped_ir = build_ir();
     let mut serial_capped_losses = Vec::new();

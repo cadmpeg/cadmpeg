@@ -112,7 +112,6 @@ fn complete_document_keeps_raw_native_fields_but_product_reader_checks_links() {
     ] {
         let mut wire = valid.clone();
         wire["native"]["test"]["unknowns"][0]["links"] = links;
-        // Generic native fields remain raw evidence through document parsing.
         for parsed in [
             CadIr::from_json(&wire.to_string()).unwrap(),
             json::from_value::<CadIr>(wire.clone()).unwrap(),

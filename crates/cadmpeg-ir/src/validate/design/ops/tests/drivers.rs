@@ -11,10 +11,10 @@ use crate::design::ops::body::{PatternInstances, PatternMember};
 fn a_driver_names_a_feature_of_another_scope() {
     let mut ir = extruding(|_| {});
     ir.design.features[0].driven_by = Some(Driver::Feature(feature("fillet")));
-    assert_finding(&ir, "a feature of its own scope");
+    assert_finding(&ir, "design.feature-driven-feature-own-scope");
     let mut ir = extruding(|_| {});
     ir.design.features[0].driven_by = Some(Driver::Feature(feature("absent")));
-    assert_finding(&ir, "which is no feature of the design");
+    assert_finding(&ir, "design.feature-driven-names-no-feature-design");
 }
 
 #[test]
@@ -44,5 +44,5 @@ fn a_member_of_a_pattern_has_no_driver() {
     let mut copy = fixture::unresolved("copy", OperationFamily::Fillet);
     copy.driven_by = Some(Driver::Feature(feature("absent")));
     ir.design.features.push(copy);
-    assert_finding(&ir, "test:design:feature#copy has driven_by");
+    assert_finding(&ir, "design.driven");
 }

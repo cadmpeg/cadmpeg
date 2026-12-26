@@ -4,8 +4,6 @@
 pub(crate) mod construction;
 
 use crate::container::ContainerScan;
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::ids::{self, native_stream};
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
     form_class_325_cage_entry, form_class_325_cage_table, form_class_328_cage_group,
@@ -13,10 +11,12 @@ use crate::layout::{
     form_class_350_member_owner_tail, form_serializer_frame_132,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::form_evidence as native;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::feature::form_evidence as native;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::ids::{NativeId, SubdId};
@@ -315,8 +315,6 @@ impl<'scan> FormProjection<'scan> {
         }
     }
 
-    /// The construction and native evidence that the records of the Form
-    /// `scope` state, or `None` where its Design payload is not available.
     pub(crate) fn read(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -327,7 +325,7 @@ impl<'scan> FormProjection<'scan> {
     ) -> Result<
         Option<(
             FormConstruction,
-            crate::records::feature::form_evidence::DesignFormEvidence,
+            cadmpeg_f3d_native::records::feature::form_evidence::DesignFormEvidence,
         )>,
         CodecError,
     > {
@@ -672,8 +670,6 @@ impl<'scan> FormProjection<'scan> {
     }
 }
 
-/// The cages of a form in the order of its body records, where every one is
-/// read.
 pub(crate) fn every_cage(construction: &FormConstruction) -> Option<Vec<SubdId>> {
     let FormMembership::Complete { members, .. } = construction.membership() else {
         return None;
@@ -699,8 +695,8 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
     if membership_count_conflicts(inputs) {
         return true;
     }
-    let mut positions = crate::history_records::fast_map::FastMap::default();
-    let mut positions_by_member = crate::history_records::fast_map::FastMap::default();
+    let mut positions = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut positions_by_member = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     for evidence in &inputs.position_evidence {
         if positions
             .insert(evidence.ordinal, evidence.observation)
@@ -712,7 +708,7 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
             return true;
         }
     }
-    let mut seen = crate::history_records::fast_map::FastSet::default();
+    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let members = inputs
         .order_evidence
         .iter()
@@ -782,7 +778,7 @@ fn remap_membership(
 }
 
 fn membership_has_duplicate_members(membership: &FormMembership) -> bool {
-    let mut seen = crate::history_records::fast_map::FastSet::default();
+    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     match membership {
         FormMembership::Complete { members, .. } => {
             members.iter().any(|index| !seen.insert(*index))
@@ -1008,7 +1004,7 @@ fn native_reference(
     reference: &FormReference,
     resource: Option<FormResource>,
 ) -> Result<FormNativeReference, CodecError> {
-    use crate::bytes::Reference;
+    use cadmpeg_f3d_native::bytes::Reference;
     let (inline_type_guid, target) = match reference {
         Reference::Null => (None, FormNativeReferenceTarget::Null {}),
         Reference::Local {
@@ -1238,30 +1234,7 @@ impl FormFacts {
                     order_refined = true;
                 }
             }
-            let conflicts = self
-                .inputs
-                .cardinality_evidence
-                .iter()
-                .any(|count| usize::try_from(*count).ok() != Some(members.len()))
-                || self
-                    .inputs
-                    .closure_evidence
-                    .iter()
-                    .any(|claim| claim.members != *members)
-                || self.inputs.position_evidence.iter().any(|evidence| {
-                    usize::try_from(evidence.ordinal)
-                        .ok()
-                        .and_then(|index| members.get(index))
-                        != Some(&evidence.observation)
-                })
-                || self.inputs.order_evidence.iter().any(|evidence| {
-                    let mut remaining = members.iter();
-                    !evidence
-                        .members
-                        .iter()
-                        .all(|index| remaining.any(|member| member == index))
-                });
-            if conflicts {
+            if !self.inputs.complete_list_agrees(members) {
                 let (cardinality, order, members) = membership_parts(membership);
                 membership = FormMembership::Partial {
                     cardinality,
@@ -1359,7 +1332,7 @@ impl FormFacts {
         ctx: &DecodeContext<'_>,
         scope: &DesignParameterScope,
         slot: ReferenceSlot,
-        reference: &crate::bytes::Reference<String, String>,
+        reference: &cadmpeg_f3d_native::bytes::Reference<String, String>,
         resource: Option<FormResource>,
     ) -> Result<(), CodecError> {
         let evidence = native_reference(ctx, scope, slot, reference, resource)?;
@@ -2158,16 +2131,7 @@ impl FormFacts {
                     binding: FormCageBinding::Unresolved {},
                 }));
             }
-            let entry = scan
-                .design_asset_folder()
-                .map(|folder| format!("{folder}/TSplines.BlobParts/{}", serializer.name));
-            let resource = FormResource {
-                source: record_id(scope, serializer.record)?,
-                entry: cadmpeg_core::text::NonBlankString::new(
-                    entry.as_ref().unwrap_or(&serializer.name).clone(),
-                )
-                .ok_or_else(|| CodecError::malformed("Form serializer entry is blank"))?,
-            };
+            let resource = serializer_resource(scan, scope, serializer)?;
             let reference = serializer
                 .reference
                 .as_ref()
@@ -2179,68 +2143,75 @@ impl FormFacts {
                 reference,
                 Some(resource.clone()),
             )?;
-            let matches = cages
-                .iter()
-                .filter(|cage| {
-                    entry.as_ref().is_some_and(|entry| {
-                        scan.has_entry(entry)
-                            && cage.source_object.as_ref().is_some_and(|source| {
-                                source.format == cadmpeg_ir::codec_id!("f3d")
-                                    && source.object_id.as_str() == entry
-                            })
-                    })
-                })
-                .collect::<Vec<_>>();
-            if matches.len() == 1 {
-                let observation = self.observe(FormCageObservation {
-                    paths: vec![path.clone()],
-                    binding: FormCageBinding::Decoded {
-                        cage: matches[0].id.clone(),
-                        resource: Some(resource),
-                    },
-                });
-                if serializer.valid {
-                    alternatives.push(observation);
+            let observation = self.observe_resource(scan, cages, &resource, &path);
+            if matches!(
+                self.observations[observation.0].binding,
+                FormCageBinding::Undecoded {
+                    availability: FormResourceAvailability::Ambiguous,
+                    ..
                 }
-            } else {
-                if matches.len() > 1 {
-                    note(
-                        losses,
-                        F3dLossCode::FeatureFormCageBindingAmbiguous,
-                        &scope.id,
-                        "resource has multiple neutral cage associations",
-                    );
-                }
-                let availability = match entry {
-                    None => FormResourceAvailability::Unknown,
-                    Some(_) if matches.len() > 1 => FormResourceAvailability::Ambiguous,
-                    Some(entry) if scan.has_entry(&entry) => {
-                        FormResourceAvailability::ActiveUndecoded
-                    }
-                    Some(_) => FormResourceAvailability::Inactive,
-                };
-                let observation = self.observe(FormCageObservation {
-                    paths: vec![path.clone()],
-                    binding: FormCageBinding::Undecoded {
-                        resource: resource.clone(),
-                        availability,
-                    },
-                });
-                if serializer.valid {
-                    alternatives.push(observation);
-                }
-                for cage in matches {
-                    self.observe(FormCageObservation {
-                        paths: vec![path.clone()],
-                        binding: FormCageBinding::Decoded {
-                            cage: cage.id.clone(),
-                            resource: Some(resource.clone()),
-                        },
-                    });
-                }
+            ) {
+                note(
+                    losses,
+                    F3dLossCode::FeatureFormCageBindingAmbiguous,
+                    &scope.id,
+                    "resource has multiple neutral cage associations",
+                );
+            }
+            if serializer.valid {
+                alternatives.push(observation);
             }
         }
         Ok(alternatives)
+    }
+    fn observe_resource(
+        &mut self,
+        scan: &ContainerScan,
+        cages: &[SubdSurface],
+        resource: &FormResource,
+        path: &FormInputPath,
+    ) -> FormObservationIndex {
+        let entry = resource.entry.as_str();
+        let stored = scan.design_asset_folder().map(|_| scan.has_entry(entry));
+        let matches = cages
+            .iter()
+            .filter(|cage| {
+                stored == Some(true)
+                    && cage.source_object.as_ref().is_some_and(|source| {
+                        source.format == cadmpeg_ir::codec_id!("f3d")
+                            && source.object_id.as_str() == entry
+                    })
+            })
+            .collect::<Vec<_>>();
+        let decoded = |facts: &mut Self, cage: &SubdSurface| {
+            facts.observe(FormCageObservation {
+                paths: vec![path.clone()],
+                binding: FormCageBinding::Decoded {
+                    cage: cage.id.clone(),
+                    resource: Some(resource.clone()),
+                },
+            })
+        };
+        if let [cage] = matches.as_slice() {
+            return decoded(self, cage);
+        }
+        let availability = match stored {
+            None => FormResourceAvailability::Unknown,
+            Some(true) if matches.is_empty() => FormResourceAvailability::ActiveUndecoded,
+            Some(true) => FormResourceAvailability::Ambiguous,
+            Some(false) => FormResourceAvailability::Inactive,
+        };
+        let observation = self.observe(FormCageObservation {
+            paths: vec![path.clone()],
+            binding: FormCageBinding::Undecoded {
+                resource: resource.clone(),
+                availability,
+            },
+        });
+        for cage in matches {
+            decoded(self, cage);
+        }
+        observation
     }
     fn membership(
         &self,
@@ -2343,6 +2314,23 @@ struct FormSource<'a> {
     stream: &'a str,
 }
 
+fn serializer_resource(
+    scan: &ContainerScan,
+    scope: &DesignParameterScope,
+    serializer: &FormSerializer,
+) -> Result<FormResource, CodecError> {
+    let name = &serializer.name;
+    let entry = scan.design_asset_folder().map_or_else(
+        || name.clone(),
+        |folder| format!("{folder}/TSplines.BlobParts/{name}"),
+    );
+    Ok(FormResource {
+        source: record_id(scope, serializer.record)?,
+        entry: cadmpeg_core::text::NonBlankString::new(entry)
+            .ok_or_else(|| CodecError::malformed("Form serializer entry is blank"))?,
+    })
+}
+
 fn retain_serializer_candidate(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -2351,16 +2339,7 @@ fn retain_serializer_candidate(
     facts: &mut FormFacts,
 ) -> Result<(), CodecError> {
     let FormSource { scope, cages, .. } = source;
-    let entry = scan
-        .design_asset_folder()
-        .map(|folder| format!("{folder}/TSplines.BlobParts/{}", serializer.name));
-    let resource = FormResource {
-        source: record_id(scope, serializer.record)?,
-        entry: cadmpeg_core::text::NonBlankString::new(
-            entry.as_ref().unwrap_or(&serializer.name).clone(),
-        )
-        .ok_or_else(|| CodecError::malformed("Form serializer entry is blank"))?,
-    };
+    let resource = serializer_resource(scan, scope, serializer)?;
     if !facts.inputs.resource_evidence.contains(&resource) {
         facts.inputs.resource_evidence.push(resource.clone());
     }
@@ -2381,50 +2360,7 @@ fn retain_serializer_candidate(
     if let Some((target, _)) = serializer.reference.as_ref().and_then(FormReference::local) {
         path.references.push(record_id(scope, target)?);
     }
-    let matches = cages
-        .iter()
-        .filter(|cage| {
-            entry.as_ref().is_some_and(|entry| {
-                scan.has_entry(entry)
-                    && cage.source_object.as_ref().is_some_and(|source| {
-                        source.format == cadmpeg_ir::codec_id!("f3d")
-                            && source.object_id.as_str() == entry
-                    })
-            })
-        })
-        .collect::<Vec<_>>();
-    if matches.len() == 1 {
-        facts.observe(FormCageObservation {
-            paths: vec![path],
-            binding: FormCageBinding::Decoded {
-                cage: matches[0].id.clone(),
-                resource: Some(resource),
-            },
-        });
-    } else {
-        let availability = match entry {
-            None => FormResourceAvailability::Unknown,
-            Some(_) if matches.len() > 1 => FormResourceAvailability::Ambiguous,
-            Some(entry) if scan.has_entry(&entry) => FormResourceAvailability::ActiveUndecoded,
-            Some(_) => FormResourceAvailability::Inactive,
-        };
-        facts.observe(FormCageObservation {
-            paths: vec![path.clone()],
-            binding: FormCageBinding::Undecoded {
-                resource: resource.clone(),
-                availability,
-            },
-        });
-        for cage in matches {
-            facts.observe(FormCageObservation {
-                paths: vec![path.clone()],
-                binding: FormCageBinding::Decoded {
-                    cage: cage.id.clone(),
-                    resource: Some(resource.clone()),
-                },
-            });
-        }
-    }
+    facts.observe_resource(scan, cages, &resource, &path);
     facts
         .inputs
         .resource_evidence
@@ -2616,7 +2552,9 @@ fn collect_membership(
     if scope.class_tag.as_str() == "328"
         && scopes
             .iter()
-            .filter(|scope| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Form)
+            .filter(|scope| {
+                scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Form
+            })
             .count()
             == 1
         && form_class_328_envelope(bytes, records, scope)
@@ -2748,7 +2686,6 @@ fn collect_membership(
     )
 }
 
-/// The Form scopes in the stream of `scope`.
 fn stream_form_scopes<'a>(
     scope: &DesignParameterScope,
     scopes: &'a [DesignParameterScope],
@@ -2756,7 +2693,7 @@ fn stream_form_scopes<'a>(
     scopes
         .iter()
         .filter(|other| {
-            other.kind() == crate::records::feature::scope::DesignFeatureKind::Form
+            other.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Form
                 && native_stream(&other.id) == native_stream(&scope.id)
         })
         .collect()
@@ -2932,9 +2869,9 @@ fn body_membership(
                     ),
                     Some((target, inline)) => {
                         let expected = match ordinal {
-                            1 => Some(crate::records::presentation::BREP_CONTAINER_TYPE_GUID),
+                            1 => Some(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID),
                             2 => Some(FORM_SURFACE_TYPE_GUID),
-                            3 => Some(crate::records::presentation::BODY_SCENE_NODE_TYPE_GUID),
+                            3 => Some(cadmpeg_f3d_native::records::presentation::BODY_SCENE_NODE_TYPE_GUID),
                             _ => None,
                         };
                         let valid_type = types.reference_matches(target, expected, inline);
@@ -3131,9 +3068,6 @@ fn declares_no_tracking_member(
     Ok(tracked && result_owner)
 }
 
-/// Whether each cage object of each cage list that the reference table of a
-/// Form scope in the stream names reaches a cage surface record whose owner
-/// reference names another scope.
 fn no_cage_object_names_scope(
     ctx: &DecodeContext<'_>,
     source: FormSource<'_>,
@@ -3175,10 +3109,6 @@ fn no_cage_object_names_scope(
     Ok(true)
 }
 
-/// Whether each registered Form serializer record has a frame that names a
-/// surface, and the record of each serializer frame that names a surface has
-/// no indexed header other than its primary header and the paired header that
-/// immediately follows it.
 fn serializers_have_one_frame(
     types: &FormRecordTypes,
     serializers: &FormCageSerializers,
@@ -3204,13 +3134,6 @@ fn serializers_have_one_frame(
     })
 }
 
-/// The cage entries of the Design asset folder, when the container has one,
-/// each bound Form serializer frame names a cage surface of a Form body record
-/// with another owner, and each cage entry is the archive entry of exactly one
-/// bound Form serializer frame, that frame is registered and type-valid and
-/// names the registered cage surface in the only non-null reference run of a
-/// Form body record with another owner, and no two cage entries name one
-/// surface.
 fn cage_entries_of_other_owners<'a>(
     scan: &'a ContainerScan,
     types: &FormRecordTypes,
@@ -3397,7 +3320,9 @@ struct FormRecordTypes {
 
 impl FormRecordTypes {
     fn of(meta: &crate::metastream::MetaStream) -> Self {
-        use crate::records::presentation::{BODY_SCENE_NODE_TYPE_GUID, BREP_CONTAINER_TYPE_GUID};
+        use cadmpeg_f3d_native::records::presentation::{
+            BODY_SCENE_NODE_TYPE_GUID, BREP_CONTAINER_TYPE_GUID,
+        };
         let mut types = Self {
             type_guids: meta
                 .types
@@ -3428,7 +3353,8 @@ impl FormRecordTypes {
             let entities = design_type.entities.values().copied();
             if guid.eq_ignore_ascii_case(FORM_BODY_TYPE_GUID) {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
-                    && design_type.module == crate::records::entity_header::DESIGN_MODULE_FUSION
+                    && design_type.module
+                        == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
                     && design_type.base_type_guid.value().is_some_and(|base| {
                         base.as_str()
                             .eq_ignore_ascii_case("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
@@ -3499,7 +3425,7 @@ impl FormRecordTypes {
     }
 }
 
-type FormReference = crate::bytes::Reference<String, String>;
+type FormReference = cadmpeg_f3d_native::bytes::Reference<String, String>;
 
 fn foreign_type_conflict(reference: &FormReference) -> bool {
     matches!(reference, FormReference::CrossDocument { inline_type_guid: Some(inline), target_type_guid: Some(external), .. } if !inline.eq_ignore_ascii_case(external))
@@ -3513,8 +3439,10 @@ fn take_form_reference(
     if let Some(limit) = ctx.resource_refusal() {
         return Err(CodecError::ResourceLimit(limit));
     }
-    Ok(crate::bytes::take_reference_lossless(bytes, cursor)
-        .map(crate::bytes::Reference::into_owned))
+    Ok(
+        cadmpeg_f3d_native::bytes::take_reference_lossless(bytes, cursor)
+            .map(cadmpeg_f3d_native::bytes::Reference::into_owned),
+    )
 }
 
 struct FormBodyRun {
@@ -3546,24 +3474,27 @@ fn form_body_references(
     let mut runs = Vec::new();
     for at in 0..frame.len() {
         let Some(mut cursor) =
-            crate::records::presentation::physical_material_envelope_end(frame, at)
+            cadmpeg_f3d_native::records::presentation::physical_material_envelope_end(frame, at)
         else {
             continue;
         };
-        let Some((_, after_asset)) = crate::bytes::lp_utf16_bounded_view(frame, at, 36..=36) else {
+        let Some((_, after_asset)) =
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, at, 36..=36)
+        else {
             continue;
         };
         let Some((_, after_library)) =
-            crate::bytes::lp_utf16_bounded_view(frame, after_asset, 0..=36)
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_asset, 0..=36)
         else {
             continue;
         };
         let Some((_, after_label)) =
-            crate::bytes::lp_utf16_bounded_view(frame, after_library, 0..=256)
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_library, 0..=256)
         else {
             continue;
         };
-        let Some((token, _)) = crate::bytes::lp_utf16_bounded_view(frame, after_label, 1..=256)
+        let Some((token, _)) =
+            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_label, 1..=256)
         else {
             continue;
         };
@@ -4472,8 +4403,7 @@ fn form_typed_serializers(
         let primary_type = bytes
             .get(offset + 4..offset + 7)
             .and_then(|tag| std::str::from_utf8(tag).ok())
-            .and_then(|tag| tag.parse::<usize>().ok())
-            .and_then(|tag| tag.checked_sub(256))
+            .and_then(cadmpeg_f3d_native::records::references::tagged_row)
             .and_then(|index| types.type_guids.get(index));
         if primary_type.is_some_and(|guid| guid.eq_ignore_ascii_case(FORM_SERIALIZER_TYPE_GUID)) {
             if let Some(record) = View::u32_le_at(bytes, offset + 7) {

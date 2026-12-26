@@ -8,15 +8,6 @@ use super::{
 };
 
 impl Declarations {
-    /// Why an impl of the trait named `name` outside the wire crates' sources
-    /// is unread, or `None`.
-    ///
-    /// Only an impl in a wire crate's `src` is read; one in another crate,
-    /// in `examples/`, in `benches/` or in a build script states a type the
-    /// census does not read. The trait is named by `name` and by every name a
-    /// `use` there or in the wire crates renames it to. An impl of it, a
-    /// macro token tree that names it, and a source that names it and does
-    /// not parse each leave it unread.
     pub(super) fn foreign_impl(&self, trait_declaration: &Declaration) -> Option<String> {
         if let Some(found) = self.foreign.borrow().get(trait_declaration) {
             return found.clone();
@@ -88,7 +79,11 @@ impl Declarations {
                 let tokens = entry.as_ref().as_ref()?;
                 if let Some((named, header)) = tokens.impl_headers.iter().find_map(|header| {
                     Some((
-                        self.foreign_header_names_trait(header, trait_declaration, &names)?,
+                        self.foreign_stream_names_trait(
+                            &header.trait_stream,
+                            trait_declaration,
+                            &names,
+                        )?,
                         header,
                     ))
                 }) {
@@ -97,7 +92,7 @@ impl Declarations {
                 let (tree, named) = tokens.trees.iter().find_map(|tree| {
                     Some((
                         tree,
-                        self.foreign_tree_names_trait(tree, trait_declaration, &names)?,
+                        self.foreign_stream_names_trait(&tree.stream, trait_declaration, &names)?,
                     ))
                 })?;
                 let implementing = tree.kind == TreeKind::Call
@@ -129,15 +124,6 @@ impl Declarations {
 }
 
 impl TraitIndex {
-    /// Why a wire-crate impl of a trait named by one of `names` is not one
-    /// the census reads, or `None`.
-    ///
-    /// The census expands no macro. A token tree naming the trait can expand
-    /// to an impl no parsed item states: a `macro_rules!` body, a call (to a
-    /// renamed macro, to one that calls another, or to one from another
-    /// crate), and an attribute a derive or attribute macro reads. An impl
-    /// header the item walk does not reach, such as one in a block, is unread
-    /// too.
     pub(super) fn unread_impls(
         &self,
         declarations: &Declarations,
@@ -153,7 +139,6 @@ impl TraitIndex {
                 candidates.insert((file, true, i));
             }
         }
-        // Preserve file order, with macro trees before headers in each file.
         for (file, is_header, i) in candidates {
             let (relative, found) = &self.tokens[file];
             if !is_header {
@@ -163,6 +148,9 @@ impl TraitIndex {
                 else {
                     continue;
                 };
+                if tree.kind == TreeKind::Call && self.states_each_trait(tree) {
+                    continue;
+                }
                 let spells_impl =
                     |tree: &MacroTree| tree.tokens.iter().any(|token| token == "impl");
                 let why = match tree.kind {
@@ -194,5 +182,18 @@ impl TraitIndex {
             }
         }
         None
+    }
+
+    fn states_each_trait(&self, call: &MacroTree) -> bool {
+        self.definitions_by_name.contains_key(&call.name)
+            && call.calls.is_empty()
+            && !call.spells_any(&["impl", "#"])
+            && self.definitions(&call.name).iter().all(|definition| {
+                definition.states_its_traits()
+                    && definition.calls.iter().all(|called| {
+                        self.definitions_by_name.contains_key(called)
+                            || tokens::expands_to_expression(called)
+                    })
+            })
     }
 }

@@ -3,32 +3,87 @@
 
 #![allow(clippy::doc_markdown)]
 
-use super::{
-    evaluate_formula_expression, evaluate_formula_expression_with_mode, outer_container_in_scope,
-    EvaluatedFormulaValue, LegacyModelingScope,
-};
-use crate::native::CatiaOuterContainerBinding;
-use std::collections::BTreeMap;
+use std::io::Cursor;
 
-mod definition_chain_ownership;
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::report::decode::CoverageKey;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+
+use super::{outer_container_in_scope, LegacyModelingScope};
+use crate::loss::CatiaLossCode;
+use crate::native::CatiaOuterContainerBinding;
+use crate::test_support::test_formula::standard_catpart_with_typed_formula_inputs;
+use crate::test_support::test_parameters::{stored, Value};
+use crate::CatiaCodec;
+
 mod evaluate;
-mod expression_admission;
+mod knowledge;
 mod legacy_admission;
+mod product;
 mod transfer;
 
-pub(super) fn evaluated<'a>(
-    source: &'a str,
-    bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
-) -> Option<EvaluatedFormulaValue> {
-    evaluate_formula_expression(source, bindings)
+type Input<'a> = (&'a str, &'a str, &'a str, f64);
+
+fn decode(bytes: Vec<u8>) -> DecodeResult {
+    CatiaCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode a formula part")
 }
 
-pub(super) fn evaluated_with_mode<'a>(
-    source: &'a str,
-    bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
-    evaluate: bool,
-) -> Option<EvaluatedFormulaValue> {
-    evaluate_formula_expression_with_mode(source, bindings, evaluate)
+fn decode_formula(
+    inputs: &[Input<'_>],
+    result: &str,
+    output: Option<f64>,
+    expression: &str,
+) -> DecodeResult {
+    decode(standard_catpart_with_typed_formula_inputs(
+        3 + u8::try_from(inputs.len()).expect("bounded input count"),
+        false,
+        inputs,
+        result,
+        output,
+        expression,
+    ))
+}
+
+fn value(value_type: &str, stated: f64) -> Value {
+    match value_type {
+        "LENGTH" => Value::Length(Length::new(stated).unwrap()),
+        "ANGLE" => Value::Angle(Angle::new(stated.to_radians()).unwrap()),
+        "Real" => Value::Real(FiniteReal::new(stated).unwrap()),
+        "Integer" => Value::Integer(format!("{stated}").parse().expect("an integer")),
+        other => panic!("no value of type {other}"),
+    }
+}
+
+fn assert_stored(parameter: &DesignParameter, value_type: &str, stated: f64, case: &str) {
+    assert_eq!(stored(parameter), Some(value(value_type, stated)), "{case}");
+}
+
+fn loss_count(decoded: &DecodeResult, code: CatiaLossCode) -> Option<usize> {
+    let loss = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == code.kind())?;
+    loss.message.split(' ').next()?.parse().ok()
+}
+
+fn withheld_formulas(decoded: &DecodeResult) -> Option<usize> {
+    loss_count(decoded, CatiaLossCode::HistoryFormulasUntransferred)
+}
+
+fn unchecked_formulas(decoded: &DecodeResult) -> Option<usize> {
+    loss_count(decoded, CatiaLossCode::HistoryFormulasUnchecked)
+}
+
+fn unread_values(decoded: &DecodeResult) -> Option<usize> {
+    loss_count(decoded, CatiaLossCode::HistoryParameterValueUnread)
+}
+
+fn coverage(report: &impl serde::Serialize, key: CoverageKey) -> usize {
+    cadmpeg_test_support::wire::coverage_count(report, key.as_str())
 }
 
 fn binding(stream_name: &str) -> CatiaOuterContainerBinding {
@@ -62,66 +117,4 @@ fn legacy_parameter_scope_requires_the_exact_modeling_container() {
         Some(&part),
         LegacyModelingScope::Unresolved
     ));
-}
-
-#[test]
-fn legacy_parameter_scope_admits_unbound_fragment_runs() {
-    assert!(outer_container_in_scope(
-        None,
-        LegacyModelingScope::Unbounded
-    ));
-}
-
-fn inactive_string_index(value: f64) -> Option<usize> {
-    let bindings = std::collections::BTreeMap::new();
-    let parser = super::FormulaExpressionParser {
-        source: "",
-        at: 0,
-        bindings: &bindings,
-        evaluate: false,
-        static_check: false,
-    };
-    parser.string_index(super::EvaluatedFormulaScalar::from_parts(
-        value,
-        super::FormulaDimension::SCALAR,
-        Some(true),
-        Some(value),
-    ))
-}
-
-#[test]
-fn inactive_string_index_uses_placeholder_for_positive_infinity() {
-    assert_eq!(inactive_string_index(f64::INFINITY), Some(0));
-}
-
-#[test]
-fn inactive_string_index_preserves_negative_placeholder() {
-    assert_eq!(inactive_string_index(-1.0), Some(0));
-}
-
-#[test]
-fn inactive_string_index_preserves_nan_placeholder() {
-    assert_eq!(inactive_string_index(f64::NAN), Some(0));
-}
-
-#[test]
-fn active_formula_refuses_unknown_integer_binding() {
-    let bindings = std::collections::BTreeMap::from([(
-        "#1_",
-        super::static_formula_value(super::FormulaParameterType::Integer),
-    )]);
-    assert!(evaluated("#1_ + 1", &bindings).is_none());
-}
-
-#[test]
-fn inactive_formula_preserves_unknown_integer_type() {
-    let bindings = std::collections::BTreeMap::from([(
-        "#1_",
-        super::static_formula_value(super::FormulaParameterType::Integer),
-    )]);
-    let result = evaluated("false ? #1_ + 1 ; 2", &bindings)
-        .and_then(super::EvaluatedFormulaValue::scalar)
-        .expect("known active result");
-    assert_eq!(result.known_value(), Some(2.0));
-    assert!(evaluated_with_mode("#1_ + 1", &bindings, false).is_some());
 }

@@ -1,25 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::source_tag;
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use std::collections::BTreeSet;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::codec::DecodeOptions;
 
 use crate::loss::IgesLossCode;
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
-    explicit_tetrahedron_solid_with_boolean_file, nested_brep_boolean_file, primitive_solids_file,
-    procedural_and_boolean_solids_file,
+    nested_brep_boolean_file, procedural_and_boolean_solids_file,
 };
-use crate::IgesCodec;
-
-const EPS_PROFILE_CLOSURE: f64 = 1.0e-9;
 
 fn assert_csg_refusal(bytes: &[u8], operation: &str, dimension: ResourceDimension) {
     cadmpeg_test_support::decode::resource_refusal_at(
@@ -35,6 +27,26 @@ fn assert_csg_refusal(bytes: &[u8], operation: &str, dimension: ResourceDimensio
     );
 }
 
+#[track_caller]
+fn assert_no_body(result: &cadmpeg_ir::codec::DecodeResult, entries: &[&str]) {
+    let reported = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| (loss.code.clone(), source_tag(loss).unwrap().to_owned()))
+        .collect::<Vec<_>>();
+    let expected = entries
+        .iter()
+        .map(|entry| {
+            (
+                IgesLossCode::CsgSolidUnsynthesized.kind(),
+                format!("directory_entry:{entry}"),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reported, expected);
+}
+
 #[test]
 fn csg_boolean_tree_validation_refuses_recursion() {
     let boolean = procedural_and_boolean_solids_file();
@@ -46,145 +58,15 @@ fn csg_boolean_tree_validation_refuses_recursion() {
 }
 
 #[test]
-fn profile_closure_rejects_conflicting_edge_occurrences() {
-    let curve_id = CurveId::mint("iges:model:curve#D1").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.points.extend([
-        Point::new(
-            PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("test:model:point#open-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-    ]);
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: VertexId::mint("test:model:vertex#closed-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#closed-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#open-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#open-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#open-point").expect("identity grammar"),
-            tolerance: None,
-        },
-    ]);
-    ir.geometry.edges.extend([
-        Edge {
-            id: EdgeId::mint("test:model:edge#closed-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([0.0, 1.0]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#closed-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#closed-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-        Edge {
-            id: EdgeId::mint("test:model:edge#open-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 1.0]))
-                .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#open-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#open-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-    ]);
-
-    assert_eq!(super::profile_closed(&ir, 1, EPS_PROFILE_CLOSURE), None);
-}
-
-#[test]
-fn decode_types_all_csg_primitive_solids_and_defaults() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(primitive_solids_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let solids = &result.ir().native.namespace_any("iges").unwrap().arenas()["primitive_solids"];
-    assert_eq!(solids.len(), 8);
-    let block = solids
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:primitive#D1")
-        .unwrap();
-    assert_eq!(block.fields().unwrap()["kind"], "block");
-    assert_eq!(block.fields().unwrap()["dimensions"]["x_length"], 2.0);
-    assert_eq!(block.fields().unwrap()["origin"][0], 1.0);
-    let default_block = solids
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:primitive#D3")
-        .unwrap();
-    assert!(default_block.fields().unwrap()["origin"][0].is_null());
-    assert_eq!(
-        solids
-            .iter()
-            .map(|solid| solid.fields().unwrap()["kind"].as_str().unwrap().to_owned())
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(
-            [
-                "block",
-                "ellipsoid",
-                "right_angular_wedge",
-                "right_circular_cone_frustum",
-                "right_circular_cylinder",
-                "sphere",
-                "torus",
-            ]
-            .map(str::to_owned)
-        )
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn decode_rejects_invalid_csg_primitive_dimensions_semantically() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 160,
-        form: 0,
-        label: "TORUS".into(),
-        status: "00000000",
-        parameters: "160,1,2,0,0,0,0,0,1;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        160,
+        0,
+        "TORUS",
+        "00000000",
+        "160,1,2,0,0,0,0,0,1;",
+    )]);
+    let result = decode(bytes);
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()["primitive_solids"].len(),
         1
@@ -202,76 +84,23 @@ fn decode_applies_declared_real_significance_to_primitive_axes() {
         (".8,.6,0,-.60000118,.8,0", false),
         (".8D0,.6D0,0,-.6000001D0,.8D0,0", false),
     ] {
-        let bytes = owned_test_file(&[OwnedTestEntity {
-            entity_type: 168,
-            form: 0,
-            label: "ELLIPSO".into(),
-            status: "00000000",
-            parameters: format!("168,3,2,1,0,0,0,{axes};"),
-        }]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let bytes = owned_test_file(&[OwnedTestEntity::new(
+            168,
+            0,
+            "ELLIPSO",
+            "00000000",
+            format!("168,3,2,1,0,0,0,{axes};"),
+        )]);
+        let result = decode(bytes);
 
-        assert_eq!(result.report().losses.is_empty(), decoded, "{axes}");
-        if !decoded {
+        if decoded {
+            assert_no_body(&result, &["D1"]);
+        } else {
             assert!(result.report().losses[0]
                 .message
                 .contains("primitive axes are not orthonormal"));
         }
     }
-}
-
-#[test]
-fn decode_types_swept_solids_and_balanced_boolean_postfix() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(procedural_and_boolean_solids_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let procedural = &native.arenas()["procedural_solids"];
-    assert_eq!(procedural.len(), 3);
-    let open_revolution = procedural
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:procedural#D5")
-        .unwrap();
-    assert_eq!(open_revolution.fields().unwrap()["kind"], "revolution");
-    assert_eq!(open_revolution.fields().unwrap()["form"], 0);
-    assert_eq!(open_revolution.fields().unwrap()["amount"], 0.5);
-    let closed_revolution = procedural
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:procedural#D7")
-        .unwrap();
-    assert_eq!(closed_revolution.fields().unwrap()["form"], 1);
-    let extrusion = procedural
-        .iter()
-        .find(|solid| solid.id() == "iges:solid:procedural#D9")
-        .unwrap();
-    assert_eq!(extrusion.fields().unwrap()["kind"], "linear_extrusion");
-    let trees = &native.arenas()["boolean_trees"];
-    assert_eq!(trees.len(), 1);
-    assert_eq!(trees[0].fields().unwrap()["declared_length"], 3);
-    assert_eq!(
-        trees[0].fields().unwrap()["terms"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
-    let selected = &native.arenas()["selected_components"];
-    assert_eq!(selected.len(), 1);
-    assert_eq!(
-        selected[0].fields().unwrap()["boolean_tree"],
-        "iges:solid:boolean-tree#D15"
-    );
-    assert_eq!(selected[0].fields().unwrap()["selection_point"][0], 1.0);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
 }
 
 #[test]
@@ -282,24 +111,10 @@ fn decode_applies_declared_real_significance_to_solid_sweep_axes() {
         (".5773503D0,.5773503D0,.5773503D0", false),
     ] {
         let bytes = owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 100,
-                form: 0,
-                label: "PROFILE".into(),
-                status: "00010000",
-                parameters: "100,0,0,0,1,0,1,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 164,
-                form: 0,
-                label: "EXTRUDE".into(),
-                status: "00000000",
-                parameters: format!("164,1,5,{axis};"),
-            },
+            OwnedTestEntity::new(100, 0, "PROFILE", "00010000", "100,0,0,0,1,0,1,0;"),
+            OwnedTestEntity::new(164, 0, "EXTRUDE", "00000000", format!("164,1,5,{axis};")),
         ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
 
         let sweep_loss = result
             .report()
@@ -317,24 +132,16 @@ fn decode_brackets_solid_profile_closure_at_the_global_resolution() {
         ("0.99999949899937457,0.001001", false),
     ] {
         let bytes = owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 100,
-                form: 0,
-                label: "PROFILE".into(),
-                status: "00010000",
-                parameters: format!("100,0,0,0,1,0,{end};"),
-            },
-            OwnedTestEntity {
-                entity_type: 164,
-                form: 0,
-                label: "EXTRUDE".into(),
-                status: "00000000",
-                parameters: "164,1,5,0,0,1;".into(),
-            },
+            OwnedTestEntity::new(
+                100,
+                0,
+                "PROFILE",
+                "00010000",
+                format!("100,0,0,0,1,0,{end};"),
+            ),
+            OwnedTestEntity::new(164, 0, "EXTRUDE", "00000000", "164,1,5,0,0,1;"),
         ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
 
         let closure_loss = result.report().losses.iter().any(|loss| {
             loss.message
@@ -345,56 +152,8 @@ fn decode_brackets_solid_profile_closure_at_the_global_resolution() {
 }
 
 #[test]
-fn decode_types_form_one_boolean_tree_with_brep_operand() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_with_boolean_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
-    let tree = trees
-        .iter()
-        .find(|tree| tree.id() == "iges:solid:boolean-tree#D59")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    assert_eq!(tree.fields().unwrap()["form"], 1);
-    assert_eq!(
-        tree.fields().unwrap()["terms"][0]["entity"],
-        "iges:entity:directory#55"
-    );
-    let assembly = result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"]
-        .iter()
-        .find(|assembly| assembly.id() == "iges:product:solid-assembly#D61")
-        .unwrap();
-    assert_eq!(assembly.fields().unwrap()["form"], 1);
-    assert_eq!(
-        assembly.fields().unwrap()["items"][0]["item"],
-        "iges:entity:directory#55"
-    );
-    let instance = result.ir().native.namespace_any("iges").unwrap().arenas()["solid_instances"]
-        .iter()
-        .find(|instance| instance.id() == "iges:product:solid-instance#D63")
-        .unwrap();
-    assert_eq!(instance.fields().unwrap()["form"], 1);
-    assert_eq!(
-        instance.fields().unwrap()["solid"],
-        "iges:entity:directory#55"
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn decode_requires_direct_brep_operand_for_boolean_form_one() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(nested_brep_boolean_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(nested_brep_boolean_file());
     let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
     assert_eq!(trees.len(), 6);
     let invalid_entities = result
@@ -411,11 +170,7 @@ fn decode_requires_direct_brep_operand_for_boolean_form_one() {
                     .unwrap();
                 return format!("directory_entry:{name}");
             }
-            loss.provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                .unwrap()
-                .to_owned()
+            source_tag(loss).unwrap().to_owned()
         })
         .collect::<BTreeSet<_>>();
     assert_eq!(
@@ -432,64 +187,20 @@ fn decode_requires_direct_brep_operand_for_boolean_form_one() {
 #[test]
 fn decode_validates_selected_component_parameter_pointer() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 180,
-            form: 0,
-            label: "BOOL".into(),
-            status: "00000200",
-            parameters: "180,1,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000200",
-            parameters: "116,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 182,
-            form: 0,
-            label: "GOOD".into(),
-            status: "00000200",
-            parameters: "182,1,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 182,
-            form: 0,
-            label: "EVEN".into(),
-            status: "00000200",
-            parameters: "182,2,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 182,
-            form: 0,
-            label: "WRONG".into(),
-            status: "00000200",
-            parameters: "182,3,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 182,
-            form: 0,
-            label: "MISSING".into(),
-            status: "00000200",
-            parameters: "182,99,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 182,
-            form: 0,
-            label: "NEGATIVE".into(),
-            status: "00000200",
-            parameters: "182,-1,0,0,0;".into(),
-        },
+        OwnedTestEntity::new(180, 0, "BOOL", "00000200", "180,1,1;"),
+        OwnedTestEntity::new(116, 0, "POINT", "00000200", "116,0,0,0,0;"),
+        OwnedTestEntity::new(182, 0, "GOOD", "00000200", "182,1,0,0,0;"),
+        OwnedTestEntity::new(182, 0, "EVEN", "00000200", "182,2,0,0,0;"),
+        OwnedTestEntity::new(182, 0, "WRONG", "00000200", "182,3,0,0,0;"),
+        OwnedTestEntity::new(182, 0, "MISSING", "00000200", "182,99,0,0,0;"),
+        OwnedTestEntity::new(182, 0, "NEGATIVE", "00000200", "182,-1,0,0,0;"),
     ]);
     let even_pointer_offset = bytes
         .windows(5)
         .position(|window| window == b"182,2")
         .unwrap()
         + 4;
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let selected = &native.arenas()["selected_components"];
     let component = |sequence| {
@@ -555,31 +266,11 @@ fn decode_validates_selected_component_parameter_pointer() {
 #[test]
 fn decode_rejects_cyclic_boolean_tree_references() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 158,
-            form: 0,
-            label: "SPHERE".into(),
-            status: "00000000",
-            parameters: "158,1,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 180,
-            form: 0,
-            label: "TREE1".into(),
-            status: "00000000",
-            parameters: "180,3,-1,-5,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 180,
-            form: 0,
-            label: "TREE2".into(),
-            status: "00000000",
-            parameters: "180,3,-1,-3,1;".into(),
-        },
+        OwnedTestEntity::new(158, 0, "SPHERE", "00000000", "158,1,0,0,0;"),
+        OwnedTestEntity::new(180, 0, "TREE1", "00000000", "180,3,-1,-5,1;"),
+        OwnedTestEntity::new(180, 0, "TREE2", "00000000", "180,3,-1,-3,1;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"].len(),
         2

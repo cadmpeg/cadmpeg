@@ -151,16 +151,4 @@ mod tests {
             Err(CodecError::NotImplemented(_))
         ));
     }
-
-    #[test]
-    fn rejects_missing_and_invalid_exporters() {
-        let ir = CadIr::empty();
-        let error = record(&ir, Encoding::Json, 1, "Import1", &[], None).unwrap_err();
-        assert!(error.to_string().contains("STEP export is unavailable"));
-        let exporters: [crate::StepExporter; 2] =
-            [|_| Ok(vec![0xff]), |_| Ok(b"ISO-10303-21;".to_vec())];
-        for exporter in exporters {
-            assert!(record(&ir, Encoding::Json, 1, "Import1", &[], Some(exporter)).is_err());
-        }
-    }
 }

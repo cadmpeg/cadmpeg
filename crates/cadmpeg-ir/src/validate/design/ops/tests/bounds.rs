@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 
 use super::super::super::fixture::{design_findings, id, parameter};
 use super::{named, positive, sketch_pick, solid, with};
-use crate::design::configuration::{FeatureStateOverride, ParameterOverride};
+use crate::design::configuration::{DesignConfiguration, FeatureStateOverride, ParameterOverride};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::shared::{Limit, RadialDimension, Span};
@@ -16,6 +16,8 @@ use crate::document::CadIr;
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, NonNegativeLength};
 
+const ERROR_RULE: &str = "design.bounded-value";
+const WARNING_RULE: &str = "design.cached-values-parameters-dimensions-bind";
 const ANGLE: &str = "primitive angle";
 const RADII: &str = "PrimitiveShape::Cone has both radii zero";
 
@@ -49,8 +51,6 @@ fn number(value: f64) -> ParameterValue {
     ParameterValue::Number(FiniteReal::new(value).unwrap())
 }
 
-/// The fixture with the extrude replaced by `operation`, and a parameter
-/// `key` of `quantity` caching `value`.
 fn bound(operation: FeatureOperation, key: &str, quantity: Quantity, value: Option<f64>) -> CadIr {
     let mut ir = with(operation);
     let mut cached = parameter(key, ValueKind::Quantity(quantity));
@@ -59,10 +59,22 @@ fn bound(operation: FeatureOperation, key: &str, quantity: Quantity, value: Opti
     ir
 }
 
+fn rule_for(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Warning => WARNING_RULE,
+        _ => ERROR_RULE,
+    }
+}
+
 fn found(ir: &CadIr, severity: Severity, fragment: &str) -> Vec<(Option<String>, String)> {
+    let rule = rule_for(severity);
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.severity == severity && finding.message.contains(fragment))
+        .filter(|finding| {
+            finding.severity == severity
+                && finding.rule.as_str() == rule
+                && finding.message.contains(fragment)
+        })
         .map(|finding| (finding.entity, finding.message))
         .collect()
 }
@@ -99,18 +111,18 @@ fn a_bound_on_a_cached_value_is_a_warning_in_each_configuration() {
         Quantity::ANGLE,
         Some(TAU),
     );
-    assert!(design_findings(&at_bound)
-        .iter()
-        .all(|finding| !finding.message.contains(ANGLE)));
+    assert!(design_findings(&at_bound).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
     let unstated = bound(
         cone(angle, literal_radius(1.0)),
         "angle",
         Quantity::ANGLE,
         None,
     );
-    assert!(design_findings(&unstated)
-        .iter()
-        .all(|finding| !finding.message.contains(ANGLE)));
+    assert!(design_findings(&unstated).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
 
     let literal = with(cone(literal_angle(7.0), literal_radius(1.0)));
     assert_eq!(found(&literal, Severity::Error, ANGLE).len(), 1);
@@ -141,9 +153,17 @@ fn a_negated_dimension_reads_its_cache_with_the_opposite_sign() {
         Quantity::ANGLE,
         Some(-1.0),
     );
-    assert!(design_findings(&holds)
-        .iter()
-        .all(|finding| !finding.message.contains(ANGLE)));
+    assert!(design_findings(&holds).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
+}
+
+fn large_configuration(ir: &mut CadIr) -> &mut DesignConfiguration {
+    ir.design
+        .configurations
+        .iter_mut()
+        .find(|configuration| configuration.id.as_str().ends_with("#large"))
+        .unwrap()
 }
 
 #[test]
@@ -157,13 +177,7 @@ fn a_configuration_reads_the_cache_its_override_states() {
         Quantity::ANGLE,
         Some(TAU),
     );
-    let large = ir
-        .design
-        .configurations
-        .iter_mut()
-        .find(|configuration| configuration.id.as_str().ends_with("#large"))
-        .unwrap();
-    large.overrides.parameters.insert(
+    large_configuration(&mut ir).overrides.parameters.insert(
         id("parameter", "angle"),
         ParameterOverride {
             expression: None,
@@ -188,13 +202,7 @@ fn a_definition_is_read_in_the_configurations_where_it_is_in_force() {
     );
     let mut definition = ir.design.features[0].definition.clone();
     definition.operation = cone(literal_angle(1.0), literal_radius(1.0));
-    let large = ir
-        .design
-        .configurations
-        .iter_mut()
-        .find(|configuration| configuration.id.as_str().ends_with("#large"))
-        .unwrap();
-    large.overrides.features.insert(
+    large_configuration(&mut ir).overrides.features.insert(
         id("feature", "extrude"),
         FeatureStateOverride {
             suppressed: None,
@@ -223,9 +231,9 @@ fn a_bound_over_two_values_reads_the_literal_and_the_cache() {
         Quantity::LENGTH,
         Some(0.5),
     );
-    assert!(design_findings(&holds)
-        .iter()
-        .all(|finding| !finding.message.contains(RADII)));
+    assert!(design_findings(&holds).iter().all(|finding| {
+        finding.rule.as_str() != WARNING_RULE && finding.rule.as_str() != ERROR_RULE
+    }));
     let literal = with(cone(literal_angle(1.0), literal_radius(0.0)));
     assert_eq!(found(&literal, Severity::Error, RADII).len(), 1);
 }

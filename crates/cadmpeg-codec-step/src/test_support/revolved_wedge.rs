@@ -5,43 +5,27 @@
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityError, LoopId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
-};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
-/// A point `(rho, z)` of the meridian plane.
 pub(crate) type Meridian = [f64; 2];
 
-/// One piece of a profile that runs counterclockwise in `(rho, z)` around the
-/// material. Each piece starts where the previous one ends.
 #[derive(Clone, Copy)]
 pub(crate) enum Piece {
-    /// A line of constant `rho` or constant `z`, from its start to `to`.
-    Line { to: Meridian },
-    /// A circular arc about `center`, from its start to `to`.
-    /// `material_inside` states that the material lies inside the circle.
-    /// A concave arc gives a torus of negative minor radius, or a sphere of
-    /// negative radius when `center` lies on the axis.
+    Line {
+        to: Meridian,
+    },
     Arc {
         to: Meridian,
         center: Meridian,
         material_inside: bool,
     },
-}
-
-fn id<T>(mint: fn(String) -> Result<T, IdentityError>, kind: &str, key: &str) -> T {
-    mint(format!("test:model:{kind}#{key}")).expect("identity grammar")
 }
 
 fn on_plane(point: Meridian, angle: f64) -> Point3 {
@@ -67,49 +51,11 @@ impl Builder {
         for (index, (start, _)) in self.profile.clone().into_iter().enumerate() {
             for (side, angle) in self.angles.into_iter().enumerate() {
                 let key = format!("{index}-{side}");
-                let position =
-                    FinitePoint3::new(on_plane(start, angle)).expect("finite profile point");
-                self.ir.geometry.points.push(Point::new(
-                    id(PointId::mint, "point", &key),
-                    position,
-                    None,
-                ));
-                self.ir.geometry.vertices.push(Vertex {
-                    id: id(VertexId::mint, "vertex", &key),
-                    point: id(PointId::mint, "point", &key),
-                    tolerance: None,
-                });
+                push_vertex(&mut self.ir, &key, on_plane(start, angle));
             }
         }
     }
 
-    fn edge(
-        &mut self,
-        key: &str,
-        geometry: SolvedCurveGeometry,
-        range: [f64; 2],
-        ends: [String; 2],
-    ) {
-        self.ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", key),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
-        let [start, end] = ends;
-        self.ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", key)), Some(range))
-                .expect("bounded edge"),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                id(VertexId::mint, "vertex", &start),
-                id(VertexId::mint, "vertex", &end),
-            )),
-            tolerance: None,
-        });
-    }
-
-    /// The circle swept by each profile point, and the piece on each side plane.
     fn edges(&mut self) {
         let [first, last] = self.angles;
         let count = self.profile.len();
@@ -121,26 +67,27 @@ impl Builder {
                 start[0],
             )
             .expect("swept circle");
-            self.edge(
+            push_edge(
+                &mut self.ir,
                 &format!("swept-{index}"),
                 SolvedCurveGeometry::Circle(circle),
                 [first, last],
-                [format!("{index}-0"), format!("{index}-1")],
+                [&format!("{index}-0"), &format!("{index}-1")],
             );
             for (side, angle) in self.angles.into_iter().enumerate() {
                 let (geometry, range) = meridian_curve(start, piece, angle);
                 let next = (index + 1) % count;
-                self.edge(
+                push_edge(
+                    &mut self.ir,
                     &format!("meridian-{index}-{side}"),
                     geometry,
                     range,
-                    [format!("{index}-{side}"), format!("{next}-{side}")],
+                    [&format!("{index}-{side}"), &format!("{next}-{side}")],
                 );
             }
         }
     }
 
-    /// One face whose ring is `uses`, in loop order.
     fn face(
         &mut self,
         key: &str,
@@ -244,8 +191,6 @@ impl Builder {
     }
 }
 
-/// The curve of `piece` on the plane at `angle`, and its range from the
-/// piece's start to its end.
 fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeometry, [f64; 2]) {
     let from = on_plane(start, angle);
     match piece {
@@ -263,8 +208,6 @@ fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeom
             let hub = on_plane(center, angle);
             let reference = from.vector_from(hub);
             let radius = reference.norm();
-            // `rho × z` is `-tangential`, so a counterclockwise profile arc
-            // turns about `-tangential`.
             let normal = if material_inside {
                 tangential(angle).scale(-1.0)
             } else {
@@ -284,8 +227,6 @@ fn meridian_curve(start: Meridian, piece: Piece, angle: f64) -> (SolvedCurveGeom
     }
 }
 
-/// The surface `piece` sweeps and the face sense on it. The material's
-/// outward normal lies to the right of the profile.
 fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense) {
     let axis = Vector3::new(0.0, 0.0, 1.0);
     let reference = Vector3::new(1.0, 0.0, 0.0);
@@ -324,13 +265,9 @@ fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense
             };
             let hub = Point3::new(0.0, 0.0, center[1]);
             if center[0] == 0.0 {
-                // `Su × Sv` of a sphere points away from its center for a
-                // positive radius and toward it for a negative one.
                 let sphere = SphereSurface::try_new(hub, axis, reference, signed).expect("sphere");
                 (SolvedSurfaceGeometry::Sphere(sphere), Sense::Forward)
             } else {
-                // `Su × Sv` of a torus points away from the tube center for
-                // either sign of the minor radius.
                 let torus =
                     TorusSurface::try_new(hub, axis, reference, center[0], signed).expect("torus");
                 (SolvedSurfaceGeometry::Torus(torus), by(material_inside))
@@ -339,7 +276,6 @@ fn swept_surface(start: Meridian, piece: Piece) -> (SolvedSurfaceGeometry, Sense
     }
 }
 
-/// The solid that the closed `profile` sweeps from `angles[0]` to `angles[1]`.
 pub(crate) fn revolved_wedge(start: Meridian, pieces: &[Piece], angles: [f64; 2]) -> CadIr {
     let mut profile = Vec::with_capacity(pieces.len());
     let mut at = start;
@@ -365,7 +301,6 @@ pub(crate) fn revolved_wedge(start: Meridian, pieces: &[Piece], angles: [f64; 2]
     ir
 }
 
-/// Each edge has two uses; each names the other as its radial partner.
 fn pair_radial_uses(ir: &mut CadIr) {
     let mut first_use = std::collections::HashMap::new();
     for index in 0..ir.geometry.coedges.len() {

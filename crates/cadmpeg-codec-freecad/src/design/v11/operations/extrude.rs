@@ -3,11 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::scalar::SlopeAngle;
+use cadmpeg_ir::design::construction::{PlaneValue, Relation, ScalarDimension};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::extrude::{
     ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude, ReadInnerTaper,
-    ReadSide, ReadTermination,
+    ReadSide, ReadTermination, SideNames,
 };
 use crate::design::operand::ReadProfile;
 
@@ -15,73 +17,56 @@ use super::{
     face_maker_loops, kinds, stated_boolean, Angle, BodyForm, Construction, ConstructionInput,
     Dimension, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, FeatureOperation, HoleDraft,
     InputReference, Length, Limit, LimitOffset, LoopNesting, LossNote, NativeOption, SketchPlane,
-    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, Vector3,
-    PROFILE_NORMAL_PARALLEL_TOLERANCE,
+    SolidOutput, Span, Stating, SymmetricMeasure, UnitVector3, PROFILE_NORMAL_PARALLEL_TOLERANCE,
 };
 
-/// The design extrude of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadExtrude,
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
     let part_extrusion = matches!(read.class, ExtrudeClass::PartExtrusion);
-    let (first_length, second_length) = if part_extrusion {
-        ("LengthFwd", "LengthRev")
-    } else {
-        ("Length", "Length2")
-    };
     let mut dropped = Vec::new();
     let (profile, partial) = stating.profile(&read.profile);
     if partial {
         dropped.push("profile");
     }
     let direction = stated_direction(&read.direction, read, stating, &mut dropped);
-    let (span, first_draft, second_draft) = match &read.extent {
+    let travel = travel_direction(read, stating);
+    let against = travel.map(|travel| travel.scale(-1.0));
+    let (span, first, second) = match &read.extent {
         ReadExtent::OneSided { side } => (
-            Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(side_limit(side, stating, first_length)),
-            }),
-            side.draft,
+            Some(Span::one_side(side_limit(
+                side,
+                stating,
+                travel,
+                &mut dropped,
+            ))),
+            Some(side),
             None,
         ),
         ReadExtent::TwoSided { first, second } => (
-            Some(Span::Between {
-                start: Box::new(side_limit(second, stating, second_length)),
-                end: Box::new(side_limit(first, stating, first_length)),
-            }),
-            first.draft,
-            second.draft,
+            Some(Span::between(
+                side_limit(second, stating, against, &mut dropped),
+                side_limit(first, stating, travel, &mut dropped),
+            )),
+            Some(first),
+            Some(second),
         ),
         ReadExtent::Symmetric { side } => (
-            match side_limit(side, stating, first_length) {
-                Limit::Amount(amount) => Some(Span::Symmetric {
-                    amount: Some(amount),
-                    measure: Some(SymmetricMeasure::Total),
-                    limit: None,
-                }),
-                Limit::ThroughAll => Some(Span::Between {
-                    start: Box::new(Limit::ThroughAll),
-                    end: Box::new(Limit::ThroughAll),
-                }),
+            match side_limit(side, stating, travel, &mut dropped) {
+                Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
+                Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
                 _ => {
                     dropped.push("mirrored termination");
                     None
                 }
             },
-            side.draft,
+            Some(side),
             None,
         ),
     };
-    let draft = stated_draft(
-        read,
-        stating,
-        part_extrusion,
-        span.as_ref(),
-        first_draft,
-        second_draft,
-    );
+    let draft = stated_draft(read, stating, part_extrusion, span.as_ref(), first, second);
     let class = read.face_maker.as_deref();
     let mapped = class.and_then(face_maker_loops);
     let mut native_options = BTreeMap::new();
@@ -158,36 +143,21 @@ fn stated_direction(
 ) -> ExtrudeDirection {
     match direction {
         ReadDirection::ProfileNormal => ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(false)),
+            reversed: Some(stating.sense("Reversed", false)),
         },
         ReadDirection::ReversedProfileNormal => ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(true)),
+            reversed: Some(stating.sense("Reversed", true)),
         },
         ReadDirection::Explicit {
             vector,
             source: ReadDirectionSource::ProfileNormal,
         } => {
-            let normal = match read.profile.whole() {
-                ReadProfile::Sketch(id) => stating
-                    .context
-                    .sketches
-                    .get(id.as_str())
-                    .copied()
-                    .and_then(|sketch| match &sketch.plane {
-                        SketchPlane::Placed(frame) => {
-                            frame.resolved.as_ref().map(|frame| frame.z_axis)
-                        }
-                        SketchPlane::Block => None,
-                    }),
-                _ => read.profile_normal.and_then(UnitVector3::normalized),
-            };
-            let reverse = normal
-                .or_else(|| read.profile_normal.and_then(UnitVector3::normalized))
-                .and_then(|normal| {
-                    let dot = Vector3::from(normal).dot(Vector3::from(*vector));
-                    ((dot.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE)
-                        .then_some(Dimension::Literal(dot < 0.0))
-                });
+            let normal = profile_normal(read, stating);
+            let reverse = normal.and_then(|normal| {
+                let dot = Vector3::from(normal).dot(Vector3::from(*vector));
+                ((dot.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE)
+                    .then(|| stating.sense("Reversed", dot < 0.0))
+            });
             if reverse.is_none() {
                 dropped.push("resolved extrusion direction");
             }
@@ -204,46 +174,137 @@ fn stated_direction(
                 ReadDirectionSource::Custom | ReadDirectionSource::ProfileNormal => Vec::new(),
             };
             ExtrudeDirection::Along {
-                direction: Box::new(Construction::<kinds::Direction> {
-                    inputs,
-                    resolved: Some(*vector),
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved_in: BTreeMap::new(),
-                }),
+                direction: Box::new(Construction::new(inputs, Some(*vector))),
                 lengths_along_normal: read.along_profile_normal.map(Dimension::Literal),
             }
         }
     }
 }
 
-fn side_limit(side: &ReadSide, stating: &Stating<'_>, name: &str) -> Limit<Length> {
+fn profile_normal(read: &ReadExtrude, stating: &Stating<'_>) -> Option<UnitVector3> {
+    let placed = match read.profile.whole() {
+        ReadProfile::Sketch(id) => {
+            stating
+                .context
+                .sketches
+                .get(id.as_str())
+                .copied()
+                .and_then(|sketch| match &sketch.plane {
+                    SketchPlane::Placed(frame) => frame.resolved.as_ref().map(|frame| frame.z_axis),
+                    SketchPlane::Block => None,
+                })
+        }
+        _ => None,
+    };
+    placed.or_else(|| read.profile_normal.and_then(UnitVector3::normalized))
+}
+
+fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<Vector3> {
+    match &read.direction {
+        ReadDirection::ProfileNormal => profile_normal(read, stating).map(Vector3::from),
+        ReadDirection::ReversedProfileNormal => {
+            profile_normal(read, stating).map(|normal| Vector3::from(normal.reversed()))
+        }
+        ReadDirection::Explicit { vector, .. } => Some(Vector3::from(*vector)),
+    }
+}
+
+fn offset_plane(
+    mut plane: Construction<kinds::Plane>,
+    offset: Length,
+    name: &str,
+    travel: Option<Vector3>,
+    stating: &Stating<'_>,
+    dropped: &mut Vec<&'static str>,
+) -> Construction<kinds::Plane> {
+    let moved = plane
+        .resolved
+        .as_ref()
+        .zip(travel)
+        .and_then(|(value, travel)| {
+            let normal = Vector3::from(value.normal);
+            let cosine = normal.dot(travel);
+            let facing = (cosine.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE;
+            let along = match (facing, cosine < 0.0) {
+                (true, false) => offset,
+                (true, true) => offset.negated(),
+                (false, _) if cosine.abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE => return None,
+                (false, _) => Length::new(offset.get() * cosine)?,
+            };
+            let origin = FinitePoint3::new(value.origin.get().translated(normal, along.get()))?;
+            Some((
+                PlaneValue {
+                    origin,
+                    ..value.clone()
+                },
+                along,
+                facing,
+            ))
+        });
+    match (moved, plane.inputs.as_mut_slice()) {
+        (Some((value, along, facing)), [input]) => {
+            input.role = input.role.take().map(|mut role| {
+                role.relation = Relation::Offset;
+                role
+            });
+            input.value = Some(ScalarDimension::Length(if facing {
+                stating.dimension(name, along, along.get())
+            } else {
+                dropped.push("the property that drives the offset from a tilted plane");
+                Dimension::Literal(along)
+            }));
+            plane.resolved = Some(value);
+        }
+        _ => dropped.push("termination offset"),
+    }
+    plane
+}
+
+fn side_limit(
+    side: &ReadSide,
+    stating: &Stating<'_>,
+    travel: Option<Vector3>,
+    dropped: &mut Vec<&'static str>,
+) -> Limit<Length> {
+    let SideNames {
+        length,
+        offset: offset_name,
+        ..
+    } = side.names;
     match &side.termination {
-        ReadTermination::Blind(length) => {
-            Limit::Amount(stating.dimension(name, Length::from(*length), length.get()))
+        ReadTermination::Blind(amount) => {
+            Limit::Amount(stating.dimension(length, Length::from(*amount), amount.get()))
         }
         ReadTermination::ThroughAll => Limit::ThroughAll,
         ReadTermination::ToFirst => Limit::Next,
         ReadTermination::ToLast => Limit::Last,
-        ReadTermination::ToFace { selection, offset } => Limit::ToGeometry {
-            target: stating.ordered_selection(selection),
-            offset: offset.filter(|value| value.get() != 0.0).map(|value| {
-                let offset_name = if name == "Length2" {
-                    "Offset2"
-                } else {
-                    "Offset"
-                };
-                LimitOffset::Translated(stating.dimension(offset_name, value, value.get()))
-            }),
-            extend: None,
-            far: None,
-        },
-        ReadTermination::ToShape { selection } => Limit::ToGeometry {
-            target: stating.ordered_selection(selection),
-            offset: None,
-            extend: None,
-            far: None,
+        ReadTermination::ToFace { selection, offset } => {
+            let offset = offset.filter(|value| value.get() != 0.0);
+            match stating.end_plane(selection) {
+                Some(plane) => Limit::ToPlane(match offset {
+                    Some(value) => {
+                        offset_plane(plane, value, offset_name, travel, stating, dropped)
+                    }
+                    None => plane,
+                }),
+                None => Limit::ToGeometry {
+                    target: stating.ordered_selection(selection),
+                    offset: offset.map(|value| {
+                        LimitOffset::Translated(stating.dimension(offset_name, value, value.get()))
+                    }),
+                    extend: None,
+                    far: None,
+                },
+            }
+        }
+        ReadTermination::ToShape { selection } => match stating.end_plane(selection) {
+            Some(plane) => Limit::ToPlane(plane),
+            None => Limit::ToGeometry {
+                target: stating.ordered_selection(selection),
+                offset: None,
+                extend: None,
+                far: None,
+            },
         },
     }
 }
@@ -253,31 +314,22 @@ fn stated_draft(
     stating: &Stating<'_>,
     part_extrusion: bool,
     span: Option<&Span<Length>>,
-    first_draft: Option<SlopeAngle>,
-    second_draft: Option<SlopeAngle>,
+    first: Option<&ReadSide>,
+    second: Option<&ReadSide>,
 ) -> Option<ExtrudeDraft> {
-    let draft_angle = |angle: SlopeAngle, name| {
-        let value = Angle::from(angle).negated();
-        stating.dimension(name, value, value.get())
+    let draft = |side: Option<&ReadSide>| {
+        side.and_then(|side| {
+            let value = Angle::from(side.draft?).negated();
+            Some(stating.dimension(side.names.taper, value, value.get()))
+        })
     };
     let mirrored = matches!(read.extent, ReadExtent::Symmetric { .. })
         && matches!(span, Some(Span::Between { .. }));
-    (first_draft.is_some() || second_draft.is_some()).then(|| ExtrudeDraft {
-        end: first_draft.map(|angle| draft_angle(angle, "TaperAngle")),
-        start: if mirrored {
-            first_draft.map(|angle| draft_angle(angle, "TaperAngle"))
-        } else {
-            second_draft.map(|angle| {
-                draft_angle(
-                    angle,
-                    if part_extrusion {
-                        "TaperAngleRev"
-                    } else {
-                        "TaperAngle2"
-                    },
-                )
-            })
-        },
+    let end = draft(first);
+    let start = draft(if mirrored { first } else { second });
+    (end.is_some() || start.is_some()).then_some(ExtrudeDraft {
+        end,
+        start,
         neutral: None,
         holes: if part_extrusion {
             read.inner_wire_taper.map(|mode| match mode {

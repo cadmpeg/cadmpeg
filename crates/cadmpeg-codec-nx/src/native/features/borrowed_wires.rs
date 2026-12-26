@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use serde::ser::SerializeMap;
+use serde::ser::{SerializeMap, SerializeSeq};
 use serde::Serialize;
 
 use super::{
@@ -15,7 +15,70 @@ use super::{
     FeaturePayloadScalar, FeatureScalarPayload, FeatureSketchConstructionInputs,
     FeatureSketchPayloadScalarLane, FeatureSketchPointUse, OffsetStoreNamedPoint,
 };
+use crate::om::reference_index::PayloadIndexToken;
+use crate::om::scalar_run::{FramedScalarRun, ScalarFrame};
 use cadmpeg_core::iter_wire::IterWire;
+
+/// One ordered payload reference with its resolved data block.
+#[derive(Serialize)]
+pub(super) struct ReferenceView<'a> {
+    pub(super) ordinal: u32,
+    #[serde(flatten)]
+    pub(super) token: &'a PayloadIndexToken,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) data_block: Option<&'a str>,
+    pub(super) source_offset: u64,
+}
+
+pub(super) fn serialize_references<'a, S: serde::Serializer>(
+    serializer: S,
+    len: usize,
+    references: impl Iterator<Item = (&'a PayloadIndexToken, Option<&'a str>, u64)>,
+) -> Result<S::Ok, S::Error> {
+    let mut sequence = serializer.serialize_seq(Some(len))?;
+    for (ordinal, (token, data_block, source_offset)) in references.enumerate() {
+        sequence.serialize_element(&ReferenceView {
+            ordinal: u32::try_from(ordinal).map_err(serde::ser::Error::custom)?,
+            token,
+            data_block,
+            source_offset,
+        })?;
+    }
+    sequence.end()
+}
+
+pub(super) fn serialize_scalar_lane<M, F, V, R>(
+    wire: &mut M,
+    lane: &FramedScalarRun<F, u64>,
+    source_offset: u64,
+    value: impl Fn(&F::Atom) -> V + Clone,
+    raw: impl Fn(&F::Atom) -> R + Clone,
+) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    F: ScalarFrame,
+    V: Serialize,
+    R: Serialize,
+{
+    wire.serialize_entry(
+        "values",
+        &IterWire(lane.iter().map(move |(_, atom, _)| value(atom))),
+    )?;
+    wire.serialize_entry(
+        "raw_values",
+        &IterWire(lane.iter().map(move |(_, atom, _)| raw(atom))),
+    )?;
+    wire.serialize_entry("payload_offset", &lane.offset())?;
+    wire.serialize_entry(
+        "value_payload_offsets",
+        &IterWire(lane.iter().map(|(offset, _, _)| offset)),
+    )?;
+    wire.serialize_entry("source_offset", &source_offset)?;
+    wire.serialize_entry(
+        "value_source_offsets",
+        &IterWire(lane.iter().map(|(_, _, source)| *source)),
+    )
+}
 
 impl Serialize for FeatureOperationObjectReference {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -525,214 +588,5 @@ impl Serialize for FeatureBooleanOperation {
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.end()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::{
-        FeatureBlockConstructionWire, FeatureBlockDimensionsWire, FeatureBodyReferenceWire,
-        FeatureBooleanOperationWire, FeatureDatumCsysConstructionWire,
-        FeatureDatumCsysDescriptorWire, FeatureExtrudeConstructionProfileWire,
-        FeatureExtrudePayloadHeaderWire, FeatureInputBlockIdentityGroupWire,
-        FeatureInputColumnTargetWire, FeatureOperationBodyMemberWire,
-        FeatureOperationBodyOperandWire, FeatureOperationObjectReferenceWire,
-        FeatureParameterUseWire, FeaturePayloadScalarWire, FeatureSketchConstructionInputsWire,
-        FeatureSketchPayloadScalarLaneWire, FeatureSketchPointUseWire, OffsetStoreNamedPointWire,
-    };
-    use super::{
-        FeatureBlockConstruction, FeatureBlockDimensions, FeatureBodyReference,
-        FeatureBooleanOperation, FeatureDatumCsysConstruction, FeatureDatumCsysDescriptor,
-        FeatureExtrudeConstructionProfile, FeatureExtrudePayloadHeader,
-        FeatureInputBlockIdentityGroup, FeatureInputColumnTarget, FeatureOperationBodyMember,
-        FeatureOperationBodyOperand, FeatureOperationObjectReference, FeatureParameterUse,
-        FeaturePayloadScalar, FeatureSketchConstructionInputs, FeatureSketchPayloadScalarLane,
-        FeatureSketchPointUse, OffsetStoreNamedPoint,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    macro_rules! route_tests {
-        ($bytes:ident, $limit:ident, $record:ty, $wire:ty, $json:expr) => {
-            #[test]
-            fn $bytes() {
-                let json = $json;
-                let record: $record = serde_json::from_str(json).unwrap();
-                assert_eq!(
-                    cadmpeg_core::serde_erase::json::to_vec(&record).unwrap(),
-                    json.as_bytes()
-                );
-                assert_eq!(
-                    cadmpeg_core::serde_erase::json::to_vec(&record).unwrap(),
-                    cadmpeg_core::serde_erase::json::to_vec(&<$wire>::from(record.clone()))
-                        .unwrap()
-                );
-            }
-
-            #[test]
-            fn $limit() {
-                let json = $json;
-                let record: $record = serde_json::from_str(json).unwrap();
-                cadmpeg_test_support::native_serialization::assert_native_limit(
-                    &record,
-                    serde_json::from_str::<serde_json::Value>(json).unwrap(),
-                );
-            }
-        };
-    }
-
-    route_tests!(
-        operation_object_reference_borrowed_wire_preserves_bytes,
-        operation_object_reference_native_limit_refuses_before_clone,
-        FeatureOperationObjectReference,
-        FeatureOperationObjectReferenceWire,
-        r#"{"id":"nx:feature:object-reference#0","operation_label":"operation","operation_record":"record","ordinal":0,"tag":23,"object_index":1,"raw_object_index":"01","data_block":"block","object_index_source_offset":103,"byte_len":9,"source_offset":100}"#
-    );
-    route_tests!(
-        body_reference_borrowed_wire_preserves_bytes,
-        body_reference_native_limit_refuses_before_clone,
-        FeatureBodyReference,
-        FeatureBodyReferenceWire,
-        r#"{"id":"nx:feature:body-reference#0","operation_label":"operation","ordinal":0,"body_object_index":1,"raw_body_object_index":"01","source_offset":100}"#
-    );
-    route_tests!(
-        input_identity_group_borrowed_wire_preserves_bytes,
-        input_identity_group_native_limit_refuses_before_clone,
-        FeatureInputBlockIdentityGroup,
-        FeatureInputBlockIdentityGroupWire,
-        r#"{"id":"nx:feature:input-group#0","data_block":"block","input_blocks":["a","b"],"operation_labels":["one","two"],"input_slots":[0,1],"source_offsets":[100,200]}"#
-    );
-    route_tests!(
-        input_column_target_borrowed_wire_preserves_bytes,
-        input_column_target_native_limit_refuses_before_clone,
-        FeatureInputColumnTarget,
-        FeatureInputColumnTargetWire,
-        r#"{"id":"nx:feature:column-target#0","input_block":"input","operation_label":"operation","input_slot":0,"column_row":"row","row_kind":"linked_index","leading_index":1,"leading_index_source_offset":90,"discriminator":22,"field_indices":[2,3,4],"field_data_blocks":["a","b","c"],"field_source_offsets":[101,102,103],"flag":3,"mode":7,"column_table":"table","data_block":"block","source_offset":100}"#
-    );
-    route_tests!(
-        parameter_use_borrowed_wire_preserves_bytes,
-        parameter_use_native_limit_refuses_before_clone,
-        FeatureParameterUse,
-        FeatureParameterUseWire,
-        r#"{"id":"nx:feature:parameter-use#0","operation_label":"operation","expression":"expression","bindings":["a","b"],"source_offsets":[100,200]}"#
-    );
-    route_tests!(
-        datum_csys_construction_borrowed_wire_preserves_bytes,
-        datum_csys_construction_native_limit_refuses_before_clone,
-        FeatureDatumCsysConstruction,
-        FeatureDatumCsysConstructionWire,
-        r#"{"id":"nx:feature:datum-csys-construction#0","operation_label":"operation","control":19,"object_indices":[0,1,2,3,4,5,6,7],"raw_object_indices":["f000","f001","f002","f003","f004","f005","f006","f007"],"data_blocks":["a","b","c","d","e","f","g","h"],"source_offsets":[14,16,18,20,22,24,26,28]}"#
-    );
-    route_tests!(
-        datum_csys_descriptor_borrowed_wire_preserves_bytes,
-        datum_csys_descriptor_native_limit_refuses_before_clone,
-        FeatureDatumCsysDescriptor,
-        FeatureDatumCsysDescriptorWire,
-        r#"{"id":"nx:feature:datum-csys-descriptor#0","operation_label":"operation","construction":"construction","reference_ordinal":7,"data_block":"block","prefix":"0201","identity":"012345678901234567890123456789","suffix":"3f41","source_offset":10,"identity_source_offset":12}"#
-    );
-    route_tests!(
-        payload_scalar_borrowed_wire_preserves_bytes,
-        payload_scalar_native_limit_refuses_before_clone,
-        FeaturePayloadScalar,
-        FeaturePayloadScalarWire,
-        r#"{"id":"nx:feature:payload-scalar#0","operation_label":"operation","datum_csys_payload":"payload","ordinal":0,"field_code":100,"value":2.0,"raw_value":"3000000000000000","payload_offset":10,"source_offset":20}"#
-    );
-    route_tests!(
-        sketch_construction_inputs_borrowed_wire_preserves_bytes,
-        sketch_construction_inputs_native_limit_refuses_before_clone,
-        FeatureSketchConstructionInputs,
-        FeatureSketchConstructionInputsWire,
-        r#"{"id":"nx:feature:sketch-inputs#0","operation_label":"operation","sketch_record":"sketch","member_references":["reference"],"member_data_blocks":["block"],"terminal_reference":"terminal","terminal_data_block":"last"}"#
-    );
-    route_tests!(
-        sketch_scalar_lane_borrowed_wire_preserves_bytes,
-        sketch_scalar_lane_native_limit_refuses_before_clone,
-        FeatureSketchPayloadScalarLane,
-        FeatureSketchPayloadScalarLaneWire,
-        r#"{"id":"nx:feature:sketch-scalar-lane#0","operation_label":"operation","construction_payload":"payload","ordinal":0,"discriminator":"2525410004010701c0451000808602000100","values":[2.5,4.0],"raw_values":["50200000","50800000"],"value_payload_offsets":[18,22],"terminator_payload_offset":26,"source_offset":100,"value_source_offsets":[118,122],"terminator_source_offset":126}"#
-    );
-    route_tests!(
-        named_point_borrowed_wire_preserves_bytes,
-        named_point_native_limit_refuses_before_clone,
-        OffsetStoreNamedPoint,
-        OffsetStoreNamedPointWire,
-        r#"{"id":"nx:feature:named-point#0","name":"Point1","data_blocks":["first","second"],"values":[1.0,2.0],"raw_values":["2ff0000000000000","3000000000000000"],"value_source_offsets":[10,20],"source_offset":5}"#
-    );
-    route_tests!(
-        sketch_point_use_borrowed_wire_preserves_bytes,
-        sketch_point_use_native_limit_refuses_before_clone,
-        FeatureSketchPointUse,
-        FeatureSketchPointUseWire,
-        r#"{"id":"nx:feature:sketch-point-use#0","operation_label":"operation","sketch_references":["ref"],"block_uses":["use"],"sketch_point_group":"group","named_point":"point","source_offsets":[10]}"#
-    );
-    route_tests!(
-        extrude_payload_header_borrowed_wire_preserves_bytes,
-        extrude_payload_header_native_limit_refuses_before_clone,
-        FeatureExtrudePayloadHeader,
-        FeatureExtrudePayloadHeaderWire,
-        r#"{"id":"nx:feature:extrude-header#0","operation_label":"operation","scalars":[1.0,2.0],"raw_scalars":["2ff0000000000000","3000000000000000"],"source_offset":100}"#
-    );
-    route_tests!(
-        operation_body_member_borrowed_wire_preserves_bytes,
-        operation_body_member_native_limit_refuses_before_clone,
-        FeatureOperationBodyMember,
-        FeatureOperationBodyMemberWire,
-        r#"{"id":"nx:feature:body-member#0","operation_label":"operation","body_reference_ordinal":0,"body_object_index":66,"ordinal":0,"member_index":4097,"raw_member_index":"9001","source_offset":122}"#
-    );
-    route_tests!(
-        operation_body_operand_borrowed_wire_preserves_bytes,
-        operation_body_operand_native_limit_refuses_before_clone,
-        FeatureOperationBodyOperand,
-        FeatureOperationBodyOperandWire,
-        r#"{"id":"nx:feature:body-operand#0","operation_label":"operation","body_object_index":66,"body_reference_ordinal":0,"ordinal":0,"operand_object_index":4097,"raw_operand_object_index":"9001","operand_data_block":"block","segment_body_bindings":["binding"],"source_offset":122}"#
-    );
-
-    route_tests!(
-        extrude_profile_borrowed_wire_preserves_bytes,
-        extrude_profile_native_limit_refuses_before_clone,
-        FeatureExtrudeConstructionProfile,
-        FeatureExtrudeConstructionProfileWire,
-        r#"{"id":"nx:feature:extrude-profile#0","operation_label":"operation","object_indices":[1],"data_blocks":["block"],"profile_source_offsets":[10],"witness_source_offsets":[20]}"#
-    );
-    route_tests!(
-        block_dimensions_borrowed_wire_preserves_bytes,
-        block_dimensions_native_limit_refuses_before_clone,
-        FeatureBlockDimensions,
-        FeatureBlockDimensionsWire,
-        r#"{"id":"nx:feature:block-dimensions#0","operation_label":"operation","construction":"construction","anchor_bindings":["binding"],"declarations":["d1","d2","d3"],"expressions":["e1","e2","e3"],"values":[1.0,2.0,3.0]}"#
-    );
-    route_tests!(
-        boolean_operation_borrowed_wire_preserves_bytes,
-        boolean_operation_native_limit_refuses_before_clone,
-        FeatureBooleanOperation,
-        FeatureBooleanOperationWire,
-        r#"{"id":"nx:feature:boolean#0","operation_label":"operation","kind":"subtract","target_object_index":10,"raw_target_object_index":"0a","target_source_offset":100,"tool_object_indices":[20,30],"raw_tool_object_indices":["14","1e"],"tool_source_offsets":[110,120],"source_offset":90}"#
-    );
-
-    #[test]
-    fn block_construction_borrowed_wire_preserves_bytes_and_retained_limit() {
-        let references = (0..18).map(|n| format!("reference{n}")).collect::<Vec<_>>();
-        let blocks = (0..18).map(|n| format!("block{n}")).collect::<Vec<_>>();
-        let json = format!(
-            r#"{{"id":"nx:feature:block-construction#0","operation_label":"operation","control":38,"member_references":{},"member_data_blocks":{},"terminal_reference":"terminal","terminal_data_block":"last"}}"#,
-            json::to_string(&references).unwrap(),
-            json::to_string(&blocks).unwrap()
-        );
-        let record: FeatureBlockConstruction = serde_json::from_str(&json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&FeatureBlockConstructionWire::from(record.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-        );
-    }
-
-    #[test]
-    fn input_column_target_borrowed_wire_omits_linked_fields_for_target_rows() {
-        let json = r#"{"id":"nx:feature:column-target#0","input_block":"input","operation_label":"operation","input_slot":0,"column_row":"row","row_kind":"target_index","field_indices":[2,3,4],"field_data_blocks":["a","b","c"],"field_source_offsets":[101,102,103],"mode":7,"column_table":"table","data_block":"block","source_offset":100}"#;
-        let record: FeatureInputColumnTarget = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
     }
 }

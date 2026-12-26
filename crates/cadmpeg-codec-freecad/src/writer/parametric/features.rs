@@ -6,12 +6,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameKind, TopoName};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::shared::Span;
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeOption};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::parameters::{LengthValue, Parameters};
 use super::{expressions, local_settings, unsupported};
@@ -79,6 +80,7 @@ impl Bodies {
         id: &FeatureId,
         owner: Option<&ContainerId>,
         extrude: &Extrude,
+        normal: Option<UnitVector3>,
         parameters: &Parameters,
     ) -> Result<(usize, Sweep), CodecError> {
         if !matches!(extrude.output.body, Some(BodyForm::Solid)) {
@@ -103,32 +105,20 @@ impl Bodies {
             }) => (self.cut_target(targets.as_ref(), owner)?, true),
             _ => return Err(unsupported("Extrude requires NewBody or Cut")),
         };
-        let reversed = match &extrude.direction {
-            Some(ExtrudeDirection::ProfileNormal { reversed: None }) => false,
-            Some(ExtrudeDirection::ProfileNormal {
-                reversed: Some(Dimension::Literal(reversed)),
-            }) => *reversed,
-            _ => {
-                return Err(unsupported(
-                    "Extrude requires a fixed profile-normal direction",
-                ))
-            }
-        };
-        if !matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane)) {
-            return Err(unsupported("Extrude origin must be the profile plane"));
-        }
-        if extrude.draft.is_some() {
-            return Err(unsupported("Extrude draft is unsupported"));
-        }
-        if extrude.fit.is_some()
-            || !matches!(extrude.outside, None | Some(Dimension::Literal(false)))
-            || extrude.sheet_cut.is_some()
-        {
+        let Some(Dimension::Literal(reversed)) = extrude.normal_reversal(normal) else {
             return Err(unsupported(
-                "Extrude fit, outside, or sheet cut is unsupported",
+                "Extrude requires a fixed profile-normal direction",
             ));
+        };
+        if let Some(option) = extrude.options().next() {
+            return Err(unsupported(match option {
+                ExtrudeOption::Origin => "Extrude origin must be the profile plane",
+                ExtrudeOption::Draft => "Extrude draft is unsupported",
+                ExtrudeOption::Fit | ExtrudeOption::Outside | ExtrudeOption::SheetCut => {
+                    "Extrude fit, outside, or sheet cut is unsupported"
+                }
+            }));
         }
-        // One loop has no inner wires. These selectors cannot affect the admitted profile.
         let unsupported_option =
             extrude
                 .native_options
@@ -150,16 +140,14 @@ impl Bodies {
                 return Err(unsupported("Extrude loop nesting rule is unsupported"))
             }
         };
-        let length = match &extrude.span {
-            Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
-                (Limit::AtOrigin, Limit::Amount(amount)) => parameters.length(amount)?,
-                _ => {
-                    return Err(unsupported(
-                        "Extrude requires one blind length from the origin",
-                    ))
-                }
-            },
+        let (length, against) = match &extrude.span {
             Some(Span::Symmetric { .. }) => return Err(unsupported("symmetric Extrude span")),
+            Some(span) => {
+                let (amount, against) = span.one_sided().ok_or_else(|| {
+                    unsupported("Extrude requires one blind length from the origin")
+                })?;
+                (parameters.length(amount)?, against)
+            }
             None => return Err(unsupported("missing Extrude span")),
         };
         if length.mm <= 0.0 {
@@ -170,7 +158,7 @@ impl Bodies {
             body,
             Sweep {
                 length,
-                reversed: reversed ^ cut,
+                reversed: reversed ^ against ^ cut,
                 allow_multi_face,
             },
         ))
@@ -281,17 +269,66 @@ impl Sweep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::shared::Limit;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn the_direction_defaults_to_the_normal_and_follows_the_side_of_the_span() {
+        let ir = design::cube();
+        let parameters =
+            Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
+        let mut pad = design::extrusion(design::sketch_id("Profile"), Boolean::NewBody, 10.0);
+        let along = pad.span.clone().expect("a span");
+        let Span::Between { start, end } = along.clone() else {
+            panic!("a blind span");
+        };
+        let turned = Span::Between {
+            start: end,
+            end: start,
+        };
+        assert!(matches!(&turned, Span::Between { end, .. } if **end == Limit::AtOrigin));
+        for (stated, span, reversed) in [
+            (None, along.clone(), false),
+            (None, turned.clone(), true),
+            (Some(true), along.clone(), true),
+            (Some(true), turned, false),
+        ] {
+            pad.direction = stated.map(|reversed| ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            });
+            pad.span = Some(span);
+            let (_, sweep) = Bodies::default()
+                .lower(&design::feature_id("Pad"), None, &pad, None, &parameters)
+                .unwrap();
+            assert_eq!(sweep.reversed, reversed);
+        }
+        pad.direction = Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction::new(
+                Vec::new(),
+                Some(UnitVector3::Z_AXIS.negated()),
+            )),
+            lengths_along_normal: None,
+        });
+        pad.span = Some(along);
+        let lower = |normal| {
+            Bodies::default().lower(&design::feature_id("Pad"), None, &pad, normal, &parameters)
+        };
+        assert!(lower(Some(UnitVector3::Z_AXIS)).unwrap().1.reversed);
+        assert!(lower(Some(UnitVector3::X_AXIS)).is_err());
+    }
 
     #[test]
     fn a_cut_uses_the_selected_body_and_inverts_the_profile_sense() {
         let ir = design::cube();
-        let parameters = Parameters::lower(&[], &ir.design.scopes[0].definition).unwrap();
+        let parameters =
+            Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
         let mut bodies = Bodies::default();
         let pad = design::extrusion(design::sketch_id("Profile"), Boolean::NewBody, 10.0);
         for (index, name) in ["First", "Second"].iter().enumerate() {
             let (body, sweep) = bodies
-                .lower(&design::feature_id(name), None, &pad, &parameters)
+                .lower(&design::feature_id(name), None, &pad, None, &parameters)
                 .unwrap();
             assert_eq!(body, index);
             assert!(!sweep.reversed);
@@ -315,6 +352,7 @@ mod tests {
                     &design::feature_id(if reversed { "Top" } else { "Bottom" }),
                     None,
                     &pocket,
+                    None,
                     &parameters,
                 )
                 .unwrap();

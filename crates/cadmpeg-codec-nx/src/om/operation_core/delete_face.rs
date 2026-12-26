@@ -2,7 +2,6 @@
 //! Complete Delete Face storage; collector and healing controls remain unassigned.
 
 use crate::om::core_reader::Reader;
-use crate::om::scalar::ShiftedBinary64;
 use std::num::NonZeroU8;
 
 pub(super) const CLASSES: [&str; 3] = [
@@ -11,24 +10,15 @@ pub(super) const CLASSES: [&str; 3] = [
     crate::om::body_write::BODY_IMAGE_CLASS,
 ];
 
-fn scalar(r: &mut Reader<'_>) -> Option<()> {
-    if r.bytes.get(r.at) == Some(&0) {
-        r.byte()?;
-    } else {
-        ShiftedBinary64::read(r.take(8)?)?;
-    }
-    Some(())
-}
-
 pub(super) fn read(bytes: &[u8]) -> Option<[u8; 3]> {
     let mut r = Reader { bytes, at: 0 };
     let owner = NonZeroU8::new(r.byte()?)?.get();
     r.fixed(b"\0\0\x01\0")?;
-    scalar(&mut r)?;
+    r.zero_or_binary64()?;
     r.fixed(b"\x03")?;
     r.payload()?;
     let manager = NonZeroU8::new(r.byte()?)?.get();
-    scalar(&mut r)?;
+    r.zero_or_binary64()?;
     r.fixed(
         b"\x03\x50\x44\0\0\x01\x46\x85\x1a\x01\x8f\xff\x01\x01\x02\x04\x02\x01\x02\x01\0\0\0\0",
     )?;
@@ -72,9 +62,6 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 3]> {
     r.feature()?;
     r.feature()?;
     r.fixed(b"\x01\x03\x01\x01\x01\x01\0\x01\0\0\0")?;
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, manager, endpoint])
+    r.record_end()?;
+    Some([owner, manager, endpoint])
 }

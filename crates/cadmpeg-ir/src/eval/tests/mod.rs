@@ -10,21 +10,20 @@ use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::model_surface_second_partials_by_id;
 use crate::eval::nurbs_curve_parameter_near_point;
+use crate::eval::test_support::model_surface_second_partials_by_id;
 
 use crate::eval::nurbs_curve_speed_bound;
-use crate::eval::nurbs_surface_isoline;
+use crate::eval::nurbs_surface_isocurve;
 use crate::eval::nurbs_surface_parameter_near_point;
 use crate::eval::nurbs_surface_parameter_segment_chord_bound;
 use crate::eval::nurbs_surface_parameter_within_tolerance;
 use crate::eval::nurbs_surface_parameter_within_tolerance_with_budget;
 
 use crate::eval::rolling_ball_jet_point;
-use crate::eval::IsolineDirection;
 use crate::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use crate::geometry::laws::LawExpression;
-use crate::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use crate::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::revision_forms::{
     RevisionCacheForm, RevisionSurfaceForm, RevisionSurfaceParameterization,
@@ -81,6 +80,7 @@ macro_rules! procedural_curve {
 }
 
 mod helix;
+mod helix_surface;
 mod law_sweep;
 mod local_pole_terms;
 mod model_index;
@@ -96,17 +96,12 @@ mod surface_parameter_bounds;
 mod variable_blend;
 
 thread_local! {
-    /// While set, an evaluation pays no work in one charge: an inversion
-    /// reuses no kept local surface evaluation, and each sum, span and basis
-    /// charges each step as it goes.
     pub(super) static CHARGE_EACH_STEP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
-/// A contact track through `point` whose track tangent is `tangent`: the
-/// support's first `u` partial is the tangent and the pcurve runs along `u`.
 fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
     let finite = |vector| crate::units::FiniteVector3::new(vector).unwrap();
     crate::eval::ContactTrack {
@@ -121,7 +116,6 @@ fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
     }
 }
 
-/// A scalar law operand with value `value` and derivative `derivative`.
 fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSweepDifferential {
     crate::eval::sweep_law::ScalarSweepDifferential {
         value: crate::scalar::FiniteReal::new(value).unwrap(),
@@ -130,19 +124,7 @@ fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSwe
 }
 
 fn bilinear_surface() -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap()
+    crate::test_support::nurbs::bilinear_surface([0.0, 0.0, 1.0, 1.0], 1.0, 1.0)
 }
 
 #[test]
@@ -514,37 +496,30 @@ fn budgeted_model_surface_charges_nurbs_directrix_work() {
     let directrix_id =
         CurveId::mint("test:model:entity#budgeted-directrix").expect("valid identity");
     let surface_id = SurfaceId::mint("test:model:entity#budgeted-sweep").expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(bare_curve(
-        directrix_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            NurbsCurve::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-                None,
-                false,
+    let ir = constructed_surface_model(
+        bare_curve(
+            directrix_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                NurbsCurve::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+        ),
+        &surface_id,
+        "test:model:entity#budgeted-sweep-construction",
+        ProceduralSurfaceDefinition::LinearSweep(
+            crate::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
+                directrix_id,
+                Vector3::new(0.0, 0.0, 1.0),
             )
-            .unwrap(),
-        )),
-    ));
-    ir.geometry.surfaces.push(bare_surface(
-        surface_id.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    ));
-    ir.geometry
-        .add_procedural_surface(&surface_id, procedural_surface! {
-                id: ProceduralSurfaceId::mint("test:model:entity#budgeted-sweep-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::LinearSweep(
-                    crate::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-                        directrix_id,
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
-                    .expect("valid linear sweep"),
-                ),
-                cache_fit_tolerance: None,
-                record_bounds: None,
-            }).unwrap();
+            .expect("valid linear sweep"),
+        ),
+    );
     let index = crate::index::ModelIndex::build(&ir);
     let budget = WorkBudget::new(5);
     assert_eq!(
@@ -1016,8 +991,6 @@ fn degenerate_curve_inverse_preserves_the_selected_parameter() {
 
 #[test]
 fn a_surface_isoline_reproduces_the_surface_along_its_free_parameter() {
-    // Rational, quadratic in u and linear in v, so the blend across the
-    // fixed direction has to carry weights to stay exact.
     let surface = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![-2.0, -2.0, 3.0, 3.0], false),
@@ -1034,22 +1007,22 @@ fn a_surface_isoline_reproduces_the_surface_along_its_free_parameter() {
     )
     .unwrap();
 
-    for (direction, at, samples) in [
-        (IsolineDirection::ConstantU, 0.4, [-2.0, 0.75, 3.0]),
-        (IsolineDirection::ConstantV, 1.25, [0.0, 0.6, 1.0]),
+    for (fixed, at, samples) in [
+        (SurfaceParameterAxis::U, 0.4, [-2.0, 0.75, 3.0]),
+        (SurfaceParameterAxis::V, 1.25, [0.0, 0.6, 1.0]),
     ] {
-        let curve = nurbs_surface_isoline(
+        let curve = nurbs_surface_isocurve(
             crate::eval::admission::EvaluationAdmission::Standard,
             &surface,
-            direction,
+            fixed,
             at,
         )
-        .expect("compute the NURBS surface isoline")
-        .expect("isoline");
+        .expect("compute the NURBS surface isocurve")
+        .expect("isocurve");
         for sample in samples {
-            let (u, v) = match direction {
-                IsolineDirection::ConstantU => (at, sample),
-                IsolineDirection::ConstantV => (sample, at),
+            let (u, v) = match fixed {
+                SurfaceParameterAxis::U => (at, sample),
+                SurfaceParameterAxis::V => (sample, at),
             };
             let expected = crate::eval::decode::nurbs_surface_point(
                 crate::eval::admission::EvaluationAdmission::Standard,
@@ -1226,8 +1199,6 @@ fn linear_offset_support_extension_continues_the_end_span_polynomial() {
     .expect("linearly extended offset")
     .get();
 
-    // The support continues its end span outside the knot rectangle: the
-    // quadratic span in v is (y, z) = (v, v²), so v = 1.2 gives z = 1.44.
     let epsilon = 64.0 * f64::EPSILON;
     assert!((point.x - 0.25).abs() <= epsilon);
     assert!((point.y - 1.2).abs() <= epsilon);
@@ -1430,45 +1401,38 @@ fn curve_bounded_surface_delegates_evaluation_to_its_support() {
 fn linear_sweep_surface_evaluation_uses_directrix_and_sweep_parameters() {
     let directrix_id = CurveId::mint("test:model:entity#directrix").expect("valid identity");
     let surface_id = SurfaceId::mint("test:model:entity#sweep").expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(bare_curve(
-        directrix_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-            crate::geometry::PlacedCurve::try_new(
-                Box::new(SolvedCurveGeometry::Line(
-                    crate::geometry::analytic::LineCurve::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
+    let ir = constructed_surface_model(
+        bare_curve(
+            directrix_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+                crate::geometry::PlacedCurve::try_new(
+                    Box::new(SolvedCurveGeometry::Line(
+                        crate::geometry::analytic::LineCurve::try_new(
+                            Point3::new(0.0, 0.0, 0.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                        )
+                        .unwrap(),
+                    )),
+                    crate::transform::Transform::affine([
+                        [2.0, 0.0, 0.0, 1.0],
+                        [0.0, 1.0, 0.0, 2.0],
+                        [0.0, 0.0, 1.0, 3.0],
+                    ])
                     .unwrap(),
-                )),
-                crate::transform::Transform::affine([
-                    [2.0, 0.0, 0.0, 1.0],
-                    [0.0, 1.0, 0.0, 2.0],
-                    [0.0, 0.0, 1.0, 3.0],
-                ])
-                .unwrap(),
+                )
+                .expect("placed curve"),
+            )),
+        ),
+        &surface_id,
+        "test:model:entity#sweep-construction",
+        ProceduralSurfaceDefinition::LinearSweep(
+            crate::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
+                directrix_id,
+                Vector3::new(0.0, 0.0, 1.0),
             )
-            .expect("placed curve"),
-        )),
-    ));
-    ir.geometry.surfaces.push(bare_surface(
-        surface_id.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    ));
-    ir.geometry
-        .add_procedural_surface(&surface_id, procedural_surface! {
-                id: ProceduralSurfaceId::mint("test:model:entity#sweep-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::LinearSweep(
-                    crate::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-                        directrix_id,
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
-                    .expect("valid linear sweep"),
-                ),
-                cache_fit_tolerance: None,
-                record_bounds: None,
-            }).unwrap();
+            .expect("valid linear sweep"),
+        ),
+    );
     let index = crate::index::ModelIndex::build(&ir);
     let point = model_surface_point_by_id(
         crate::eval::admission::EvaluationAdmission::Standard,
@@ -1612,41 +1576,34 @@ fn cacheless_law_sweep_evaluation_uses_text_law_and_identity_rail() {
 fn axis_revolution_surface_evaluation_rotates_the_profile_parameterization() {
     let directrix_id = CurveId::mint("test:model:entity#profile").expect("valid identity");
     let surface_id = SurfaceId::mint("test:model:entity#revolution").expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(bare_curve(
-        directrix_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-            crate::geometry::PlacedCurve::try_new(
-                Box::new(SolvedCurveGeometry::Line(
-                    crate::geometry::analytic::LineCurve::try_new(
-                        Point3::new(2.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
-                    .unwrap(),
-                )),
-                Transform::identity(),
+    let ir = constructed_surface_model(
+        bare_curve(
+            directrix_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+                crate::geometry::PlacedCurve::try_new(
+                    Box::new(SolvedCurveGeometry::Line(
+                        crate::geometry::analytic::LineCurve::try_new(
+                            Point3::new(2.0, 0.0, 0.0),
+                            Vector3::new(0.0, 0.0, 1.0),
+                        )
+                        .unwrap(),
+                    )),
+                    Transform::identity(),
+                )
+                .expect("placed curve"),
+            )),
+        ),
+        &surface_id,
+        "test:model:entity#revolution-construction",
+        ProceduralSurfaceDefinition::AxisRevolution(
+            crate::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::try_new(
+                directrix_id,
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
             )
-            .expect("placed curve"),
-        )),
-    ));
-    ir.geometry.surfaces.push(bare_surface(
-        surface_id.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    ));
-    ir.geometry
-        .add_procedural_surface(&surface_id, procedural_surface! {
-                id: ProceduralSurfaceId::mint("test:model:entity#revolution-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::AxisRevolution(
-                    crate::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::try_new(
-                        directrix_id,
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                    )
-                    .expect("valid axis revolution"),
-                ),
-                cache_fit_tolerance: None,
-                record_bounds: None,
-            }).unwrap();
+            .expect("valid axis revolution"),
+        ),
+    );
     let index = crate::index::ModelIndex::build(&ir);
     let point = model_surface_point_by_id(
         crate::eval::admission::EvaluationAdmission::Standard,
@@ -1689,28 +1646,35 @@ fn revolution_surface_maps_its_angular_parameter_interval() {
     let directrix_id = CurveId::mint("test:model:entity#mapped-profile").expect("valid identity");
     let surface_id =
         SurfaceId::mint("test:model:entity#mapped-revolution").expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(bare_curve(
-        directrix_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(2.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
+    let ir = constructed_surface_model(
+        bare_curve(
+            directrix_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                crate::geometry::analytic::LineCurve::try_new(
+                    Point3::new(2.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        ),
+        &surface_id,
+        "test:model:entity#mapped-revolution-construction",
+        ProceduralSurfaceDefinition::Revolution(
+            crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
+                directrix_id,
+                (
+                    crate::units::FinitePoint3::ZERO,
+                    crate::units::UnitVector3::Z_AXIS,
+                ),
+                [0.0, std::f64::consts::PI],
+                Some([10.0, 14.0]),
+                None,
+                false,
+                None,
             )
             .unwrap(),
-        )),
-    ));
-    ir.geometry.surfaces.push(bare_surface(
-        surface_id.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    ));
-    ir.geometry
-        .add_procedural_surface(&surface_id, procedural_surface! {
-                id: ProceduralSurfaceId::mint("test:model:entity#mapped-revolution-construction").expect("valid identity"),
-                definition: ProceduralSurfaceDefinition::Revolution(crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(directrix_id, (crate::units::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS), [0.0, std::f64::consts::PI], Some([10.0, 14.0]), None, false, None).unwrap()),
-                cache_fit_tolerance: None,
-                record_bounds: None,
-            }).unwrap();
+        ),
+    );
     let index = crate::index::ModelIndex::build(&ir);
     let partials = model_surface_second_partials_by_id(
         crate::eval::admission::EvaluationAdmission::Standard,
@@ -1737,37 +1701,35 @@ fn revolution_over_wide_angular_parameter_interval_maps_interior_angle() {
         CurveId::mint("test:model:entity#wide-angle-profile").expect("valid identity");
     let surface_id =
         SurfaceId::mint("test:model:entity#wide-angle-revolution").expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(bare_curve(
-        directrix_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(2.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
+    let ir = constructed_surface_model(
+        bare_curve(
+            directrix_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                crate::geometry::analytic::LineCurve::try_new(
+                    Point3::new(2.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        ),
+        &surface_id,
+        "test:model:entity#wide-angle-construction",
+        ProceduralSurfaceDefinition::Revolution(
+            crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
+                directrix_id,
+                (
+                    crate::units::FinitePoint3::ZERO,
+                    crate::units::UnitVector3::Z_AXIS,
+                ),
+                [0.0, std::f64::consts::PI],
+                Some([-f64::MAX, f64::MAX]),
+                None,
+                false,
+                None,
             )
             .unwrap(),
-        )),
-    ));
-    ir.geometry.surfaces.push(bare_surface(
-        surface_id.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    ));
-    ir.geometry.add_procedural_surface(&surface_id, procedural_surface! {
-            id: ProceduralSurfaceId::mint("test:model:entity#wide-angle-construction").expect("valid identity"),
-            definition: ProceduralSurfaceDefinition::Revolution(
-                crate::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
-                    directrix_id,
-                    (crate::units::FinitePoint3::ZERO, crate::units::UnitVector3::Z_AXIS),
-                    [0.0, std::f64::consts::PI],
-                    Some([-f64::MAX, f64::MAX]),
-                    None,
-                    false,
-                    None,
-                ).unwrap()
-            ),
-            cache_fit_tolerance: None,
-            record_bounds: None,
-        }).unwrap();
+        ),
+    );
     let index = crate::index::ModelIndex::build(&ir);
     let point = model_surface_point_by_id(
         crate::eval::admission::EvaluationAdmission::Standard,
@@ -1952,8 +1914,6 @@ mod analytic_points;
 
 mod surface_inversion;
 
-mod offset_frames;
-
 mod isocurves;
 
 mod admission_derivatives;
@@ -1961,6 +1921,32 @@ mod admission_derivatives;
 mod differentials;
 
 mod periodic_pcurves;
+
+fn constructed_surface_model(
+    directrix: crate::geometry::Curve,
+    surface: &crate::ids::SurfaceId,
+    construction: &str,
+    definition: ProceduralSurfaceDefinition,
+) -> CadIr {
+    let mut ir = CadIr::empty();
+    ir.geometry.curves.push(directrix);
+    ir.geometry.surfaces.push(bare_surface(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
+    ir.geometry
+        .add_procedural_surface(
+            surface,
+            procedural_surface! {
+                id: ProceduralSurfaceId::mint(construction).expect("valid identity"),
+                definition: definition,
+                cache_fit_tolerance: None,
+                record_bounds: None,
+            },
+        )
+        .unwrap();
+    ir
+}
 
 fn bare_surface(
     id: crate::ids::SurfaceId,

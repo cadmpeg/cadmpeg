@@ -36,20 +36,14 @@ impl ScalarTriple {
     }
 }
 
-/// One three-scalar clause anchored to an ordered operation body reference.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OperationBodyScalarTriple {
-    /// Zero-based body-reference occurrence order.
     pub(crate) body_reference_ordinal: u32,
-    /// Serialized body object index.
     pub(crate) body_object_index: u32,
-    /// Branch discriminator following the body-reference terminator.
     pub(crate) branch: u8,
-    /// Three scalar atoms in byte order.
     pub(crate) scalars: ScalarTriple,
 }
 
-/// Decode complete three-scalar clauses following ordered operation body fields.
 pub(crate) fn operation_body_scalar_triples(
     record: OperationBodyInput<'_>,
 ) -> Vec<OperationBodyScalarTriple> {

@@ -3,8 +3,6 @@
 
 use crate::design_read::nodes::{Node, Role};
 use crate::records::FeatureHistory;
-/// Bind each sketch feature to the only sketch of its name, or the only sketch
-/// feature to the only sketch, and identify features that repeat it.
 pub(crate) fn bind_unique_sketch_feature(
     nodes: &mut [Node],
     sketches: &[crate::design_read::sketches::Sketch],
@@ -49,8 +47,6 @@ pub(crate) fn bind_unique_sketch_feature(
     for &(index, sketch) in &bound {
         nodes[index].role = Role::Sketch(Some(sketch.id.clone()));
     }
-    // A sketch that reuses another sketch's contours can hold no geometry of
-    // its own.
     let profileless = |node: &Node| {
         matches!(&node.role, Role::Sketch(Some(id)) if sketches
             .iter()
@@ -89,8 +85,6 @@ pub(crate) fn bind_unique_sketch_feature(
     }
 }
 
-/// Whether the sketch record `alias` repeats the record `base`: both have the
-/// same XML element tag, feature-input class, parameters, and content.
 pub(crate) fn repeats_sketch_record(
     alias: &crate::records::Feature,
     base: &crate::records::Feature,
@@ -105,7 +99,6 @@ pub(crate) fn repeats_sketch_record(
         && alias.content == base.content
 }
 
-/// The base name of a sketch alias `<base><n>`, for decimal `n`.
 pub(crate) fn sketch_alias_base_name(name: &str) -> Option<&str> {
     let (base, suffix) = name.rsplit_once('<')?;
     let ordinal = suffix.strip_suffix('>')?;
@@ -113,9 +106,6 @@ pub(crate) fn sketch_alias_base_name(name: &str) -> Option<&str> {
         .then_some(base)
 }
 
-/// The note naming each sketch feature that repeats another sketch while its
-/// own sketch closes no profile: it takes every contour of the sketch it
-/// repeats, where its contour chooser can take some of them.
 pub(crate) fn reused_contours_note(
     nodes: &[Node],
     sketches: &[crate::design_read::sketches::Sketch],

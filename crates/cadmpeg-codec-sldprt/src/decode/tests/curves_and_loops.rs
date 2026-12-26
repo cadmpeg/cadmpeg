@@ -6,10 +6,10 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::parasolid::loop_head;
 use crate::test_support::parasolid::nurbs_sketch_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::parasolid::loop_head;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 #[test]
@@ -165,8 +165,6 @@ fn a_face_whose_loop_ring_breaks_reports_its_boundary_unresolved() {
     }));
 }
 
-/// The triangle of [`triangle_body`] whose FIN 30 names FIN 31 as its
-/// previous FIN, so that the ring of LOOP 20 breaks.
 #[test]
 fn a_face_whose_loop_ring_breaks_keeps_a_partial_loop_list() {
     let mut nodes = XtNodes::new();
@@ -252,41 +250,12 @@ fn a_face_that_stores_no_loop_covers_its_sphere() {
 
 #[test]
 fn dummy_partner_recovers_sheet_boundary_edge() {
-    let mut nodes = XtNodes::new();
-    nodes
-        .body(900, 1, 901, 902)
-        .region(902, 900, 901, (1, 1), b'S')
-        .shell(901, 900, 902, 10)
-        .face(10, 901, 20, 100, true, (1, 1), 1)
-        .loop_(20, 30, 10, 1)
-        .fin(30, 20, 31, 32, 50, 33, 40, true)
-        .fin(31, 20, 32, 30, 51, 1, 41, true)
-        .fin(32, 20, 30, 31, 52, 1, 42, true)
-        .fin(33, 1, 1, 1, 52, 30, 40, false)
-        .edge(40, 33, 70)
-        .edge(41, 31, 71)
-        .edge(42, 32, 72)
-        .vertex(50, 30, 60)
-        .vertex(51, 31, 61)
-        .vertex(52, 32, 62)
-        .point(60, [0.0, 0.0, 0.0])
-        .point(61, [1.0, 0.0, 0.0])
-        .point(62, [0.0, 1.0, 0.0])
-        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
-        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
-        .line(
-            72,
-            [1.0, 0.0, 0.0],
-            [
-                -std::f64::consts::FRAC_1_SQRT_2,
-                std::f64::consts::FRAC_1_SQRT_2,
-                0.0,
-            ],
-        )
-        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let body = linked_triangle(31, 32, 33, 33, [30, 31, 32], |nodes| {
+        nodes.fin(33, 1, 1, 1, 52, 30, 40, false);
+    });
     let result = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
+            &mut Cursor::new(sldprt_with_body(&body)),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -387,31 +356,33 @@ fn tolerant_edge_without_its_fin_curve_is_a_tolerant_edge_loss() {
     assert!(tolerant[0].message.starts_with("1 tolerant edge(s)"));
 }
 
-/// The triangle sheet of [`dummy_partner_recovers_sheet_boundary_edge`]: FIN 30
-/// links back to `backward`, and the dummy FIN 33, when `dummy_vertex` is
-/// set, ends at that vertex and is the partner and canonical FIN of EDGE 40.
-fn partnered_triangle(backward: u16, dummy_vertex: Option<u16>) -> Vec<u8> {
+fn linked_triangle(
+    forward: u16,
+    backward: u16,
+    partner: u16,
+    edge_fin: u16,
+    vertex_fins: [u16; 3],
+    after_fins: impl FnOnce(&mut XtNodes),
+) -> Vec<u8> {
+    let [first, second, third] = vertex_fins;
     let mut nodes = XtNodes::new();
-    let partner = if dummy_vertex.is_some() { 33 } else { 1 };
     nodes
         .body(900, 1, 901, 902)
         .region(902, 900, 901, (1, 1), b'S')
         .shell(901, 900, 902, 10)
         .face(10, 901, 20, 100, true, (1, 1), 1)
         .loop_(20, 30, 10, 1)
-        .fin(30, 20, 31, backward, 50, partner, 40, true)
+        .fin(30, 20, forward, backward, 50, partner, 40, true)
         .fin(31, 20, 32, 30, 51, 1, 41, true)
         .fin(32, 20, 30, 31, 52, 1, 42, true);
-    if let Some(vertex) = dummy_vertex {
-        nodes.fin(33, 1, 1, 1, vertex, 30, 40, false);
-    }
+    after_fins(&mut nodes);
     nodes
-        .edge(40, if dummy_vertex.is_some() { 33 } else { 30 }, 70)
+        .edge(40, edge_fin, 70)
         .edge(41, 31, 71)
         .edge(42, 32, 72)
-        .vertex(50, 30, 60)
-        .vertex(51, 31, 61)
-        .vertex(52, 32, 62)
+        .vertex(50, first, 60)
+        .vertex(51, second, 61)
+        .vertex(52, third, 62)
         .point(60, [0.0, 0.0, 0.0])
         .point(61, [1.0, 0.0, 0.0])
         .point(62, [0.0, 1.0, 0.0])
@@ -430,7 +401,19 @@ fn partnered_triangle(backward: u16, dummy_vertex: Option<u16>) -> Vec<u8> {
     nodes.stream_body()
 }
 
-/// The decode of `body` and the number of its losses that give a record up.
+fn partnered_triangle(backward: u16, dummy_vertex: Option<u16>) -> Vec<u8> {
+    let (partner, edge_fin) = if dummy_vertex.is_some() {
+        (33, 33)
+    } else {
+        (1, 30)
+    };
+    linked_triangle(31, backward, partner, edge_fin, [30, 31, 32], |nodes| {
+        if let Some(vertex) = dummy_vertex {
+            nodes.fin(33, 1, 1, 1, vertex, 30, 40, false);
+        }
+    })
+}
+
 fn give_ups(body: &[u8]) -> (cadmpeg_ir::codec::DecodeResult, usize) {
     let result = SldprtCodec
         .decode(
@@ -469,47 +452,10 @@ fn dummy_partner_null_nose_withholds_the_edge() {
     assert_eq!(given_up, 1);
 }
 
-/// The triangle of [`partnered_triangle`] with no dummy FIN, whose FIN 30
-/// states the forward link `forward`.
 fn relinked_triangle(forward: u16) -> Vec<u8> {
-    let mut nodes = XtNodes::new();
-    nodes
-        .body(900, 1, 901, 902)
-        .region(902, 900, 901, (1, 1), b'S')
-        .shell(901, 900, 902, 10)
-        .face(10, 901, 20, 100, true, (1, 1), 1)
-        .loop_(20, 30, 10, 1)
-        .fin(30, 20, forward, 32, 50, 1, 40, true)
-        .fin(31, 20, 32, 30, 51, 1, 41, true)
-        .fin(32, 20, 30, 31, 52, 1, 42, true)
-        .edge(40, 30, 70)
-        .edge(41, 31, 71)
-        .edge(42, 32, 72)
-        .vertex(50, 30, 60)
-        .vertex(51, 31, 61)
-        .vertex(52, 32, 62)
-        .point(60, [0.0, 0.0, 0.0])
-        .point(61, [1.0, 0.0, 0.0])
-        .point(62, [0.0, 1.0, 0.0])
-        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
-        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
-        .line(
-            72,
-            [1.0, 0.0, 0.0],
-            [
-                -std::f64::consts::FRAC_1_SQRT_2,
-                std::f64::consts::FRAC_1_SQRT_2,
-                0.0,
-            ],
-        )
-        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    nodes.stream_body()
+    linked_triangle(forward, 32, 1, 30, [30, 31, 32], |_| {})
 }
 
-/// The triangle of [`partnered_triangle`] whose dummy FIN 33 states a null
-/// vertex, with VERTEX `vertex` naming `first` as the first FIN of its fin
-/// ring for each entry of `rings`. With `through_ring`, VERTEX 52 names FIN 32
-/// and FIN 32 names FIN 33 as the next FIN at the vertex.
 fn ring_named_dummy(rings: &[(u16, u16)], through_ring: bool) -> Vec<u8> {
     let first = |vertex: u16, own: u16| {
         rings
@@ -517,50 +463,17 @@ fn ring_named_dummy(rings: &[(u16, u16)], through_ring: bool) -> Vec<u8> {
             .find(|(named, _)| *named == vertex)
             .map_or(own, |(_, first)| *first)
     };
-    let mut nodes = XtNodes::new();
-    nodes
-        .body(900, 1, 901, 902)
-        .region(902, 900, 901, (1, 1), b'S')
-        .shell(901, 900, 902, 10)
-        .face(10, 901, 20, 100, true, (1, 1), 1)
-        .loop_(20, 30, 10, 1)
-        .fin(30, 20, 31, 32, 50, 33, 40, true)
-        .fin(31, 20, 32, 30, 51, 1, 41, true)
-        .fin(32, 20, 30, 31, 52, 1, 42, true);
-    if through_ring {
-        nodes.byte_at(20, 0).byte_at(21, 33);
-    }
-    nodes
-        .fin(33, 1, 1, 1, 1, 30, 40, false)
-        .edge(40, 33, 70)
-        .edge(41, 31, 71)
-        .edge(42, 32, 72)
-        .vertex(50, first(50, 30), 60)
-        .vertex(51, first(51, 31), 61)
-        .vertex(52, first(52, 32), 62)
-        .point(60, [0.0, 0.0, 0.0])
-        .point(61, [1.0, 0.0, 0.0])
-        .point(62, [0.0, 1.0, 0.0])
-        .line(70, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
-        .line(71, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
-        .line(
-            72,
-            [1.0, 0.0, 0.0],
-            [
-                -std::f64::consts::FRAC_1_SQRT_2,
-                std::f64::consts::FRAC_1_SQRT_2,
-                0.0,
-            ],
-        )
-        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    nodes.stream_body()
+    let vertex_fins = [first(50, 30), first(51, 31), first(52, 32)];
+    linked_triangle(31, 32, 33, 33, vertex_fins, |nodes| {
+        if through_ring {
+            nodes.byte_at(20, 0).byte_at(21, 33);
+        }
+        nodes.fin(33, 1, 1, 1, 1, 30, 40, false);
+    })
 }
 
 #[test]
 fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
-    // FIN 30 runs from vertex 52, where FIN 32 ends, to vertex 50, so the
-    // dummy runs from 50 to 52. VERTEX 52 names the dummy, directly or
-    // through the next FIN at the vertex of FIN 32.
     for (rings, through_ring) in [(&[(52, 33)][..], false), (&[][..], true)] {
         let (result, given_up) = give_ups(&ring_named_dummy(rings, through_ring));
 
@@ -578,8 +491,6 @@ fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
 
 #[test]
 fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
-    // Naming the dummy at vertex 50, the partner's end, would end both FINs
-    // at one vertex. Two vertex fin rings naming it is ambiguous.
     for rings in [&[(50, 33)][..], &[(50, 33), (52, 33)][..]] {
         let (result, given_up) = give_ups(&ring_named_dummy(rings, false));
 
@@ -593,8 +504,6 @@ fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
 
 #[test]
 fn unpaired_forward_link_keeps_the_ring_and_charges_the_assumption() {
-    // FIN 30 names FIN 32, a FIN of the loop that does not name it back, or
-    // FIN 99, which no record states.
     for forward in [32, 99] {
         let (result, given_up) = give_ups(&relinked_triangle(forward));
         let [face] = &result.ir().geometry.faces[..] else {

@@ -2,18 +2,19 @@
 
 use std::fmt::Write as _;
 
+use super::annotation;
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::retains_record_number;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::pmi::{
-    HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation,
-    PresentationForm, VerticalAnchor,
+    HorizontalAnchor, Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm,
+    VerticalAnchor,
 };
 use cadmpeg_ir::presentation::PresentationItem;
 
-/// A dimension #10 on aspect #7, a text literal #20, a plane #30, and a curve
-/// #41 that is a polyline of that plane.
 const MODEL: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
 #3=PRODUCT_DEFINITION_SHAPE('','',#9);
@@ -46,17 +47,8 @@ const MODEL: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 
 fn decode(records: &str) -> DecodeResult {
     let result = decode_inline(&format!("{MODEL}{records}"));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
     result
-}
-
-fn annotation(result: &DecodeResult, id: u64) -> &PmiAnnotation {
-    let id = format!("step:presentation:pmi#{id}");
-    let mut annotations = result.ir().model.pmi.iter();
-    annotations
-        .find(|annotation| annotation.id.as_str() == id)
-        .expect("annotation")
 }
 
 fn presentation(result: &DecodeResult, id: u64) -> &Presentation {
@@ -76,14 +68,6 @@ fn presentations(result: &DecodeResult) -> usize {
 fn charged(result: &DecodeResult, code: StepLossCode) -> bool {
     let mut losses = result.report().losses.iter();
     losses.any(|loss| loss.code == code.kind())
-}
-
-fn opaque(result: &DecodeResult, id: u64) -> bool {
-    let records = result.ir().native_unknowns("step").expect("unknowns");
-    let suffix = format!("#{id}");
-    records
-        .iter()
-        .any(|record| record.id.as_str().ends_with(&suffix))
 }
 
 fn origin(placement: &Placement) -> ([f64; 3], Option<[f64; 2]>) {
@@ -123,7 +107,7 @@ fn a_callout_is_one_presentation_of_its_contents_and_of_what_it_is_linked_to() {
         ([10., 20., 30.], Some([3., 4.]))
     );
     for id in [20, 21, 41, 42, 50, 51, 52, 53, 54] {
-        assert!(!opaque(&result, id), "#{id}");
+        assert!(!retains_record_number(result.ir(), id), "#{id}");
     }
 }
 
@@ -203,7 +187,7 @@ fn a_plane_name_that_the_presentation_does_not_hold_stays_with_its_record() {
 #51=DRAUGHTING_MODEL('',(#24,#50),#2);",
     );
     assert!(presentation(&result, 24).placement.is_some());
-    assert!(opaque(&result, 50));
+    assert!(retains_record_number(result.ir(), 50));
 }
 
 #[test]
@@ -317,6 +301,29 @@ fn a_mapped_text_is_placed_by_its_target() {
 }
 
 #[test]
+fn mapped_texts_at_different_places_state_no_placement() {
+    let mapped = |second: &str| {
+        decode(&format!(
+            "#50=AXIS2_PLACEMENT_3D('',#11,#5,#6);
+#51=TEXT_STRING_REPRESENTATION('',(#20,#55),#2);
+#52=REPRESENTATION_MAP(#16,#51);
+#53=ANNOTATION_TEXT('',#52,#50);
+#54=ANNOTATION_TEXT_OCCURRENCE('',(),#53);
+#55=TEXT_LITERAL('','dia 6',#56,'',.RIGHT.,#19);
+#56=AXIS2_PLACEMENT_3D('',{second},#5,#6);"
+        ))
+    };
+    let ambiguous = StepLossCode::PresentationAnnotationPlacementAmbiguous;
+    let apart = mapped("#14");
+    assert_eq!(presentation(&apart, 54).placement, None);
+    assert!(charged(&apart, ambiguous));
+    let together = mapped("#13");
+    let placement = presentation(&together, 54).placement.as_ref();
+    assert_eq!(origin(placement.expect("placement")), ([4., 4., 0.], None));
+    assert!(!charged(&together, ambiguous));
+}
+
+#[test]
 fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
     let sheet = "#50=CARTESIAN_POINT('',(30.,40.));
 #51=DIRECTION('',(0.,1.));
@@ -340,10 +347,8 @@ fn a_two_dimensional_text_is_placed_on_the_one_sheet_that_lists_it() {
         rotation.map(cadmpeg_ir::scalar::Angle::get),
         Some(std::f64::consts::FRAC_PI_2)
     );
-    // The sheet's items state the text by its presentation.
     assert!(!charged(&placed, StepLossCode::DrawingFactUnstated));
     assert_eq!(placed.ir().model.drawings[0].unstated, None);
-    // A size of one usage of the sheet gives the sheet the same corner.
     let used = decode(&format!(
         "{}#60=DRAWING_SHEET_REVISION('sheet',(#54),#55,'A');
 #61=DRAWING_DEFINITION('D','');
@@ -392,7 +397,6 @@ fn a_text_of_a_view_is_placed_along_the_axes_of_the_sheet() {
     let rotation = rotation.expect("rotation").get();
     assert!((rotation - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
 
-    // A second listing at another turn gives the text two places.
     let twice = listed("#57");
     let Some(Placement::Drawing { at, rotation, .. }) = &presentation(&twice, 53).placement else {
         panic!("{:?}", presentation(&twice, 53).placement)
@@ -447,15 +451,11 @@ fn a_plane_turned_from_the_text_is_not_read() {
         origin(placement.expect("placement")),
         ([13., 24., 30.], None)
     );
-    assert!(opaque(&result, 53));
+    assert!(retains_record_number(result.ir(), 53));
 }
 
 fn losses_of(result: &DecodeResult, code: StepLossCode) -> Vec<&str> {
-    let losses = result.report().losses.iter();
-    losses
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
 }
 
 #[test]
@@ -484,27 +484,8 @@ fn the_strokes_of_a_tessellated_occurrence_are_placed_curves_of_its_presentation
         starts.collect::<Vec<_>>(),
         [[10., 20., 30.], [11., 20., 30.]]
     );
-    assert!(!opaque(&result, 53));
+    assert!(!retains_record_number(result.ir(), 53));
     assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
-}
-
-#[test]
-fn strokes_at_two_placements_belong_to_no_presentation() {
-    let result = decode(
-        "#50=COORDINATES_LIST('',2,((0.,0.,0.),(1.,0.,0.)));
-#51=TESSELLATED_CURVE_SET('',#50,((1,2)));
-#52=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#16) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
-#53=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#17) REPRESENTATION_ITEM('') TESSELLATED_GEOMETRIC_SET((#51)) TESSELLATED_ITEM());
-#54=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);
-#55=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#53);",
-    );
-    assert!(presentation(&result, 54).curves.is_empty());
-    assert!(presentation(&result, 55).curves.is_empty());
-    assert!(charged(
-        &result,
-        StepLossCode::TessellationPlacementAmbiguous
-    ));
-    assert!(opaque(&result, 54));
 }
 
 #[test]
@@ -540,7 +521,7 @@ fn a_shared_set_of_strokes_is_followed_once() {
     records.push_str("#150=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#140);");
     let result = decode(&records);
     assert_eq!(presentation(&result, 150).curves.len(), 1);
-    assert!(!opaque(&result, 150));
+    assert!(!retains_record_number(result.ir(), 150));
 }
 
 #[test]

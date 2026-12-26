@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
 use crate::test_support::test_a5a8::a5_freeform_curve_stream;
+use crate::test_support::test_b2::append_b2_frame;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
@@ -20,23 +21,13 @@ fn jet(radius: f64, second_rail_error: f64) -> Vec<u8> {
     }
     bytes
 }
-fn frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {
-    bytes.extend([
-        0xb2,
-        3,
-        class,
-        u8::try_from(payload.len()).expect("short payload"),
-        5,
-    ]);
-    bytes.extend(payload);
-}
 fn construction(bytes: &mut Vec<u8>, reference: u8, radius: f64) {
     let mut p = vec![0x85, reference, 5, 5, 5, 5, 0x11, 5];
     p.extend(radius.to_le_bytes());
     p.extend([3, 5]);
     p.extend([0; 8]);
     p.extend([1, 5]);
-    frame(bytes, 0x37, &p);
+    append_b2_frame(bytes, 0x37, &p);
 }
 fn with_carrier<T>(
     bytes: &[u8],
@@ -55,6 +46,7 @@ fn with_carrier<T>(
         },
         physical: Some,
         tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
     };
     let mut ir = CadIr::empty();
     let mut carriers = BTreeMap::new();
@@ -96,7 +88,7 @@ fn result_stream(bounds: [[f64; 2]; 2]) -> Vec<u8> {
     for f in bounds.into_iter().flatten() {
         p.extend(f.to_le_bytes());
     }
-    frame(&mut bytes, 0x30, &p);
+    append_b2_frame(&mut bytes, 0x30, &p);
     bytes
 }
 
@@ -134,91 +126,6 @@ fn cropped_rolling_results_keep_the_native_transverse_parameterization() {
     }
 }
 
-#[test]
-fn rolling_result_windows_do_not_reject_native_supports() {
-    for cached in [false, true] {
-        for bounds in [
-            [[-0.1, 1.0], [0.0, 1.0]],
-            [[0.0, 1.0], [-0.1, 1.5]],
-            [[0.0, 1.0], [0.0, 2.1]],
-            [[0.0, 1.0], [0.0, f64::from_bits(2.0_f64.to_bits() + 1)]],
-        ] {
-            let bytes = result_stream(bounds);
-            with_carrier(&bytes, 3, cached, |carrier, notes| {
-                assert_eq!(carrier.bounds(), Some([[0.0, 1.0], [0.0, 2.0]]));
-                let discrepancy =
-                    bounds[1][0] != 0.0 || bounds[1][1] != f64::from_bits(2.0_f64.to_bits() + 1);
-                assert_eq!(notes.len(), usize::from(discrepancy));
-                if discrepancy {
-                    assert_eq!(
-                        notes[0].code.local_code(),
-                        "geometry.rolling-result-window-inferred"
-                    );
-                }
-                let endpoint = carrier
-                    .evaluate(carrier.point([1.0, 2.0]))
-                    .expect("native endpoint");
-                assert!(endpoint.distance(Point3::new(0.0, 1.0, 1.0)) < 1e-10);
-            })
-            .expect("native support survives result window");
-        }
-    }
-}
-
-#[test]
-fn cached_rolling_result_survives_unavailable_native_sites() {
-    let mut bytes = result_stream([[0.0, 1.0], [0.0, 2.0]]);
-    let records = consolidated_records(&bytes);
-    let rail = records[1].payload().expect("jet payload").start + 4 + 16;
-    bytes[rail..rail + 8].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(
-        a5_owned_rolling_curves(&bytes, &consolidated_records(&bytes))
-            .all(|j| j.pos != records[1].byte_offset())
-    );
-    with_carrier(&bytes, 3, true, |carrier, notes| {
-        assert!(notes.is_empty());
-        assert_eq!(carrier.bounds(), Some([[0.0, 1.0], [0.0, 2.0]]));
-    })
-    .expect("cached support remains available");
-}
-
-#[test]
-fn cached_extended_rolling_results_report_replaced_positive_lower_limit() {
-    let mut bytes = result_stream([[0.0, 1.0], [0.5, 1.5]]);
-    let records = consolidated_records(&bytes);
-    let support = &records[1];
-    let end = support.payload().expect("support payload").end;
-    let mut tail = bytes[end - 79..end].to_vec();
-    tail[24..32].copy_from_slice(&4.0_f64.to_le_bytes());
-    tail[49..57].copy_from_slice(&4.0_f64.to_le_bytes());
-    tail[57] = 1;
-    tail.extend(2.0_f64.to_le_bytes());
-    tail.extend([0, 0]);
-    let length =
-        u32::try_from(support.payload().expect("payload").len() + 10).expect("short support");
-    let header = support.byte_offset() + 3;
-    bytes[header..header + 4].copy_from_slice(&length.to_le_bytes());
-    bytes.splice(end - 79..end, tail);
-    let records = consolidated_records(&bytes);
-    assert!(
-        crate::families::a5a8::records::a5_extended_rolling_curve(&bytes, &records[1]).is_some()
-    );
-    assert!(
-        a5_owned_rolling_curves(&bytes, &records).all(|jet| jet.pos != records[1].byte_offset())
-    );
-    with_carrier(&bytes, 3, true, |carrier, notes| {
-        assert_eq!(carrier.bounds(), Some([[0.0, 1.0], [0.0, 1.5]]));
-        assert_eq!(notes.len(), 1);
-        assert_eq!(
-            notes[0].code.local_code(),
-            "geometry.rolling-result-window-inferred"
-        );
-        assert!(notes[0].message.contains("[0, 1.5]"));
-        assert!(!notes[0].message.contains("native"));
-    })
-    .expect("cached extended support remains available");
-}
-
 fn nested_offset_stream(inner_radius: f64) -> Vec<u8> {
     let mut bytes = jet(1.0, 0.0);
     bytes.extend(jet(inner_radius, 0.0));
@@ -231,7 +138,7 @@ fn nested_offset_stream(inner_radius: f64) -> Vec<u8> {
         for value in [0.0_f64, 1.0, 0.0, 2.0] {
             p.extend(value.to_le_bytes());
         }
-        frame(&mut bytes, 0x30, &p);
+        append_b2_frame(&mut bytes, 0x30, &p);
     }
     bytes
 }

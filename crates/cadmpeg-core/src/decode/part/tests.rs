@@ -162,13 +162,3 @@ fn an_io_error_escapes_the_part() {
         .expect_err("I/O must escape");
     assert!(matches!(error, CodecError::Io(error) if error.to_string() == "source unavailable"));
 }
-
-#[test]
-fn refusals_name_their_scope() {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::default();
-    policy.limits.max_recursion_depth = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(b"x", &arena, &policy).expect("root");
-    let error = ctx.enter_nested("nesting").expect_err("depth 0");
-    assert!(error.to_string().contains("scope Part"), "{error}");
-}

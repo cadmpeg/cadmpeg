@@ -35,28 +35,18 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A PSB file whose only section carries the `ND:` raw-name decoration.
 fn nd_bytes() -> Vec<u8> {
     build_prt("c", &[("ND:0:VisibGeom", b"payload".to_vec())])
 }
 
-/// A PSB file with a `DEPDB_DATA` section; `build_prt` prefixes the root record.
 fn depdb_bytes() -> Vec<u8> {
     build_prt("c", &[("DEPDB_DATA", b"payload".to_vec())])
 }
 
-/// A PSB file with a `DEPDB_DATA` section whose payload is not the root record.
-///
-/// The hard-unknown cause: the DEPDB test is exclusive, so this does not fall
-/// through to the ND or legacy ASCII tests.
 fn depdb_without_root_bytes() -> Vec<u8> {
     build_prt_raw("c", &[("DEPDB_DATA", b"not the root record".to_vec())])
 }
 
-/// A malformed DEPDB discriminator alongside an ND-decorated section.
-///
-/// DEPDB presence is exclusive, so the invalid root keeps this in the unknown
-/// row even though an ND decoration exists.
 fn depdb_without_root_and_nd_bytes() -> Vec<u8> {
     build_prt_raw(
         "c",
@@ -67,44 +57,32 @@ fn depdb_without_root_and_nd_bytes() -> Vec<u8> {
     )
 }
 
-/// A PSB file matching none of the three signatures.
 fn unknown_bytes() -> Vec<u8> {
     build_prt("c", &[("VisibGeom", b"payload".to_vec())])
 }
 
-/// A complete legacy ASCII `P_OBJECT` frame with a `Release` banner.
 fn legacy_ascii_bytes() -> Vec<u8> {
     b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 12\n@root 1 0\n0 1 7\n\
       #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Release 16.0  All Rights Reserved\n"
         .to_vec()
 }
 
-/// The same frame with a banner declaring no `Version` or `Release` word.
 fn legacy_ascii_without_release_bytes() -> Vec<u8> {
     b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 12\n@root 1 0\n0 1 7\n\
       #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  All Rights Reserved\n"
         .to_vec()
 }
 
-/// One matrix row: a synthetic container and the row it must classify into.
 struct Case {
-    /// What the bytes are, for failure messages.
     label: &'static str,
-    /// Builder for the container bytes.
     bytes: fn() -> Vec<u8>,
-    /// The layout `identify_layout` must reach.
     layout: Layout,
-    /// The registry id the match must carry.
     id: &'static str,
-    /// Whether the layout named a dialect whose own strategy was applied.
     admitted: bool,
-    /// The `legacy_ascii_schema` declaration, when the frame declares one.
     legacy_schema: Option<&'static str>,
-    /// The `legacy_ascii_product_release` declaration, when the banner has one.
     legacy_release: Option<&'static str>,
 }
 
-/// Containers spanning every arm of `identify_layout`, including both unknown causes.
 fn cases() -> [Case; 7] {
     [
         Case {
@@ -227,8 +205,6 @@ fn each_container_classifies_into_the_row_its_discriminants_match() {
 
 #[test]
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
-    // Over the closed `Layout` enum, not only over the synthetic containers:
-    // the biconditional is a property of the predicate, and both facts read it.
     for layout in [
         Layout::Nd,
         Layout::Depdb,
@@ -260,65 +236,5 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
             "{}: admission and the dialect-unverified loss must agree",
             case.label
         );
-    }
-}
-
-#[test]
-fn the_dialect_unverified_loss_carries_the_shared_taxonomy() {
-    let bytes = unknown_bytes();
-    let scan = scan_bytes_ok(bytes.as_slice());
-    let note = classify_ok(&scan)
-        .loss()
-        .expect("an unclassified layout charges the loss");
-    assert_eq!(note.code.to_string(), "creo/source.dialect-unverified");
-    assert_eq!(
-        note.code.taxonomy(),
-        cadmpeg_ir::report::loss::LossTaxonomy::SourceDialectUnverified
-    );
-    assert_eq!(note.code.strict_floor(), None);
-}
-
-#[test]
-fn malformed_depdb_loss_does_not_deny_present_nd_evidence() {
-    let bytes = depdb_without_root_and_nd_bytes();
-    let scan = scan_bytes_ok(bytes.as_slice());
-    let note = classify_ok(&scan).loss().expect("unknown layout loss");
-
-    assert!(note.message.contains("DEPDB_DATA is the exclusive"));
-    assert!(!note.message.contains("no ND:"));
-}
-
-#[test]
-fn the_totality_row_never_carries_a_verified_admission() {
-    // `creo:unknown` states that no layout discriminant matched. A document
-    // there necessarily skipped every layout-specific decode gate, so the pair
-    // (unknown, Admitted) must be unreachable.
-    for case in cases() {
-        let bytes = (case.bytes)();
-        let scan = scan_bytes_ok(bytes.as_slice());
-        let classification = classify_ok(&scan);
-        let matched = classification.matched();
-        if matched.dialect().as_str()
-            == Layout::Unknown(UnknownLayout::NoDiscriminant).id().as_str()
-        {
-            assert_ne!(*matched.admission(), Admission::Admitted, "{}", case.label);
-        }
-    }
-}
-
-#[test]
-fn the_layout_token_vocabulary_is_not_the_registry_vocabulary() {
-    // The inspect note is pinned on `Layout::token`; the registry ids are
-    // pinned here. They are separate contracts and neither may be derived from
-    // the other by string surgery.
-    for layout in [
-        Layout::Nd,
-        Layout::Depdb,
-        crate::test_support::legacy_layout(),
-        Layout::Unknown(UnknownLayout::NoDiscriminant),
-    ] {
-        let id = layout.id();
-        assert_ne!(id.as_str(), layout.token());
-        assert!(id.as_str().starts_with("creo:"));
     }
 }

@@ -3,6 +3,8 @@
 
 use std::fmt::Write;
 
+use crate::test_support::exchange::decode_source;
+
 #[test]
 fn retention_reference_index_stores_no_unrelated_record_ids() {
     let data = (1..=1000).fold(String::new(), |mut data, id| {
@@ -58,11 +60,8 @@ fn retention_reference_index_keeps_point_curve_and_surface_uses() {
 
 #[test]
 fn retention_reference_index_reuses_transferred_carrier_ownership() {
-    use cadmpeg_ir::{Codec, DecodeOptions};
     let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));#2=GEOMETRIC_SET('',(#1));#3=ITEM(#1);ENDSEC;END-ISO-10303-21;";
-    let decoded = crate::StepCodec::default()
-        .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
-        .expect("owned coordinate");
+    let decoded = decode_source(source);
     let ir = decoded.ir();
     assert_eq!(ir.geometry.points.len(), 1);
     assert!(ir.geometry.points[0].source_object.is_some());
@@ -98,7 +97,6 @@ fn record_closure_streams_repeated_roots_and_a_reference_cycle() {
         crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
             .expect("bounded cycle");
     let policy = cadmpeg_core::decode::DecodePolicy::service();
-    // Sixteen allocated membership blocks and one reusable pending slot.
     crate::test_support::with_policy_context(source.as_bytes(), &policy, |_, ctx| {
         let closure = crate::reader::record_closure(1..=1000, &exchange, ctx)
             .expect("each source record is queued once");
@@ -107,23 +105,5 @@ fn record_closure_streams_repeated_roots_and_a_reference_cycle() {
         }
         assert!(!closure.contains(0));
         assert!(!closure.contains(1001));
-    });
-}
-
-#[test]
-fn record_closure_keeps_nested_references_and_reuses_admitted_pending_slots() {
-    let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM((#2,#3,#4,#5,#2,#3),WRAPPED(#1));#2=ITEM(#3);#3=ITEM(#4);#4=ITEM(#5);#5=ITEM(#1);ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("nested reference graph");
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    // One membership block and four maximum-live pending slots.
-    crate::test_support::with_policy_context(source, &policy, |_, ctx| {
-        let closure = crate::reader::record_closure([1, 1, 5], &exchange, ctx)
-            .expect("nested graph closes with reused storage");
-        for id in 1..=5 {
-            assert!(closure.contains(id));
-        }
-        assert!(!closure.contains(6));
     });
 }

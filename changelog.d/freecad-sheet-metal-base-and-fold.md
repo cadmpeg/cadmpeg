@@ -1,0 +1,1 @@
+FreeCAD files now give base walls and folds of the sheet metal add-on as sheet metal features with their thickness, radius, length, and angle, instead of features that name only their FreeCAD class. A feature whose stored solid does not show the side of the sheet or of the bend keeps its class, and the report names the cause.

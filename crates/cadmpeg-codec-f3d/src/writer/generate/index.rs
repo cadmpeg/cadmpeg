@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use crate::native::F3dNative;
 use cadmpeg_asm::brep::records::{
     EdgeContinuity, EdgeOwnership, FaceSidedness, TolerantCoedgeParameters, TolerantEdgeTail,
     TolerantVertexTail, TransformHints, VertexOwnership, WireTopology,
 };
+use cadmpeg_f3d_native::native::F3dNative;
 
 pub(super) struct NativeGenerationIndex<'a> {
     pub(super) edge_continuities: HashMap<&'a str, &'a EdgeContinuity>,

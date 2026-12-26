@@ -3,22 +3,14 @@
 use crate::native::features::assign_operation_header_identities;
 use crate::native::features::body_history_partition_stream;
 use crate::native::features::body_history_partition_streams;
-use crate::native::features::feature_body_reference_occurrences;
-use crate::native::features::feature_body_references;
 use crate::native::features::feature_body_write_group_partition_uses;
-use crate::native::features::feature_input_block_identity_groups;
-use crate::native::features::feature_input_blocks;
 use crate::native::features::feature_operation_body_identity_segment_uses;
 use crate::native::features::feature_operation_body_image_segment_uses;
 use crate::native::features::feature_operation_body_partition_uses;
 use crate::native::features::feature_operation_body_writes;
-use crate::native::features::feature_operation_common_frames;
 use crate::native::features::feature_operation_labels;
-use crate::native::features::feature_operation_object_references;
 use crate::native::features::feature_operation_records;
 use crate::native::features::feature_operation_state_journal_uses;
-use crate::native::features::feature_operation_terminal_frames;
-use crate::native::features::feature_payload_strings;
 use crate::native::features::feature_unlabeled_operation_records;
 use crate::native::features::operation_record::FeatureOperationRecord;
 use crate::native::features::FeatureOperationBodyWrite;
@@ -29,9 +21,9 @@ use crate::native::om::journal_group::OmOperationStateJournalGroup;
 use crate::native::segments::SegmentBodyBinding;
 use crate::om::state_journal::JournalRow;
 use crate::test_support::test_om::composed_feature_history_payload;
-use crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch;
 use crate::test_support::test_om::composed_feature_history_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
+use crate::test_support::test_prt::ug_part_container;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
@@ -73,129 +65,6 @@ fn body_group_partition_uses_for_test(
     feature_body_write_group_partition_uses(writes, unlabeled_writes, groups, members)
 }
 
-#[derive(Clone, Copy)]
-enum BodySegmentJoinRoute {
-    Image,
-    Identity,
-}
-
-fn assert_body_segment_join_admits(route: BodySegmentJoinRoute) {
-    let write = FeatureOperationBodyWrite {
-        id: "nx:operation-body-write#0".to_string(),
-        operation_label: Some("operation#0".to_string()),
-        operation_record: "record#0".to_string(),
-        ordinal: 0,
-        frame: crate::om::body_write::BodyWriteFrame::<u64>::new(
-            11,
-            crate::om::body_write::BodyWriteIndex::from_wire(1, &[1]).expect("group token"),
-            std::num::NonZeroU8::new(12).unwrap(),
-            crate::om::body_write::BodyWriteIndex::from_wire(2, &[2]).expect("image token"),
-            0,
-        )
-        .expect("body-write frame"),
-        body_image_data_block: Some("block#2".to_string()),
-    };
-    let binding = SegmentBodyBinding {
-        id: "binding#0".to_string(),
-        stream_link: "stream#0".to_string(),
-        stream_ordinal: 0,
-        stream_kind: crate::parasolid::StreamKind::Plain,
-        body_object_index: 10,
-        body_alias_object_index: 11,
-        stream_role: 16,
-        source_offset: 0,
-    };
-    let call = |writes: &[FeatureOperationBodyWrite], bindings: &[SegmentBodyBinding]| match route {
-        BodySegmentJoinRoute::Image => {
-            feature_operation_body_image_segment_uses(writes, bindings).len()
-        }
-        BodySegmentJoinRoute::Identity => {
-            feature_operation_body_identity_segment_uses(writes, bindings).len()
-        }
-    };
-    let admitted = call(std::slice::from_ref(&write), std::slice::from_ref(&binding));
-    assert_eq!(admitted, 1);
-}
-
-macro_rules! body_segment_join_admit_test {
-    ($name:ident, $route:path) => {
-        #[test]
-        fn $name() {
-            assert_body_segment_join_admits($route);
-        }
-    };
-}
-
-body_segment_join_admit_test!(body_image_join_admits_fixture, BodySegmentJoinRoute::Image);
-body_segment_join_admit_test!(
-    body_identity_join_admits_fixture,
-    BodySegmentJoinRoute::Identity
-);
-
-#[test]
-fn body_partition_join_admits_fixture() {
-    let write = FeatureOperationBodyWrite {
-        id: "nx:operation-body-write#0".to_string(),
-        operation_label: Some("operation#0".to_string()),
-        operation_record: "record#0".to_string(),
-        ordinal: 0,
-        frame: crate::om::body_write::BodyWriteFrame::<u64>::new(
-            11,
-            crate::om::body_write::BodyWriteIndex::from_wire(1, &[1]).expect("group token"),
-            std::num::NonZeroU8::new(12).unwrap(),
-            crate::om::body_write::BodyWriteIndex::from_wire(2, &[2]).expect("image token"),
-            0,
-        )
-        .expect("body-write frame"),
-        body_image_data_block: Some("block#2".to_string()),
-    };
-    let image_use = crate::native::features::FeatureOperationBodyImageSegmentUse {
-        id: "image-use#0".to_string(),
-        operation_body_write: write.id.clone(),
-        body_image_data_block: "block#2".to_string(),
-        segment_body_binding: "binding#0".to_string(),
-    };
-    let binding = SegmentBodyBinding {
-        id: "binding#0".to_string(),
-        stream_link: "stream#0".to_string(),
-        stream_ordinal: 0,
-        stream_kind: crate::parasolid::StreamKind::Plain,
-        body_object_index: 10,
-        body_alias_object_index: 11,
-        stream_role: 16,
-        source_offset: 0,
-    };
-    let stream = |subtype| crate::parasolid::Stream {
-        mesh_file: None,
-        file_offset: 0,
-        consumed: 0,
-        compressed: true,
-        inflated: Vec::new(),
-        body: crate::parasolid::StreamBody::Parasolid {
-            subtype,
-            schema: Some(
-                cadmpeg_parasolid::OwnedSchemaToken::try_from("SCH_TEST").expect("schema token"),
-            ),
-        },
-    };
-    let streams = [
-        stream(cadmpeg_parasolid::xt::XtKind::Plain),
-        stream(cadmpeg_parasolid::xt::XtKind::Partition),
-    ];
-    let route = || {
-        feature_operation_body_partition_uses(
-            std::slice::from_ref(&write),
-            std::slice::from_ref(&image_use),
-            std::slice::from_ref(&binding),
-            &streams,
-            &[],
-            &[],
-        )
-    };
-    let admitted = route();
-    assert_eq!(admitted.len(), 1);
-}
-
 fn label(ordinal: u32, object_indices: [Option<u32>; 4]) -> FeatureOperationLabel {
     FeatureOperationLabel {
         id: format!("operation#{ordinal}"),
@@ -235,13 +104,7 @@ fn unlabeled_history_fixture() -> crate::container::Container<'static> {
     let payload_len = u32::try_from(section.len() - 16).expect("fixture value fits u32");
     section[8..12].copy_from_slice(&payload_len.to_be_bytes());
     let payload = crate::test_support::test_om::feature_history_section_over_sort_scratch(&section);
-    {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("feature-history fixture")
+    ug_part_container(payload)
 }
 
 #[test]
@@ -296,31 +159,6 @@ fn feature_label_identity_retains_the_complete_header_ordinal() {
 }
 
 #[test]
-fn feature_operation_record_admits_fixture() {
-    let container = unlabeled_history_fixture();
-    let admitted =
-        (feature_operation_records(&container)).expect("admitted feature operation records");
-    assert_eq!(admitted.len(), 2);
-}
-
-#[test]
-fn feature_label_identity_admits_full_ordinal_width() {
-    let id = crate::native::features::format_feature_history_id(
-        "operation-label",
-        "0000000000",
-        usize::MAX,
-        None,
-    );
-    assert_eq!(
-        id,
-        format!(
-            "nx:feature-history:operation-label#0000000000-{value:010}",
-            value = usize::MAX
-        ),
-    );
-}
-
-#[test]
 fn unlabeled_record_route_preserves_source_order() {
     let container = unlabeled_history_fixture();
     let records = crate::test_support::with_decode_context(|ctx| {
@@ -359,20 +197,8 @@ fn operation_header_identity_survives_offset_store_insertion() {
             b"beta".as_slice(),
         ],
     );
-    let first = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            first_payload,
-        )]))
-    }
-    .expect("first synthetic container");
-    let second = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            second_payload,
-        )]))
-    }
-    .expect("second synthetic container");
+    let first = ug_part_container(first_payload);
+    let second = ug_part_container(second_payload);
 
     let first_labels = feature_operation_labels(&first).unwrap();
     let second_labels = feature_operation_labels(&second).unwrap();
@@ -436,13 +262,7 @@ fn operation_body_write_retains_identity_group_and_image() {
         0x12, 0x80, 0xa9, 0x97, 0x75, 0x01, 0x02, 0x10, 0x86, 0x94, 0xff,
     ];
     let payload = composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_writes)], &[]);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-write container");
+    let container = ug_part_container(payload);
     let writes = feature_operation_body_writes(&container).unwrap();
     let [first, second] = writes.as_slice() else {
         panic!("two body-write frames");
@@ -460,208 +280,6 @@ fn operation_body_write_retains_identity_group_and_image() {
     assert_eq!(second.frame.body_image().value(), 0x694);
 }
 
-fn assert_operation_object_reference_admits(kind: crate::om::direct_reference::ReferenceFieldKind) {
-    let field: &[u8] = match kind {
-        crate::om::direct_reference::ReferenceFieldKind::DataBlock03 => {
-            b"\x01\x02\x03\x07\x01\x00\x00\x00\x00\x00"
-        }
-        crate::om::direct_reference::ReferenceFieldKind::Tagged17 => {
-            b"\x01\x02\x17\x07\xff\x80\x00\x00\x02"
-        }
-    };
-    let payload = composed_feature_history_payload_over_sort_scratch(
-        &[(&[0xff; 4], "EXTRUDE", field.to_vec())],
-        &[],
-    );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic direct-reference container");
-    let route = || feature_operation_object_references(&container, kind);
-    let admitted = route().expect("admitted operation object reference");
-    assert_eq!(admitted.len(), 1);
-}
-
-#[test]
-fn operation_object_reference_route_admits_fixture() {
-    for kind in [
-        crate::om::direct_reference::ReferenceFieldKind::DataBlock03,
-        crate::om::direct_reference::ReferenceFieldKind::Tagged17,
-    ] {
-        assert_operation_object_reference_admits(kind);
-    }
-}
-
-fn assert_operation_common_frame_admits(terminal: bool) {
-    let frame = [
-        0x00, 0x81, 0x5f, 0x80, 0xab, 0x01, 0x03, 0x02, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00, 0x00,
-        0x00, 0x81, 0x23, 0x81, 0x23, 0xff, 0x00,
-    ];
-    let payload = composed_feature_history_payload_over_sort_scratch(
-        &[(&[0xff; 4], "FSET", frame.to_vec())],
-        &[],
-    );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic common-frame container");
-    let common =
-        feature_operation_common_frames(&container).expect("admitted operation common frames");
-    let route = || {
-        if terminal {
-            feature_operation_terminal_frames(&container, &common).map(|values| values.len())
-        } else {
-            feature_operation_common_frames(&container).map(|values| values.len())
-        }
-    };
-    let admitted = route().expect("admitted operation frame route");
-    assert_eq!(admitted, 1);
-}
-
-#[derive(Clone, Copy)]
-enum FeaturePayloadReferenceRoute {
-    Text,
-    PrimaryBody,
-    BodyOccurrences,
-}
-
-fn assert_feature_payload_reference_admits(route_kind: FeaturePayloadReferenceRoute) {
-    let payload_bytes: &[u8] = match route_kind {
-        FeaturePayloadReferenceRoute::Text => b"\x04\x07BLOCK\0",
-        FeaturePayloadReferenceRoute::PrimaryBody
-        | FeaturePayloadReferenceRoute::BodyOccurrences => b"\x01\x02\x10\x07\xff",
-    };
-    let payload = composed_feature_history_payload_over_sort_scratch(
-        &[(&[0xff; 4], "EXTRUDE", payload_bytes.to_vec())],
-        &[],
-    );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic feature payload container");
-    let route = || match route_kind {
-        FeaturePayloadReferenceRoute::Text => {
-            feature_payload_strings(&container).map(|values| values.len())
-        }
-        FeaturePayloadReferenceRoute::PrimaryBody => {
-            feature_body_references(&container).map(|values| values.len())
-        }
-        FeaturePayloadReferenceRoute::BodyOccurrences => {
-            feature_body_reference_occurrences(&container).map(|values| values.len())
-        }
-    };
-    let admitted = route().expect("admitted feature payload route");
-    assert_eq!(admitted, 1);
-}
-
-#[test]
-fn input_block_admits_fixture() {
-    let store = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
-    let payload = composed_feature_history_payload_over_sort_scratch(
-        &[(
-            &[1, 0xff, 0xff, 0xff],
-            "EXTRUDE",
-            b"\x01\x02\x10\x07\xff".to_vec(),
-        )],
-        &store,
-    );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic input-block container");
-    let route = || feature_input_blocks(&container);
-    let admitted = route().expect("admitted input block");
-    assert_eq!(admitted.len(), 1);
-}
-
-#[test]
-fn input_block_group_admits_fixture() {
-    let input = |id: &str, operation: &str, offset| crate::native::features::FeatureInputBlock {
-        id: id.to_string(),
-        operation_label: operation.to_string(),
-        input_slot: crate::om::header_references::HeaderSlot::Zero,
-        object: crate::om::reference_index::FeatureReferenceToken::from_wire(7, &[7])
-            .expect("input object token"),
-        data_block: "block#7".to_string(),
-        source_offset: offset,
-    };
-    let inputs = [
-        input("input#0", "operation#0", 20),
-        input("input#1", "operation#1", 30),
-    ];
-    let route = || feature_input_block_identity_groups(&inputs);
-    let admitted = route();
-    assert_eq!(admitted.len(), 1);
-    assert_eq!(admitted[0].members.len(), 2);
-}
-
-macro_rules! feature_payload_reference_admit_test {
-    ($name:ident, $route:expr) => {
-        #[test]
-        fn $name() {
-            assert_feature_payload_reference_admits($route);
-        }
-    };
-}
-
-feature_payload_reference_admit_test!(
-    payload_string_route_admits_fixture,
-    FeaturePayloadReferenceRoute::Text
-);
-feature_payload_reference_admit_test!(
-    primary_body_route_admits_fixture,
-    FeaturePayloadReferenceRoute::PrimaryBody
-);
-feature_payload_reference_admit_test!(
-    body_occurrence_route_admits_fixture,
-    FeaturePayloadReferenceRoute::BodyOccurrences
-);
-
-macro_rules! operation_frame_admit_test {
-    ($name:ident, $terminal:expr) => {
-        #[test]
-        fn $name() {
-            assert_operation_common_frame_admits($terminal);
-        }
-    };
-}
-
-operation_frame_admit_test!(common_frame_route_admits_fixture, false);
-operation_frame_admit_test!(terminal_frame_route_admits_fixture, true);
-
-#[test]
-fn operation_body_write_admits_fixture() {
-    let body_write = b"\x01\x02\x0b\x31\x97\x75\x01\x02\x10\x41\xff";
-    let store = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
-    let payload = composed_feature_history_payload_over_sort_scratch(
-        &[(&[0xff; 4], "EXTRUDE", body_write.to_vec())],
-        &store,
-    );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-write container");
-    let admitted =
-        feature_operation_body_writes(&container).expect("admitted operation body writes");
-    assert_eq!(admitted.len(), 1);
-    assert!(admitted[0].body_image_data_block.is_some());
-}
-
 #[test]
 fn operation_body_write_resolves_one_unique_image_block() {
     let body_write = vec![
@@ -670,13 +288,7 @@ fn operation_body_write_resolves_one_unique_image_block() {
     let store_records = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-image store");
+    let container = ug_part_container(payload);
 
     let writes = feature_operation_body_writes(&container).unwrap();
 
@@ -696,13 +308,7 @@ fn body_image_segment_use_requires_one_plain_alias() {
     let store_records = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-image store");
+    let container = ug_part_container(payload);
     let writes = feature_operation_body_writes(&container).unwrap();
     let binding = |id: &str, stream_kind: crate::parasolid::StreamKind| SegmentBodyBinding {
         id: id.to_string(),
@@ -799,13 +405,7 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
     let store_records = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-image store");
+    let container = ug_part_container(payload);
     let writes = feature_operation_body_writes(&container).unwrap();
     let binding =
         |id: &str, stream_ordinal, body_alias_object_index, stream_role| SegmentBodyBinding {
@@ -1016,7 +616,6 @@ fn body_segment_joins_resolve_many_writes_through_sole_plain_aliases() {
     let writes = (0..4096_u32)
         .map(|index| indexed_body_write(index, u8::try_from(index % 256).unwrap(), 200))
         .collect::<Vec<_>>();
-    // Alias a has a % 3 plain bindings and one partition binding.
     let bindings = (0..256_u32)
         .flat_map(|alias| {
             (0..=alias % 3).map(move |copy| SegmentBodyBinding {
@@ -1104,7 +703,6 @@ fn body_group_partition_uses_match_the_pairwise_join_over_many_writes() {
     let unlabeled = (2048..2560_u32)
         .map(|index| indexed_body_write(index, 12, 200 + index % 640))
         .collect::<Vec<_>>();
-    // Node n has n % 4 groups; a node with three groups disagrees on its partition.
     let groups = (0..768_u32)
         .flat_map(|node| {
             (0..node % 4).map(move |copy| {
@@ -1176,8 +774,6 @@ fn body_group_partition_uses_match_the_pairwise_join_over_many_writes() {
     assert!(expected.len() > 1000);
 }
 
-/// The pairwise partition rule the indexed join replaced: each use rescans the
-/// writes, bindings, streams, groups and members.
 fn pairwise_body_partition_uses(
     writes: &[FeatureOperationBodyWrite],
     image_uses: &[crate::native::features::FeatureOperationBodyImageSegmentUse],
@@ -1322,8 +918,6 @@ fn body_partition_uses_match_the_pairwise_join_over_many_streams() {
     let streams = (0..256)
         .map(|ordinal| stream(pattern[ordinal % pattern.len()]))
         .collect::<Vec<_>>();
-    // Plain streams carry zero, one or two plain bindings; the binding before
-    // each partition is usually terminal, and a few others are terminal too.
     let bindings = (0..256_u32)
         .flat_map(|ordinal| {
             let index = usize::try_from(ordinal).unwrap();

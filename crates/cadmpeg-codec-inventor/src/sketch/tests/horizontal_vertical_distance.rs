@@ -7,10 +7,8 @@ use crate::sketch::PmDcSketchConstraint;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_test_support::ids::mint;
 
-/// The relation stated for a `form` dimension driven by parameter
-/// reference 5, with no solver hint, between the entities at ordinals 7 and
-/// 3 in stored order or swapped, and the ids of those two entities.
 fn definition(
     form: &str,
     swapped: bool,
@@ -44,8 +42,7 @@ fn definition(
         std::collections::HashMap::from([(("segment", 7), &seventh), (("segment", 3), &third)]);
     let parameters = std::collections::HashMap::from([(
         "inventor:pmdc:parameter#segment-4".to_owned(),
-        cadmpeg_ir::design::ids::ParameterId::mint("inventor:test:parameter#1")
-            .expect("parameter id"),
+        mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:test:parameter#1"),
     )]);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())

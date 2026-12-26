@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support-UV admission and invalidation tests.
 
+use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::test_streams::prt_with_ext11_intersection;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::support_uv::SerializedSupportUv;
 
 use std::collections::BTreeSet;
-use std::io::Cursor;
 
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::Point3;
-
-use crate::NxCodec;
 
 #[test]
 fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
@@ -29,13 +27,11 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
         let stream = two_support_ext11_charted_intersection_curve_stream(false);
         let partition =
             two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-        let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-        let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+        let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
         let mut result = EditableDecodeResult::from(result);
         let validated_id = result.ir().geometry.procedural_curves[0].id.clone();
         let unvalidated_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:unvalidated-support-uv")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:unvalidated-support-uv");
         let mut unvalidated = result.ir().geometry.procedural_curves[0].clone();
         unvalidated.id = unvalidated_id.clone();
         {
@@ -49,7 +45,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                 .unwrap()
                 .clone();
             carrier.id =
-                cadmpeg_ir::ids::CurveId::mint("test:model:curve#unvalidated-support-uv").unwrap();
+                mint::<cadmpeg_ir::ids::CurveId>("test:model:curve#unvalidated-support-uv");
             let cadmpeg_ir::geometry::CurveGeometry::Procedural { construction, .. } =
                 &mut carrier.geometry
             else {
@@ -171,8 +167,7 @@ fn validated_support_uv_exposes_ordered_endpoint_witnesses() {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
     let procedural = &result.ir().geometry.procedural_curves[0];
     let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
         panic!("typed intersection");
@@ -238,8 +233,7 @@ fn full_support_uv_validation_publishes_endpoint_witnesses() {
         let stream = two_support_ext11_charted_intersection_curve_stream(false);
         let partition =
             two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-        let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-        let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+        let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
         let mut result = EditableDecodeResult::from(result);
         let (procedural_id, curve_id, surface, pcurve, parameter_range) = {
             let procedural = &result.ir().geometry.procedural_curves[0];
@@ -344,20 +338,14 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
     const GEOMETRY_WORK: usize = 2_048;
 
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let support = SurfaceId::mint("test:model:entity#synthetic:seeded-offset-support")
-            .expect("identity grammar");
-        let offset =
-            SurfaceId::mint("test:model:entity#synthetic:seeded-offset").expect("identity grammar");
+        let support = mint::<SurfaceId>("test:model:entity#synthetic:seeded-offset-support");
+        let offset = mint::<SurfaceId>("test:model:entity#synthetic:seeded-offset");
         let offset_construction =
-            ProceduralSurfaceId::mint("test:model:entity#synthetic:seeded-offset-construction")
-                .expect("identity grammar");
-        let plane = SurfaceId::mint("test:model:entity#synthetic:seeded-intersection-plane")
-            .expect("identity grammar");
-        let curve = CurveId::mint("test:model:entity#synthetic:seeded-intersection-curve")
-            .expect("identity grammar");
+            mint::<ProceduralSurfaceId>("test:model:entity#synthetic:seeded-offset-construction");
+        let plane = mint::<SurfaceId>("test:model:entity#synthetic:seeded-intersection-plane");
+        let curve = mint::<CurveId>("test:model:entity#synthetic:seeded-intersection-curve");
         let procedural_id =
-            ProceduralCurveId::mint("test:model:entity#synthetic:seeded-intersection")
-                .expect("identity grammar");
+            mint::<ProceduralCurveId>("test:model:entity#synthetic:seeded-intersection");
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
             Surface {
@@ -490,8 +478,6 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
         )];
         let limited_ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut limited = ir.clone();
-        // The original slice cannot admit the typed carrier walk: the lane
-        // reports its exhausted geometry work and the session continues.
         let exhausted =
             cadmpeg_parasolid::xt::carrier::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
                 &limited_ctx,
@@ -545,8 +531,7 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
     let mut result = EditableDecodeResult::from(result);
     let (procedural_id, parameter_range) = {
         let procedural = &result.ir().geometry.procedural_curves[0];
@@ -597,8 +582,6 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
         json::to_value(&result.ir().geometry.procedural_curves).unwrap(),
         lanes_before
     );
-    // A loose-fit/prior-validation certificate cannot rescue a structural
-    // contradiction, even when numerical work has no allowance left.
     let constant_side = 0;
     {
         let mut ir = result.ir_mut();
@@ -653,8 +636,7 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
     let mut result = EditableDecodeResult::from(result);
     let (procedural_id, support, parameter_range) = {
         let procedural = &result.ir().geometry.procedural_curves[0];
@@ -674,8 +656,6 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
             context.parameter_range().endpoints(),
         )
     };
-    // A placed carrier charges one geometry work unit per evaluation; the
-    // decoded plane charges none. The identity placement keeps every point.
     {
         let mut ir = result.ir_mut();
         let surface = ir
@@ -716,8 +696,6 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
     crate::test_support::with_decode_context(|ctx| {
         let support_budget =
             WorkBudget::new(cadmpeg_parasolid::xt::carrier::support_uv::MAX_SUPPORT_UV_SAMPLES);
-        // The model slice has no work left but has refused no charge, so the
-        // lane is admitted with an empty child slice.
         let geometry_budget =
             cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
         assert!(!geometry_budget.exhausted());
@@ -736,8 +714,6 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
         assert!(validation.endpoint_witnesses.is_empty());
         assert!(ctx.resource_refusal().is_none());
     });
-    // The skipped lane keeps its pcurve. The plane lane needs no geometry work,
-    // so it is still validated against the samples.
     assert!(support_lane_is_charted(result.ir()));
 
     crate::test_support::with_decode_context(|ctx| {
@@ -761,6 +737,5 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
             .expect("a lane slice with work validates the lane");
         assert!(!validation.lane_geometry_exhausted);
     });
-    // With work, the samples invalidate the same lane.
     assert!(!support_lane_is_charted(result.ir()));
 }

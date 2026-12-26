@@ -1,37 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
 use cadmpeg_core::serde_erase::json;
 
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_surface_block,
 };
-use crate::test_support::smbh_geometry_fixture::synthetic_mixed_smbh;
-use crate::test_support::tokens_fixture::{t_dbl, t_end, t_ident, t_long, t_ref, t_subident};
+use crate::test_support::smbh_geometry_fixture::mixed_smbh_with_spline_surface;
+use crate::test_support::smbh_records::solved_records;
+use crate::test_support::tokens_fixture::{t_dbl, t_ident, t_long};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
 pub(crate) fn push_revision_surface_tail(surface: &mut Vec<u8>) {
+    push_solved_revision_surface_tail(surface, &generated_surface_block(), 0.002);
+}
+
+pub(crate) fn push_solved_revision_surface_tail(
+    surface: &mut Vec<u8>,
+    cache: &[u8],
+    fit_tolerance: f64,
+) {
     surface.push(0x15);
     surface.extend_from_slice(&0i64.to_le_bytes());
-    surface.extend_from_slice(&generated_surface_block());
-    t_dbl(surface, 0.002);
+    surface.extend_from_slice(cache);
+    t_dbl(surface, fit_tolerance);
     for _ in 0..6 {
         t_long(surface, 0);
     }
     surface.push(0x0b);
 }
 
-/// The shared revision-gated surface tail in cache form `2`: no solved cache
-/// and no fit tolerance, the U parameter interval, the V parameter interval,
-/// then the U closure, V closure, U singularity, and V singularity enums.
 pub(crate) fn push_parameterized_revision_surface_tail(surface: &mut Vec<u8>) {
     surface.push(0x15);
     surface.extend_from_slice(&2i64.to_le_bytes());
-    // U interval: present lower bound, absent upper bound.
     surface.push(0x0a);
     t_dbl(surface, 0.25);
     surface.push(0x0b);
-    // V interval: both bounds present.
     for value in [-1.5, 3.5] {
         surface.push(0x0a);
         t_dbl(surface, value);
@@ -46,37 +49,14 @@ pub(crate) fn push_parameterized_revision_surface_tail(surface: &mut Vec<u8>) {
     surface.push(0x0b);
 }
 
-/// Replace record 9 of the mixed stream with a revision-gated spline-surface
-/// record whose subtype body is built by `body`.
 pub(crate) fn synthetic_revision_surface_smbh(
     subtype: &str,
     body: impl FnOnce(&mut Vec<u8>),
 ) -> Vec<u8> {
-    let mut bytes = synthetic_mixed_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let old = &records[9];
-    let mut surface = Vec::new();
-    t_subident(&mut surface, "spline");
-    t_ident(&mut surface, "surface");
-    t_ref(&mut surface, -1);
-    t_long(&mut surface, -1);
-    t_ref(&mut surface, -1);
-    surface.push(0x0f);
-    t_ident(&mut surface, subtype);
-    t_long(&mut surface, 23100);
-    body(&mut surface);
-    surface.push(0x10);
-    t_end(&mut surface);
-    bytes.splice(old.offset..old.offset + old.len, surface);
-    bytes
+    mixed_smbh_with_spline_surface(subtype, |surface| {
+        t_long(surface, 23100);
+        body(surface);
+    })
 }
 
 pub(super) fn scrubbed_definition(
@@ -95,13 +75,6 @@ pub(super) fn scrubbed_definition(
     out
 }
 
-/// A revision-gated `loft_spl_sur` body holding one section entry with one
-/// profile member. `type_code` selects the member payload: a nonzero type
-/// stores the support surface, one nullable pcurve, and the first flag; a zero
-/// type stores two nullable pcurve slots and no first flag. `asm_extension`
-/// carries the ASM integer only when the stream save format stores it, and
-/// `tail` writes the shared revision-gated surface tail in the cache form
-/// under test.
 pub(crate) fn push_revision_loft_body(
     surface: &mut Vec<u8>,
     type_code: i64,
@@ -146,7 +119,6 @@ pub(crate) fn push_revision_loft_body(
     tail(surface);
 }
 
-/// The single revision-gated profile member of a decoded loft construction.
 pub(crate) fn decoded_revision_loft_member(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> cadmpeg_ir::geometry::lofts::LoftProfileMember {
@@ -168,7 +140,6 @@ pub(crate) fn decoded_revision_loft_member(
     sections[0].entries[0].profile[0].to_raw()
 }
 
-/// Byte-exact re-emission of the decoded construction's subtype span.
 pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     let procedural = ir
         .geometry
@@ -193,45 +164,22 @@ pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::Cad
         cache,
     )
     .expect("regenerate procedural surface");
-    let inner = bytes
-        .iter()
-        .position(|&byte| byte == 0x0f)
-        .expect("subtype opening");
-    cadmpeg_asm::nurbs::subtypes::subtype_span(
-        &bytes,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("subtype span")
-    .bytes()
-    .to_vec()
+    construction_scope(&bytes).to_vec()
 }
 
-/// The subtype span of the synthetic stream's revision-gated surface record.
+pub(crate) fn construction_scope(record: &[u8]) -> &[u8] {
+    let open = record.iter().position(|&byte| byte == 0x0f);
+    let close = record.iter().rposition(|&byte| byte == 0x10);
+    &record[open.expect("subtype opening")..=close.expect("subtype close")]
+}
+
 pub(crate) fn synthetic_revision_surface_subtype_span(smbh: &[u8]) -> Vec<u8> {
-    let start = asm_header::record_stream_start(smbh).unwrap();
-    let limit = asm_header::solved_record_limit(smbh).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        smbh,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(smbh);
     let record = &records[9];
     let slice = &smbh[record.offset..record.offset + record.len];
-    let inner = slice.iter().position(|&byte| byte == 0x0f).unwrap();
-    cadmpeg_asm::nurbs::subtypes::subtype_span(
-        slice,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap()
-    .bytes()
-    .to_vec()
+    construction_scope(slice).to_vec()
 }
 
-/// The parameterization the shared form-`2` tail builder writes.
 pub(crate) fn assert_parameterized_tail(
     cache: &cadmpeg_ir::geometry::revision_forms::RevisionCacheForm,
 ) {

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixture helpers for ASM and its codec consumers.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+pub mod carrier;
 pub mod sab;
 
 #[cfg(test)]
+use crate::stream_error::{StreamError, StreamFailure};
+#[cfg(test)]
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Run a fixture with the service decode policy.
 #[cfg(test)]
 pub(crate) fn with_service_context<T>(
     bytes: &[u8],
@@ -17,7 +21,27 @@ pub(crate) fn with_service_context<T>(
     Ok(use_context(&ctx))
 }
 
-/// The native token of a codec of format `test`.
+#[cfg(test)]
+pub(crate) fn stream_outcome<T>(outcome: Result<T, StreamFailure>) -> Result<T, StreamError> {
+    match outcome {
+        Ok(value) => Ok(value),
+        Err(
+            StreamFailure::Parse(error)
+            | StreamFailure::Malformed(error)
+            | StreamFailure::NotImplemented(error),
+        ) => Err(error),
+        Err(StreamFailure::Operation(error)) => {
+            panic!("test context operation failed: {error}")
+        }
+        Err(StreamFailure::Resource(error)) => {
+            panic!(
+                "test stream exhausted a resource: {}",
+                StreamFailure::Resource(error)
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn native_token() -> cadmpeg_ir::native::NativeToken {
     use cadmpeg_core::decode::View;

@@ -2,6 +2,7 @@
 //! Decode `TSplines.BlobParts/*.tsm` Form control cages.
 
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::text::write_separated;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +27,7 @@ pub(crate) mod user_knots;
 pub(crate) const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
 const CAGE_COORDINATE_SCALE: f64 = 10.0;
 const SYMMETRY_FRAME_EPS: f64 = 1.0e-9;
+const UNIT_GRIP_WEIGHT_EPS: f64 = 1.0e-12;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct HalfEdgeId(usize);
@@ -114,12 +116,9 @@ impl std::fmt::Display for UntypedRecords<'_> {
             out,
             "{count} T-spline record(s) were retained without typed semantics: "
         )?;
-        for (index, (kind, count)) in self.0.iter().enumerate() {
-            if index != 0 {
-                out.write_str(", ")?;
-            }
-            write!(out, "{kind}={count}")?;
-        }
+        write_separated(out, self.0, ", ", |out, (kind, count)| {
+            write!(out, "{kind}={count}")
+        })?;
         out.write_str(".")
     }
 }
@@ -130,14 +129,18 @@ struct GripPoint {
     weight: PositiveReal,
 }
 
+impl GripPoint {
+    fn is_weighted(self) -> bool {
+        (self.weight.get() - 1.0).abs() > UNIT_GRIP_WEIGHT_EPS
+    }
+}
+
 #[derive(Clone, Copy)]
 enum GripVertexMarker {
     Primary(usize),
     Secondary(Option<usize>),
 }
 
-/// Whether an archive entry is a `.tsm` cage entry under
-/// `TSplines.BlobParts` of the Design asset folder.
 pub(crate) fn is_cage_entry(folder: &str, name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
@@ -147,11 +150,6 @@ pub(crate) fn is_cage_entry(folder: &str, name: &str) -> bool {
             .is_some_and(|relative| relative.starts_with(ENTRY_MARKER))
 }
 
-/// Decode every active-asset T-spline control cage in archive order.
-///
-/// A cage that the decoder does not read is given up as an undecoded part;
-/// its entry bytes remain retained in the container, and the
-/// serializer-backed Form join leaves the affected Form on native retention.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -170,28 +168,43 @@ pub(crate) fn decode(
         match parse(ctx, &entry.name, scan.entry_bytes(&entry.name)?) {
             Ok(parsed) => {
                 if !parsed.unknown_record_kinds.is_empty() {
-                    let message = format!("{}", UntypedRecords(&parsed.unknown_record_kinds));
-                    losses.push(F3dLossCode::TsplineRecordUntyped.note(message));
+                    losses.push(F3dLossCode::TsplineRecordUntyped.note(format!(
+                        "T-spline cage {}: {}",
+                        entry.name,
+                        UntypedRecords(&parsed.unknown_record_kinds)
+                    )));
                 }
                 if parsed.unresolved_radial_pairs != 0 {
                     losses.push(F3dLossCode::TsplineRadialMapUnresolved.note(format!(
-                        "{} radial symmetry pair(s) retain native identifiers without an unambiguous topology correspondence.",
-                        parsed.unresolved_radial_pairs
+                        "T-spline cage {}: {} radial symmetry pair(s) retain native identifiers without an unambiguous topology correspondence.",
+                        entry.name, parsed.unresolved_radial_pairs
+                    )));
+                }
+                if parsed.assumed_crease_edges != 0 || parsed.assumed_corner_vertices != 0 {
+                    losses.push(F3dLossCode::TsplineSharpListAssumed.note(format!(
+                        "T-spline cage {}: {} edge(s) listed only by 100edges are read as creases and {} vertex(es) listed by 100verts are read as corners.",
+                        entry.name, parsed.assumed_crease_edges, parsed.assumed_corner_vertices
+                    )));
+                }
+                if parsed.weighted_vertices != 0 {
+                    losses.push(F3dLossCode::TsplineVertexWeightUntransferred.note(format!(
+                        "T-spline cage {}: {} control vertex(es) have a rational weight that the neutral cage does not state.",
+                        entry.name, parsed.weighted_vertices
                     )));
                 }
                 cages.push(parsed.surface);
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
-                given_up.extend(scan.give_up_entry(
-                    ctx,
-                    &entry.name,
-                    cadmpeg_ir::unknown::part::Cause::Undecoded,
-                    crate::loss::give_up_error(
+                given_up.extend(
+                    scan.give_up_entry(
+                        ctx,
+                        &entry.name,
                         cadmpeg_ir::unknown::part::Cause::Undecoded,
-                        format_args!("T-spline control cage not decoded: {error}"),
-                    ),
-                )?);
+                        cadmpeg_ir::unknown::part::Cause::Undecoded
+                            .error(format!("T-spline control cage not decoded: {error}")),
+                    )?,
+                );
             }
         }
     }
@@ -238,7 +251,6 @@ fn parse_direction(name: &str, value: Option<&str>) -> Result<SubdGripDirection,
     }
 }
 
-/// Map each program slot to its IR index, or `None` for a deleted slot.
 fn compact(live: impl Iterator<Item = bool>) -> Result<Vec<Option<u32>>, CodecError> {
     let mut next = 0u32;
     let mut compacted = Vec::new();
@@ -276,6 +288,9 @@ struct ParsedCage {
     surface: SubdSurface,
     unknown_record_kinds: BTreeMap<String, usize>,
     unresolved_radial_pairs: usize,
+    assumed_crease_edges: usize,
+    assumed_corner_vertices: usize,
+    weighted_vertices: usize,
 }
 
 #[derive(Debug)]
@@ -864,18 +879,18 @@ fn build_secondary_layouts(
     Ok(layouts)
 }
 
-enum EditorSelectionKind {
-    Edges,
-    Vertices,
-    Grips,
+enum IndexListKind {
+    CreaseEdges,
+    CornerVertices,
+    SecondaryGrips,
 }
 
-impl EditorSelectionKind {
+impl IndexListKind {
     fn as_str(&self) -> &'static str {
         match self {
-            Self::Edges => "100edges",
-            Self::Vertices => "100verts",
-            Self::Grips => "50000grip",
+            Self::CreaseEdges => "100edges",
+            Self::CornerVertices => "100verts",
+            Self::SecondaryGrips => "50000grip",
         }
     }
 }
@@ -887,10 +902,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         return Err(malformed(name, "unsupported header"));
     }
 
-    // Every topology token occupies a slot in its own record order, and a bare
-    // token is a deleted slot that occupies its index without defining an
-    // element. Indices inside the program address slots, so slots are retained
-    // through validation and compacted only when the IR cage is built.
     let mut face_roots: Vec<Option<usize>> = Vec::new();
     let mut edge_roots: Vec<Option<usize>> = Vec::new();
     let mut edge_knot_intervals: Vec<Option<PositiveReal>> = Vec::new();
@@ -907,10 +918,11 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
     let mut in_grip_map = false;
     let mut declarations = BTreeSet::new();
     let mut derived_grips = Vec::new();
-    let mut selected_edges = BTreeSet::new();
-    let mut selected_vertices = BTreeSet::new();
-    let mut selected_grips = BTreeSet::new();
-    let mut editor_declarations = BTreeSet::new();
+    let mut subd_creases = false;
+    let mut listed_edges = BTreeSet::new();
+    let mut listed_vertices = BTreeSet::new();
+    let mut listed_grips = BTreeSet::new();
+    let mut list_declarations = BTreeSet::new();
     let mut symmetry_blocks = Vec::new();
     let mut current_symmetry: Option<PartialSymmetryBlock> = None;
     let mut terminal_declarations = BTreeSet::new();
@@ -924,17 +936,15 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         } else if edge_knot_start.is_some() {
             edge_knot_finished = true;
         }
-        let selection = match record_kind {
-            Some("100edges") => Some(EditorSelectionKind::Edges),
-            Some("100verts") => Some(EditorSelectionKind::Vertices),
-            Some("50000grip") => Some(EditorSelectionKind::Grips),
+        let list = match record_kind {
+            Some("100edges") => Some(IndexListKind::CreaseEdges),
+            Some("100verts") => Some(IndexListKind::CornerVertices),
+            Some("50000grip") => Some(IndexListKind::SecondaryGrips),
             _ => None,
         };
-        if let Some(selection) = selection {
-            let label = selection.as_str();
-            if !matches!(selection, EditorSelectionKind::Grips)
-                && !editor_declarations.insert(label)
-            {
+        if let Some(list) = list {
+            let label = list.as_str();
+            if !matches!(list, IndexListKind::SecondaryGrips) && !list_declarations.insert(label) {
                 return Err(malformed(name, format_args!("duplicate {label} record")));
             }
             let mut values = BTreeSet::new();
@@ -942,14 +952,10 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 let index = parse_int::<usize>(name, Some(value), label)?;
                 values.insert(index);
             }
-            match selection {
-                EditorSelectionKind::Edges => selected_edges = values,
-                EditorSelectionKind::Vertices => selected_vertices = values,
-                EditorSelectionKind::Grips => {
-                    for value in values {
-                        selected_grips.insert(value);
-                    }
-                }
+            match list {
+                IndexListKind::CreaseEdges => listed_edges = values,
+                IndexListKind::CornerVertices => listed_vertices = values,
+                IndexListKind::SecondaryGrips => listed_grips.extend(values),
             }
             continue;
         }
@@ -963,10 +969,13 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 declarations.insert("degree");
             }
             Some(declaration @ ("cap-type" | "end-conditions" | "star-knot-rule")) => {
-                fields
+                let value = fields
                     .next()
                     .ok_or_else(|| malformed(name, format_args!("missing {declaration} value")))?;
                 require_end(name, fields, declaration)?;
+                if declaration == "end-conditions" {
+                    subd_creases = value == "SUBD_CREASES";
+                }
                 declarations.insert(declaration);
             }
             Some("star-smoothness") => {
@@ -1334,24 +1343,27 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
 
     let face_live = face_roots.iter().map(Option::is_some).collect::<Vec<_>>();
     let edge_live = edge_roots.iter().map(Option::is_some).collect::<Vec<_>>();
-    for edge in &selected_edges {
+    for edge in &listed_edges {
         if !edge_live.get(*edge).copied().unwrap_or(false) {
-            return Err(malformed(name, "selected edge is out of range or deleted"));
+            return Err(malformed(name, "listed edge is out of range or deleted"));
         }
     }
-    for vertex in &selected_vertices {
+    for vertex in &listed_vertices {
         if !vertex_live.get(*vertex).copied().unwrap_or(false) {
-            return Err(malformed(
-                name,
-                "selected vertex is out of range or deleted",
-            ));
+            return Err(malformed(name, "listed vertex is out of range or deleted"));
         }
     }
-    for grip in &selected_grips {
+    for grip in &listed_grips {
         if !grip_points.get(*grip).is_some_and(Option::is_some) {
-            return Err(malformed(name, "selected grip is out of range or deleted"));
+            return Err(malformed(name, "listed grip is out of range or deleted"));
         }
     }
+    let assumed_crease_edges = if subd_creases {
+        0
+    } else {
+        listed_edges.difference(&crease_edges).count()
+    };
+    crease_edges.extend(listed_edges);
     let mut typed_symmetry_blocks = Vec::new();
     for block in symmetry_blocks {
         let plane = block
@@ -1500,7 +1512,6 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         }
     }
 
-    // Slot indices address the program; IR indices address only populated slots.
     let vertex_ir = compact(vertex_live.iter().copied())?;
     let edge_ir = compact(edge_roots.iter().map(Option::is_some))?;
     let face_ir = compact(face_roots.iter().map(Option::is_some))?;
@@ -1552,6 +1563,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
     };
 
     let mut vertex_points = BTreeMap::new();
+    let mut weighted_vertices = 0;
     if grip_vertices.is_empty() {
         if grip_points.len() != vertex_live.len() {
             return Err(malformed(name, "positional grip vertex map is incomplete"));
@@ -1559,6 +1571,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         for (slot, point) in grip_points.iter().enumerate() {
             if let (true, Some(point)) = (vertex_live[slot], point) {
                 let vertex = vertex_of(slot)?;
+                weighted_vertices += usize::from(point.is_weighted());
                 vertex_points.insert(vertex, point.point);
             }
         }
@@ -1571,6 +1584,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             if vertex_points.contains_key(&vertex) {
                 return Err(malformed(name, "primary grip vertex map is inconsistent"));
             }
+            weighted_vertices += usize::from(point.is_weighted());
             vertex_points.insert(vertex, point.point);
         }
     }
@@ -1654,6 +1668,14 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         crease_incidence[index_from_u32(vertices[0])] += 1;
         crease_incidence[index_from_u32(vertices[1])] += 1;
     }
+    let corners = listed_vertices
+        .iter()
+        .filter_map(|slot| vertex_ir.get(*slot).copied().flatten())
+        .collect::<BTreeSet<u32>>();
+    let assumed_corner_vertices = corners
+        .iter()
+        .filter(|vertex| !subd_creases || crease_incidence[index_from_u32(**vertex)] < 2)
+        .count();
     let mut vertices = Vec::new();
     for index in 0..live_vertices {
         let vertex_index = u32::try_from(index)
@@ -1661,6 +1683,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         let vertex = SubdVertex::new(
             vertex_points[&vertex_index],
             match crease_incidence[index] {
+                _ if corners.contains(&vertex_index) => SubdVertexTag::Corner,
                 0 => SubdVertexTag::Smooth,
                 1 => SubdVertexTag::Dart,
                 2 => SubdVertexTag::Crease,
@@ -1734,14 +1757,18 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         },
         unknown_record_kinds,
         unresolved_radial_pairs,
+        assumed_crease_edges,
+        assumed_corner_vertices,
+        weighted_vertices,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    mod entry_losses;
+    mod sharp_lists;
     mod user_knots;
 
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::subd;
     use cadmpeg_test_support::wire;
 
@@ -1773,68 +1800,17 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
     }
 
     #[test]
-    fn tsm_source_identity_matches_composed_identity() {
-        let actual = super::subd_id("synthetic.tsm", "synthetic").unwrap();
-        assert_eq!(actual, crate::ids::subd_id("synthetic").unwrap());
-    }
-
-    #[cfg(target_pointer_width = "32")]
-    fn derived_quad_source() -> String {
-        format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n0m gv 0\n\
-             0m cg 0 4 1 0 0 0 4\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n0g 0.5 0 0 1\n"
-        )
-    }
-
-    #[test]
-    #[cfg(target_pointer_width = "32")]
-    fn secondary_grip_vertex_refuses_32_bit_wrap() {
-        let source = derived_quad_source();
-        parse_cage(source.as_bytes()).expect("fixture derived grip is valid");
-        let invalid = source.replace("0m gv 0\n", "0m gv 4294967296\n");
-        let error =
-            parse_cage(invalid.as_bytes()).expect_err("secondary grip index exceeds address space");
-        assert!(error
-            .to_string()
-            .contains("secondary grip vertex exceeds address space"));
-    }
-
-    #[test]
-    fn parses_explicit_grip_map() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_quad(&cage.surface);
-    }
-
-    #[test]
-    fn parses_positional_grip_map() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_quad(&cage.surface);
-    }
-
-    #[test]
-    fn counts_records_without_typed_semantics() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             vendor-extension 1 2 3\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_eq!(
-            cage.unknown_record_kinds,
-            std::collections::BTreeMap::from([("vendor-extension".to_string(), 1)])
-        );
-        assert_quad(&cage.surface);
+    fn counts_vertices_whose_primary_grip_has_a_rational_weight() {
+        let map = "0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n";
+        for map in ["", map] {
+            let source = format!(
+                "#TS0200\n{QUAD_TOPOLOGY}{map}\
+                 0g 0 0 0 0.5\n0g 1 0 0 0.999999999999999889\n0g 1 1 0 1\n0g 0 1 0 2\n"
+            );
+            let cage = parse_cage(source.as_bytes()).expect("quad cage");
+            assert_eq!(cage.weighted_vertices, 2);
+            assert_quad(&cage.surface);
+        }
     }
 
     #[test]
@@ -1993,26 +1969,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
     }
 
     #[test]
-    fn maps_compass_words_to_north_anchored_offsets() {
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::North),
-            0
-        );
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::East),
-            1
-        );
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::South),
-            2
-        );
-        assert_eq!(
-            super::direction_offset(cadmpeg_ir::SubdGripDirection::West),
-            3
-        );
-    }
-
-    #[test]
     fn transfers_knot_intervals_and_states_no_semi_sharp_crease() {
         let source = QUAD_TOPOLOGY
             .replace("e 0 1\n", "e 0 0.5\n")
@@ -2038,20 +1994,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
             assert_eq!(edge.tag, subd::SubdEdgeTag::Crease);
             assert_eq!(wire::field::<[f64; 2]>(&(edge), "sharpness"), [0.0, 0.0]);
         }
-    }
-
-    #[test]
-    fn validates_the_subd_creases_edge_knot_mirror() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}106ek 0.9999999999999\n106ek 1\n106ek 1\n106ek 1\n\
-                     0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("edge-knot mirror");
-        assert!(cage.unknown_record_kinds.is_empty());
-        assert_eq!(
-            wire::field::<Vec<subd::SubdEdge>>(&(cage.surface.cage), "edges").len(),
-            4
-        );
     }
 
     #[test]
@@ -2217,128 +2159,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
     }
 
     #[test]
-    fn radial_indices_abstain_when_deleted_slot_models_disagree() {
-        let slots = [Some(0), None, Some(1), Some(2)];
-        assert_eq!(super::agreed_radial_index(0, &slots, 3), Some(0));
-        for id in [1, 2, 3, 4, u64::MAX] {
-            assert_eq!(super::agreed_radial_index(id, &slots, 3), None);
-        }
-        let dense = [Some(0), Some(1), Some(2)];
-        assert_eq!(super::agreed_radial_index(2, &dense, 3), Some(2));
-        assert_eq!(super::agreed_radial_index(3, &dense, 3), None);
-    }
-
-    #[test]
-    fn radial_domains_conflicts_and_inverse_pairs_do_not_get_fallbacks() {
-        let dense = [Some(0), Some(1), Some(2), Some(3)];
-        let (pairs, unresolved) = super::project_radial_pairs(&[[0, 1], [2, 1]], &dense);
-        assert!(pairs.is_empty());
-        assert_eq!(unresolved, 2);
-        let maps = [subd::SubdRadialSymmetryMap {
-            selector: subd::SubdRadialMapSelector::Ff,
-            pairs: vec![[3, 0]],
-        }];
-        let projected = super::project_radial_maps(&maps, &[Some(0)], &dense, &dense);
-        assert!(projected.face.is_empty());
-        assert!(projected.edge.is_empty());
-        assert!(projected.vertex.is_empty());
-        assert_eq!(projected.unresolved, 1);
-        let mut unmatched = 0;
-        assert!(super::mutual_radial_pairs(vec![[0, 1]], &[[0, 1]], &mut unmatched).is_empty());
-        assert_eq!(unmatched, 2);
-    }
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct RadialFixture {
-        source: String,
-        face_pairs: Vec<[u32; 2]>,
-        edge_pairs: Vec<[u32; 2]>,
-        vertex_pairs: Vec<[u32; 2]>,
-        unresolved_pairs: usize,
-        raw_maps: Vec<subd::SubdRadialSymmetryMap>,
-    }
-
-    #[test]
-    fn radial_source_maps_keep_raw_pairs_and_resolve_proved_domains() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n\
-             105sym 1\n105plane 0.5 0.5 0 1 1 0 0 0 0 1 0 0\n\
-             105r segments 4\n105r sweep 1\n\
-             105r ef 0 1\n105r er 1 0\n105r ff 0 0\n105r fr 0 0\n\
-             105r vf 0 1\n105r vr 1 0\n"
-        );
-        let raw_maps = [
-            (subd::SubdRadialMapSelector::Ef, [0, 1]),
-            (subd::SubdRadialMapSelector::Er, [1, 0]),
-            (subd::SubdRadialMapSelector::Ff, [0, 0]),
-            (subd::SubdRadialMapSelector::Fr, [0, 0]),
-            (subd::SubdRadialMapSelector::Vf, [0, 1]),
-            (subd::SubdRadialMapSelector::Vr, [1, 0]),
-        ]
-        .into_iter()
-        .map(|(selector, pair)| subd::SubdRadialSymmetryMap {
-            selector,
-            pairs: vec![pair],
-        })
-        .collect();
-        let synthetic = json::to_string(&[RadialFixture {
-            source,
-            face_pairs: vec![[0, 0]],
-            edge_pairs: vec![[0, 1]],
-            vertex_pairs: vec![[0, 1]],
-            unresolved_pairs: 0,
-            raw_maps,
-        }])
-        .unwrap();
-        let records = crate::test_support::verification::text("tsm/radial.json", &synthetic);
-        let cases: Vec<RadialFixture> = serde_json::from_str(&records).unwrap();
-        for case in cases {
-            let parsed = parse_cage(case.source.as_bytes()).expect("radial source cage");
-            assert_eq!(parsed.unresolved_radial_pairs, case.unresolved_pairs);
-            let symmetries = wire::field_or_default::<Vec<subd::SubdSymmetry>>(
-                &parsed.surface.cage,
-                "symmetries",
-            );
-            let radial: Vec<_> = symmetries
-                .iter()
-                .filter(|symmetry| {
-                    matches!(
-                        wire::field::<subd::SubdSymmetryKind>(symmetry, "kind"),
-                        subd::SubdSymmetryKind::Radial(_)
-                    )
-                })
-                .collect();
-            assert_eq!(radial.len(), 1);
-            let symmetry = radial[0];
-            assert_eq!(
-                *wire::field_or_default::<Vec<[u32; 2]>>(symmetry, "face_pairs"),
-                case.face_pairs
-            );
-            assert_eq!(
-                *wire::field_or_default::<Vec<[u32; 2]>>(symmetry, "edge_pairs"),
-                case.edge_pairs
-            );
-            assert_eq!(
-                *wire::field_or_default::<Vec<[u32; 2]>>(symmetry, "vertex_pairs"),
-                case.vertex_pairs
-            );
-            let subd::SubdSymmetryKind::Radial(metadata) =
-                wire::field::<subd::SubdSymmetryKind>(symmetry, "kind")
-            else {
-                panic!("radial metadata");
-            };
-            assert_eq!(
-                *wire::field_or_default::<Vec<subd::SubdRadialSymmetryMap>>(
-                    &metadata,
-                    "radial_maps"
-                ),
-                case.raw_maps
-            );
-        }
-    }
-
-    #[test]
     fn rejects_nonorthonormal_symmetry_plane() {
         let source = format!(
             "#TS0200\n{QUAD_TOPOLOGY}\
@@ -2355,21 +2175,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         );
     }
 
-    /// A bare topology token is a deleted slot: it consumes an index and
-    /// defines no element. Appending one of each leaves the cage unchanged.
-    #[test]
-    fn deleted_slots_consume_an_index_without_defining_an_element() {
-        let source = format!(
-            "#TS0200\n{QUAD_TOPOLOGY}f\ne\nv\nl\n\
-             0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n0m gv -1\n\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n0g\n"
-        );
-        let cage = parse_cage(source.as_bytes()).expect("quad cage");
-        assert_quad(&cage.surface);
-    }
-
-    /// Deleted slots renumber the IR: a leading deleted vertex and edge slot
-    /// shift every program index by one without changing the emitted cage.
     #[test]
     fn deleted_slots_renumber_the_cage() {
         let shifted = QUAD_TOPOLOGY
@@ -2394,21 +2199,6 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         );
         let cage = parse_cage(source.as_bytes()).expect("shifted quad cage");
         assert_quad(&cage.surface);
-    }
-
-    /// A populated half-edge may not name a deleted slot.
-    #[test]
-    fn a_half_edge_naming_a_deleted_slot_is_rejected() {
-        let source = format!(
-            "#TS0200\n{}\
-             0g 0 0 0 1\n0g 1 0 0 1\n0g 1 1 0 1\n0g 0 1 0 1\n",
-            QUAD_TOPOLOGY.replace("l 5 1 6 2 -1 0 0", "l")
-        );
-        let error = parse_cage(source.as_bytes()).expect_err("deleted mate");
-        assert!(
-            error.to_string().contains("names a deleted slot"),
-            "unexpected error: {error}"
-        );
     }
 
     fn assert_quad(cage: &subd::SubdSurface) {

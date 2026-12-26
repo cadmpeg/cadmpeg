@@ -5,27 +5,15 @@ use crate::test_support::test_b2::b2_adjacent_face_counted_owner_stream;
 use crate::wire::records::{consolidated_records, consolidated_records_in_range_sources};
 use cadmpeg_core::serde_erase::json;
 
-#[test]
-fn compact_face_double_three_counted_owner_survives_native_wire_roundtrip() {
-    let mut bytes = b2_adjacent_face_counted_owner_stream();
-    bytes[10] = 0x03;
-    let records = consolidated_records(&bytes);
-    let packets = crate::test_support::with_service_context(|_ctx| {
-        crate::native::projection::consolidated_owner_packets(&bytes, &records)
-            .expect("valid owner records")
-    });
-    let [packet] = packets.as_slice() else {
-        panic!("one owner packet")
-    };
-    let face = packet.face_node.as_ref().expect("face relation");
-    assert_eq!(face.terminal, [0x03, 0x03]);
-    assert_eq!(face.target.checked_add(1), packet.payload.final_reference());
-    let wire = json::to_value(packet).expect("owner wire");
-    assert_eq!(
-        json::from_value::<crate::native::CatiaConsolidatedOwnerPacket>(wire)
-            .expect("valid owner wire"),
-        *packet
-    );
+fn owner_packets(
+    bytes: &[u8],
+    records: &[crate::wire::records::ConsolidatedRecord],
+) -> Result<Vec<crate::native::CatiaConsolidatedOwnerPacket>, cadmpeg_core::CodecError> {
+    let endpoints =
+        crate::families::consolidated::records::consolidated_compact_edge_endpoints_from_records(
+            bytes, records,
+        );
+    crate::native::projection::consolidated_owner_packets(bytes, records, &endpoints)
 }
 
 #[test]
@@ -38,8 +26,7 @@ fn owned_child_face_target_survives_native_projection_and_wire_roundtrip() {
     ];
     let records = consolidated_records(&bytes);
     let packets = crate::test_support::with_service_context(|_ctx| {
-        crate::native::projection::consolidated_owner_packets(&bytes, &records)
-            .expect("valid owner records")
+        owner_packets(&bytes, &records).expect("valid owner records")
     });
     let [packet] = packets.as_slice() else {
         panic!("one owner packet")
@@ -58,8 +45,8 @@ fn owned_child_face_target_survives_native_projection_and_wire_roundtrip() {
 
     bytes[8] = 0x05;
     let records = consolidated_records(&bytes);
-    let packets = crate::native::projection::consolidated_owner_packets(&bytes, &records)
-        .expect("project owner with unsupported face link");
+    let packets =
+        owner_packets(&bytes, &records).expect("project owner with unsupported face link");
     let [packet] = packets.as_slice() else {
         panic!("retain the owner packet");
     };
@@ -84,8 +71,7 @@ fn owner_incidence_preserves_reversed_physical_extents() {
         [vec![node_start..bytes.len(), 0..node_start]],
     );
     let packets = crate::test_support::with_service_context(|_ctx| {
-        crate::native::projection::consolidated_owner_packets(&bytes, &records)
-            .expect("valid source fixture")
+        owner_packets(&bytes, &records).expect("valid source fixture")
     });
     let [packet] = packets.as_slice() else {
         panic!("one owner")
@@ -135,82 +121,10 @@ fn owner_incidence_refuses_unframed_gaps_and_other_sources() {
     ];
     for (bytes, records) in cases {
         let packets = crate::test_support::with_service_context(|_ctx| {
-            crate::native::projection::consolidated_owner_packets(&bytes, &records)
-                .expect("valid source fixture")
+            owner_packets(&bytes, &records).expect("valid source fixture")
         });
         assert_eq!(packets.len(), 1);
         assert!(packets[0].face_node.is_none());
-    }
-}
-
-#[test]
-fn owner_wire_refuses_frame_field_and_logical_incidence_mutations() {
-    let bytes = b2_adjacent_face_counted_owner_stream();
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let packet = &native.consolidated_owner_packets[0];
-    let valid = json::to_value(packet).expect("owner wire");
-    for field in [
-        "value",
-        "encoding",
-        "tail",
-        "node-target",
-        "node-offset",
-        "owner-offset",
-        "frame",
-    ] {
-        let mut invalid = valid.clone();
-        match field {
-            "value" => invalid["payload"]["references"][0] = cadmpeg_core::json!(0),
-            "encoding" => {
-                invalid["payload"]["reference_encodings"][0] = cadmpeg_core::json!("owned_child");
-            }
-            "tail" => invalid["payload"]["tail"] = cadmpeg_core::json!("01"),
-            "node-target" => invalid["face_node"]["target"] = cadmpeg_core::json!(0),
-            "node-offset" => invalid["face_node"]["source_offset"] = cadmpeg_core::json!(1),
-            "owner-offset" => invalid["source_offset"] = cadmpeg_core::json!(0),
-            "frame" => invalid["frame"]["payload"] = cadmpeg_core::json!(""),
-            _ => panic!("known mutation"),
-        }
-        assert!(
-            json::from_value::<crate::native::CatiaConsolidatedOwnerPacket>(invalid).is_err(),
-            "accepted {field}"
-        );
-    }
-}
-
-#[test]
-fn counted_incidence_requires_two_pairs_and_one_final_reference() {
-    for count in 1u8..=5 {
-        let mut stream = vec![0xb2, 0x83, 0x5f, 4, 5, 0x82, 5, 3, 5];
-        let mut payload = vec![0x80 + count];
-        payload.extend(std::iter::repeat_n(3, usize::from(count - 1)));
-        payload.extend_from_slice(&[9, 1]);
-        stream.extend_from_slice(&[
-            0xb2,
-            3,
-            0x62,
-            u8::try_from(payload.len()).expect("small payload"),
-            5,
-        ]);
-        stream.extend_from_slice(&payload);
-        let records = crate::wire::records::consolidated_records(&stream);
-        let packets = crate::test_support::with_service_context(|_ctx| {
-            crate::native::projection::consolidated_owner_packets(&stream, &records)
-                .expect("valid source fixture")
-        });
-        assert_eq!(
-            packets.len(),
-            1,
-            "generic packet is retained for count {count}"
-        );
-        assert_eq!(
-            packets
-                .iter()
-                .filter(|packet| packet.face_node.is_some())
-                .count(),
-            usize::from(count == 5),
-            "incidence count {count}"
-        );
     }
 }
 

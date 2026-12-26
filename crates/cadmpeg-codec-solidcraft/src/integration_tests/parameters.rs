@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{parse, Expression, ExpressionToken, Neutral};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -17,13 +17,7 @@ use super::replay::{full, replayed};
 use crate::test_support::{box_document, encoder, members};
 use crate::SolidcraftCodec;
 
-fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|p| p.name.as_ref().is_some_and(|n| n.as_str() == name))
-        .unwrap()
-}
+use cadmpeg_test_support::design::parameter_named as parameter;
 
 pub(super) fn expressions(bytes: &[u8]) -> Vec<(String, String)> {
     let archive;
@@ -170,6 +164,37 @@ fn a_native_function_keeps_its_reference_and_text() {
             }),
             ExpressionToken::Text("; 5 mm)".to_owned()),
         ]
+    );
+    assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
+}
+
+#[test]
+fn a_reference_with_no_place_in_the_text_is_stated_as_unplaced() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([
+        {"name":"Depth", "expr":"10 mm", "unit":"mm", "model":false},
+        {"name":"w", "expr":"hypot(2Depth; 5 mm)", "unit":"mm", "model":false}
+    ]);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let decoded = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &full())
+        .unwrap();
+    let ParameterDefinition::Expression(Expression::Source {
+        tokens, unplaced, ..
+    }) = &parameter(decoded.ir(), "w").definition
+    else {
+        panic!("hypot has no neutral function");
+    };
+    assert_eq!(
+        tokens,
+        &[ExpressionToken::Text("hypot(2Depth; 5 mm)".to_owned())]
+    );
+    assert_eq!(
+        unplaced,
+        &[ParameterRef {
+            target: RefTarget::Parameter(parameter(decoded.ir(), "Depth").id.clone()),
+            through: None,
+        }]
     );
     assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
 }

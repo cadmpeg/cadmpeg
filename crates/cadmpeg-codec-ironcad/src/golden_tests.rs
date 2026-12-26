@@ -4,18 +4,13 @@
 //! Shared harness: [`cadmpeg_test_support::golden`]. `UPDATE_GOLDEN=1` rewrites
 //! goldens only.
 
-use std::io::Cursor;
-
 use cadmpeg_core::serde_erase::json;
 
-use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
-use cadmpeg_test_support::EditableDecodeResult;
+use cadmpeg_test_support::golden::{decode_snapshot_with, inspect_snapshot, Branch, Harness};
 
 use crate::IronCadCodec;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-ironcad golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "ics", REGENERATE)
@@ -23,12 +18,15 @@ fn harness() -> Harness {
 
 fn branches() -> [Branch; 2] {
     [
-        Branch::named("inspect", inspect_snapshot),
-        Branch::named("decode", decode_snapshot),
+        Branch::named("inspect", |bytes| inspect_snapshot(&IronCadCodec, bytes)),
+        Branch::named("decode", |bytes| {
+            decode_snapshot_with(&IronCadCodec, bytes, |_, fidelity| {
+                json::to_value(fidelity).expect("serialize source_fidelity")
+            })
+        }),
     ]
 }
 
-/// Every committed scene, by its file stem.
 fn inputs() -> Vec<(String, Vec<u8>)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/ironcad");
     let mut inputs: Vec<_> = std::fs::read_dir(&dir)
@@ -48,29 +46,6 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
     inputs
 }
 
-fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value = match IronCadCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
-        Ok(summary) => json::to_value(summary).expect("serialize inspect summary"),
-        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-    };
-    snapshot_text(&value)
-}
-
-fn decode_snapshot(bytes: &[u8]) -> String {
-    let value = match IronCadCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
-        Ok(result) => {
-            let result = EditableDecodeResult::from(result);
-            cadmpeg_core::json!({
-                "ir": result.ir(),
-                "report": result.report(),
-                "source_fidelity": result.source_fidelity(),
-            })
-        }
-        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
-    };
-    snapshot_text(&value)
-}
-
 #[test]
 fn golden_snapshots_hold() {
     harness().check_inputs(&inputs(), &branches());
@@ -81,12 +56,22 @@ fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &branches());
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas, and every scene delivers the geometry depth it was asked for.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let inputs = inputs();
-    let summary =
-        cadmpeg_test_support::depth::assert_geometry_agrees_with_full(&IronCadCodec, &inputs);
+    let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full_omitting(
+        &IronCadCodec,
+        &inputs,
+        // A stored state is a design record, so a geometry decode holds no
+        // attribute of one.
+        |_, _, full_outside| {
+            if let Some(attributes) = full_outside
+                .pointer_mut("/model/attributes")
+                .and_then(|attributes| attributes.as_array_mut())
+            {
+                attributes.retain(|attribute| attribute.pointer("/target/state").is_none());
+            }
+        },
+    );
     assert_eq!(summary.cut, inputs.len(), "{summary:?}");
 }

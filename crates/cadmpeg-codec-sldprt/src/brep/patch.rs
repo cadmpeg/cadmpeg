@@ -3,149 +3,127 @@
 //!
 //! Every patch keeps the stream's storage shape: it overwrites coordinate,
 //! scalar, pole, and knot values and leaves record framing, counts, and
-//! references unchanged. Lookups address nodes by node index through the
-//! shared topology graph of the complete inflated stream.
+//! references unchanged.
 
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_parasolid::xt::emitted::spline as emitted;
+use cadmpeg_parasolid::xt::encode::metres;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
-use cadmpeg_parasolid::xt::topology::Graph;
+use cadmpeg_parasolid::xt::topology::{Graph, Node};
 
-fn graph(stream: &[u8]) -> Graph {
-    Graph::parse(stream, &ParasolidFixedLayout)
-}
-
-/// The big-endian bytes of one stored position, in slot order.
-fn xyz_bytes(xyz_m: [f64; 3]) -> [u8; 24] {
-    let mut bytes = [0; 24];
-    for (slot, value) in bytes.chunks_exact_mut(8).zip(xyz_m) {
+/// Overwrite the big-endian values of `bytes` from byte `at` with `values`.
+/// False where they leave `bytes`.
+fn write_values(bytes: &mut [u8], at: usize, values: &[f64]) -> bool {
+    let Some(slots) = values
+        .len()
+        .checked_mul(8)
+        .and_then(|size| at.checked_add(size))
+        .and_then(|end| bytes.get_mut(at..end))
+    else {
+        return false;
+    };
+    for (slot, value) in slots.chunks_exact_mut(8).zip(values) {
         slot.copy_from_slice(&value.to_be_bytes());
     }
-    bytes
+    true
+}
+
+pub(crate) fn write_trailing_values(bytes: &mut [u8], end: usize, values: &[f64]) -> bool {
+    values
+        .len()
+        .checked_mul(8)
+        .and_then(|size| end.checked_sub(size))
+        .is_some_and(|at| write_values(bytes, at, values))
 }
 
 pub(crate) fn patch_point_values(
-    buf: &mut [u8],
-    xyz_at: usize,
-    old_xyz_m: [f64; 3],
-    new_xyz_m: [f64; 3],
-) -> bool {
-    let old_bytes = xyz_bytes(old_xyz_m);
-    if buf.get(xyz_at..xyz_at + old_bytes.len()) != Some(old_bytes.as_slice()) {
-        return false;
-    }
-    let new_bytes = xyz_bytes(new_xyz_m);
-    let Some(bytes) = buf.get_mut(xyz_at..xyz_at + new_bytes.len()) else {
-        return false;
-    };
-    bytes.copy_from_slice(&new_bytes);
-    true
-}
-
-/// Replace the position of POINT node `xmt` in `stream`.
-pub(crate) fn patch_point(stream: &mut [u8], xmt: u32, xyz_m: [f64; 3]) -> bool {
-    let Some(at) = graph(stream)
-        .get(NodeKind::Point, xmt)
-        .and_then(cadmpeg_parasolid::xt::topology::Node::point_coordinate_offset)
-    else {
-        return false;
-    };
-    let new_bytes = xyz_bytes(xyz_m);
-    let Some(bytes) = stream.get_mut(at..at + new_bytes.len()) else {
-        return false;
-    };
-    bytes.copy_from_slice(&new_bytes);
-    true
-}
-
-/// The geometry of analytic curve node `xmt` in `stream`.
-pub(crate) fn curve_by_xmt(stream: &[u8], xmt: u32) -> Option<CurveGeometry> {
-    graph(stream)
-        .nodes()
-        .filter(|node| node.xmt() == xmt)
-        .find_map(cadmpeg_parasolid::xt::topology::Node::curve_geometry)
-}
-
-/// Replace the trailing value fields of analytic curve node `xmt` in
-/// `stream` with `values`.
-pub(crate) fn patch_curve_values(stream: &mut [u8], xmt: u32, values: &[f64]) -> bool {
-    let graph = graph(stream);
-    let Some(node) = graph
-        .nodes()
-        .find(|node| node.xmt() == xmt && node.curve_geometry().is_some())
-    else {
-        return false;
-    };
-    let Some(start) = values
-        .len()
-        .checked_mul(8)
-        .and_then(|size| node.end().checked_sub(size))
-    else {
-        return false;
-    };
-    let Some(bytes) = stream.get_mut(start..node.end()) else {
-        return false;
-    };
-    for (slot, value) in bytes.chunks_exact_mut(8).zip(values) {
-        slot.copy_from_slice(&value.to_be_bytes());
-    }
-    true
-}
-
-/// Patch NURBS curve node `xmt` in `stream` to `new` without changing its
-/// storage shape. `new` is in model millimetres.
-///
-/// # Errors
-///
-/// Propagates an offset overflow of the wrapper record.
-pub(crate) fn patch_nurbs_by_xmt(
     stream: &mut [u8],
-    xmt: u32,
-    new: &NurbsCurve,
-) -> Result<bool, CodecError> {
-    let graph = graph(stream);
-    let parsed = cadmpeg_parasolid::xt::carrier::nurbs::parse_with_graph(
-        &ParasolidFixedLayout,
-        stream,
-        &graph,
-    );
-    let Some(curve) = parsed.curves.iter().find(|curve| {
-        graph
-            .at_pos(curve.pos)
-            .is_some_and(|node| node.xmt() == xmt)
-    }) else {
-        return Ok(false);
-    };
-    let Some(SolvedCurveGeometry::Nurbs(old)) = curve.geometry.solved() else {
-        return Ok(false);
-    };
-    let (pos, old) = (curve.pos, old.clone());
-    Ok(patch_nurbs_curve(stream, pos, &old, new, 0.001)?.is_some())
+    xyz_at: usize,
+    old: Point3,
+    new: Point3,
+    scale: f64,
+) -> bool {
+    let read = |slot: usize| Some(View::f64_be_at(stream, xyz_at + slot * 8)? * scale.recip());
+    [old.x, old.y, old.z]
+        .into_iter()
+        .enumerate()
+        .all(|(slot, old)| read(slot) == Some(old))
+        && write_values(
+            stream,
+            xyz_at,
+            &[new.x, new.y, new.z].map(|value| metres(value, scale)),
+        )
 }
 
-/// Apply the shared retained-array writes.
-fn apply_writes(bytes: &mut [u8], writes: &[emitted::ArrayWrite]) -> bool {
-    for write in writes {
-        let Some(length) = write.values.len().checked_mul(8) else {
-            return false;
-        };
-        let Some(end) = write.start.checked_add(length) else {
-            return false;
-        };
-        let Some(slots) = bytes.get_mut(write.start..end) else {
-            return false;
-        };
-        for (slot, value) in slots.chunks_exact_mut(8).zip(&write.values) {
-            slot.copy_from_slice(&value.to_be_bytes());
-        }
+pub(crate) struct StreamPatch<'a> {
+    stream: &'a mut [u8],
+    graph: Graph,
+}
+
+impl<'a> StreamPatch<'a> {
+    pub(crate) fn new(stream: &'a mut [u8]) -> Self {
+        let graph = Graph::parse(stream, &ParasolidFixedLayout);
+        Self { stream, graph }
     }
-    true
+
+    pub(crate) fn point(&mut self, xmt: u32, xyz_m: [f64; 3]) -> bool {
+        self.graph
+            .get(NodeKind::Point, xmt)
+            .and_then(Node::point_coordinate_offset)
+            .is_some_and(|at| write_values(self.stream, at, &xyz_m))
+    }
+
+    pub(crate) fn curve(&self, xmt: u32) -> Option<CurveGeometry> {
+        self.graph
+            .nodes()
+            .filter(|node| node.xmt() == xmt)
+            .find_map(Node::curve_geometry)
+    }
+
+    pub(crate) fn curve_values(&mut self, xmt: u32, values: &[f64]) -> bool {
+        self.graph
+            .nodes()
+            .find(|node| node.xmt() == xmt && node.curve_geometry().is_some())
+            .is_some_and(|node| write_trailing_values(self.stream, node.end(), values))
+    }
+
+    /// Patch NURBS curve node `xmt` to `new` without changing its storage
+    /// shape. `new` is in model millimetres.
+    ///
+    /// # Errors
+    ///
+    /// Propagates an offset overflow of the wrapper record.
+    pub(crate) fn nurbs(&mut self, xmt: u32, new: &NurbsCurve) -> Result<bool, CodecError> {
+        let parsed = cadmpeg_parasolid::xt::carrier::nurbs::parse_with_graph(
+            &ParasolidFixedLayout,
+            self.stream,
+            &self.graph,
+        );
+        let Some(curve) = parsed.curves.iter().find(|curve| {
+            self.graph
+                .at_pos(curve.pos)
+                .is_some_and(|node| node.xmt() == xmt)
+        }) else {
+            return Ok(false);
+        };
+        let Some(SolvedCurveGeometry::Nurbs(old)) = curve.geometry.solved() else {
+            return Ok(false);
+        };
+        Ok(patch_nurbs_curve(self.stream, curve.pos, old, new, 0.001)?.is_some())
+    }
 }
 
-/// Patch retained curve pole and knot arrays without changing their storage shape.
+fn apply_writes(bytes: &mut [u8], writes: &[emitted::ArrayWrite]) -> bool {
+    writes
+        .iter()
+        .all(|write| write_values(bytes, write.start, &write.values))
+}
+
 pub(crate) fn patch_nurbs_curve(
     bytes: &mut [u8],
     wrapper_offset: usize,
@@ -162,7 +140,6 @@ pub(crate) fn patch_nurbs_curve(
     Ok(apply_writes(bytes, &writes).then_some(()))
 }
 
-/// Patch retained surface pole and knot arrays without changing their storage shape.
 pub(crate) fn patch_nurbs_surface(
     bytes: &mut [u8],
     wrapper_offset: usize,
@@ -177,4 +154,29 @@ pub(crate) fn patch_nurbs_surface(
         return Ok(None);
     };
     Ok(apply_writes(bytes, &writes).then_some(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::math::Point3;
+
+    use super::patch_point_values;
+
+    #[test]
+    fn a_stored_point_is_replaced_where_it_reads_as_the_old_one() {
+        let stored = [0.0009_f64, 0.0, -0.25];
+        let mut stream = [0xaa_u8; 32];
+        for (slot, value) in stream[4..28].chunks_exact_mut(8).zip(stored) {
+            slot.copy_from_slice(&value.to_be_bytes());
+        }
+        let old = Point3::new(0.9, 0.0, -250.0);
+        assert_ne!((old.x * 0.001).to_bits(), stored[0].to_bits());
+        let new = Point3::new(1.0, 2.0, 3.0);
+        assert!(!patch_point_values(&mut stream, 4, new, old, 0.001));
+        assert!(patch_point_values(&mut stream, 4, old, new, 0.001));
+        assert_eq!(stream[4..12], 0.001_f64.to_be_bytes());
+        assert_eq!(stream[..4], [0xaa; 4]);
+        assert_eq!(stream[28..], [0xaa; 4]);
+        assert!(!patch_point_values(&mut stream, 12, old, new, 0.001));
+    }
 }

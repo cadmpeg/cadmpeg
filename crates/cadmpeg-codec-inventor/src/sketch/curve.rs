@@ -8,7 +8,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::{curve_ends, CurveEnds, PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
 use crate::loss::InventorLossCode;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState};
+use crate::rse::RseInventory;
 
 pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
     matches!(
@@ -17,6 +17,10 @@ pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
             | PmDcSketchEntityKind::BlockInstance { .. }
             | PmDcSketchEntityKind::BlockMember { .. }
     )
+}
+
+pub(super) fn is_curve(entity: &PmDcSketchEntity) -> bool {
+    !is_non_geometric(entity) && !matches!(entity.kind, PmDcSketchEntityKind::Point { .. })
 }
 
 pub(crate) fn relation_stays_native(
@@ -65,7 +69,9 @@ fn native_reason(
             "block member link retains instance membership; placed member curves have separate identities",
         ),
         PmDcSketchEntityKind::Spline { .. } => super::spline::native_reason(entity, entities),
-        PmDcSketchEntityKind::MemberCurve { data } => Some(data.native_reason()),
+        PmDcSketchEntityKind::MemberCurve { .. } => {
+            super::member_curve::native_reason(entity, entities)
+        }
         PmDcSketchEntityKind::Ellipse { .. }
             if !closed_ellipse(entity) && !bounded_ellipse(entity) =>
         {
@@ -83,21 +89,43 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
     native_loss_notes(entities, &HashSet::new())
 }
 
-/// Curve losses for a sketch inventory. A polygon whose stored sides are one
-/// regular polygon is the lines of that polygon, so it is not a native curve.
-pub(crate) fn native_losses_of(inventory: &SketchInventory) -> Vec<LossNote> {
-    let established = super::polygon::classify(inventory);
-    native_loss_notes(&inventory.entities, &established.entities)
+/// The losses of the entity records that no neutral statement covers.
+/// `stated` holds the native identifiers of the records without a curve that
+/// the projection states. It is `None` for a decode that does not project the
+/// design and so cannot tell which of these records are native.
+pub(crate) fn native_losses_of(
+    inventory: &SketchInventory,
+    stated: Option<&HashSet<String>>,
+) -> Vec<LossNote> {
+    let mut established = super::polygon::classify(inventory).entities;
+    established.extend(
+        inventory
+            .entities
+            .iter()
+            .filter(|entity| {
+                is_non_geometric(entity)
+                    && stated.is_none_or(|stated| stated.contains(&entity.id()))
+            })
+            .map(|entity| {
+                (
+                    entity.identity.segment_token.as_str(),
+                    entity.identity.record_ordinal,
+                )
+            }),
+    );
+    native_loss_notes(&inventory.entities, &established)
 }
 
 fn native_loss_notes(
     entities: &[PmDcSketchEntity],
-    established_polygons: &HashSet<(&str, u32)>,
+    established: &HashSet<(&str, u32)>,
 ) -> Vec<LossNote> {
-    let sources = if entities
-        .iter()
-        .any(|entity| matches!(entity.kind, PmDcSketchEntityKind::Spline { .. }))
-    {
+    let sources = if entities.iter().any(|entity| {
+        matches!(
+            entity.kind,
+            PmDcSketchEntityKind::Spline { .. } | PmDcSketchEntityKind::MemberCurve { .. }
+        )
+    }) {
         cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
             (
                 (
@@ -111,8 +139,9 @@ fn native_loss_notes(
         HashMap::new()
     };
     let mut counts = BTreeMap::new();
+    let mut fitted = 0usize;
     for entity in entities {
-        if established_polygons.contains(&(
+        if established.contains(&(
             entity.identity.segment_token.as_str(),
             entity.identity.record_ordinal,
         )) {
@@ -133,8 +162,17 @@ fn native_loss_notes(
             *counts
                 .entry((code, entity.identity.type_id.as_str(), reason))
                 .or_insert(0usize) += 1;
+        } else if matches!(&entity.kind, PmDcSketchEntityKind::MemberCurve { data }
+            if data.meets_its_ends_by_fit(entity, &sources))
+        {
+            fitted += 1;
         }
     }
+    let fitted = (fitted > 0).then(|| {
+        InventorLossCode::SketchMemberCurveFitted.note(format!(
+            "{fitted} sketch curve(s) are kernel spline curves that meet their stored end points only within their fit tolerance; the sketch states the kernel curve."
+        ))
+    });
     counts
         .into_iter()
         .map(|((code, record_type, reason), count)| {
@@ -142,6 +180,7 @@ fn native_loss_notes(
                 "Retained {count} Inventor sketch entity record(s) of type {record_type}: {reason}."
             ))
         })
+        .chain(fitted)
         .collect()
 }
 
@@ -194,12 +233,7 @@ pub(crate) fn member_losses(
             .segments
             .iter()
             .filter_map(|segment| {
-                let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-                    return None;
-                };
-                let RecordFrameState::Framed(table) = &bulk.records else {
-                    return None;
-                };
+                let table = segment.record_table()?;
                 Some(table.records.iter().map(move |record| {
                     (
                         segment.pair.token.key().as_str(),
@@ -263,14 +297,8 @@ pub(super) fn member_loss_counts<'a>(
     losses
 }
 
-/// The unqualified constraint-header word that geometric relations store in
-/// the parameter field. The word is a parameter reference only when its top
-/// bit is set; an unqualified word is a plain number and names no parameter.
 const NO_PARAMETER: u32 = 16;
 
-/// Whether a constraint-header parameter word names no parameter: the null
-/// word or the unqualified plain word geometric relations store. Other
-/// unqualified words do not occur in the records read and stay native.
 fn names_no_parameter(parameter: super::PmDcReference) -> bool {
     parameter.index() == 0 || (!parameter.qualified() && parameter.index() == NO_PARAMETER)
 }

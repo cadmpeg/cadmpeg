@@ -5,10 +5,15 @@
 //! the region becomes one ring that repeats the bridge ends. Ears are then
 //! clipped until three vertices remain.
 
-use crate::face::Refusal;
-use crate::plane::{cross2, signed_area, Uv};
+use cadmpeg_ir::math::Point3;
 
-/// The rings of one region by vertex index: the outer ring and its holes.
+use crate::face::Refusal;
+use crate::plane::{cross, cross2, signed_area, sub, Uv};
+
+/// Share of the area of a polygon that its triangles may cover twice, for the
+/// rounding of collinear vertices.
+const OVERLAP_SHARE: f64 = 1e-9;
+
 pub(crate) struct Rings<'a> {
     pub(crate) points: &'a [Uv],
     pub(crate) outer: Vec<usize>,
@@ -19,8 +24,6 @@ fn ring_area(points: &[Uv], ring: &[usize]) -> f64 {
     signed_area(&ring.iter().map(|at| points[*at]).collect::<Vec<_>>())
 }
 
-/// Whether the segments `a`–`b` and `c`–`d` cross at a point interior to
-/// both.
 fn segments_cross(a: Uv, b: Uv, c: Uv, d: Uv) -> bool {
     if (0..2).any(|i| a[i].max(b[i]) < c[i].min(d[i]) || c[i].max(d[i]) < a[i].min(b[i])) {
         return false;
@@ -33,7 +36,6 @@ fn segments_cross(a: Uv, b: Uv, c: Uv, d: Uv) -> bool {
         && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
-/// Whether `p` lies on the segment `a`–`b` strictly between its ends.
 fn on_segment(a: Uv, b: Uv, p: Uv) -> bool {
     if p == a || p == b || cross2(a, b, p) != 0.0 {
         return false;
@@ -43,8 +45,6 @@ fn on_segment(a: Uv, b: Uv, p: Uv) -> bool {
     along > 0.0 && along < length
 }
 
-/// Whether the bridge `from`–`to` crosses no ring segment and passes
-/// through no ring vertex, which would make the joined ring touch itself.
 fn visible(points: &[Uv], from: usize, to: usize, rings: &[&[usize]]) -> bool {
     let (a, b) = (points[from], points[to]);
     for ring in rings {
@@ -78,13 +78,11 @@ fn in_wedge(at: Uv, next: Uv, previous: Uv, point: Uv) -> bool {
     }
 }
 
-/// Joins each hole to `outer` with a bridge.
 fn bridge(
     points: &[Uv],
     mut outer: Vec<usize>,
     holes: Vec<Vec<usize>>,
 ) -> Result<Vec<usize>, Refusal> {
-    // Holes farthest to the right join first, so later bridges see them.
     let rightmost = |ring: &[usize]| -> usize {
         ring.iter()
             .enumerate()
@@ -126,8 +124,6 @@ fn bridge(
             .into_iter()
             .find(|position| visible(points, from, outer[*position], &rings))
             .ok_or_else(|| Refusal::new("an inner loop has no bridge to the outer loop"))?;
-        // A vertex that earlier bridges repeat appears once per visit; the
-        // bridge joins the visit whose interior wedge holds its direction.
         let target = (0..outer.len())
             .filter(|position| outer[*position] == outer[target])
             .find(|position| {
@@ -159,8 +155,6 @@ fn inside(points: &[Uv], a: usize, b: usize, c: usize, p: usize) -> bool {
     cross2(pa, pb, pp) >= 0.0 && cross2(pb, pc, pp) >= 0.0 && cross2(pc, pa, pp) >= 0.0
 }
 
-/// A repeated vertex or crossing needs explicit diagonal tests. Sweep the
-/// segments by their left ends so that disjoint ranges cost no tests.
 fn simple(points: &[Uv], ring: &[usize]) -> bool {
     let mut segments: Vec<_> = (0..ring.len())
         .map(|i| {
@@ -205,10 +199,81 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
     while ring.len() > 3 && points[ring[0]] == points[ring[ring.len() - 1]] {
         ring.pop();
     }
-    Ok(clip(points, &ring))
+    let mut triangles = clip(points, &ring);
+    triangles.retain(|[a, b, c]| cross2(points[*a], points[*b], points[*c]) > 0.0);
+    Ok(triangles)
 }
 
-/// Ring positions distinguish the visits to each end of a bridge.
+/// Appends to `out` the `n - 2` triangles of the polygon `ring` of `n`
+/// vertices as ring positions, each in the direction of the ring. Every side of
+/// the ring is a side of one triangle, so a vertex that repeats the one before
+/// it gives a triangle with no area. The result is whether the triangles cover
+/// the inside of the ring and no more.
+///
+/// The ring is seen along the axis nearest its normal. A ring that is a fan
+/// about its first vertex there gives that fan, and another ring gives the ears
+/// that are clipped from it. A ring that encloses no area gives the fan.
+///
+/// The work of clipping grows with the square of the vertex count, so a ring of
+/// more than `limit` vertices that is no fan gives the fan too.
+pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool {
+    let (Some(first), Some(last)) = (ring.first(), ring.len().checked_sub(1)) else {
+        return true;
+    };
+    let fan = (1..last).map(|at| [0, at, at + 1]);
+    let mut normal = [0.0; 3];
+    for [_, b, c] in fan.clone() {
+        let turn = cross(sub(ring[b], *first), sub(ring[c], *first));
+        for (sum, part) in normal.iter_mut().zip([turn.x, turn.y, turn.z]) {
+            *sum += part;
+        }
+    }
+    let axis = (0..3).fold(0, |best, axis| {
+        if normal[axis].abs() > normal[best].abs() {
+            axis
+        } else {
+            best
+        }
+    });
+    let flat = |point: &Point3| -> Uv {
+        let at = [point.x, point.y, point.z];
+        let uv = [at[(axis + 1) % 3], at[(axis + 2) % 3]];
+        if normal[axis] < 0.0 {
+            [uv[1], uv[0]]
+        } else {
+            uv
+        }
+    };
+    let origin = flat(first);
+    let is_fan = |[_, b, c]: [usize; 3]| cross2(origin, flat(&ring[b]), flat(&ring[c])) >= 0.0;
+    let covered = normal[axis] == 0.0 || fan.clone().all(is_fan);
+    if covered || ring.len() > limit {
+        out.extend(fan);
+        return covered;
+    }
+    let points: Vec<Uv> = ring.iter().map(flat).collect();
+    let count = points.len();
+    let kept: Vec<usize> = (0..count)
+        .filter(|at| points[*at] != points[(at + count - 1) % count])
+        .collect();
+    let mut triangles = clip(&points, &kept);
+    let reversed: f64 = triangles
+        .iter()
+        .map(|[a, b, c]| cross2(points[*a], points[*b], points[*c]).min(0.0))
+        .sum();
+    for (at, start) in kept.iter().enumerate() {
+        let end = kept[(at + 1) % kept.len()];
+        let mut previous = *start;
+        let mut copy = (start + 1) % count;
+        while copy != end {
+            triangles.push([previous, copy, end]);
+            (previous, copy) = (copy, (copy + 1) % count);
+        }
+    }
+    out.extend(triangles);
+    -reversed <= OVERLAP_SHARE * normal[axis].abs()
+}
+
 fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     let size = ring.len();
     if size < 3 {
@@ -281,11 +346,9 @@ fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
             }
             i = next[i];
         }
-        let (i, area) = best;
+        let (i, _) = best;
         let (before, after) = (prev[i], next[i]);
-        if area > 0.0 {
-            triangles.push([ring[before], ring[i], ring[after]]);
-        }
+        triangles.push([ring[before], ring[i], ring[after]]);
         if i == head {
             head = after;
         }
@@ -298,9 +361,7 @@ fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
             update(j, prev[j], next[j], &mut reflex);
         }
     }
-    if turn(head, next[head], prev[head]) > 0.0 {
-        triangles.push([ring[head], ring[next[head]], ring[prev[head]]]);
-    }
+    triangles.push([ring[head], ring[next[head]], ring[prev[head]]]);
     triangles
 }
 

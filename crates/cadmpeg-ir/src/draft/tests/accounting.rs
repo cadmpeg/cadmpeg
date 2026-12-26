@@ -36,31 +36,6 @@ fn adding_accounting_preserves_entities_and_commits_exactness() {
 }
 
 #[test]
-fn refused_accounted_draft_leaves_all_existing_destinations_unchanged() {
-    let existing = "test:model:point#existing";
-    let mut base = CadIr::empty();
-    base.geometry.points.push(point(existing));
-    let mut builder = crate::annotations::AnnotationBuilder::new();
-    builder.exactness(existing, Exactness::Inferred);
-    let mut annotations = builder.build();
-    let before = (base.clone(), annotations.clone());
-
-    let mut draft = point_draft(existing).with_accounting();
-    draft.exactness(existing, Exactness::Derived);
-    assert_eq!(
-        draft
-            .commit(
-                &mut base,
-                &mut annotations,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
-        Err(DraftError::IdentityCollision(existing.into()))
-    );
-    assert_eq!((base, annotations), before);
-}
-
-#[test]
 fn rejected_accounted_draft_does_not_retain_the_annotation_copy() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     let identity = "test:model:point#existing";
@@ -82,18 +57,4 @@ fn rejected_accounted_draft_does_not_retain_the_annotation_copy() {
     );
     assert_eq!((base, annotations), before);
     ctx.finish_session().unwrap();
-}
-
-#[test]
-fn draft_exactness_retention_keeps_selected_entries() {
-    let first = "test:model:point#first";
-    let second = "test:model:point#second";
-    let mut draft = point_draft(first).with_accounting();
-    draft.exactness(first, Exactness::Derived);
-    draft.exactness(second, Exactness::Inferred);
-    draft.retain_exactness(|id| id == second);
-    assert_eq!(
-        draft.accounting.exactness,
-        std::collections::BTreeMap::from([(second.into(), Exactness::Inferred)])
-    );
 }

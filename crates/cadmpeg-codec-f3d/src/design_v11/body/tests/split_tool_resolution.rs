@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::recipes::DesignComponentNamingSpace;
 use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -35,6 +35,7 @@ fn multi_component_split(owner: DesignScopeOwner, plane_identity: u64) -> Stated
             context_uuid_offset: 0,
             name: None,
             name_offset: None,
+            body_context: None,
         },
         DesignComponentNamingSpace {
             id: format!("{STREAM}:design-component-naming-space#1887"),
@@ -44,6 +45,7 @@ fn multi_component_split(owner: DesignScopeOwner, plane_identity: u64) -> Stated
             context_uuid_offset: 0,
             name: None,
             name_offset: None,
+            body_context: None,
         },
     ];
     document.stated()

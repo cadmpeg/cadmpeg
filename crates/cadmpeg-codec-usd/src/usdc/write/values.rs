@@ -14,11 +14,8 @@ use crate::usdc::value::{
 const ARRAY_BIT: u64 = 1 << 63;
 const INLINED_BIT: u64 = 1 << 62;
 const TYPE_SHIFT: u32 = 48;
-/// The most distinct values of a real array stored as a table.
 // resource-cap: MAX_REAL_TABLE = N
 const MAX_REAL_TABLE: usize = 1024;
-/// A real array is stored as a table when its element count exceeds its
-/// distinct values this many times.
 const REAL_TABLE_RATIO: usize = 4;
 
 /// Value types of the representations this writer builds (spec §9.6).
@@ -44,7 +41,6 @@ pub(super) mod ty {
     pub(in crate::usdc) const PAYLOAD_LIST_OP: u8 = 55;
 }
 
-/// The representation of type `ty` with `payload`.
 pub(super) fn rep(ty: u8, payload: u64, array: bool, inlined: bool) -> u64 {
     let mut out = (u64::from(ty) << TYPE_SHIFT) | payload;
     if array {
@@ -86,7 +82,6 @@ fn crate_type(name: &str) -> Option<u8> {
     }
 }
 
-/// The binary16 bits nearest `value`, ties to even.
 fn half_bits(value: f64) -> u16 {
     let single = crate::text::value::round_f32(value);
     let bits = single.to_bits();
@@ -132,7 +127,6 @@ impl Crate {
         cadmpeg_core::decode::u64_from_index(self.out.len())
     }
 
-    /// A text value of the declared type `type_name`.
     pub(super) fn typed_value(
         &mut self,
         value: &Value,
@@ -346,16 +340,25 @@ impl Crate {
         Ok(())
     }
 
-    /// A vector of `u32` items, at its offset: a `uint64` count, then the
-    /// items.
-    fn index_vector(&mut self, ty: u8, items: &[u32]) -> u64 {
+    fn counted_vector<T>(
+        &mut self,
+        ty: u8,
+        items: &[T],
+        mut write: impl FnMut(&mut Vec<u8>, &T),
+    ) -> u64 {
         let start = self.here();
         self.out
             .extend_from_slice(&cadmpeg_core::decode::u64_from_index(items.len()).to_le_bytes());
         for item in items {
-            self.out.extend_from_slice(&item.to_le_bytes());
+            write(&mut self.out, item);
         }
         rep(ty, start, false, false)
+    }
+
+    fn index_vector(&mut self, ty: u8, items: &[u32]) -> u64 {
+        self.counted_vector(ty, items, |out, item| {
+            out.extend_from_slice(&item.to_le_bytes());
+        })
     }
 
     pub(super) fn token_vector(&mut self, names: &[String]) -> u64 {
@@ -369,24 +372,16 @@ impl Crate {
     }
 
     pub(super) fn double_vector(&mut self, values: &[f64]) -> u64 {
-        let start = self.here();
-        self.out
-            .extend_from_slice(&cadmpeg_core::decode::u64_from_index(values.len()).to_le_bytes());
-        for value in values {
-            self.out.extend_from_slice(&value.to_le_bytes());
-        }
-        rep(ty::DOUBLE_VECTOR, start, false, false)
+        self.counted_vector(ty::DOUBLE_VECTOR, values, |out, value| {
+            out.extend_from_slice(&value.to_le_bytes());
+        })
     }
 
     pub(super) fn layer_offsets(&mut self, offsets: &[(f64, f64)]) -> u64 {
-        let start = self.here();
-        self.out
-            .extend_from_slice(&cadmpeg_core::decode::u64_from_index(offsets.len()).to_le_bytes());
-        for (offset, scale) in offsets {
-            self.out.extend_from_slice(&offset.to_le_bytes());
-            self.out.extend_from_slice(&scale.to_le_bytes());
-        }
-        rep(ty::LAYER_OFFSET_VECTOR, start, false, false)
+        self.counted_vector(ty::LAYER_OFFSET_VECTOR, offsets, |out, (offset, scale)| {
+            out.extend_from_slice(&offset.to_le_bytes());
+            out.extend_from_slice(&scale.to_le_bytes());
+        })
     }
 
     pub(super) fn selections(&mut self, pairs: &[(String, String)]) -> u64 {
@@ -404,7 +399,6 @@ impl Crate {
         rep(ty::VARIANT_SELECTIONS, start, false, false)
     }
 
-    /// The dictionary record of `dictionary`, after the values it boxes.
     fn dictionary_record(&mut self, dictionary: &Dictionary) -> Result<Vec<u8>, CodecError> {
         let mut entries = Vec::new();
         for entry in &dictionary.entries {
@@ -423,7 +417,6 @@ impl Crate {
             .to_vec();
         for (key, value) in entries {
             record.extend_from_slice(&key.to_le_bytes());
-            // The boxed representation follows its offset.
             record.extend_from_slice(&8_i64.to_le_bytes());
             record.extend_from_slice(&value.to_le_bytes());
         }
@@ -440,8 +433,6 @@ impl Crate {
         Ok(rep(ty::DICTIONARY, start, false, false))
     }
 
-    /// A list operation of type `ty` whose parts are the items each list
-    /// operation keyword states; `None` is the explicit list.
     pub(super) fn list_op(
         &mut self,
         ty: u8,
@@ -551,7 +542,6 @@ impl Crate {
     }
 }
 
-/// The bytes of `value` as a `component` real.
 fn real_bytes(value: f64, component: Component) -> Vec<u8> {
     match component {
         Component::F16 => half_bits(value).to_le_bytes().to_vec(),
@@ -560,7 +550,6 @@ fn real_bytes(value: f64, component: Component) -> Vec<u8> {
     }
 }
 
-/// `value` as a reader of a `component` real reads it back.
 fn stored_real(value: f64, component: Component) -> f64 {
     match component {
         Component::F16 => half(half_bits(value)),
@@ -569,7 +558,6 @@ fn stored_real(value: f64, component: Component) -> f64 {
     }
 }
 
-/// The 32-bit integer equal to the stored `value`.
 fn exact_integer(value: f64) -> Option<i32> {
     cadmpeg_core::convert::truncate_f64_to_i32(value).filter(|integer| {
         f64::from(*integer) == value && (value != 0.0 || value.is_sign_positive())
@@ -682,9 +670,7 @@ fn compress_reals(
     Ok(true)
 }
 
-/// The flat components of a value, as the crate stores them.
 enum Lane {
-    /// String or token indices.
     Indices(Vec<u32>),
     Integers(Vec<i128>),
     Reals(Vec<f64>),
@@ -700,12 +686,10 @@ impl Lane {
     }
 }
 
-/// One item of a list operation.
 pub(super) enum ListItem<'a> {
     Token(&'a str),
     String(&'a str),
     Path(&'a str),
-    /// A reference, or a payload when the flag is set.
     Reference(&'a Reference, bool),
 }
 

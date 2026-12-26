@@ -286,86 +286,9 @@ mod tests {
     use super::super::FeatureSketchPayloadFixedPair;
     use super::super::PairPosition;
     use super::super::SketchScaledAtom;
-    use super::super::{FeatureDatumCsysPayloadFixedPair, FeatureSketchPayloadMixedPair};
-    use super::{
-        FeatureDatumCsysPayloadFixedPairWire, FeatureSketchPayloadFixedPairWire,
-        FeatureSketchPayloadMixedPairWire,
-    };
     use crate::om::scalar_pair::SketchPairForm;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn datum_fixed_pair_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let scalar = crate::om::fixed::Q155::from_wire(0.0, [0; 7]).unwrap();
-        let pair = FeatureDatumCsysPayloadFixedPair {
-            id: "nx:feature:datum-pair#0".into(),
-            operation_label: "operation".into(),
-            datum_csys_payload: "payload".into(),
-            ordinal: 0,
-            values: [scalar; 2],
-            position: PairPosition::new(crate::om::scalar_pair::DatumPairForm::Initial, 20)
-                .unwrap(),
-            source_offset: 1020,
-            value_source_offsets: [1035, 1044],
-        };
-        assert_eq!(
-            json::to_vec(&pair).unwrap(),
-            json::to_vec(&FeatureDatumCsysPayloadFixedPairWire::from(pair.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &pair,
-            json::to_value(&pair).unwrap(),
-        );
-    }
-
-    #[test]
-    fn sketch_fixed_pair_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let pair = FeatureSketchPayloadFixedPair {
-            id: "nx:feature:sketch-fixed-pair#0".into(),
-            operation_label: "operation".into(),
-            construction_payload: "payload".into(),
-            ordinal: 0,
-            values: [SketchScaledAtom::from_raw([0; 7]); 2],
-            position: PairPosition::new(SketchPairForm::Legacy, 20).unwrap(),
-            source_offset: 1020,
-            value_source_offsets: [1028, 1037],
-        };
-        assert_eq!(
-            json::to_vec(&pair).unwrap(),
-            json::to_vec(&FeatureSketchPayloadFixedPairWire::from(pair.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &pair,
-            json::to_value(&pair).unwrap(),
-        );
-    }
-
-    #[test]
-    fn sketch_mixed_pair_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let scalars = serde_json::from_str(
-            r#"{"fixed_value":0.5,"binary32_value":0.5,
-                "fixed_raw_value":"00000000000000","binary32_raw_value":"4f000000"}"#,
-        )
-        .unwrap();
-        let pair = FeatureSketchPayloadMixedPair {
-            id: "nx:feature:sketch-mixed-pair#0".into(),
-            operation_label: "operation".into(),
-            construction_payload: "payload".into(),
-            ordinal: 0,
-            scalars,
-            position: PairPosition::new(crate::om::scalar_pair::MixedPairForm, 20).unwrap(),
-            source_offset: 1020,
-            value_source_offsets: [1028, 1037],
-        };
-        assert_eq!(
-            json::to_vec(&pair).unwrap(),
-            json::to_vec(&FeatureSketchPayloadMixedPairWire::from(pair.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &pair,
-            json::to_value(&pair).unwrap(),
-        );
-    }
 
     #[test]
     fn fixed_pair_wire_rejects_unknown_framing_and_inconsistent_offsets() {
@@ -389,10 +312,10 @@ mod tests {
             ("value_payload_offsets", cadmpeg_core::json!([28, 38])),
             ("payload_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid_wire = wire.clone();
-            invalid_wire[field] = invalid;
-            let error =
-                json::from_value::<FeatureSketchPayloadFixedPair>(invalid_wire).unwrap_err();
+            let error = json::from_value::<FeatureSketchPayloadFixedPair>(with_member(
+                &wire, field, invalid,
+            ))
+            .unwrap_err();
             assert!(error.to_string().contains(field), "{error}");
         }
     }

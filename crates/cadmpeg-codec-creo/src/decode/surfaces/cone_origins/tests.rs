@@ -48,9 +48,12 @@ fn compact_cone_origin_rejection_requires_recorded_owner() {
 #[test]
 fn compact_cone_origin_rejection_retains_raw_and_marks_incident_curves() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces
-        .rows
-        .push(crate::decode::tests::surface_row(17, 6, SurfaceKind::Cone));
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        17,
+        SurfaceKind::Cone,
+        6,
+        0,
+    ));
     let raw = body(0x19);
     scan.surfaces.parameters.push(record(raw.clone()));
     scan.curves
@@ -86,7 +89,7 @@ fn compact_cone_origin_rejection_requires_unique_cone_row_and_parameter() {
         (SurfaceKind::Cone, false, true),
     ] {
         let mut scan = crate::test_support::empty_container_scan();
-        let row = crate::decode::tests::surface_row(17, 6, kind);
+        let row = crate::test_support::surface_row(17, kind, 6, 0);
         scan.surfaces.rows.push(row.clone());
         if duplicate_row {
             scan.surfaces.rows.push(row);

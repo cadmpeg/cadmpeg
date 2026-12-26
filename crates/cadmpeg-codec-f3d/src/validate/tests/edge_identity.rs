@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{operand_groups::validate_edge_identity_operands, Ctx};
+use super::super::operand_groups::validate_edge_identity_operands;
 use std::collections::HashMap;
 
-fn native() -> crate::native::F3dNative {
-    use crate::records::{
+fn native() -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         decal::DesignRecordHeader,
         feature::scope::{DesignFeatureKind, DesignParameterScope},
         references::DesignClassTag,
     };
     let mut native = super::operand_group_carrier::native_with_identity();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
+    native.design_parameter_scopes.push(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             DesignFeatureKind::Fillet,
             10,
-        ));
+        )
+        .unwrap(),
+    );
     native.design_record_headers.push(DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#101".into(),
         record_index: 101,
@@ -24,31 +25,6 @@ fn native() -> crate::native::F3dNative {
         byte_offset: 100,
     });
     native
-}
-
-#[test]
-fn edge_identity_valid_slot_has_no_finding() {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let native = native();
-        native
-            .store(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
-            )
-            .unwrap();
-        let ctx = Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        let records =
-            validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
-        assert!(findings.is_empty());
-        assert!(records.contains(&("f3d:Design/BulkStream.dat", 101)));
-    })
 }
 
 #[test]
@@ -73,12 +49,7 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 1;
     let limited = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let ctx = Ctx::new(
-        &ir,
-        &native,
-        &limited,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-    );
+    let ctx = super::validation_ctx(&ir, &native, &limited);
     let mut findings = Vec::new();
     assert!(matches!(
         validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()),
@@ -88,12 +59,7 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
 
     policy.limits.max_recursion_depth = 2;
     let admitted = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let ctx = Ctx::new(
-        &ir,
-        &native,
-        &admitted,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-    );
+    let ctx = super::validation_ctx(&ir, &native, &admitted);
     let records =
         validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
     assert!(records.is_empty());

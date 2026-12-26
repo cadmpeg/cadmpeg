@@ -62,7 +62,3 @@ pub(crate) fn pattern_form(feature: &Feature) -> Option<NativePatternClass> {
         .flatten()
         .and_then(|form| parse(form))
 }
-
-pub(crate) fn parse_count(value: &str) -> Option<u32> {
-    value.trim().parse().ok().filter(|count| *count > 0)
-}

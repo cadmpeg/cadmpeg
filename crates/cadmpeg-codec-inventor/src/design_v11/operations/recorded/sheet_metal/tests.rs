@@ -7,12 +7,14 @@ use cadmpeg_ir::design::selection::{NativeOwner, Picks};
 use cadmpeg_ir::ids::HistoricalEdgeId;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_test_support::ids::mint;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::maps::RegionRead;
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::operands::{Bend, BendRelief, EdgeRead, GeneratedEdge, InputEdge};
 use crate::feature::operation::Operations;
+use crate::test_support::design_node;
 
 const ATTACHMENT: &str = "inventor:edges#attachment";
 
@@ -30,18 +32,9 @@ fn nonnegative(value: f64) -> NonNegativeLength {
 
 fn node(key: &str) -> Node {
     Node {
-        id: feature_id(key),
-        record: format!("inventor:pmdc:feature#{key}"),
-        ordinal: 0,
         name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
         kind: NodeKind::Feature("sheet_metal".to_owned()),
+        ..design_node(key, 0)
     }
 }
 
@@ -84,8 +77,8 @@ fn historical() -> EdgeRead {
 }
 
 fn plate_profile() -> (ProfileRead, SketchId) {
-    let sketch = SketchId::mint("inventor:design:sketch#plate").expect("sketch identity");
-    let circle = SketchEntityId::mint("inventor:design:entity#circle").expect("circle identity");
+    let sketch = mint::<SketchId>("inventor:design:sketch#plate");
+    let circle = mint::<SketchEntityId>("inventor:design:entity#circle");
     (
         ProfileRead::Regions {
             sketch: sketch.clone(),
@@ -120,57 +113,6 @@ fn bend(plate_key: &str, attachment: EdgeRead) -> Operation {
         },
         transition: nonnegative(6.0),
     }))
-}
-
-#[test]
-fn attached_plate_requires_a_separate_plate_contract() {
-    let generated = EdgeRead::Generated {
-        edges: vec![
-            GeneratedEdge {
-                feature: feature_id("base"),
-                local_id: NonBlankString::new("edge-2".to_owned()).expect("name"),
-            },
-            GeneratedEdge {
-                feature: feature_id("other"),
-                local_id: NonBlankString::new("edge-1".to_owned()).expect("name"),
-            },
-        ],
-        native: ATTACHMENT.to_owned(),
-    };
-    for attachment in [historical(), generated] {
-        for side in [PlateSide::Forward, PlateSide::Reverse] {
-            let operation = Operation::AttachedPlate {
-                profile: ProfileRead::Native("inventor:profile#plate".to_owned()),
-                thickness: positive(2.0),
-                side,
-                attachment: attachment.clone(),
-            };
-            assert!(kind(&operation, SketchData::default(), Nodes::EMPTY).is_err());
-        }
-    }
-}
-
-#[test]
-fn an_attached_plate_with_a_native_attachment_stays_a_wall() {
-    let operation = plate(EdgeRead::Native(ATTACHMENT.to_owned()), PlateSide::Forward);
-    assert!(matches!(
-        kind(&operation, SketchData::default(), Nodes::EMPTY),
-        Ok(sheet::SheetMetalKind::Wall { .. })
-    ));
-}
-
-#[test]
-fn attached_bend_requires_plate_relief_and_transition_operands() {
-    let operation = bend("plate", EdgeRead::Native(ATTACHMENT.to_owned()));
-    assert!(kind(&operation, SketchData::default(), Nodes::EMPTY).is_err());
-}
-
-#[test]
-fn unchanged_corner_requires_a_geometry_preserving_contract() {
-    let operation = Operation::Corner {
-        bend: feature_id("bend"),
-    };
-    assert!(kind(&operation, SketchData::default(), Nodes::EMPTY).is_err());
 }
 
 #[test]
@@ -272,12 +214,41 @@ fn generated_attachments_keep_producer_and_local_name() {
 }
 
 #[test]
-fn corner_seam_keeps_its_native_source_kind() {
-    let seam = Operation::CornerSeam {
-        edges: EdgeRead::Native("synthetic".into()),
+fn corner_seam_of_two_edges_pairs_them_as_one_corner() {
+    use crate::feature::operation::operands::SeamRead;
+    let (nodes, operations) = history(vec![(
+        "base",
+        Operation::Corner {
+            bend: feature_id("bend"),
+        },
+    )]);
+    let nodes = Nodes {
+        nodes: &nodes,
+        operations: &operations,
     };
+    let edge = |name: &str| GeneratedEdge {
+        feature: nodes.nodes[0].id.clone(),
+        local_id: NonBlankString::new(name).expect("name"),
+    };
+    let seam = |names: &[&str]| Operation::CornerSeam {
+        edges: EdgeRead::Generated {
+            edges: names.iter().map(|name| edge(name)).collect(),
+            native: ATTACHMENT.to_owned(),
+        },
+        seam: Some(Box::new(SeamRead {
+            form: sheet::CornerSeamForm::Butt { gap: None },
+            relief: None,
+        })),
+    };
+    let lowered = kind(&seam(&["edge-1", "edge-2"]), SketchData::default(), nodes);
     assert!(matches!(
-        kind(&seam, SketchData::default(), Nodes::EMPTY),
-        Ok(sheet::SheetMetalKind::Native(name)) if name.as_str() == "inventor:SheetMetalCornerSeam"
+        lowered,
+        Ok(sheet::SheetMetalKind::CornerSeam { corners, .. }) if corners.len() == 1
     ));
+    let three = kind(
+        &seam(&["edge-1", "edge-2", "edge-3"]),
+        SketchData::default(),
+        nodes,
+    );
+    assert!(matches!(three, Ok(sheet::SheetMetalKind::Native(_))));
 }

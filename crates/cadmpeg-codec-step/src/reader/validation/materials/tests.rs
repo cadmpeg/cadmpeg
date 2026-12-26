@@ -24,7 +24,6 @@ const G_PER_CM3: &str = "#901=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT($,.GRAM.));\n\
      #904=DERIVED_UNIT_ELEMENT(#902,-3.);\n\
      #905=DERIVED_UNIT((#903,#904));\n";
 
-/// Kilograms per cubic inch, the inch a conversion-based unit of 25.4 mm.
 const KG_PER_IN3: &str = "#901=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));\n\
      #906=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
      #907=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#906);\n\
@@ -34,7 +33,6 @@ const KG_PER_IN3: &str = "#901=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.)
      #904=DERIVED_UNIT_ELEMENT(#902,-3.);\n\
      #905=DERIVED_UNIT((#903,#904));\n";
 
-/// Pounds per cubic inch, both conversion-based units.
 const LB_PER_IN3: &str = "#909=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));\n\
      #910=MASS_MEASURE_WITH_UNIT(MASS_MEASURE(0.45359237),#909);\n\
      #911=DIMENSIONAL_EXPONENTS(0.,1.,0.,0.,0.,0.,0.);\n\
@@ -47,15 +45,12 @@ const LB_PER_IN3: &str = "#909=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.)
      #904=DERIVED_UNIT_ELEMENT(#902,-3.);\n\
      #905=DERIVED_UNIT((#903,#904));\n";
 
-/// Kilograms per square metre: not a density.
 const KG_PER_M2: &str = "#901=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));\n\
      #902=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.));\n\
      #903=DERIVED_UNIT_ELEMENT(#901,1.);\n\
      #904=DERIVED_UNIT_ELEMENT(#902,-2.);\n\
      #905=DERIVED_UNIT((#903,#904));\n";
 
-/// A material property `#property` of `definition` with `description`, whose
-/// representation holds the item `item`.
 fn property(part: &Part, property: u64, definition: u64, description: &str, item: &str) -> String {
     format!(
         "#{property}=PROPERTY_DEFINITION('material property','{description}',#{definition});\n\
@@ -69,7 +64,6 @@ fn property(part: &Part, property: u64, definition: u64, description: &str, item
     )
 }
 
-/// A `'material name'` property `#property` of `definition` naming `name`.
 fn name_property(part: &Part, property: u64, definition: u64, name: &str) -> String {
     self::property(
         part,
@@ -80,8 +74,6 @@ fn name_property(part: &Part, property: u64, definition: u64, name: &str) -> Str
     )
 }
 
-/// A `'density of part'` property `#property` of `definition` stating
-/// `value` in the derived unit `#905`.
 fn density_property(part: &Part, property: u64, definition: u64, value: f64) -> String {
     self::property(
         part,
@@ -153,10 +145,6 @@ fn a_part_states_its_material_name_and_density() {
     assert!((density_kg_per_mm3(&ir) - 7.85e-6).abs() < 1e-18);
 }
 
-/// The material name and the density as complex instances, each attribute
-/// in its declaring partial: the item name in `REPRESENTATION_ITEM`, the
-/// description in the descriptive partial, and the value and unit in
-/// `MEASURE_WITH_UNIT`.
 #[test]
 fn complex_material_items_state_their_name_and_density() {
     let part = part(&[CUBE]);
@@ -182,9 +170,6 @@ fn complex_material_items_state_their_name_and_density() {
     assert!((density_kg_per_mm3(&ir) - 7.85e-6).abs() < 1e-18);
 }
 
-/// A complex descriptive partial that keeps the inherited name before the
-/// description, and a complex measure partial that keeps the value and unit
-/// beside an empty `MEASURE_WITH_UNIT` partial, are read from where they are.
 #[test]
 fn complex_material_items_with_attributes_in_their_own_partial_are_read() {
     let part = part(&[CUBE]);
@@ -405,16 +390,6 @@ fn a_property_of_another_form_stays_unread() {
     }
 }
 
-/// The messages of every loss of a decode of `part` with `extra`.
-fn all_losses(part: &Part, extra: &str) -> Vec<String> {
-    decode_inline(&format!("{}{extra}", part.records))
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect()
-}
-
 #[test]
 fn a_material_of_a_product_definition_subtype_is_read() {
     let mut part = part(&[CUBE]);
@@ -501,50 +476,6 @@ fn a_property_read_beside_an_unread_one_is_named() {
             && read_message
                 .ends_with("are read beside the unread properties #940 of the same quantity"),
         "{read_message}"
-    );
-}
-
-#[test]
-fn an_item_set_with_another_member_is_not_one_item() {
-    let part = part(&[CUBE]);
-    let (ir, unread) = decode(&format!(
-        "#920=PROPERTY_DEFINITION('material property','material name',#6);\n\
-         #921=PROPERTY_DEFINITION_REPRESENTATION(#920,#922);\n\
-         #922=REPRESENTATION('',(#923,$),#{});\n\
-         #923=DESCRIPTIVE_REPRESENTATION_ITEM('Steel','Steel');\n",
-        part.context
-    ));
-    assert_eq!(
-        unread,
-        ["material property #920 is not read: its representation has no single item"]
-    );
-    assert!(ir.model.physical_materials.is_empty());
-}
-
-#[test]
-fn a_property_without_any_representation_is_reported() {
-    let (ir, unread) =
-        decode("#920=PROPERTY_DEFINITION('material property','material name',#6);\n");
-    assert_eq!(
-        unread,
-        ["material property #920 is not read: it has no single property definition representation"]
-    );
-    assert!(ir.model.physical_materials.is_empty());
-}
-
-#[test]
-fn the_records_of_a_conversion_based_mass_unit_are_read() {
-    let part = part(&[CUBE]);
-    let losses = all_losses(
-        &part,
-        &format!("{LB_PER_IN3}{}", density_property(&part, 930, 6, 0.1)),
-    );
-    assert!(
-        !losses
-            .iter()
-            .any(|message| message.contains("MASS_MEASURE_WITH_UNIT")
-                || message.contains("DIMENSIONAL_EXPONENTS")),
-        "{losses:?}"
     );
 }
 

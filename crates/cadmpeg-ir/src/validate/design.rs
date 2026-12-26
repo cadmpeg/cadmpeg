@@ -45,6 +45,7 @@ pub(crate) mod resolved;
 pub(super) mod selections;
 mod sheet_metal;
 mod sheets;
+mod sketch_shape;
 pub(super) mod states;
 mod target_states;
 pub(in crate::validate) mod tolerances;
@@ -71,18 +72,18 @@ use super::record_finding;
 use index::DesignIndex;
 use matching::Matchers;
 use records::MemberKey;
-use walk::{BoundDimension, Collect, ConstructionView, SelectionView, Walk};
+use walk::{BoundDimension, Collect, SelectionView};
 
-/// The record that holds a walked selection or construction.
+use crate::design::construction::ConstructionView;
+use crate::design::walk::{Reference, Walk};
+
 #[derive(Debug, Clone, Copy)]
 enum Holder<'a> {
-    /// A feature's definition and placement.
     Definition(&'a Feature),
-    /// A sketch, sketch entity, sketch constraint, or parameter that a feature
-    /// owns, by its identity, or a configuration or arrangement that holds a
-    /// definition of the feature.
-    Owned { feature: &'a str, record: &'a str },
-    /// Any other design record, with the scope it names where it names one.
+    Owned {
+        feature: &'a str,
+        record: &'a str,
+    },
     Record {
         record: &'a str,
         scope: Option<&'a ProductDefinitionId>,
@@ -90,7 +91,6 @@ enum Holder<'a> {
 }
 
 impl<'a> Holder<'a> {
-    /// The holding record's identity.
     fn record(self) -> &'a str {
         match self {
             Self::Definition(feature) => feature.id.as_str(),
@@ -98,7 +98,6 @@ impl<'a> Holder<'a> {
         }
     }
 
-    /// The feature whose definition holds the record, where one does.
     fn feature(self) -> Option<&'a str> {
         match self {
             Self::Definition(feature) => Some(feature.id.as_str()),
@@ -108,8 +107,6 @@ impl<'a> Holder<'a> {
     }
 }
 
-/// The selections, constructions, and bound dimensions one design record
-/// holds.
 struct Held<'a> {
     holder: Holder<'a>,
     selections: Vec<SelectionView<'a>>,
@@ -117,12 +114,9 @@ struct Held<'a> {
     native_frames: Vec<&'a crate::design::construction::FrameValue>,
     dimensions: Vec<BoundDimension<'a>>,
     unread: Vec<&'static str>,
+    repeated_keys: Vec<&'a str>,
 }
 
-/// Check the design layer of `ir` against part 10's scope-and-linkage,
-/// container, position, evaluation, current-geometry, configuration,
-/// parameter, expression, program, dimension, cache, name, selection, and
-/// construction rules, and the rules of the feature vocabulary.
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
     records: std::sync::Arc<records::DesignRecords<'a>>,
@@ -165,6 +159,7 @@ pub(super) fn check_design<'a>(
     sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);
     let states = matchers.states();
+    states.check_read()?;
     membership::check(&index, states, findings);
     joins::check(&index, states, findings);
     names::check(ctx, &index, states, &held, findings)?;
@@ -172,6 +167,7 @@ pub(super) fn check_design<'a>(
     selections::check_template_inputs(&index.records, &held, findings);
     constructions::check(&index, &held, findings);
     ops::check_unread(&index.records, &held, findings);
+    ops::check_native_keys(&held, findings);
     folds::check(&index, matchers, &held, findings);
     picked::check(&index, matchers, findings);
     sheets::check(&index, findings);
@@ -180,46 +176,59 @@ pub(super) fn check_design<'a>(
     Ok(index)
 }
 
-/// What the walk of the design records finds: what each record holds, and
-/// each reference that names no record, with the record that holds it.
-type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, walk::Reference<'a>)>);
+type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);
 
-/// Walks every design record that can hold a selection, a construction, a
-/// dimension, or a reference.
-fn collect<'a>(
-    ctx: &DecodeContext<'_>,
-    ir: &'a CadIr,
-    index: &DesignIndex<'a>,
-) -> Result<Walked<'a>, CodecError> {
-    let design = &ir.design;
-    let mut held = Vec::new();
-    let resolver = references::Resolver::new(&index.records);
-    let mut dangling = Vec::new();
-    let mut add = |holder: Holder<'a>, record: &'a dyn Walk| -> Result<(), CodecError> {
-        let mut into = Collect::new(ctx);
-        record.walk(&mut into)?;
-        dangling.extend(
-            resolver
-                .dangling(std::mem::take(&mut into.references))
-                .into_iter()
-                .map(|reference| (holder.record(), reference)),
-        );
+struct Gather<'a, 'v> {
+    ctx: &'v DecodeContext<'v>,
+    resolver: references::Resolver<'a, 'v>,
+    held: Vec<Held<'a>>,
+    dangling: Vec<(&'a str, Reference<'a>)>,
+}
+
+impl<'a> Gather<'a, '_> {
+    fn walk(&mut self, id: &'a str, record: &'a impl Walk) -> Result<Collect<'a>, CodecError> {
+        let mut into = Collect::default();
+        record.walk(self.ctx, &mut into)?;
+        let dangling = self.resolver.dangling(std::mem::take(&mut into.references));
+        self.dangling
+            .extend(dangling.into_iter().map(|reference| (id, reference)));
+        Ok(into)
+    }
+
+    fn add(&mut self, holder: Holder<'a>, record: &'a impl Walk) -> Result<(), CodecError> {
+        let into = self.walk(holder.record(), record)?;
         if !into.selections.is_empty()
             || !into.constructions.is_empty()
             || !into.native_frames.is_empty()
             || !into.dimensions.is_empty()
             || !into.unread.is_empty()
+            || !into.repeated_keys.is_empty()
         {
-            held.push(Held {
+            self.held.push(Held {
                 holder,
                 selections: into.selections,
                 constructions: into.constructions,
                 native_frames: into.native_frames,
                 dimensions: into.dimensions,
                 unread: into.unread,
+                repeated_keys: into.repeated_keys,
             });
         }
         Ok(())
+    }
+}
+
+fn collect<'a>(
+    ctx: &DecodeContext<'_>,
+    ir: &'a CadIr,
+    index: &DesignIndex<'a>,
+) -> Result<Walked<'a>, CodecError> {
+    let design = &ir.design;
+    let mut gather = Gather {
+        ctx,
+        resolver: references::Resolver::new(&index.records),
+        held: Vec::new(),
+        dangling: Vec::new(),
     };
     let owned_by_sketch =
         |sketch: &'a str, record: &'a str| match index.records.sketches.get(sketch) {
@@ -244,42 +253,42 @@ fn collect<'a>(
             },
         };
     for feature in &design.features {
-        add(Holder::Definition(feature), feature)?;
+        gather.add(Holder::Definition(feature), feature)?;
     }
     for sketch in &design.sketches {
         let holder = Holder::Owned {
             feature: sketch.owner.as_str(),
             record: sketch.id.as_str(),
         };
-        add(holder, sketch)?;
+        gather.add(holder, sketch)?;
     }
     for sketch in &design.spatial_sketches {
         let holder = Holder::Owned {
             feature: sketch.owner.as_str(),
             record: sketch.id.as_str(),
         };
-        add(holder, sketch)?;
+        gather.add(holder, sketch)?;
     }
     for entity in &design.sketch_entities {
-        add(
+        gather.add(
             owned_by_sketch(entity.sketch.as_str(), entity.id.as_str()),
             entity,
         )?;
     }
     for constraint in &design.sketch_constraints {
-        add(
+        gather.add(
             owned_by_sketch(constraint.sketch.as_str(), constraint.id.as_str()),
             constraint,
         )?;
     }
     for entity in &design.spatial_sketch_entities {
-        add(
+        gather.add(
             owned_by_spatial(entity.sketch.as_str(), entity.id.as_str()),
             entity,
         )?;
     }
     for constraint in &design.spatial_sketch_constraints {
-        add(
+        gather.add(
             owned_by_spatial(constraint.sketch.as_str(), constraint.id.as_str()),
             constraint,
         )?;
@@ -295,31 +304,31 @@ fn collect<'a>(
                 scope: Some(&parameter.scope),
             },
         };
-        add(holder, parameter)?;
+        gather.add(holder, parameter)?;
     }
     for program in &design.programs {
         let holder = Holder::Record {
             record: program.id.as_str(),
             scope: Some(&program.scope),
         };
-        add(holder, program)?;
+        gather.add(holder, program)?;
     }
     for rule in &design.sheet_metal_rules {
         let holder = Holder::Record {
             record: rule.id.as_str(),
             scope: Some(&rule.scope),
         };
-        add(holder, rule)?;
+        gather.add(holder, rule)?;
     }
     for configuration in &design.configurations {
         let holder = Holder::Record {
             record: configuration.id.as_str(),
             scope: Some(&configuration.scope),
         };
-        add(holder, configuration)?;
+        gather.add(holder, configuration)?;
         for (feature, definition) in definitions(&configuration.overrides) {
             let record = configuration.id.as_str();
-            add(Holder::Owned { feature, record }, definition)?;
+            gather.add(Holder::Owned { feature, record }, definition)?;
         }
     }
     for arrangement in &design.arrangements {
@@ -327,10 +336,10 @@ fn collect<'a>(
             record: arrangement.id.as_str(),
             scope: Some(&arrangement.scope),
         };
-        add(holder, arrangement)?;
+        gather.add(holder, arrangement)?;
         for (feature, definition) in definitions(&arrangement.overrides) {
             let record = arrangement.id.as_str();
-            add(Holder::Owned { feature, record }, definition)?;
+            gather.add(Holder::Owned { feature, record }, definition)?;
         }
     }
     for container in &design.containers {
@@ -339,35 +348,27 @@ fn collect<'a>(
             record: id,
             scope: index.scope_of(MemberKey::Container(id)),
         };
-        add(holder, container)?;
+        gather.add(holder, container)?;
     }
     for scope in &design.scopes {
         let holder = Holder::Record {
             record: scope.definition.as_str(),
             scope: Some(&scope.definition),
         };
-        add(holder, scope)?;
+        gather.add(holder, scope)?;
     }
     for publication in &design.publications {
-        let mut into = Collect::new(ctx);
-        publication.walk(&mut into)?;
-        dangling.extend(
-            resolver
-                .dangling(into.references)
-                .into_iter()
-                .map(|reference| (publication.id.as_str(), reference)),
-        );
+        gather.walk(publication.id.as_str(), publication)?;
     }
-    Ok((held, dangling))
+    Ok((gather.held, gather.dangling))
 }
 
-/// The definition of each feature that `overrides` state one of.
 fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDefinition)> {
     let states = overrides.features.iter();
     states.filter_map(|(feature, state)| Some((feature.as_str(), state.definition.as_ref()?)))
 }
 
-fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
+pub(super) fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
     record_finding(
         findings,
         Check::Design,

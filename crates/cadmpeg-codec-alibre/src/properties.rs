@@ -1,0 +1,526 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The `PROP_DATA` stream and document-level properties from `STEP_DATA`.
+//!
+//! `PROP_DATA` is a flat sequence of length-prefixed property records with no
+//! header and no record count. Each record holds a big-endian 16-bit UTF-8 key,
+//! three little-endian 32-bit integers (`flags`, value type code, and value
+//! count), and `count` values:
+//!
+//! - type `10`: little-endian `i32`
+//! - type `20`: big-endian 16-bit length and UTF-8 bytes
+//! - type `30`: little-endian `f64`
+//! - type `-1` with count `0`: empty list
+//!
+//! Entries with `flags == 1` mirror `STEP_DATA` `PROFILE` pairs (and
+//! `HATCHPATTERN` attribute 1 for `Hatch Pattern Name`). Entries with
+//! `flags == -111` (`__ConstituentMinorVersions`) mirror `STEP_DATA`
+//! `__ConstituentMinorVersions\...` pairs. Entries with `flags == 0` hold
+//! document provenance metadata (timestamps, authors, version comment) and
+//! transfer-size bookkeeping (`TotalSize`, `TransferSize`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::View;
+
+use crate::container::DocumentKind;
+use crate::part21::{Part21, Value};
+
+const TYPE_INT: i32 = 10;
+const TYPE_STRING: i32 = 20;
+const TYPE_REAL: i32 = 30;
+const TYPE_EMPTY: i32 = -1;
+
+const FLAGS_META: i32 = 0;
+const FLAGS_PROFILE: i32 = 1;
+const FLAGS_CONSTITUENTS: i32 = -111;
+
+const REAL_TOLERANCE: f64 = 1e-12;
+
+#[derive(Debug, Clone, PartialEq)]
+enum PropValue<'a> {
+    Int(i32),
+    String(&'a str),
+    Real(f64),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Entry<'a> {
+    flags: i32,
+    values: Vec<PropValue<'a>>,
+}
+
+/// Document-level product identity fields read from `STEP_DATA`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct StepDocumentProperties {
+    pub(crate) source_name: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) part_number: Option<String>,
+}
+
+/// Document provenance metadata projected from `PROP_DATA`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct PropMetadata {
+    pub(crate) attributes: BTreeMap<String, String>,
+}
+
+fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
+    let mut entries = BTreeMap::new();
+    while stream.remaining() > 0 {
+        let key_len = usize::from(stream.u16_be()?);
+        let key = std::str::from_utf8(stream.take(key_len)?).ok()?;
+        let flags = stream.i32_le()?;
+        let vtype = stream.i32_le()?;
+        let raw_count = stream.i32_le()?;
+        let count = usize::try_from(raw_count).ok()?;
+        let values = match vtype {
+            TYPE_EMPTY if count == 0 => Vec::new(),
+            TYPE_INT => {
+                let count = stream.counted(u64::try_from(count).ok()?, 4)?.get();
+                let mut out = Vec::with_capacity(count);
+                for _ in 0..count {
+                    out.push(PropValue::Int(stream.i32_le()?));
+                }
+                out
+            }
+            TYPE_STRING => {
+                let count = stream.counted(u64::try_from(count).ok()?, 2)?.get();
+                let mut out = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let len = usize::from(stream.u16_be()?);
+                    let text = std::str::from_utf8(stream.take(len)?).ok()?;
+                    out.push(PropValue::String(text));
+                }
+                out
+            }
+            TYPE_REAL => {
+                let count = stream.counted(u64::try_from(count).ok()?, 8)?.get();
+                let mut out = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let value = stream.f64_le()?;
+                    if !value.is_finite() {
+                        return None;
+                    }
+                    out.push(PropValue::Real(value));
+                }
+                out
+            }
+            _ => return None,
+        };
+        if entries.insert(key, Entry { flags, values }).is_some() {
+            return None;
+        }
+    }
+    Some(entries)
+}
+
+fn single_string<'a>(entry: &'a Entry<'a>, expected_flags: i32) -> Option<&'a str> {
+    if entry.flags != expected_flags {
+        return None;
+    }
+    match entry.values.as_slice() {
+        [PropValue::String(text)] => Some(*text),
+        _ => None,
+    }
+}
+
+fn single_int(entry: &Entry<'_>, expected_flags: i32) -> Option<i32> {
+    if entry.flags != expected_flags {
+        return None;
+    }
+    match entry.values.as_slice() {
+        [PropValue::Int(value)] => Some(*value),
+        _ => None,
+    }
+}
+
+fn single_real(entry: &Entry<'_>, expected_flags: i32) -> Option<f64> {
+    if entry.flags != expected_flags {
+        return None;
+    }
+    match entry.values.as_slice() {
+        [PropValue::Real(value)] => Some(*value),
+        _ => None,
+    }
+}
+
+fn unique_profile_pair<'a>(part: &'a Part21, class: &str, name: &str) -> Option<&'a Value> {
+    let mut found = part
+        .instances
+        .values()
+        .filter(|instance| instance.name == "PROFILE")
+        .filter_map(|profile| profile.arg(0).and_then(Value::refs))
+        .flatten()
+        .filter_map(|id| part.of(id, class))
+        .filter(|pair| pair.arg(0).and_then(Value::as_str) == Some(name))
+        .filter_map(|pair| pair.arg(1));
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
+}
+
+fn unique_hatch_pattern_description(part: &Part21) -> Option<&str> {
+    let mut found = part
+        .instances
+        .values()
+        .filter(|instance| instance.name == "HATCHPATTERN")
+        .filter_map(|pattern| pattern.arg(1).and_then(Value::as_str));
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
+}
+
+fn step_constituent_minor_versions(part: &Part21) -> BTreeSet<String> {
+    const PREFIX: &str = "__ConstituentMinorVersions\\";
+    part.instances
+        .values()
+        .filter(|instance| instance.name == "PROFILE")
+        .filter_map(|profile| profile.arg(0).and_then(Value::refs))
+        .flatten()
+        .filter_map(|id| part.of(id, "STRINGVALUEPAIR"))
+        .filter_map(|pair| {
+            let key = pair.arg(0).and_then(Value::as_str)?.strip_prefix(PREFIX)?;
+            let value = pair.arg(1).and_then(Value::as_str)?;
+            Some(format!("{key}:?/{value}"))
+        })
+        .collect()
+}
+
+fn is_ascii_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Read product identity fields (`source_name`, `description`, `part_number`)
+/// from the `STEP_DATA` records of a part or assembly.
+pub(crate) fn step_document_properties(part: &Part21) -> StepDocumentProperties {
+    let source_name = part
+        .instances
+        .values()
+        .find_map(|instance| match instance.name.as_str() {
+            "DESIGNPART" | "DESIGNASSEMBLY" => instance.arg(18).and_then(Value::as_ref),
+            _ => None,
+        })
+        .and_then(|id| part.of(id, "PRODUCT"))
+        .and_then(|product| product.arg(1))
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let description = unique_profile_pair(part, "STRINGVALUEPAIR", "description")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let part_number = unique_profile_pair(part, "STRINGVALUEPAIR", "number")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    StepDocumentProperties {
+        source_name,
+        description,
+        part_number,
+    }
+}
+
+/// Parse `PROP_DATA`, verify every mirrored property against `STEP_DATA`, and
+/// return the projected metadata attributes when every byte and entry of the
+/// stream is accounted for. Returns `None` if any entry is unread, unknown, or
+/// disagrees with `STEP_DATA`.
+pub(crate) fn read_and_verify(
+    stream: View<'_>,
+    part: &Part21,
+    kind: DocumentKind,
+) -> Option<PropMetadata> {
+    let entries = parse(stream)?;
+    if entries.is_empty() {
+        return None;
+    }
+    let mut attributes = BTreeMap::new();
+    let mut total_size: Option<&str> = None;
+    let mut transfer_size: Option<&str> = None;
+
+    for (key, entry) in &entries {
+        match *key {
+            "Creation_Time"
+            | "Last_Modification_Time"
+            | "Last_Accessed_Time"
+            | "Creation_Author"
+            | "Last_Modification_Author"
+            | "Last_Accessed_Author"
+            | "Version_Comment" => {
+                let value = single_string(entry, FLAGS_META)?;
+                if !value.is_empty() {
+                    attributes.insert(key.to_ascii_lowercase(), value.to_owned());
+                }
+            }
+            "TotalSize" => {
+                let value = single_string(entry, FLAGS_META)?;
+                if !is_ascii_digits(value) {
+                    return None;
+                }
+                total_size = Some(value);
+            }
+            "TransferSize" => {
+                let value = single_string(entry, FLAGS_META)?;
+                if !is_ascii_digits(value) {
+                    return None;
+                }
+                transfer_size = Some(value);
+            }
+            "name" | "number" | "description" | "Hatch Category" => {
+                let value = single_string(entry, FLAGS_PROFILE)?;
+                let step = unique_profile_pair(part, "STRINGVALUEPAIR", key)?.as_str()?;
+                if value != step {
+                    return None;
+                }
+            }
+            "__MinorVersionNumber" => {
+                let value = single_string(entry, FLAGS_PROFILE)?;
+                let step = unique_profile_pair(part, "STRINGVALUEPAIR", key)?.as_str()?;
+                if value != step {
+                    return None;
+                }
+                if !value.is_empty() {
+                    attributes.insert("minor_version_number".to_owned(), value.to_owned());
+                }
+            }
+            "stepFileVersion" => {
+                let value = single_string(entry, FLAGS_PROFILE)?;
+                let step = unique_profile_pair(part, "STRINGVALUEPAIR", key)?.as_str()?;
+                if value != step {
+                    return None;
+                }
+                if kind == DocumentKind::Part && !value.is_empty() {
+                    attributes.insert("step_file_version".to_owned(), value.to_owned());
+                }
+            }
+            "Hatch Pattern Name" => {
+                let value = single_string(entry, FLAGS_PROFILE)?;
+                if value != unique_hatch_pattern_description(part)? {
+                    return None;
+                }
+            }
+            "subType"
+            | "secureObjectType"
+            | "snapshot_outdated"
+            | "Hatching Color"
+            | "Hatching Line Weight" => {
+                let value = single_int(entry, FLAGS_PROFILE)?;
+                let step = unique_profile_pair(part, "INTEGERVALUEPAIR", key)?.as_int()?;
+                if i64::from(value) != step {
+                    return None;
+                }
+            }
+            "Hatching Angle" | "Hatching Scale" => {
+                let value = single_real(entry, FLAGS_PROFILE)?;
+                let step = unique_profile_pair(part, "REALVALUEPAIR", key)?.as_real()?;
+                if (value - step).abs() > REAL_TOLERANCE * value.abs().max(step.abs()).max(1.0) {
+                    return None;
+                }
+            }
+            "__ConstituentMinorVersions" => {
+                if entry.flags != FLAGS_CONSTITUENTS {
+                    return None;
+                }
+                let prop_set: BTreeSet<String> = entry
+                    .values
+                    .iter()
+                    .map(|value| match value {
+                        PropValue::String(text) => Some((*text).to_owned()),
+                        _ => None,
+                    })
+                    .collect::<Option<_>>()?;
+                if prop_set.len() != entry.values.len() {
+                    return None;
+                }
+                if prop_set != step_constituent_minor_versions(part) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    if let (Some(total), Some(transfer)) = (total_size, transfer_size) {
+        if total != transfer {
+            return None;
+        }
+    }
+
+    Some(PropMetadata { attributes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    fn push_str(out: &mut Vec<u8>, text: &str) {
+        out.extend_from_slice(&u16::try_from(text.len()).unwrap().to_be_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+
+    fn push_string_entry(out: &mut Vec<u8>, key: &str, flags: i32, values: &[&str]) {
+        push_str(out, key);
+        out.extend_from_slice(&flags.to_le_bytes());
+        if values.is_empty() && flags == FLAGS_CONSTITUENTS {
+            out.extend_from_slice(&TYPE_EMPTY.to_le_bytes());
+            out.extend_from_slice(&0_i32.to_le_bytes());
+            return;
+        }
+        out.extend_from_slice(&TYPE_STRING.to_le_bytes());
+        out.extend_from_slice(&i32::try_from(values.len()).unwrap().to_le_bytes());
+        for value in values {
+            push_str(out, value);
+        }
+    }
+
+    fn push_int_entry(out: &mut Vec<u8>, key: &str, flags: i32, value: i32) {
+        push_str(out, key);
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&TYPE_INT.to_le_bytes());
+        out.extend_from_slice(&1_i32.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_real_entry(out: &mut Vec<u8>, key: &str, flags: i32, value: f64) {
+        push_str(out, key);
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&TYPE_REAL.to_le_bytes());
+        out.extend_from_slice(&1_i32.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn parse_step(text: &str) -> Part21 {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        crate::part21::parse(&ctx, text.as_bytes()).unwrap()
+    }
+
+    fn sample_step() -> Part21 {
+        parse_step(
+            "DATA;
+#1=PROFILE((#2,#3,#4,#5,#6,#7,#8,#9,#10,#11,#12,#13));
+#2=STRINGVALUEPAIR('name','widget');
+#3=STRINGVALUEPAIR('number','PN-42');
+#4=STRINGVALUEPAIR('description','Bracket');
+#5=INTEGERVALUEPAIR('subType',1);
+#6=STRINGVALUEPAIR('__MinorVersionNumber','1');
+#7=STRINGVALUEPAIR('stepFileVersion','PRODUCTVERSION 28,1,1,28227');
+#8=INTEGERVALUEPAIR('secureObjectType',2);
+#9=STRINGVALUEPAIR('Hatch Category','Material');
+#10=REALVALUEPAIR('Hatching Angle',0.);
+#11=REALVALUEPAIR('Hatching Scale',1.);
+#12=INTEGERVALUEPAIR('Hatching Color',-16777216);
+#13=INTEGERVALUEPAIR('Hatching Line Weight',1);
+#14=HATCHPATTERN('ANSI31','ANSI31 Full',());
+#15=PRODUCT('','widget','',());
+#16=DESIGNPART('',(),(),$,$,$,$,(),0,$,2,2,1,1,(),(),(),$,#15,(),$,$,0,0,0,.F.,(),$,3,$);
+ENDSEC;",
+        )
+    }
+
+    fn sample_prop_bytes() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_string_entry(&mut bytes, "TotalSize", FLAGS_META, &["1024"]);
+        push_string_entry(&mut bytes, "TransferSize", FLAGS_META, &["1024"]);
+        push_string_entry(
+            &mut bytes,
+            "Creation_Time",
+            FLAGS_META,
+            &["01 Jan 2026 00:00:00 GMT"],
+        );
+        push_string_entry(&mut bytes, "Creation_Author", FLAGS_META, &["author"]);
+        push_string_entry(&mut bytes, "Version_Comment", FLAGS_META, &["initial"]);
+        push_string_entry(&mut bytes, "name", FLAGS_PROFILE, &["widget"]);
+        push_string_entry(&mut bytes, "number", FLAGS_PROFILE, &["PN-42"]);
+        push_string_entry(&mut bytes, "description", FLAGS_PROFILE, &["Bracket"]);
+        push_int_entry(&mut bytes, "subType", FLAGS_PROFILE, 1);
+        push_string_entry(&mut bytes, "__MinorVersionNumber", FLAGS_PROFILE, &["1"]);
+        push_string_entry(
+            &mut bytes,
+            "stepFileVersion",
+            FLAGS_PROFILE,
+            &["PRODUCTVERSION 28,1,1,28227"],
+        );
+        push_int_entry(&mut bytes, "secureObjectType", FLAGS_PROFILE, 2);
+        push_string_entry(&mut bytes, "Hatch Category", FLAGS_PROFILE, &["Material"]);
+        push_string_entry(
+            &mut bytes,
+            "Hatch Pattern Name",
+            FLAGS_PROFILE,
+            &["ANSI31 Full"],
+        );
+        push_real_entry(&mut bytes, "Hatching Angle", FLAGS_PROFILE, 0.0);
+        push_real_entry(&mut bytes, "Hatching Scale", FLAGS_PROFILE, 1.0);
+        push_int_entry(&mut bytes, "Hatching Color", FLAGS_PROFILE, -16_777_216);
+        push_int_entry(&mut bytes, "Hatching Line Weight", FLAGS_PROFILE, 1);
+        push_string_entry(
+            &mut bytes,
+            "__ConstituentMinorVersions",
+            FLAGS_CONSTITUENTS,
+            &[],
+        );
+        bytes
+    }
+
+    #[test]
+    fn verified_prop_data_projects_metadata_and_step_identity() {
+        let part = sample_step();
+        let identity = step_document_properties(&part);
+        assert_eq!(identity.source_name.as_deref(), Some("widget"));
+        assert_eq!(identity.part_number.as_deref(), Some("PN-42"));
+        assert_eq!(identity.description.as_deref(), Some("Bracket"));
+
+        let bytes = sample_prop_bytes();
+        let meta = read_and_verify(View::over_retained(&bytes), &part, DocumentKind::Part)
+            .expect("verified PROP_DATA");
+        assert_eq!(
+            meta.attributes.get("creation_time").map(String::as_str),
+            Some("01 Jan 2026 00:00:00 GMT")
+        );
+        assert_eq!(
+            meta.attributes.get("creation_author").map(String::as_str),
+            Some("author")
+        );
+        assert_eq!(
+            meta.attributes.get("version_comment").map(String::as_str),
+            Some("initial")
+        );
+        assert_eq!(
+            meta.attributes
+                .get("minor_version_number")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            meta.attributes.get("step_file_version").map(String::as_str),
+            Some("PRODUCTVERSION 28,1,1,28227")
+        );
+    }
+
+    #[test]
+    fn unknown_key_or_step_mismatch_refuses_prop_data() {
+        let part = sample_step();
+        let mut with_extra = sample_prop_bytes();
+        push_string_entry(&mut with_extra, "CustomProperty", FLAGS_PROFILE, &["value"]);
+        assert!(
+            read_and_verify(View::over_retained(&with_extra), &part, DocumentKind::Part).is_none()
+        );
+
+        let mut wrong_subtype = sample_prop_bytes();
+        let last_int = wrong_subtype
+            .windows(b"subType".len())
+            .position(|window| window == b"subType")
+            .unwrap();
+        wrong_subtype[last_int + b"subType".len() + 12] = 9;
+        assert!(read_and_verify(
+            View::over_retained(&wrong_subtype),
+            &part,
+            DocumentKind::Part
+        )
+        .is_none());
+
+        let mut truncated = sample_prop_bytes();
+        truncated.pop();
+        assert!(
+            read_and_verify(View::over_retained(&truncated), &part, DocumentKind::Part).is_none()
+        );
+    }
+}

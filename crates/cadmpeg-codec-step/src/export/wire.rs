@@ -2,17 +2,11 @@
 //! Connected wire carriers, using vertex identities rather than coordinates.
 
 use crate::writer::Ref;
+use cadmpeg_ir::disjoint_set::root;
 use cadmpeg_ir::topology::Edge;
 use std::collections::HashMap;
 
 pub(super) fn connected_components(edges: &[(Ref, &Edge)]) -> Vec<Vec<Ref>> {
-    fn root(parents: &mut [usize], mut index: usize) -> usize {
-        while parents[index] != index {
-            parents[index] = parents[parents[index]];
-            index = parents[index];
-        }
-        index
-    }
     let mut parents = (0..edges.len()).collect::<Vec<_>>();
     let mut ranks = vec![0u8; edges.len()];
     let mut vertices = HashMap::new();

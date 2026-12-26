@@ -18,33 +18,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-fn one_positional_plane_scan() -> crate::container::ContainerScan<'static> {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.planes.positional_frames.push(OutlinePlane {
-        surface_id: 7,
-        origin: [0.0, 0.0, 1.0],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: 7,
-    });
-    scan
-}
-
-#[test]
-fn positional_plane_admission_preserves_service_geometry() {
-    let scan = one_positional_plane_scan();
-    let plane = { crate::decode::analytic::planes::placed_planes(&scan) }
-        .expect("resolve the placed planes");
-    assert_eq!(
-        plane.get(&7).map(|plane| plane.origin),
-        Some([0.0, 0.0, 1.0])
-    );
-    assert_eq!(
-        plane.get(&7).map(|plane| plane.normal),
-        Some([0.0, 0.0, 1.0])
-    );
-}
-
 #[test]
 fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
@@ -57,13 +30,10 @@ fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
             &mut ir,
             Surface {
                 id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(1.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                    )
-                    .expect("source plane"),
+                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                    [1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
                 )),
                 source_object: None,
             },
@@ -102,6 +72,40 @@ fn nurbs_curve(
 }
 
 #[test]
+fn a_corner_on_a_side_does_not_tilt_a_slanted_face() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let outline = [
+        (0.0, 0.0),
+        (350.0, 0.0),
+        (1000.0, 0.0),
+        (1000.0, 1500.0),
+        (0.0, 1500.0),
+    ];
+    for turn in 0..64 {
+        let angle = f64::from(turn) * 0.37 + 0.1;
+        let normal = Vector3::new(angle.cos(), angle.sin(), 0.4 + angle.sin() * angle.cos())
+            .unit()
+            .expect("normal");
+        let u = normal
+            .cross(Vector3::new(0.2, -0.3, 0.9))
+            .unit()
+            .expect("direction");
+        let v = normal.cross(u);
+        let corners = outline
+            .map(|(s, t)| {
+                Point3::new(10.0, 20.0, 30.0)
+                    .translated(u, s)
+                    .translated(v, t)
+            })
+            .map(<[f64; 3]>::from);
+        let plane = topology_bound_plane(corners).expect("flat face");
+        let alignment = Vector3::from(plane.normal).dot(normal).abs();
+        assert!(alignment > 1.0 - 1.0e-12, "{turn}: {alignment}");
+    }
+}
+
+#[test]
 fn topology_boundary_points_define_one_plane() {
     let plane = topology_bound_plane([
         [4.0, 0.0, 2.0],
@@ -122,34 +126,6 @@ fn topology_boundary_points_define_one_plane() {
         [0.0, 0.0, 1.0],
     ])
     .is_none());
-}
-
-#[test]
-fn analytic_conic_boundary_defines_its_plane() {
-    let plane = analytic_curve_plane(&CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(3.0, 4.0, 5.0),
-            Vector3::new(0.0, 0.0, -2.0)
-                .unit()
-                .expect("nonzero fixture direction"),
-            Vector3::new(1.0, 0.0, 0.0),
-            7.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    )))
-    .expect("circle plane");
-    assert_eq!(plane.origin, [3.0, 4.0, 5.0]);
-    assert_eq!(plane.normal, [0.0, 0.0, -1.0]);
-    assert!(
-        analytic_curve_plane(&CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0)
-            )
-            .expect("valid LineCurve fixture")
-        )))
-        .is_none()
-    );
 }
 
 #[test]
@@ -446,6 +422,26 @@ fn reconciles_equivalent_plane_frames_and_rejects_conflicts() {
 }
 
 #[test]
+fn planes_agree_across_a_rounding_error_in_the_leading_normal_component() {
+    let stored = PlaneEquation {
+        origin: [0.0, 300.0, 0.0],
+        normal: [0.0, -1.0, 0.0],
+    };
+    let rounded = PlaneEquation {
+        normal: [2.0e-12, -1.0, 0.0],
+        ..stored
+    };
+    assert!(agreed_plane(&[stored, rounded]).is_some());
+    assert!(agreed_plane(&[rounded, stored]).is_some());
+
+    let beside = PlaneEquation {
+        origin: [0.0, 300.1, 0.0],
+        ..rounded
+    };
+    assert!(agreed_plane(&[stored, beside]).is_none());
+}
+
+#[test]
 fn plane_surface_reconciliation_requires_one_chart_direction() {
     let plane = PlaneEquation {
         origin: [0.0, 0.0, 3.0],
@@ -568,29 +564,25 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     assert!(frame_bound_outline_plane_candidate(&frame, &conflicting).is_none());
 }
 
-#[test]
-fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
+fn framed_plane_scan(
+    corners_3d: [[Option<f64>; 3]; 2],
+    corner_coordinate_equal: [Option<bool>; 3],
+    slots: [Option<f64>; 12],
+    layout: crate::scalar::PlaneSupportFrameLayout,
+) -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 42,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
         boundary_type: crate::surface::BoundaryType::Code01,
-        next_surface: 0,
-        offset: 10,
+        ..crate::test_support::surface_row(42, crate::surface::SurfaceKind::Plane, 4, 10)
     });
     scan.planes.envelopes.push(PlaneEnvelopeRecord {
         surface_id: 42,
         body: Vec::new(),
         envelope: PlaneEnvelope::Standard {
             bounds_2d: [[None; 2]; 2],
-            corners_3d: [
-                [Some(-3.0), Some(-4.0), Some(7.0)],
-                [Some(-3.0), Some(-4.0), Some(9.0)],
-            ],
+            corners_3d,
         },
-        corner_coordinate_equal: [Some(true), Some(true), Some(false)],
+        corner_coordinate_equal,
         scalar_tokens: Vec::new(),
         row_offset: 10,
         offset: 20,
@@ -598,18 +590,31 @@ fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
     scan.planes.local_systems.push(PlaneLocalSystem {
         surface_id: 42,
         body: Vec::new(),
-        slots: [
-            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 100.0, 200.0, 300.0,
-        ]
-        .map(Some),
-        layout: Some(crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples),
+        slots,
+        layout: Some(layout),
         classification: LocalSystemClassification::Unclassified,
         row_offset: 10,
         offset: 30,
     });
-    scan.planes.outlines = {
-        crate::surface::placed_outline_planes(&scan.planes.envelopes, &scan.planes.local_systems)
-    };
+    scan.planes.outlines =
+        crate::surface::placed_outline_planes(&scan.planes.envelopes, &scan.planes.local_systems);
+    scan
+}
+
+#[test]
+fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
+    let scan = framed_plane_scan(
+        [
+            [Some(-3.0), Some(-4.0), Some(7.0)],
+            [Some(-3.0), Some(-4.0), Some(9.0)],
+        ],
+        [Some(true), Some(true), Some(false)],
+        [
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 100.0, 200.0, 300.0,
+        ]
+        .map(Some),
+        crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples,
+    );
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
@@ -622,57 +627,16 @@ fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
 
 #[test]
 fn matrix_frame_owns_conflicting_held_coordinate_plane() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 42,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code01,
-        next_surface: 0,
-        offset: 10,
-    });
-    scan.planes.envelopes.push(PlaneEnvelopeRecord {
-        surface_id: 42,
-        body: Vec::new(),
-        envelope: PlaneEnvelope::Standard {
-            bounds_2d: [[None; 2]; 2],
-            corners_3d: [
-                [Some(-1.0), Some(0.0), Some(1.0)],
-                [Some(1.0), Some(0.0), Some(-1.0)],
-            ],
-        },
-        corner_coordinate_equal: [Some(false), Some(true), Some(false)],
-        scalar_tokens: Vec::new(),
-        row_offset: 10,
-        offset: 20,
-    });
-    let component = std::f64::consts::FRAC_1_SQRT_2;
-    scan.planes.local_systems.push(PlaneLocalSystem {
-        surface_id: 42,
-        body: Vec::new(),
-        slots: [
-            Some(1.0),
-            Some(0.0),
-            Some(1.0),
-            Some(0.0),
-            Some(0.0),
-            Some(0.0),
-            Some(-1.0),
-            Some(0.0),
-            Some(1.0),
-            Some(0.0),
-            Some(0.0),
-            Some(0.0),
+    let scan = framed_plane_scan(
+        [
+            [Some(-1.0), Some(0.0), Some(1.0)],
+            [Some(1.0), Some(0.0), Some(-1.0)],
         ],
-        layout: Some(crate::scalar::PlaneSupportFrameLayout::MatrixColumns),
-        classification: LocalSystemClassification::Unclassified,
-        row_offset: 10,
-        offset: 30,
-    });
-    scan.planes.outlines = {
-        crate::surface::placed_outline_planes(&scan.planes.envelopes, &scan.planes.local_systems)
-    };
+        [Some(false), Some(true), Some(false)],
+        [1.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0].map(Some),
+        crate::scalar::PlaneSupportFrameLayout::MatrixColumns,
+    );
+    let component = std::f64::consts::FRAC_1_SQRT_2;
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");

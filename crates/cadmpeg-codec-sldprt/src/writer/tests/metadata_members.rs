@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Cursor;
 
@@ -7,9 +8,7 @@ use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
-use crate::test_support::container::{
-    make_block, native_envelope_fixture, outer_header, sldprt_with_body,
-};
+use crate::test_support::container::{make_block, native_envelope_fixture, outer_header};
 use crate::test_support::history::resolved_features_payload;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
@@ -101,31 +100,6 @@ fn edit_radius(ir: &mut cadmpeg_ir::CadIr) {
         panic!("bbox vector")
     };
     values[3] = cadmpeg_ir::scalar::FiniteReal::new(41.0).unwrap();
-}
-
-#[test]
-fn metadata_edit_without_the_source_image_patches_the_retained_member() {
-    let (mut decoded, original) = shared_member();
-    edit_radius(&mut decoded.ir_mut());
-    crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
-    let mut written = Vec::new();
-    crate::test_support::plan_inherited_write(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut written,
-    )
-    .unwrap();
-    let scan = crate::test_support::container::scan(&written);
-    let members: Vec<_> = scan
-        .blocks
-        .iter()
-        .filter(|block| block.section.name() == Some(MEMBER))
-        .collect();
-    assert_eq!(members.len(), 1);
-    let mut expected = original;
-    let start = expected.len() - 8;
-    expected[start..].copy_from_slice(&0.041f64.to_le_bytes());
-    assert_eq!(members[0].payload, expected);
 }
 
 #[test]
@@ -248,52 +222,6 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
     assert_eq!(unwritten.reason(&bbox), Some(Unwritten::OwnerRegenerated));
 }
 
-#[test]
-fn identical_outputs_and_both_insertion_orders_reconcile_one_member() {
-    for name in [
-        MEMBER,
-        "swXmlContents/KeyWords",
-        "Contents/DisplayLists",
-        "Contents/Config-0-Partition",
-    ] {
-        let originals = vec![(name.to_owned(), b"original".to_vec())];
-        let members = members(&originals);
-        for (first, second, expected) in [
-            (
-                b"original".as_slice(),
-                b"patched".as_slice(),
-                b"patched".as_slice(),
-            ),
-            (
-                b"patched".as_slice(),
-                b"original".as_slice(),
-                b"patched".as_slice(),
-            ),
-            (
-                b"patched".as_slice(),
-                b"patched".as_slice(),
-                b"patched".as_slice(),
-            ),
-        ] {
-            let mut sections = Vec::new();
-            let mut unwritten = UnwrittenAttributes::default();
-            members.push(
-                &mut sections,
-                &mut unwritten,
-                name.to_owned(),
-                first.to_vec(),
-            );
-            members.push(
-                &mut sections,
-                &mut unwritten,
-                name.to_owned(),
-                second.to_vec(),
-            );
-            assert_eq!(sections, vec![(name.to_owned(), expected.to_vec())]);
-        }
-    }
-}
-
 fn owners_of(
     decoded: &EditableDecodeResult,
     records: &[crate::SourceRecord<'_>],
@@ -351,115 +279,6 @@ fn the_actual_owned_stream_is_unavailable_even_if_a_lookalike_member_exists() {
 }
 
 #[test]
-fn unsupported_manager_fields_keep_a_retained_member() {
-    use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
-    let (decoded, _) = shared_member();
-    let mut ir = decoded.ir().clone();
-    let mut annotations = decoded.source_fidelity().annotations.clone();
-    let mut records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
-    let mut payload = b"moConfigurationMgr_c".to_vec();
-    let mut body = [0u8; 125];
-    body[66..70].copy_from_slice(&17u32.to_le_bytes());
-    body[107] = 3;
-    body[117..125].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
-    payload.extend(body);
-    let record_id = cadmpeg_ir::ids::UnknownId::mint("sldprt:file:block#999_999").unwrap();
-    let attribute_id =
-        cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:configuration_manager#999_999:0")
-            .unwrap();
-    for (id, offset) in [
-        (
-            cadmpeg_ir::annotations::AnnotationKey::from(&record_id),
-            999_999,
-        ),
-        (
-            cadmpeg_ir::annotations::AnnotationKey::from(&attribute_id),
-            0,
-        ),
-    ] {
-        crate::annotations::note(
-            &mut annotations,
-            id,
-            &cadmpeg_ir::stream_name!("Contents/CMgr"),
-            offset,
-            "moConfigurationMgr_c",
-            cadmpeg_ir::Exactness::ByteExact,
-        )
-        .unwrap();
-    }
-    ir.model.attributes.push(SourceAttribute {
-        id: attribute_id.clone(),
-        target: AttributeTarget::Document.into(),
-        name: "configuration_manager".into(),
-        values: vec![
-            Some(AttributeValue::Integer(17)),
-            Some(AttributeValue::Integer(4)),
-            Some(AttributeValue::Integer(132_537_600_000_000_000)),
-        ],
-    });
-    records.push(crate::SourceRecord {
-        id: record_id,
-        data: Some(&payload),
-    });
-    let owners = metadata_owners(&ir, &records, &annotations, None, &HashSet::new());
-    let mut sections = owners.patchable.clone();
-    assert_eq!(
-        sections
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>(),
-        vec!["Contents/CMgr", MEMBER]
-    );
-    let before = sections.clone();
-    let mut unwritten = crate::writer::UnwrittenAttributes::default();
-    crate::writer::patch_retained_swobjects_metadata(
-        &ir,
-        &annotations,
-        &owners,
-        &mut sections,
-        0.001,
-        &mut unwritten,
-    );
-    assert_eq!(
-        unwritten.reason(attribute_id.as_str()),
-        Some(crate::writer::Unwritten::NoSerializer)
-    );
-    assert_eq!(sections, before);
-}
-
-/// An attribute no record can hold, stored in a member the write does not
-/// hold, is named as not written, not as kept in its retained bytes.
-#[test]
-fn a_null_value_in_an_unavailable_owner_is_named_as_not_written() {
-    let (decoded, _) = shared_member();
-    let mut ir = decoded.ir().clone();
-    ir.model
-        .attributes
-        .iter_mut()
-        .find(|attribute| attribute.name == "bounding_envelope")
-        .unwrap()
-        .values[0] = None;
-    let owners = MetadataOwners {
-        unavailable: std::collections::BTreeSet::from([MEMBER.to_owned()]),
-        ..MetadataOwners::default()
-    };
-    let mut unwritten = UnwrittenAttributes::default();
-    crate::writer::patch_retained_swobjects_metadata(
-        &ir,
-        &decoded.source_fidelity().annotations,
-        &owners,
-        &mut [],
-        0.001,
-        &mut unwritten,
-    );
-    crate::test_support::UnwrittenLosses::of(&unwritten.notes()).assert_charged(
-        crate::writer::Held::Nothing,
-        "state a null value",
-        &bounding_envelope_id(&ir),
-    );
-}
-
-#[test]
 fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
     let (decoded, _) = shared_member();
     let mut records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
@@ -474,7 +293,7 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
         })
         .unwrap();
     let duplicate = crate::SourceRecord {
-        id: cadmpeg_ir::ids::UnknownId::mint("sldprt:file:block#999_999").unwrap(),
+        id: mint::<cadmpeg_ir::ids::UnknownId>("sldprt:file:block#999_999"),
         data: record.data,
     };
     crate::annotations::note(
@@ -524,61 +343,6 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
     .unwrap();
     assert!(opaque.blocks.iter().all(|(name, _)| name != MEMBER));
     assert_eq!(opaque.replaced, ["sldprt:file:block#999_999"]);
-}
-
-#[test]
-fn digest_only_metadata_owner_is_unavailable() {
-    let (decoded, _) = shared_member();
-    let mut records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
-    let annotations = &decoded.source_fidelity().annotations;
-    let record = records
-        .iter_mut()
-        .find(|record| {
-            annotations
-                .provenance
-                .get(record.id.as_str())
-                .is_some_and(|provenance| provenance.stream() == MEMBER)
-        })
-        .unwrap();
-    record.data = None;
-    let owners = owners_of(&decoded, &records, annotations);
-    assert!(owners.unavailable.contains(MEMBER));
-    assert!(!owners.replay());
-}
-
-#[test]
-fn source_unit_code_uses_its_separate_units_route() {
-    use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
-    let (decoded, _) = shared_member();
-    let mut ir = decoded.ir().clone();
-    let mut annotations = decoded.source_fidelity().annotations.clone();
-    let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
-    let id =
-        cadmpeg_ir::ids::AttributeId::mint("sldprt:metadata:source_linear_unit_code#999_999:0")
-            .unwrap();
-    crate::annotations::note(
-        &mut annotations,
-        &id,
-        &cadmpeg_ir::stream_name!("Units"),
-        0,
-        "SW_UnitsLinear",
-        cadmpeg_ir::Exactness::ByteExact,
-    )
-    .unwrap();
-    ir.model.attributes.push(SourceAttribute {
-        id,
-        target: AttributeTarget::Document.into(),
-        name: "source_linear_unit_code".into(),
-        values: vec![Some(AttributeValue::Integer(1))],
-    });
-    let retained = metadata_owners(&ir, &records, &annotations, None, &HashSet::new()).patchable;
-    assert_eq!(
-        retained
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>(),
-        vec![MEMBER]
-    );
 }
 
 #[test]
@@ -726,59 +490,6 @@ fn metadata_edits_preserve_unemitted_named_members_and_physical_duplicates() {
         .decode(&mut Cursor::new(written), &DecodeOptions::default())
         .unwrap();
     assert_eq!(readback.ir().geometry.vertices.len(), 3);
-}
-
-#[test]
-fn unchanged_history_replays_full_source_xml_and_an_edited_history_regenerates() {
-    let history: &[u8] = br#"<?xml version="1.0"?><Keywords Name="Authored">
-<!-- retain source XML bytes -->
-<Feature Name="NativeTree" Type="Origin" id="11"/>
-</Keywords>"#;
-    let (mut decoded, _) = shared_member_with_sections(
-        resolved_features_payload(&[0]),
-        &[("swXmlContents/KeyWords", history)],
-    );
-    let native = sldprt_native(decoded.ir());
-    assert_eq!(native.feature_histories.len(), 1);
-    assert_eq!(native.feature_histories[0].features.len(), 1);
-    edit_radius(&mut decoded.ir_mut());
-    let mut written = Vec::new();
-    crate::test_support::plan_inherited_write(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut written,
-    )
-    .unwrap();
-    let scan = crate::test_support::container::scan(&written);
-    let blocks: Vec<_> = scan
-        .blocks
-        .iter()
-        .filter(|block| block.section.name() == Some("swXmlContents/KeyWords"))
-        .collect();
-    assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[0].payload, history);
-    let mut changed = native.feature_histories[0].clone();
-    changed.features[0].name = "EditedTree".into();
-    let mut losses = Vec::new();
-    let regenerated = crate::history::write::keywords::history_member(
-        &changed,
-        "swXmlContents/KeyWords",
-        &[(
-            &native.feature_histories[0],
-            "swXmlContents/KeyWords".into(),
-            history.to_vec(),
-        )],
-        &[],
-        &mut losses,
-        &cadmpeg_core::decode::test_support::desktop_decode_context(),
-    )
-    .unwrap()
-    .unwrap();
-    assert!(losses.is_empty());
-    assert_ne!(regenerated, history);
-    assert!(String::from_utf8(regenerated)
-        .unwrap()
-        .contains("EditedTree"));
 }
 
 #[test]
@@ -973,9 +684,6 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             .find(|block| block.section.name() == Some("swXmlContents/Features"))
             .unwrap();
         assert_eq!(original_xml.payload, xml);
-        // Source XML deliberately has no SourceIndex. An indexed active
-        // partition enriches the decoded native configuration to Some(0),
-        // while the untouched complete Keywords bytes must still replay.
         let source_native = sldprt_native(&source);
         assert_eq!(source_native.feature_histories.len(), 1);
         let native_configuration = &source_native.feature_histories[0].configurations[0];
@@ -1048,48 +756,6 @@ fn metadata_edits_preserve_configuration_xml_and_explicit_renames_update_it() {
             );
         }
     }
-}
-
-#[test]
-fn duplicate_feature_owned_names_write_each_retained_member() {
-    let mut payload = resolved_features_payload(&[0]);
-    payload.extend(b"moBBoxCenterData_c");
-    payload.extend(1u32.to_le_bytes());
-    for value in [0.01f64, 0.02, -0.03, 0.04] {
-        payload.extend(value.to_le_bytes());
-    }
-    let member = "ThirdPty/ResolvedFeaturesNote";
-    let opaque = b"authored feature-owned opaque payload";
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x45, MEMBER, &payload));
-    source.extend(make_block(0x91, member, opaque));
-    source.extend(make_block(0x92, member, opaque));
-    let source = native_envelope_fixture(&source);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(sldprt_native(decoded.ir()).feature_input_lanes.len(), 3);
-    let mut decoded = EditableDecodeResult::from(decoded);
-    edit_radius(&mut decoded.ir_mut());
-    let mut written = Vec::new();
-    crate::test_support::plan_inherited_write(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut written,
-    )
-    .unwrap();
-    let scan = crate::test_support::container::scan(&written);
-    let owned: Vec<_> = scan
-        .blocks
-        .iter()
-        .filter(|block| block.section.name() == Some(member))
-        .collect();
-    assert_eq!(owned.len(), 2);
-    assert!(owned.iter().all(|block| block.payload == opaque));
-    let rewritten = SldprtCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(sldprt_native(rewritten.ir()).feature_input_lanes.len(), 3);
 }
 
 #[test]

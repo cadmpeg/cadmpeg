@@ -16,34 +16,29 @@ use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{
-    AxisLimits, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
+    Alignment, AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, Joint, JointKind, JointMotion,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::ids::{
-    BodyId, ColliderId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId, ProductDefinitionId,
+    BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId,
+    ProductDefinitionId,
 };
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use super::text::{float, floats, quoted, Names};
 use super::Writer;
 
-/// Name of the scope that holds physical materials and joints.
 pub(super) const PHYSICS: &str = "Physics";
-/// Scene-unit density per kilogram per cubic millimetre, for `length`
-/// millimetres per scene unit.
 fn density_scale(length: f64) -> f64 {
     length.powi(3)
 }
 
-/// The schemas and properties of one prim.
 pub(super) type PrimPhysics = (Vec<String>, Vec<String>);
 
-/// The initial velocities of a rigid body: linear in scene units per
-/// second and angular in degrees per second, in the coordinates of the
-/// model.
 #[derive(Debug, Clone, Copy, Default)]
 struct Velocity {
     linear: Option<[f64; 3]>,
@@ -51,8 +46,6 @@ struct Velocity {
 }
 
 impl Velocity {
-    /// The velocity attributes of a prim whose transform turns its parent
-    /// space by `turn` from the model's.
     fn lines(self, turn: Option<f64>) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(linear) = self.linear {
@@ -71,48 +64,31 @@ impl Velocity {
     }
 }
 
-/// A primitive collider to write as a child prim of its target's prim.
 #[derive(Debug, Clone)]
 pub(super) struct Primitive {
     pub(super) prim: primitive::PrimitivePrim,
-    /// The collision schemas and properties of the prim.
     pub(super) physics: PrimPhysics,
 }
 
-/// The physics schemas the writer applies to occurrence and body prims.
 pub(super) struct Plan {
     occurrences: BTreeMap<OccurrenceId, PrimPhysics>,
     bodies: BTreeMap<BodyId, PrimPhysics>,
-    /// The initial velocities of the rigid bodies on occurrence and body
-    /// prims.
     occurrence_velocities: BTreeMap<OccurrenceId, Velocity>,
     body_velocities: BTreeMap<BodyId, Velocity>,
-    /// The collision schemas of each body.
     colliders: BTreeMap<BodyId, PrimPhysics>,
-    /// Material names in the `Physics` scope.
     materials: BTreeMap<PhysicalMaterialId, String>,
-    /// The primitive colliders, and the ones of each occurrence and
-    /// definition target.
     primitives: BTreeMap<ColliderId, Primitive>,
     occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>>,
     definition_primitives: BTreeMap<ProductDefinitionId, Vec<ColliderId>>,
-    /// The primitive colliders written so far.
     written_primitives: BTreeSet<ColliderId>,
-    /// The primitive colliders with no prim shape.
     unshaped_primitives: Vec<ColliderId>,
-    /// The joints to write, each with the name of its prim.
+    pub(super) unwritten_inertias: Vec<MassPropertiesId>,
     pub(super) joints: Vec<Feature>,
-    /// The solver settings of each joint, by the id of its design joint
-    /// feature, and of each physical material and scene.
     joint_settings: BTreeMap<String, PrimPhysics>,
     material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics>,
     scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics>,
-    /// Solver properties with no prim or attribute to write.
     pub(super) unwritten_settings: usize,
-    /// Whether any planned physics property contains a `PhysX` target
-    /// placeholder requiring a whole-layer rewrite pass.
     has_placeholders: bool,
-    /// The path of the `Physics` scope.
     scope: String,
 }
 
@@ -127,64 +103,22 @@ fn schemas(names: &[&str]) -> String {
     )
 }
 
-/// The `(real, i, j, k)` rotation of a transform's linear part.
-fn quaternion(transform: &Transform) -> [f64; 4] {
-    let [r0, r1, r2] = transform.affine_rows();
-    let rotation = [
-        [r0[0], r0[1], r0[2]],
-        [r1[0], r1[1], r1[2]],
-        [r2[0], r2[1], r2[2]],
-    ];
-    let element = |row: usize, column: usize| rotation[row][column];
-    let trace = element(0, 0) + element(1, 1) + element(2, 2);
-    // Each branch divides by the largest of the four squared components.
-    let components = if trace > 0.0 {
-        let root = (trace + 1.0).sqrt() * 2.0;
-        [
-            0.25 * root,
-            (element(2, 1) - element(1, 2)) / root,
-            (element(0, 2) - element(2, 0)) / root,
-            (element(1, 0) - element(0, 1)) / root,
-        ]
-    } else if element(0, 0) > element(1, 1) && element(0, 0) > element(2, 2) {
-        let root = (1.0 + element(0, 0) - element(1, 1) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(2, 1) - element(1, 2)) / root,
-            0.25 * root,
-            (element(0, 1) + element(1, 0)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-        ]
-    } else if element(1, 1) > element(2, 2) {
-        let root = (1.0 + element(1, 1) - element(0, 0) - element(2, 2)).sqrt() * 2.0;
-        [
-            (element(0, 2) - element(2, 0)) / root,
-            (element(0, 1) + element(1, 0)) / root,
-            0.25 * root,
-            (element(1, 2) + element(2, 1)) / root,
-        ]
-    } else {
-        let root = (1.0 + element(2, 2) - element(0, 0) - element(1, 1)).sqrt() * 2.0;
-        [
-            (element(1, 0) - element(0, 1)) / root,
-            (element(0, 2) + element(2, 0)) / root,
-            (element(1, 2) + element(2, 1)) / root,
-            0.25 * root,
-        ]
-    };
-    let norm = components
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
-    components.map(|value| value / norm)
+fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
+    let (rotation, _scale) = transform.scaled_rigid(f64::INFINITY)?;
+    Some(rotation.quaternion())
 }
 
-fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
+fn mass_lines(
+    mass: &MassProperties,
+    density: Option<PositiveReal>,
+    length: f64,
+    unwritten: &mut Vec<MassPropertiesId>,
+) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(value) = mass.mass {
         lines.push(format!("float physics:mass = {}", float(value.get())));
     }
-    if let Some(value) = mass.density {
+    if let Some(value) = density {
         lines.push(format!(
             "float physics:density = {}",
             float(value.get() * density_scale(length))
@@ -197,7 +131,14 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
             floats(&[point.x, point.y, point.z].map(|value| value / length))
         ));
     }
-    if let Some(inertia) = &mass.inertia {
+    let Some(inertia) = &mass.inertia else {
+        return lines;
+    };
+    let axes = match &inertia.axes {
+        Some(axes) => quaternion(axes),
+        None => Some([1.0, 0.0, 0.0, 0.0]),
+    };
+    if let Some(axes) = axes {
         lines.push(format!(
             "float3 physics:diagonalInertia = {}",
             floats(
@@ -206,11 +147,9 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
                     .map(|moment| moment.get() / (length * length))
             )
         ));
-        let axes = inertia
-            .axes
-            .as_ref()
-            .map_or([1.0, 0.0, 0.0, 0.0], quaternion);
         lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
+    } else {
+        unwritten.push(mass.id.clone());
     }
     lines
 }
@@ -218,7 +157,6 @@ fn mass_lines(mass: &MassProperties, length: f64) -> Vec<String> {
 type GenericAxisBounds = (&'static str, [Option<f64>; 2]);
 
 impl Plan {
-    /// Whether the layer has a `Physics` scope or physics schemas.
     pub(super) fn is_empty(&self) -> bool {
         self.occurrences.is_empty()
             && self.bodies.is_empty()
@@ -227,13 +165,10 @@ impl Plan {
             && self.primitives.is_empty()
     }
 
-    /// Whether any planned physics property holds a relationship-target
-    /// placeholder.
     pub(super) fn has_placeholders(&self) -> bool {
         self.has_placeholders
     }
 
-    /// The plan of `ir`, in scene units of `length` millimetres.
     pub(super) fn new(ir: &CadIr, length: f64) -> Self {
         let model = &ir.model;
         let mut occurrences: BTreeMap<OccurrenceId, PrimPhysics> = BTreeMap::new();
@@ -353,7 +288,7 @@ impl Plan {
             if joint_type(joint).is_none() {
                 continue;
             }
-            let (Ok(first), Ok(second)) = (
+            let (Some(first), Some(second)) = (
                 crate::joint::side(&joint.connectors[0]),
                 crate::joint::side(&joint.connectors[1]),
             ) else {
@@ -379,11 +314,19 @@ impl Plan {
                 Vec::new(),
             );
         }
+        let mut unwritten_inertias = Vec::new();
+        let densities: BTreeMap<_, _> = model
+            .physical_materials
+            .iter()
+            .filter_map(|material| Some((&material.id, material.density?)))
+            .collect();
         for mass in &model.mass_properties {
+            let material = mass.material.as_ref();
+            let density = mass.density.or_else(|| densities.get(material?).copied());
             add(
                 &mass.target.entity,
                 "PhysicsMassAPI",
-                mass_lines(mass, length),
+                mass_lines(mass, density, length, &mut unwritten_inertias),
             );
         }
         let scope_path = String::new();
@@ -537,6 +480,7 @@ impl Plan {
             definition_primitives,
             written_primitives: BTreeSet::new(),
             unshaped_primitives,
+            unwritten_inertias,
             joints,
             joint_settings,
             material_settings,
@@ -547,8 +491,6 @@ impl Plan {
         }
     }
 
-    /// Sets the path of the prim that holds the `Physics` scope: empty for
-    /// the layer root.
     pub(super) fn set_parent(&mut self, parent: &str) {
         let old = format!("<{}/{PHYSICS}/", self.scope);
         let new = format!("<{parent}/{PHYSICS}/");
@@ -575,8 +517,6 @@ impl Plan {
         parent.clone_into(&mut self.scope);
     }
 
-    /// The physics of the prim of occurrence `id`, whose transform turns
-    /// its parent space by `turn`.
     pub(super) fn occurrence(&self, id: &OccurrenceId, turn: Option<f64>) -> PrimPhysics {
         let mut physics = self.occurrences.get(id).cloned().unwrap_or_default();
         if let Some(velocity) = self.occurrence_velocities.get(id) {
@@ -585,8 +525,6 @@ impl Plan {
         physics
     }
 
-    /// The physics of the prim of body `id`, whose transform turns its
-    /// parent space by `turn`.
     pub(super) fn body(&self, id: &BodyId, turn: Option<f64>) -> PrimPhysics {
         let mut physics = self.bodies.get(id).cloned().unwrap_or_default();
         if let Some(velocity) = self.body_velocities.get(id) {
@@ -595,8 +533,6 @@ impl Plan {
         physics
     }
 
-    /// Whether occurrence `occurrence` or its definition `definition` has
-    /// primitive colliders to write as child prims.
     pub(super) fn has_primitives(
         &self,
         occurrence: Option<&OccurrenceId>,
@@ -606,8 +542,6 @@ impl Plan {
             || definition.is_some_and(|id| self.definition_primitives.contains_key(id))
     }
 
-    /// The primitive colliders of occurrence `occurrence` and of definition
-    /// `definition`, which are then written.
     pub(super) fn primitives(
         &mut self,
         occurrence: Option<&OccurrenceId>,
@@ -630,7 +564,6 @@ impl Plan {
         out
     }
 
-    /// The primitive colliders that no written prim holds.
     pub(super) fn unwritten_primitives(&self) -> Vec<&ColliderId> {
         let mut out: Vec<&ColliderId> = self
             .primitives
@@ -642,14 +575,11 @@ impl Plan {
         out
     }
 
-    /// The collision schemas of body `id`, for the prim of its collision
-    /// geometry.
     pub(super) fn collider(&self, id: &BodyId) -> PrimPhysics {
         self.colliders.get(id).cloned().unwrap_or_default()
     }
 }
 
-/// The USD joint type of a design joint.
 fn joint_type(joint: &Joint) -> Option<&'static str> {
     let generic = match &joint.kind {
         JointKind::Motion { motion, limits, .. } => {
@@ -702,84 +632,46 @@ fn joint_type(joint: &Joint) -> Option<&'static str> {
 }
 
 fn generic_limits(joint: &Joint, scale: f64) -> Option<Vec<GenericAxisBounds>> {
+    const LOCKED: [Option<f64>; 2] = [Some(1.0), Some(-1.0)];
     let JointKind::Motion { motion, limits, .. } = &joint.kind else {
         return None;
     };
-    let axes = [DesignAxis::X, DesignAxis::Y, DesignAxis::Z];
-    let names = ["transX", "transY", "transZ", "rotX", "rotY", "rotZ"];
     let mut result = Vec::new();
-    for i in 0..6 {
-        let axis = axes[i % 3];
-        let rotational = i >= 3;
-        let free = match motion {
-            JointMotion::Rigid => false,
-            JointMotion::Revolute { axis: a } => rotational && *a == axis,
-            JointMotion::Slider { axis: a } => !rotational && *a == axis,
-            JointMotion::Cylindrical { axis: a } => *a == axis,
-            JointMotion::Planar { axis: a } => {
-                if rotational {
-                    *a == axis
-                } else {
-                    *a != axis
-                }
-            }
-            JointMotion::Ball => rotational,
-            JointMotion::PinSlot { axis: a, slide } => {
-                if rotational {
-                    *a == axis
-                } else {
-                    *slide == axis
-                }
-            }
-            JointMotion::Native(_) => true,
-        };
-        if !free {
-            result.push((names[i], [Some(1.0), Some(-1.0)]));
+    for freedom in DriveAxis::ALL {
+        let name = crate::joint::instance(freedom);
+        let free = motion.leaves(freedom);
+        if free == Some(false) {
+            result.push((name, LOCKED));
             continue;
         }
-        let bound = limits.iter().find_map(|entry| match entry {
-            AxisLimits::Rotation {
-                axis: a,
-                limits: Some(bounds),
-                ..
-            } if rotational && *a == axis => {
-                let get = |v: &Option<Dimension<cadmpeg_ir::scalar::Angle>>| match v {
-                    Some(Dimension::Literal(v)) => Some(v.get().to_degrees()),
-                    _ => None,
-                };
-                Some([get(&bounds.min), get(&bounds.max)])
-            }
-            AxisLimits::Translation {
-                axis: a,
-                limits: Some(bounds),
-                ..
-            } if !rotational && *a == axis => {
-                let get = |v: &Option<Dimension<cadmpeg_ir::scalar::Length>>| match v {
-                    Some(Dimension::Literal(v)) => Some(v.get() / scale),
-                    _ => None,
-                };
-                Some([get(&bounds.min), get(&bounds.max)])
-            }
-            _ => None,
-        });
-        if let Some(mut bound) = bound {
-            if matches!(motion, JointMotion::Native(_)) && bound == [Some(0.0), Some(0.0)] {
-                bound = [Some(1.0), Some(-1.0)];
-            }
-            if bound.iter().any(Option::is_some) {
-                result.push((names[i], bound));
-            }
+        let bound = limits
+            .iter()
+            .filter(|entry| entry.freedom() == freedom)
+            .find_map(|entry| match entry {
+                AxisLimits::Rotation { limits, .. } => {
+                    Some(literals(limits.as_ref()?, |angle| angle.get().to_degrees()))
+                }
+                AxisLimits::Translation { limits, .. } => {
+                    Some(literals(limits.as_ref()?, |length| length.get() / scale))
+                }
+            });
+        let Some(bound) = bound else {
+            continue;
+        };
+        if free.is_none() && bound == [Some(0.0); 2] {
+            result.push((name, LOCKED));
+        } else if bound.iter().any(Option::is_some) {
+            result.push((name, bound));
         }
     }
     Some(result)
 }
 
-fn axis_letter(axis: DesignAxis) -> &'static str {
-    match axis {
-        DesignAxis::X => "X",
-        DesignAxis::Y => "Y",
-        DesignAxis::Z => "Z",
-    }
+fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2] {
+    [&bounds.min, &bounds.max].map(|bound| match bound {
+        Some(Dimension::Literal(bound)) => Some(value(bound)),
+        _ => None,
+    })
 }
 
 fn joint_float(value: f64) -> String {
@@ -796,14 +688,16 @@ impl Writer<'_, '_> {
                     .map(|value| super::canonical_zero(value / self.millimetres_per_unit))
             )
         ));
+        let Some(rotation) = quaternion(frame) else {
+            self.unwritten.joint_properties += 1;
+            return;
+        };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&quaternion(frame).map(super::canonical_zero))
+            floats(&rotation.map(super::canonical_zero))
         ));
     }
 
-    /// Writes one joint prim, or returns `false` when it has no `UsdPhysics`
-    /// form.
     pub(super) fn joint(&mut self, feature: &Feature, names: &mut Names) -> bool {
         let FeatureOperation::Joint(joint) = &feature.definition.operation else {
             return false;
@@ -831,15 +725,22 @@ impl Writer<'_, '_> {
             } if !generic => *axis,
             _ => DesignAxis::Z,
         };
-        let Some(turn) = Transform::affine(crate::joint::alignment(axis)) else {
+        let Some(meeting) =
+            crate::joint::Meeting::of(joint, |id| self.occurrences.get(id)?.transform)
+        else {
+            return false;
+        };
+        let turn = crate::joint::alignment(axis);
+        let steps = [meeting.first, meeting.second].map(|step| step.compose(turn));
+        let [Ok(first), Ok(second)] = steps else {
             return false;
         };
         let mut sides = Vec::new();
-        for connector in &joint.connectors {
-            let Ok((body, frame)) = crate::joint::side(connector) else {
+        for (connector, step) in joint.connectors.iter().zip([first, second]) {
+            let Some((body, frame)) = crate::joint::side(connector) else {
                 return false;
             };
-            let Ok(frame) = frame.compose(turn) else {
+            let Ok(frame) = frame.compose(step) else {
                 return false;
             };
             let body = match body {
@@ -858,28 +759,25 @@ impl Writer<'_, '_> {
             sides.swap(0, 1);
         }
         let name = names.unique(feature.name.as_deref().unwrap_or("Joint"));
+        let sense_unwritten = match &joint.alignment {
+            None => false,
+            Some(Alignment::Aligned | Alignment::Opposed) => {
+                !matches!(joint.kind, JointKind::Motion { .. })
+            }
+            Some(Alignment::Nearest | Alignment::Native(_)) => true,
+        };
         self.unwritten.joint_properties +=
-            usize::from(joint.alignment.is_some()) + joint.source_settings.len();
+            usize::from(sense_unwritten) + meeting.unwritten + joint.source_settings.len();
         let mut applied = Vec::new();
         let mut drives = Vec::new();
         let mut angular = [None, None];
         let mut linear = [None, None];
         if let JointKind::Motion {
-            offset,
             limits,
             drives: stated,
             ..
         } = &joint.kind
         {
-            self.unwritten.joint_properties += [
-                offset.x.is_some(),
-                offset.y.is_some(),
-                offset.z.is_some(),
-                offset.angle.is_some(),
-            ]
-            .into_iter()
-            .filter(|value| *value)
-            .count();
             let mut seen_angular = false;
             let mut seen_linear = false;
             for limit in limits {
@@ -981,10 +879,12 @@ impl Writer<'_, '_> {
                         "linear".to_owned()
                     }
                     ("PhysicsJoint", DriveAxis::Rotation { axis: source }) => {
-                        format!("rot{}", axis_letter(turned(*source)))
+                        let axis = turned(*source);
+                        crate::joint::instance(DriveAxis::Rotation { axis }).to_owned()
                     }
                     ("PhysicsJoint", DriveAxis::Translation { axis: source }) => {
-                        format!("trans{}", axis_letter(turned(*source)))
+                        let axis = turned(*source);
+                        crate::joint::instance(DriveAxis::Translation { axis }).to_owned()
                     }
                     _ => {
                         self.unwritten.joint_drives += 1;
@@ -1059,7 +959,7 @@ impl Writer<'_, '_> {
             }
             self.frame_lines(side, frame);
         }
-        if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
+        if feature.is_suppressed() {
             self.out.line("bool physics:jointEnabled = 0");
         }
         {
@@ -1199,7 +1099,6 @@ impl Writer<'_, '_> {
         for (instance, drive) in drives {
             let rotation = matches!(drive.axis, DriveAxis::Rotation { .. });
             let degrees = 180.0 / std::f64::consts::PI;
-            // See the reader for the inverse factors.
             let millimetres = self.millimetres_per_unit;
             let (position, response, force) = if rotation {
                 (
@@ -1265,8 +1164,6 @@ impl Writer<'_, '_> {
         true
     }
 
-    /// Writes the ratio and the coupled joints of a gear or rack-and-pinion
-    /// joint. A gear stated by its pitch radii has the ratio of the radii.
     fn coupling_lines(&mut self, joint: &Joint) {
         let JointKind::Coupling {
             coupling,
@@ -1351,7 +1248,6 @@ impl Writer<'_, '_> {
         }
     }
 
-    /// Writes the `Physics` scope with the physical materials and joints.
     pub(super) fn joints(&mut self, names: &mut Names) {
         let model = &self.ir.model;
         if model.physical_materials.is_empty()

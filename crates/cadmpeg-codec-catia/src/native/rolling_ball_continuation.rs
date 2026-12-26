@@ -5,17 +5,12 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{
-    a_family_frame as a_frame, rolling_ball_tail_prefix as prefix,
-    rolling_ball_tail_scalar_branch as scalar_branch,
-    rolling_ball_tail_unmapped_suffix as unmapped,
-};
+use crate::layout::a_family_frame as a_frame;
 use crate::wire::bytes::compact_int;
 use crate::wire::records::{
     ConsolidatedFamily, ConsolidatedFrameWidth, ConsolidatedRawFrame, ConsolidatedRecord,
 };
 
-const SCALAR_LANES: usize = 3;
 const WORD_BYTES: usize = std::mem::size_of::<u64>();
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -90,10 +85,6 @@ fn word(view: &mut View<'_>) -> Option<u64> {
     value.is_finite().then(|| value.to_bits())
 }
 
-fn pair(view: &mut View<'_>) -> Option<[u64; 2]> {
-    Some([word(view)?, word(view)?])
-}
-
 fn fields(payload: &[u8]) -> Option<Fields> {
     let mut at = 0;
     let count = usize::try_from(compact_int(payload, &mut at)?).ok()?;
@@ -125,123 +116,29 @@ fn fields(payload: &[u8]) -> Option<Fields> {
     }
     let tail_start = view.position();
     let tail = payload.get(tail_start..)?;
-    let mut view = View::over_retained(tail);
-    view.seek(prefix::PARAMETERS)?;
-    let current = [
-        word(&mut view)?,
-        word(&mut view)?,
-        word(&mut view)?,
-        word(&mut view)?,
-        word(&mut view)?,
-    ];
-    view.seek(prefix::CONTROL)?;
-    let control = view.u8()?;
-    view.seek(prefix::MAXIMAL_V)?;
-    let maximal_v = pair(&mut view)?;
-    let absent_length = prefix::LEN.checked_add(unmapped::LEN)?;
-    let repeated_length = absent_length.checked_add(WORD_BYTES)?;
-    let extended_length = repeated_length.checked_add(2)?;
-    let lane_words = count.checked_mul(SCALAR_LANES)?;
-    let explicit_length = repeated_length.checked_add(lane_words.checked_mul(WORD_BYTES)?)?;
-    let sheet_limits = tail.len() == extended_length;
-    let sheet_scalar = tail.len() == explicit_length.checked_add(2)?;
-    let current_values = current.map(f64::from_bits);
-    let maximal_v_values = maximal_v.map(f64::from_bits);
-    if !matches!(control, 0x03 | 0x05)
-        || current_values[0] >= current_values[1]
-        || current_values[2] >= current_values[3]
-        || current_values[4] <= 0.0
-        || (!sheet_limits && !sheet_scalar && current[3] != current[4])
-        || maximal_v_values[0] > current_values[2]
-        || maximal_v_values[1] < current_values[3]
-    {
-        return None;
-    }
-    let mut trimmed_u = [false; 2];
-    let mut doubled_span = false;
-    let scalar = if tail.len() == absent_length || tail.len() == repeated_length || sheet_limits {
-        view.seek(prefix::LEN.checked_add(unmapped::BRANCH)?)?;
-        let branch = view.take(unmapped::BRANCH_VALUE.len())?;
-        if sheet_limits {
-            doubled_span = branch.starts_with(&[1, 0]);
-            if (!doubled_span && branch[..2] != unmapped::BRANCH_VALUE[..2])
-                || branch[2] > 1
-                || branch[3] > 1
-                || branch[4..] != unmapped::BRANCH_VALUE[4..]
-                || (doubled_span
-                    && (current_values[2] != 0.0 || current_values[3] != 2.0 * current_values[4]))
-            {
-                return None;
-            }
-            trimmed_u = [branch[2] == 1, branch[3] == 1];
-        } else if branch != unmapped::BRANCH_VALUE {
-            return None;
-        }
-        view.seek(prefix::LEN.checked_add(unmapped::MAXIMAL_U)?)?;
-        ScalarSource::Absent
-    } else {
-        if tail.len() != explicit_length && !sheet_scalar {
-            return None;
-        }
-        view.seek(prefix::LEN)?;
-        for expected in scalar_branch::BRANCH_VALUE {
-            if view.u8()? != expected {
-                return None;
+    let parsed = crate::families::a5a8::records::parse_rolling_ball_tail(
+        tail,
+        count,
+        [f64::from_bits(first), previous],
+        true,
+    )?;
+    let scalar = match parsed.scalar {
+        crate::families::a5a8::records::RollingBallTailScalar::Absent => ScalarSource::Absent,
+        crate::families::a5a8::records::RollingBallTailScalar::Explicit { offset, terminal } => {
+            ScalarSource::Explicit {
+                start: tail_start.checked_add(offset)?,
+                terminal,
             }
         }
-        let start = tail_start.checked_add(view.position())?;
-        view.counted(u64_from_index(lane_words), WORD_BYTES)?;
-        for _ in 0..lane_words {
-            word(&mut view)?;
-        }
-        let terminal = view.u32_le()?;
-        if terminal > 1 {
-            return None;
-        }
-        ScalarSource::Explicit { start, terminal }
     };
-    let maximal_u = pair(&mut view)?;
-    let maximal_u_values = maximal_u.map(f64::from_bits);
-    if maximal_u_values[0] < f64::from_bits(first)
-        || (!trimmed_u[0] && maximal_u_values[0] > current_values[0])
-        || maximal_u_values[0] >= maximal_u_values[1]
-        || (!trimmed_u[1] && maximal_u_values[1] < current_values[1])
-        || maximal_u_values[1] > previous
-    {
-        return None;
-    }
-    let repeat = if tail.len() == absent_length {
-        None
-    } else {
-        let repeat = word(&mut view)?;
-        let value = f64::from_bits(repeat);
-        if sheet_scalar {
-            if current_values[2] != 0.0 || repeat != current[3] {
-                return None;
-            }
-        } else if sheet_limits {
-            if value <= 0.0 || (doubled_span && value != current_values[4]) {
-                return None;
-            }
-        } else if repeat != current[4] {
-            return None;
-        }
-        Some(repeat)
-    };
-    if (sheet_limits || sheet_scalar) && view.take(2)? != [0, 0] {
-        return None;
-    }
-    if view.remaining() != 0 {
-        return None;
-    }
     Some(Fields {
         count,
         tail_start,
-        current,
-        maximal_u,
-        maximal_v,
-        control,
-        repeat,
+        current: parsed.current,
+        maximal_u: parsed.maximal_u,
+        maximal_v: parsed.maximal_v,
+        control: parsed.control,
+        repeat: parsed.repeat,
         scalar,
     })
 }
@@ -286,8 +183,8 @@ fn source_scalar_matches(
     }
 }
 
-fn tail_offset(width: ConsolidatedFrameWidth, tail_start: usize) -> u64 {
-    u64_from_index(a_frame::LEN + usize::from(u8::from(width)) + tail_start)
+fn tail_offset(token_len: usize, tail_start: usize) -> u64 {
+    u64_from_index(a_frame::LEN + token_len + tail_start)
 }
 
 pub(super) fn valid_record(record: &CatiaRollingBallContinuation) -> bool {
@@ -295,7 +192,7 @@ pub(super) fn valid_record(record: &CatiaRollingBallContinuation) -> bool {
     header_valid(width, record.frame.header_token())
         && fields(&record.frame.payload).is_some_and(|parsed| {
             record.site_count == u64_from_index(parsed.count)
-                && record.tail_offset == tail_offset(width, parsed.tail_start)
+                && record.tail_offset == tail_offset(record.frame.token_len(), parsed.tail_start)
                 && record.current_u_bits == [parsed.current[0], parsed.current[1]]
                 && record.current_v_bits == [parsed.current[2], parsed.current[3]]
                 && record.reference_scalar_bits == parsed.current[4]
@@ -399,7 +296,7 @@ fn admit(
         source_offset: u64_from_index(source.source_range().start),
         frame,
         site_count: u64_from_index(parsed.count),
-        tail_offset: tail_offset(source.width(), parsed.tail_start),
+        tail_offset: tail_offset(source.token_len(), parsed.tail_start),
         current_u_bits: [parsed.current[0], parsed.current[1]],
         current_v_bits: [parsed.current[2], parsed.current[3]],
         reference_scalar_bits: parsed.current[4],

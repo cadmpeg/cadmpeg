@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-closed outer Fill inputs and directed planar boundary components.
 
-use cadmpeg_core::decode::{index_from_u32, index_from_u64, DecodeContext, View};
+use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::planar::segments_intersect;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use crate::boundary_roles::{
-    segments_intersect_or_touch, strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS,
-};
+use crate::boundary_roles::{strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS};
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
+use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
+use crate::wire::source_frame::{compact, framed, identity};
+use crate::wire::tokens::read_catalog_entry;
 
 use super::{geometry, SheetLine, SheetPlan};
 
@@ -41,49 +43,18 @@ fn allocate<T: Clone>(
     ctx.alloc_filled(count, value, RETAIN)
 }
 
-fn compact(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        code @ 0x80..=0xd0 => Some(u32::from(code - 0x80)),
-        code @ 0xd1..=0xe4 => Some(u32::from(code - 0xd1) * 256 + u32::from(view.u8()?) + 1),
-        _ => None,
-    }
-}
-
-fn identity(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        0x32 | 0x80 => view.u32_le(),
-        code @ 0x81..=0xd0 => Some(u32::from(code - 0x81)),
-        code @ 0xd1..=0xe4 => Some(u32::from(code - 0xd1) * 256 + u32::from(view.u8()?)),
-        _ => None,
-    }
-}
-
-fn schema(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        0x32 => view.u32_le()?.checked_sub(1),
-        code @ 0x34..=0xff => Some(u32::from(code - 0x34)),
-        _ => None,
-    }
-}
-
-fn nested(entity: &CatiaEntityRecord) -> Option<(&[u8], &[u8])> {
+fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&'a str; 2]> {
     let CatiaEntityRecordBody::Nested {
-        definition_prefix,
-        definition_suffix,
-        ..
+        definition_prefix, ..
     } = &entity.body
     else {
         return None;
     };
-    Some((definition_prefix, definition_suffix))
-}
-
-fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&'a str; 2]> {
-    let mut prefix = View::over_retained(nested(entity)?.0);
+    let mut prefix = View::over_retained(definition_prefix);
     prefix.skip(2)?;
     let mut result = [""; 2];
     for name in &mut result {
-        let ordinal = schema(&mut prefix)?;
+        let ordinal = read_catalog_entry(&mut prefix)?;
         let entry = catalog.entries.get(index_from_u32(ordinal))?;
         if entry.ordinal != ordinal {
             return None;
@@ -94,60 +65,10 @@ fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&
 }
 
 fn definition_identity(entity: &CatiaEntityRecord) -> Option<(u32, u32)> {
-    let suffix = View::over_retained(nested(entity)?.1);
-    let mut selected = None;
-    for at in suffix.end().checked_sub(6)?..suffix.end() {
-        let mut tail = suffix.child(at, suffix.end())?;
-        if tail.u8()? != 3 {
-            continue;
-        }
-        let Some(class) = compact(&mut tail) else {
-            continue;
-        };
-        if !tail.is_empty() {
-            continue;
-        }
-        let mut key = None;
-        for length in [15, 11] {
-            let candidate = (|| {
-                let mut words = suffix.child(at.checked_sub(length)?, at)?;
-                if words.u8()? != 0x80 {
-                    return None;
-                }
-                let value = words.u32_le()?;
-                if words.u8()? != 0x80 {
-                    return None;
-                }
-                words.u32_le()?;
-                if length == 15 {
-                    if words.u8()? != 0x80 {
-                        return None;
-                    }
-                    words.u32_le()?;
-                } else if words.u8()? != 0x81 {
-                    return None;
-                }
-                words.is_empty().then_some(value)
-            })();
-            if let Some(candidate) = candidate {
-                if key.replace(candidate).is_some() {
-                    return None;
-                }
-            }
-        }
-        if selected.replace((class, key?)).is_some() {
-            return None;
-        }
+    match entity.definition_class_and_keys()? {
+        (class, [Some(key), None] | [None, Some(key)]) => Some((class, key)),
+        _ => None,
     }
-    selected
-}
-
-fn framed(source: View<'_>, offset: u64, length: u64, marker: u8) -> Option<View<'_>> {
-    let start = index_from_u64(offset)?;
-    let end = index_from_u64(offset.checked_add(length)?)?;
-    let mut frame = source.child(start, end)?;
-    (frame.u8()? == 0x7c && frame.u8()? == marker && u64::from(frame.u32_le()?) == length)
-        .then_some(frame)
 }
 
 impl<'a, 's> Graph<'a, 's> {
@@ -164,28 +85,7 @@ impl<'a, 's> Graph<'a, 's> {
     }
 
     fn record(&self, id: u32) -> Option<Record<'a, 's>> {
-        let at = self
-            .entities
-            .binary_search_by_key(&id, |entity| entity.entity_id)
-            .ok()?;
-        if at
-            .checked_sub(1)
-            .and_then(|at| self.entities.get(at))
-            .is_some_and(|e| e.entity_id == id)
-            || self.entities.get(at + 1).is_some_and(|e| e.entity_id == id)
-        {
-            return None;
-        }
-        let entity = *self.entities.get(at)?;
-        let object = self.root.records.get(index_from_u64(entity.ordinal)?)?;
-        if object.id != entity.object_record
-            || object.parent != self.root.id
-            || object.ordinal != entity.ordinal
-            || object.entity_record() != Some(entity.id.as_str())
-            || object.entity_id() != Some(id)
-        {
-            return None;
-        }
+        let (entity, object) = pair_in_graph(self.root, &self.entities, id)?;
         let frame = framed(self.source, object.byte_offset, object.byte_len, 9)?;
         let mut children =
             frame
@@ -338,7 +238,7 @@ impl<'a, 's> Graph<'a, 's> {
         if payload.u8() != Some(0x81) {
             return Ok(None);
         }
-        let Some(mut field) = schema(&mut payload) else {
+        let Some(mut field) = read_catalog_entry(&mut payload) else {
             return Ok(None);
         };
         if Some(field) == self.schema_index("CurrentCenterLine") {
@@ -357,7 +257,7 @@ impl<'a, 's> Graph<'a, 's> {
             {
                 return Ok(None);
             }
-            let Some(next) = schema(&mut payload) else {
+            let Some(next) = read_catalog_entry(&mut payload) else {
                 return Ok(None);
             };
             field = next;
@@ -370,7 +270,7 @@ impl<'a, 's> Graph<'a, 's> {
         };
         if !members.contains(&solver.entity.entity_id)
             || names(solver.entity, self.catalog) != Some(["SolveManager", "SolveManager"])
-            || schema(&mut payload) != self.schema_index("AbsoluteAxis")
+            || read_catalog_entry(&mut payload) != self.schema_index("AbsoluteAxis")
         {
             return Ok(None);
         }
@@ -399,11 +299,11 @@ impl<'a, 's> Graph<'a, 's> {
             _ => return None,
         };
         let mut payload = record.payload;
-        if schema(&mut payload)? != self.schema_index("StartPoint")? {
+        if read_catalog_entry(&mut payload)? != self.schema_index("StartPoint")? {
             return None;
         }
         let start_id = identity(&mut payload)?;
-        if schema(&mut payload)? != self.schema_index("EndPoint")? {
+        if read_catalog_entry(&mut payload)? != self.schema_index("EndPoint")? {
             return None;
         }
         let end_id = identity(&mut payload)?;
@@ -456,7 +356,7 @@ impl<'a, 's> Graph<'a, 's> {
             return Ok(None);
         };
         let mut payload = fill.payload;
-        if schema(&mut payload) != Some(boundary) {
+        if read_catalog_entry(&mut payload) != Some(boundary) {
             return Ok(None);
         }
         let Some(boundaries) = self.persistent_members(ctx, &mut payload)? else {
@@ -551,13 +451,13 @@ impl<'a, 's> Graph<'a, 's> {
         let Some(component) = self.schema_index("Component") else {
             return false;
         };
-        if schema(&mut payload) != Some(deviation) {
+        if read_catalog_entry(&mut payload) != Some(deviation) {
             return false;
         }
         let Some(parameter) = identity(&mut payload) else {
             return false;
         };
-        if schema(&mut payload) != Some(component)
+        if read_catalog_entry(&mut payload) != Some(component)
             || compact(&mut payload) != Some(2)
             || payload.u8() != Some(0x81)
             || identity(&mut payload) != Some(parameter)
@@ -673,7 +573,7 @@ fn components(
                 .zip(component.iter().cycle().skip(1))
                 .take(component.len())
             {
-                if segments_intersect_or_touch(
+                if segments_intersect(
                     line.start,
                     line.end,
                     vertex(a),
@@ -740,7 +640,7 @@ fn valid_components(
                     }
                     let b0 = vertex(b);
                     let b1 = vertex(&candidate[(right + 1) % candidate.len()]);
-                    if segments_intersect_or_touch(a0, a1, b0, b1, coordinate_tolerance) {
+                    if segments_intersect(a0, a1, b0, b1, coordinate_tolerance) {
                         return Ok(false);
                     }
                 }

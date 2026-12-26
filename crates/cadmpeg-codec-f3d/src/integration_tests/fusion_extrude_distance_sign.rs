@@ -9,20 +9,22 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
+use crate::loss::F3dLossCode;
+use crate::test_support::design_facts::{
+    feature, operation, picks, rows, scalar, sole_operation, wire,
+};
+use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// Allowance on a volume that the source states to three decimals, in mm³.
 const SOURCE_VOLUME_TOLERANCE: f64 = 1e-3;
 
-/// Allowance on a decoded length, in mm.
 const LENGTH_TOLERANCE: f64 = 1e-9;
 
 const CUT_VOLUME: f64 = 3830.354;
 const BOX_VOLUME: f64 = 4000.0;
 
-/// The z interval that Extrude2 sweeps, and the measured volume of the one
-/// body.
 fn cut(bytes: &[u8]) -> ((f64, f64), f64) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -152,4 +154,43 @@ fn a_negative_distance_from_the_bottom_plane_misses_the_box() {
         (-6.0, 0.0),
         BOX_VOLUME,
     );
+}
+
+#[test]
+fn a_positive_distance_follows_the_normal_of_a_redefined_sketch() {
+    let bytes = include_bytes!("../../../../corpus/f3d/extrude_sketch_redefined.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let opposed = f3d_native(result.ir())
+        .design_parameter_scopes
+        .iter()
+        .filter_map(DesignParameterScope::extrude_opposed_normal)
+        .map(|opposed| (opposed.normal, opposed.caps))
+        .collect::<Vec<_>>();
+    let up = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
+    assert_eq!(opposed, [(up, Some(DesignExtrudeCapSide::WithSketch))]);
+    for code in [
+        F3dLossCode::FeatureExtrudeDirectionByCapsAssumed,
+        F3dLossCode::FeatureExtrudeOpposedNormalAssumed,
+    ] {
+        let mut losses = result.report().losses.iter();
+        assert!(losses.all(|loss| loss.code != code.kind()));
+    }
+    let ir = wire(result.ir());
+    let extrude = sole_operation(&ir, "extrude", &result.report().losses);
+    assert_eq!(extrude["direction"]["kind"], "profile_normal", "{extrude}");
+    assert_eq!(extrude["direction"]["reversed"]["value"], false);
+    let travel = scalar(&ir, &extrude["span"]["end"]["value"]);
+    assert!((travel - 10.0).abs() < LENGTH_TOLERANCE, "{travel}");
+    let [pick] = picks(&extrude["profile"]) else {
+        panic!("one profile pick");
+    };
+    let sketch = &pick["target"]["value"]["sketch"];
+    let plane = &rows(&ir["design"]["sketches"])
+        .iter()
+        .find(|record| record["id"] == *sketch)
+        .unwrap_or_else(|| panic!("the sketch {sketch}"))["plane"]["resolved"];
+    let normal = plane["z_axis"]["z"].as_f64().expect("normal z");
+    assert!((normal + 1.0).abs() < LENGTH_TOLERANCE, "{plane}");
 }

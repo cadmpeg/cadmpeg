@@ -35,11 +35,7 @@ fn allocation_bindings_reject_cross_record_and_side_substitution() {
     }
     let mut swapped = native.clone();
     swapped.zero_entity_allocation_edges[0].uses.swap(0, 1);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    swapped
-        .store(&mut namespace)
-        .expect("store swapped source sides");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&swapped);
 }
 
 #[test]

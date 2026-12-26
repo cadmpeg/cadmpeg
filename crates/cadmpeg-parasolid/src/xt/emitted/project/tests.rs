@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the generic projection helpers.
 
+use crate::test_support::with_decode_context;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::{Point3, Vector3};
+
 mod mint;
 
 mod emission;
-
-mod derived;
 
 mod intersection;
 
@@ -19,18 +23,38 @@ mod pair_supports;
 
 mod stored_spine_fit;
 
+mod shared_blend;
+
 mod periodic_loop;
 
+mod collapsed_ends;
 mod curve_orientation;
 mod cylindrical_pcurve;
 mod linear_sweep_patch;
 mod revolved_circle;
 
-/// The identity profile of the derived-pass tests.
+fn key(name: &str) -> String {
+    format!("test:model:entity#synthetic:{name}")
+}
+
+fn plane(name: &str, normal: Vector3) -> Surface {
+    Surface {
+        id: SurfaceId::mint(key(name)).unwrap(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+    }
+}
+
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =
     crate::xt::identity::ParasolidIdentityProfile::new("nx");
 
-/// A policy that mints each derived record from its composite key.
 struct DerivedPassPolicy;
 
 impl crate::xt::policy::EmittedProjectionHost for DerivedPassPolicy {
@@ -57,6 +81,7 @@ mod edge_free;
 mod numerical_range;
 mod offset_support;
 mod pruned_inverse;
+mod sphere_poles;
 mod spherical_meridian;
 mod supports;
 
@@ -82,16 +107,7 @@ fn numerical_followup_inverse_ambiguity_is_independent_of_parameter_units() {
     }
 }
 
-fn with_test_context<T>(f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("test context");
-    f(&ctx)
-}
-
-fn test_nurbs_curve(
+pub(in crate::xt::emitted::project) fn test_nurbs_curve(
     degree: u32,
     knots: Vec<f64>,
     control_points: Vec<cadmpeg_ir::math::Point3>,
@@ -148,7 +164,7 @@ fn repeated_nurbs_endpoint_candidates_are_ambiguous() {
         None,
     );
     assert!(matches!(
-        with_test_context(|ctx| super::nurbs_parameter_at_point(
+        with_decode_context(|ctx| super::nurbs_parameter_at_point(
             ctx,
             &curve,
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
@@ -177,8 +193,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
-    // 1. Verify `ordered_derive` installs `Projections::current()` on workers.
-    with_test_context(|ctx| {
+    with_decode_context(|ctx| {
         let shared = Arc::new(Projections::default());
         let saw_scope = AtomicBool::new(true);
         let items: Vec<usize> = (0..16).collect();
@@ -197,13 +212,9 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         assert_eq!(results, items.iter().map(|i| i * 2).collect::<Vec<_>>());
     });
 
-    // 2. Build a B-rep with 32 cylindrical, 16 spherical, and 8 NURBS coedges
-    // so every parallel threshold in `project.rs` triggers and compare
-    // against serial (`CADMPEG_THREADS=1` / single-item evaluation).
     let mut brep = super::ProjectedBrep::default();
     let shell_id = ShellId::mint("test:par:shell#1").unwrap();
 
-    // Cylindrical section (32 coedges -> >= PARALLEL_CYLINDRICAL_MIN_CANDIDATES).
     let cyl_surf = SurfaceId::mint("test:par:surface#cyl").unwrap();
     let cyl_curve = CurveId::mint("test:par:curve#cyl").unwrap();
     let cyl_face = FaceId::mint("test:par:face#cyl").unwrap();
@@ -294,7 +305,6 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         boundary: LoopBoundary::Ring(LoopRing::new(cyl_coedges, Vec::new()).unwrap()),
     });
 
-    // Spherical section (16 coedges -> >= PARALLEL_SPHERICAL_MIN_CANDIDATES).
     let sph_surf = SurfaceId::mint("test:par:surface#sph").unwrap();
     let sph_curve = CurveId::mint("test:par:curve#sph").unwrap();
     let sph_face = FaceId::mint("test:par:face#sph").unwrap();
@@ -375,7 +385,6 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         boundary: LoopBoundary::Ring(LoopRing::new(sph_coedges, Vec::new()).unwrap()),
     });
 
-    // NURBS isoparametric section (8 coedges -> >= PARALLEL_NURBS_MIN_CANDIDATES).
     let nurbs_surf = SurfaceId::mint("test:par:surface#nurbs").unwrap();
     let nurbs_curve = CurveId::mint("test:par:curve#nurbs").unwrap();
     let nurbs_face = FaceId::mint("test:par:face#nurbs").unwrap();
@@ -471,7 +480,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         boundary: LoopBoundary::Ring(LoopRing::new(nurbs_coedges, Vec::new()).unwrap()),
     });
 
-    with_test_context(|ctx| {
+    with_decode_context(|ctx| {
         let shared = Arc::new(Projections::default());
         let lookup = super::BrepLookup::new(super::BrepArenas::of(&brep));
         let policy = DerivedPassPolicy;
@@ -480,6 +489,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let cyl_par = shared.scope(|| {
             super::derive_cylindrical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges,
                 &policy,
@@ -492,6 +502,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         for (slot, (index, pcurve)) in cyl_par.derived.iter().enumerate() {
             let single = super::derive_cylindrical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges[*index..=*index],
                 &policy,
@@ -506,6 +517,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let sph_par = shared.scope(|| {
             super::derive_spherical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges,
                 &policy,
@@ -518,6 +530,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         for (slot, (index, pcurve, range)) in sph_par.derived.iter().enumerate() {
             let single = super::derive_spherical_pcurves_with_lookup(
                 ctx,
+                None,
                 &lookup,
                 &brep.coedges[*index..=*index],
                 &policy,

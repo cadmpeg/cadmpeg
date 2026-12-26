@@ -1,0 +1,50 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "2741",
+        "crc32": "4900546e",
+        "data_offset": "39",
+        "header_offset": "0"
+      },
+      "expanded": 40960,
+      "kind": "deflate",
+      "name": "workspace",
+      "role": "model-data",
+      "stored": 2594
+    },
+    {
+      "attributes": {
+        "central_header_offset": "2796",
+        "crc32": "4b0e347c",
+        "data_offset": "2672",
+        "header_offset": "2633"
+      },
+      "expanded": 83,
+      "kind": "deflate",
+      "name": ".metadata",
+      "role": "metadata",
+      "stored": 69
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "revision_id": "3",
+          "sqlite_page_count": "10",
+          "sqlite_page_size": "4096"
+        },
+        "dialect": "shapr3d:workspace"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

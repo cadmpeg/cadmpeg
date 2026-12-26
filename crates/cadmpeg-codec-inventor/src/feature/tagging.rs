@@ -7,8 +7,8 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
+    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
 };
 use crate::loss::InventorLossCode;
 use crate::pmdc::{type_id_string, PmDcReference};
@@ -16,18 +16,6 @@ use crate::pmdc::{type_id_string, PmDcReference};
 pub(crate) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
     0xe8, 0x99, 0xdb, 0xdf, 0xd3, 0x11, 0x65, 0xaf, 0xc0, 0x00, 0x01, 0x85, 0xe8, 0x9c, 0x6b, 0x4f,
 ]));
-
-pub(crate) fn unique_owner(labels: &[super::PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
-    labels
-        .iter()
-        .filter(|label| {
-            label.identity.segment_token == feature.identity.segment_token
-                && label.header.owner.record_ordinal() == Some(feature.identity.record_ordinal)
-        })
-        .take(2)
-        .count()
-        == 1
-}
 
 fn local(reference: PmDcReference) -> bool {
     reference.qualified() && reference.index() != 0
@@ -45,8 +33,6 @@ fn refusal<'a>(
     }
 }
 
-/// The ordinal of the one surface-body wrapper in a structurally read
-/// Tagging selection. `Err` is the first structural refusal.
 fn selected_body<'a>(
     feature: &PmDcFeature,
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -158,9 +144,6 @@ fn derived_feature<'a>(inventory: &'a FeatureInventory, token: &str) -> Option<&
     found
 }
 
-/// The Tagging record is the next feature after the segment's single derived
-/// stored-body feature, and its only collection member is that feature's
-/// slot-1 result wrapper.
 fn selects_derived_result(feature: &PmDcFeature, inventory: &FeatureInventory) -> bool {
     let Some(label) = tagging_label(inventory, feature) else {
         return false;
@@ -197,11 +180,6 @@ fn selects_derived_result(feature: &PmDcFeature, inventory: &FeatureInventory) -
         })
 }
 
-/// Tagging records that select the segment's single derived result as the
-/// next feature and whose history step touches no part solid.
-///
-/// Each is one open operation-graph charge. The record stays native, and
-/// the topology-naming loss stays.
 pub(crate) fn non_solid_derived_result_count(
     inventory: &FeatureInventory,
     effects: &BTreeMap<String, super::step_effects::StepEffect>,

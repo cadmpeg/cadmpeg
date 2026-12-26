@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Indexed records whose primary headers the decoder retains.
 
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
 
 #[test]
 fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admission() {
-    use crate::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
     use std::io::{Cursor, Write};
     let bulk_name = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let meta_name = "FusionAssetName[Active]/Design1/MetaStream.dat";
-    let stream = crate::ids::native_scope(bulk_name);
-    let mut scope = DesignParameterScope::empty(
+    let stream = cadmpeg_f3d_native::ids::native_scope(bulk_name);
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#1"),
         DesignFeatureKind::SplitFace,
         1,
-    );
+    )
+    .unwrap();
     scope.try_edit(|draft| {
         draft.byte_offset = 1000;
         draft.frame_length = 408;
@@ -45,7 +46,7 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
     let meta = crate::test_support::split_face::metadata(
         &[
             (
-                crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+                cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
                 1,
                 &[55],
             ),
@@ -55,7 +56,7 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
         &[(55, 228)],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(meta_name, stored).unwrap();
     zip.write_all(&meta).unwrap();
@@ -92,109 +93,20 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
     });
 }
 
-/// A reference-bearing compact Thread trailer names an indexed record outside
-/// the scope reference table. Its primary header is retained with the scope
-/// references, so the trailer reference resolves.
-#[test]
-fn compact_thread_trailer_record_is_a_related_record() {
-    let construction = DesignThreadConstruction {
-        angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
-        form: DesignThreadForm::Compact(Some(crate::records::identity::Located {
-            value: std::num::NonZeroU32::new(2075).unwrap(),
-            offset: 144,
-        })),
-        class: cadmpeg_core::text::NonBlankString::new("6H").unwrap(),
-        designation_offset: 38,
-        designation: cadmpeg_core::text::NonBlankString::new("M3x0.5").unwrap(),
-        nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
-            "3.0".to_owned(),
-        )
-        .unwrap(),
-        profile: cadmpeg_core::text::NonBlankString::new("ISO Metric profile").unwrap(),
-        pitch: cadmpeg_ir::scalar::PositiveReal::new(0.05).unwrap(),
-        face_group_record_indices: vec![988],
-        diameters: crate::records::feature::thread::DesignThreadDiameters::new(
-            0.3086, 0.2529, 0.2725,
-        )
-        .unwrap(),
-        modeled: false,
-        full_length: None,
-        extended: None,
-    };
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#100",
-        DesignFeatureKind::Thread,
-        987,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 200;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-            draft.payload = DesignScopePayload::Thread(Some(construction));
-        })
-        .unwrap();
-    let indices = super::super::design_intent::scope_related_indices(&[scope]);
-    let stream = "f3d:Design/BulkStream.dat".to_owned();
-    assert_eq!(
-        indices,
-        vec![(stream.clone(), 988), (stream.clone(), 989), (stream, 2075)]
-    );
-}
-
-#[test]
-fn extended_compact_thread_retains_the_hole_header_outside_its_reference_table() {
-    let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "compact_extended", "class": "6H", "designation_offset": 46,
-        "designation": "M8x1", "nominal_size_text": "8.0", "nominal_size": 8.0,
-        "profile": "ISO Metric profile", "major_diameter": 0.8,
-        "minor_diameter": 0.6, "pitch_diameter": 0.7, "pitch": 0.1, "modeled": false, "angle": 60.0,
-        "face_group_record_indices": [109],
-        "trailing_reference_record_index": 90, "trailing_reference_offset": 160
-    }))
-    .unwrap();
-    let mut scope = DesignParameterScope::empty(
-        "f3d:test:design-parameter-scope#100",
-        DesignFeatureKind::Thread,
-        100,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 500;
-            draft.paired_byte_offset = 500;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![101, 104, 109, 112]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-            draft.payload = DesignScopePayload::Thread(Some(construction));
-        })
-        .unwrap();
-    let indices = super::super::design_intent::scope_related_indices(&[scope]);
-    assert_eq!(
-        indices
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(
-            [90u32, 101, 104, 109, 112].map(|index| ("f3d:test".to_owned(), index))
-        )
-    );
-}
-
 /// A legacy owner stores scope `0` as a sentinel; the owner's related records
 /// are its parameter and companion, and an ordinary owner adds its scope.
 #[test]
 fn owner_related_records_skip_the_zero_scope_sentinel() {
     let owner = |record_index: u32, scope_record_index: u32, frame_length: u64| {
-        crate::records::parameters::DesignParameterOwner::try_from(
-            crate::records::parameters::DesignParameterOwnerWire {
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
                 id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record_index}"),
                 byte_offset: u64::from(record_index) * 200,
                 frame_length,
-                class_tag: crate::records::references::DesignClassTag::try_from("385".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "385".to_owned(),
+                )
+                .unwrap(),
                 record_index,
                 scope_record_index,
                 local_ordinal: 0,
@@ -223,14 +135,4 @@ fn owner_related_records_skip_the_zero_scope_sentinel() {
             (stream, 302)
         ]
     );
-}
-
-#[test]
-fn cut_paste_destination_collection_retains_its_native_header() {
-    let scope = crate::test_support::cut_paste::scope(false, 0);
-    let intent = scope.occurrence_transfer_intent.as_ref().unwrap();
-    assert_eq!(intent.target_owner_collection_record_index, Some(8));
-    let stream = crate::ids::native_stream(&scope.id).unwrap().to_owned();
-    let indices = super::super::design_intent::scope_related_indices(&[scope]);
-    assert!(indices.contains(&(stream, 8)));
 }

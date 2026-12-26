@@ -74,11 +74,11 @@ impl CodecBackend for OnshapeCodec {
     fn decode_impl(
         &self,
         ctx: &DecodeContext<'_>,
-        token: NativeToken,
+        _token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut report = reader::Report::default();
-        let mut model = reader::read(ctx, token, root, self.step_decoder, &mut report)?;
+        let mut model = reader::read(ctx, root, self.step_decoder, &mut report)?;
         let mut layers = dialect::layers(report.schema.as_deref());
         if let Some(nested) = model.ir.source.as_ref().and_then(|s| s.dialects()) {
             for matched in nested.iter() {

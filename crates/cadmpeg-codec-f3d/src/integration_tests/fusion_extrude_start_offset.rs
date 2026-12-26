@@ -9,8 +9,6 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{pick_records, picks, rows, scalar, wire};
 
-/// The document, and the second Extrude. The decode charges no assumed
-/// start-offset direction.
 fn tool_extrude(bytes: &[u8]) -> (Value, Value) {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     assert!(
@@ -33,7 +31,6 @@ fn tool_extrude(bytes: &[u8]) -> (Value, Value) {
     (ir, tool)
 }
 
-/// The direction of `extrude` relative to its profile normal.
 fn sense(extrude: &Value) -> f64 {
     let direction = &extrude["direction"];
     assert_eq!(direction["kind"], "profile_normal", "{extrude}");
@@ -86,7 +83,6 @@ fn assert_from_face(bytes: &[u8], expected: f64) {
     assert_eq!(scalar(&ir, &origin["value"]["offset"]), expected);
 }
 
-/// The start of the Extrude lies `expected` along the profile normal.
 fn assert_offset_profile_plane(bytes: &[u8], direction: f64, expected: f64) {
     let (ir, extrude) = tool_extrude(bytes);
     assert_eq!(sense(&extrude), direction);
@@ -97,8 +93,6 @@ fn assert_offset_profile_plane(bytes: &[u8], direction: f64, expected: f64) {
 
 #[test]
 fn a_start_offset_from_a_face_whose_outward_normal_opposes_the_travel_changes_sign() {
-    // Start face: the plate's bottom face, outward normal -Z. Stored offset
-    // -5 mm along that normal: the tool starts at z 5.
     assert_from_face(
         include_bytes!("../../../../corpus/f3d/extrude_from_face_bottom_minus5.f3d"),
         5.0,
@@ -107,8 +101,6 @@ fn a_start_offset_from_a_face_whose_outward_normal_opposes_the_travel_changes_si
 
 #[test]
 fn a_start_offset_from_a_face_whose_outward_normal_follows_the_travel_keeps_its_sign() {
-    // Start face: the plate's top face, outward normal +Z. Stored offset
-    // -5 mm along that normal: the tool starts at z -2.
     assert_from_face(
         include_bytes!("../../../../corpus/f3d/extrude_from_face_top_minus5.f3d"),
         -5.0,

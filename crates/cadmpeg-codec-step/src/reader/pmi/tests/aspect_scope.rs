@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::exchange::decode_inline;
-use crate::StepCodec;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
+use crate::test_support::exchange::decode_source;
 
 #[test]
 fn all_around_scope_uses_the_tolerances_direct_target() {
@@ -79,9 +77,7 @@ fn nested_all_around_components_do_not_cross_into_sibling_annotations() {
 #61=SURFACE_PROFILE_TOLERANCE('point only','',#54,#41);
 ENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode nested component ownership");
+    let decoded = decode_source(source);
     let around = decoded
         .ir()
         .model

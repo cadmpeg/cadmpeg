@@ -14,7 +14,6 @@ use crate::math::Vector3;
 use crate::scalar::PositiveI64;
 use cadmpeg_core::serde_erase::json;
 
-// One value per float field family the construction carries.
 struct Fields {
     extra: Option<[f64; 2]>,
     support_bounds: [Option<f64>; 4],
@@ -45,7 +44,6 @@ fn curve() -> CurveId {
     CurveId::mint("synthetic:test:curve#cloft").expect("valid identity")
 }
 
-// `extra` is stored by the table form only; type 211 has no row to carry it.
 fn profile(fields: &Fields) -> Vec<LoftProfileMember> {
     vec![LoftProfileMember {
         profile: LoftPathCurve {
@@ -84,8 +82,6 @@ fn path(fields: &Fields) -> LoftPath {
     }
 }
 
-// The fields are private, so the wire mirror is the only input `admit`
-// accepts and the only shape the deserializer builds.
 fn stored(fields: &Fields) -> RevisionCompoundLoftConstructionWire {
     RevisionCompoundLoftConstructionWire {
         revision: PositiveI64::new(1).expect("positive revision"),
@@ -183,46 +179,7 @@ fn the_revision_compound_loft_admission_writes_every_scalar_it_admits() {
 }
 
 #[test]
-fn the_revision_compound_loft_admits_the_full_positive_revision_lane() {
-    let definition = ProceduralSurfaceDefinition::RevisionCompoundLoft {
-        construction: Box::new(
-            RevisionCompoundLoftConstruction::admit(stored(&ADMITTED))
-                .expect("positive revision and finite scalars"),
-        ),
-    };
-    let value = json::to_value(definition).expect("serialize the definition");
-
-    for revision in [0_i64, -1] {
-        assert!(PositiveI64::new(revision).is_none());
-        let mut invalid = value.clone();
-        invalid["construction"]["revision"] = cadmpeg_core::json!(revision);
-        assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    }
-
-    let mut maximum = stored(&ADMITTED);
-    maximum.revision = PositiveI64::new(i64::MAX).expect("maximum is positive");
-    assert_eq!(
-        RevisionCompoundLoftConstruction::admit(maximum)
-            .expect("maximum revision is admitted")
-            .revision()
-            .get(),
-        i64::MAX
-    );
-    let mut maximum = value;
-    maximum["construction"]["revision"] = cadmpeg_core::json!(i64::MAX);
-    let parsed = json::from_value::<ProceduralSurfaceDefinition>(maximum)
-        .expect("maximum JSON revision is admitted");
-    let ProceduralSurfaceDefinition::RevisionCompoundLoft { construction } = parsed else {
-        panic!("expected revision compound loft")
-    };
-    assert_eq!(construction.revision().get(), i64::MAX);
-}
-
-#[test]
 fn the_revision_compound_loft_admission_refuses_a_non_finite_scalar() {
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {

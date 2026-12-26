@@ -22,14 +22,19 @@ use std::io::Write;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::{report::export::WritePath, CadIr, SourceFidelity};
 
+pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as lp_utf16;
+
 use crate::F3dCodec;
 
 pub(crate) mod act_links;
+pub(crate) mod appended_records;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
+pub(crate) mod combine_lists;
 pub(crate) mod configuration_table;
 pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
+pub(crate) mod direction_frame;
 pub(crate) mod flange_height_fixture;
 pub(crate) mod fold_fixture;
 pub(crate) mod hem_fixture;
@@ -38,38 +43,112 @@ pub(crate) mod mesh_design_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
-pub(crate) mod parameter_machinery;
+pub(crate) mod own_path_fixture;
+pub(crate) mod path_carrier;
+pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod record_archive;
+pub(crate) mod region_selection;
 pub(crate) mod reverse_normal;
+pub(crate) mod seam_fixture;
 pub(crate) mod sheet_metal_fixture;
 pub(crate) mod sheet_metal_rule;
+pub(crate) mod sketch_container;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
+pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 
-/// Whether `loss` gives up the external-reference table.
+pub(crate) fn placed_xref_reference(
+    ordinal: u32,
+    stream: &str,
+    carrier_record_index: u64,
+) -> cadmpeg_f3d_native::records::xref::XrefReference {
+    cadmpeg_f3d_native::records::xref::XrefReference {
+        id: format!("f3d:xref:reference#{ordinal}-occurrence-0"),
+        ordinal,
+        occurrence_ordinal: 0,
+        placement_source: Some(cadmpeg_f3d_native::records::xref::XrefPlacementSource {
+            frame_bytes: Vec::new().into(),
+            occurrence_guid: None,
+            stream: stream.into(),
+            carrier_record_index,
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: "part.f3d".to_owned().try_into().unwrap(),
+        neutron_role: "role".to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    }
+}
+
+pub(crate) fn unplaced_xref_reference(
+    ordinal: u32,
+    relative_path: &str,
+    neutron_role: &str,
+) -> cadmpeg_f3d_native::records::xref::XrefReference {
+    cadmpeg_f3d_native::records::xref::XrefReference {
+        id: format!("f3d:xref:reference#{ordinal}"),
+        ordinal,
+        occurrence_ordinal: 0,
+        placement_source: None,
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: relative_path.to_owned().try_into().unwrap(),
+        neutron_role: neutron_role.to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    }
+}
+
+pub(crate) fn operand_group_frame(
+    member_count_offset: u64,
+    opaque_index_offset: u64,
+) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+    cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+        member_count_offset,
+        auxiliary_records: Vec::new(),
+        auxiliary_paths: Vec::new(),
+        trailing_records: Vec::new(),
+        trailing_transforms: Vec::new(),
+        trailing_dual_transforms: Vec::new(),
+        trailing_flags: Vec::new(),
+        opaque_index: 1,
+        opaque_index_offset,
+        opaque_scalar: 0.0,
+        opaque_scalar_offset: opaque_index_offset + 4,
+        variant: false,
+        closing_flag: false,
+    }
+}
+
 pub(crate) fn xref_table_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
         && loss.message.contains("F3D external-reference table")
 }
 
-/// Whether `loss` gives up a T-spline control cage.
 pub(crate) fn tspline_cage_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
         && loss.message.contains("T-spline control cage not decoded")
 }
 
-/// Whether `loss` gives up a parameter frame that matches no parameter
-/// grammar.
 pub(crate) fn parameter_frame_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
         && loss.message.contains("matches no parameter grammar")
 }
 
-/// A face of `shell` with no loop, on a surface id the fixture need not hold.
 pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
     cadmpeg_ir::topology::Face {
         id: cadmpeg_ir::ids::FaceId::mint(id).expect("identity grammar"),
@@ -84,6 +163,92 @@ pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
     }
 }
 
+pub(crate) fn component_occurrence(
+    stream: &str,
+    record_index: u32,
+    component_record_index: u64,
+    occurrence_guid: &str,
+) -> cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence {
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+        id: format!("{stream}:design-component-occurrence#{record_index}"),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "339".to_owned(),
+        )
+        .unwrap(),
+        record_index,
+        byte_offset: u64::from(record_index),
+        component_record_index,
+        component_guid: "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+            occurrence_guid.to_owned(),
+        )
+        .unwrap()
+        .into(),
+        placement: DesignComponentOccurrencePlacement::Explicit {
+            ordinal: std::num::NonZeroU32::new(1).unwrap(),
+            transform: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            .try_into()
+            .unwrap(),
+        },
+        owner_entity: 6,
+    })
+    .unwrap()
+}
+
+pub(crate) fn sketch_curve_identity(
+    id: String,
+    record_index: u32,
+    owner_reference: u32,
+    class_tag: &str,
+    primary_id: u64,
+    secondary_id: u64,
+) -> cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
+    cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
+        id,
+        record_index,
+        owner_reference: Some(owner_reference),
+        geometry_group: None,
+        class_tag: class_tag.to_owned().try_into().expect("class tag"),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(primary_id).expect("curve identity"),
+        secondary_id,
+        geometry: None,
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: None,
+        fixed: None,
+    }
+}
+
+pub(crate) fn stream_sketch_curve(
+    record_index: u32,
+    primary_id: u64,
+    secondary_id: u64,
+) -> cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity {
+    sketch_curve_identity(
+        format!("stream:curve-{record_index}"),
+        record_index,
+        42,
+        "450",
+        primary_id,
+        secondary_id,
+    )
+}
+
 pub(crate) fn with_decode_context<T>(
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
@@ -94,14 +259,9 @@ pub(crate) fn with_decode_policy<T>(
     policy: &cadmpeg_core::decode::DecodePolicy,
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, policy)
-        .expect("test decode context");
-    f(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(&[], policy, f)
 }
 
-/// Plans a write that names no target, which inherits the dialect of a
-/// same-format source, through the sealed encoder and writes its bytes.
 pub(crate) fn plan_inherited_write(
     ir: &CadIr,
     fidelity: &SourceFidelity,
@@ -111,10 +271,6 @@ pub(crate) fn plan_inherited_write(
     Ok(plan.write_to(writer)?.write_path().clone())
 }
 
-/// Write `ir` under a request that names no target, with `fidelity` or
-/// source-less, and
-/// assert that the file is written, decodes again, and charges a loss whose
-/// code is `code` (`namespace/code`) and whose message holds `fragment`.
 pub(crate) fn assert_written_with_loss(
     ir: &CadIr,
     fidelity: Option<&SourceFidelity>,
@@ -133,9 +289,6 @@ pub(crate) fn assert_written_with_loss(
     report
 }
 
-/// Writes `ir` with `fidelity` as a synthesis whose cause states that the
-/// patch declined for a reason that contains `fragment`, and decodes the
-/// file back.
 pub(crate) fn assert_patch_declined(
     ir: &CadIr,
     fidelity: Option<&SourceFidelity>,
@@ -154,8 +307,6 @@ pub(crate) fn assert_patch_declined(
     report
 }
 
-/// The report of writing `ir` with `fidelity`, where the written file
-/// decodes back ([`assert_decodes_back`]).
 fn written_and_decoded(
     ir: &CadIr,
     fidelity: Option<&SourceFidelity>,
@@ -173,10 +324,6 @@ fn written_and_decoded(
     report
 }
 
-/// The written file's B-rep frames, and a write that charged no
-/// `export:output.empty` decodes with no blocking loss. A write that charged
-/// `writer.geometry-omitted` for a design with no body decodes with the
-/// blocking losses of empty body maps.
 pub(crate) fn assert_decodes_back(
     written: &cadmpeg_ir::report::export::ExportReport,
     decoded: &cadmpeg_ir::report::decode::DecodeReport,
@@ -214,12 +361,10 @@ pub(crate) fn assert_decodes_back(
     }
 }
 
-/// A finite test value as the checked scalar a record holds.
 pub(crate) fn real(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite test value")
 }
 
-/// Finite test values as the checked lane a record holds.
 pub(crate) fn reals<const N: usize>(values: [f64; N]) -> [cadmpeg_ir::scalar::FiniteReal; N] {
     values.map(real)
 }
@@ -235,50 +380,49 @@ pub(crate) fn lp_ascii(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(value.as_bytes());
 }
 
-/// Write a length-prefixed UTF-16 string: a little-endian `u32` code-unit count
-/// then the little-endian units.
-pub(crate) fn lp_utf16(out: &mut Vec<u8>, value: &str) {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    out.extend_from_slice(
-        &u32::try_from(units.len())
-            .expect("test UTF-16 unit count")
-            .to_le_bytes(),
-    );
-    for unit in units {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
+pub(crate) fn with_another_property(record: &[u8], count_at: usize) -> Vec<u8> {
+    let first = count_at + 4;
+    let count = u32::from_le_bytes(record[count_at..first].try_into().unwrap());
+    let mut extended = record[..count_at].to_vec();
+    extended.extend_from_slice(&(count + 1).to_le_bytes());
+    lp_ascii(&mut extended, "SelfGated");
+    lp_ascii(&mut extended, "IntrinsicMetaTypebool");
+    extended.push(0);
+    extended.extend_from_slice(&record[first..]);
+    extended
 }
 
-/// Write a same-document reference to a `u64` target: the presence byte, the
-/// target, then the two zero bytes that close the reference.
 pub(crate) fn push_reference_u64(out: &mut Vec<u8>, target: u64) {
     out.push(1);
     out.extend_from_slice(&target.to_le_bytes());
     out.extend_from_slice(&[0, 0]);
 }
 
-/// A same-document reference record to `target`.
 pub(crate) fn local_reference(target: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_reference_u64(&mut bytes, target);
     bytes
 }
 
-/// One legacy target reference to `target` with source occurrence identity
-/// `identity`.
-pub(crate) fn legacy_occurrence_reference(target: u64, identity: u64) -> Vec<u8> {
+/// One reference to `target` with occurrence identity `identity` and the
+/// 36-byte `guid`.
+pub(crate) fn occurrence_reference(target: u64, identity: u64, guid: &str) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&target.to_le_bytes());
     bytes.push(1);
     bytes.extend_from_slice(&identity.to_le_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    bytes.extend_from_slice(guid.as_bytes());
+    bytes
+}
+
+pub(crate) fn legacy_occurrence_reference(target: u64, identity: u64) -> Vec<u8> {
+    let mut bytes = occurrence_reference(target, identity, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     bytes.push(0);
     bytes
 }
 
-/// One legacy typed placement envelope.
 pub(crate) fn legacy_occurrence_record(
     role: &str,
     entity_id: u64,
@@ -297,11 +441,11 @@ pub(crate) fn legacy_occurrence_record(
     bytes.push(0);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend(
-        crate::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555")
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555")
             .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.extend(
-        crate::bytes::lp_utf16_bytes("66666666-7777-8888-9999-aaaaaaaaaaaa")
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes("66666666-7777-8888-9999-aaaaaaaaaaaa")
             .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.push(0);
@@ -317,7 +461,8 @@ pub(crate) fn legacy_occurrence_record(
     }
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend(
-        crate::bytes::lp_utf16_bytes(role).expect("fixture UTF-16 code-unit count fits u32"),
+        cadmpeg_f3d_native::bytes::lp_utf16_bytes(role)
+            .expect("fixture UTF-16 code-unit count fits u32"),
     );
     bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     bytes
@@ -382,14 +527,10 @@ pub(crate) fn legacy_attributed_external_placement(
     bytes
 }
 
-/// A cross-document reference record: the presence byte, the target, the
-/// cross-document marker, the source type GUID, the link type GUID, and the
-/// link name.
 pub(crate) fn cross_document_reference(target: u64, link_name: &str) -> Vec<u8> {
     typed_cross_document_reference(target, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", link_name)
 }
 
-/// A cross-document reference whose target has type `type_guid`.
 pub(crate) fn typed_cross_document_reference(
     target: u64,
     type_guid: &str,
@@ -417,6 +558,13 @@ pub(crate) fn typed_local_reference(bytes: &mut Vec<u8>, target: u64, type_guid:
     bytes.extend_from_slice(&[0, 0]);
 }
 
+pub(crate) fn optional_reference(bytes: &mut Vec<u8>, target: u64, type_guid: Option<&str>) {
+    match type_guid {
+        Some(type_guid) => typed_local_reference(bytes, target, type_guid),
+        None => push_reference_u64(bytes, target),
+    }
+}
+
 /// Append an indexed record header: the three-byte class tag behind its
 /// little-endian `u32` length, then the little-endian record index.
 pub(crate) fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
@@ -425,8 +573,29 @@ pub(crate) fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_ind
     bytes.extend_from_slice(&record_index.to_le_bytes());
 }
 
-/// Write an indexed record header over the first eleven bytes of `bytes`.
-fn write_indexed_header(bytes: &mut [u8], class_tag: [u8; 3], record_index: u32) {
+/// A zeroed record of `len` bytes under an indexed header, with `count` at
+/// offset 20 and a first record reference at offset 24.
+pub(crate) fn counted_reference_record(
+    len: usize,
+    class_tag: [u8; 3],
+    record_index: u32,
+    count: u32,
+    first_reference: u32,
+) -> Vec<u8> {
+    let mut bytes = vec![0; len];
+    write_indexed_header(&mut bytes, class_tag, record_index);
+    bytes[19] = 1;
+    bytes[20..24].copy_from_slice(&count.to_le_bytes());
+    put_reference(&mut bytes, 24, first_reference);
+    bytes
+}
+
+pub(crate) fn put_reference(bytes: &mut [u8], at: usize, record_index: u32) {
+    bytes[at] = 1;
+    bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
+}
+
+pub(crate) fn write_indexed_header(bytes: &mut [u8], class_tag: [u8; 3], record_index: u32) {
     bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
     bytes[4..7].copy_from_slice(&class_tag);
     bytes[7..11].copy_from_slice(&record_index.to_le_bytes());
@@ -447,6 +616,15 @@ pub(crate) fn push_marked_reference(bytes: &mut Vec<u8>, record_index: u32) {
     bytes.extend_from_slice(&[0; 6]);
 }
 
+pub(crate) fn translation(x: f64, y: f64, z: f64) -> [[f64; 4]; 4] {
+    [
+        [1.0, 0.0, 0.0, x],
+        [0.0, 1.0, 0.0, y],
+        [0.0, 0.0, 1.0, z],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+}
+
 pub(crate) mod tokens_fixture;
 
 pub(crate) mod smbh_header_fixture;
@@ -457,6 +635,7 @@ pub(crate) mod sketch_region_fixture;
 pub(crate) mod smbh_geometry_fixture;
 
 pub(crate) mod smbh_pcurves_fixture;
+pub(crate) mod smbh_records;
 
 pub(crate) mod smbh_curves_fixture;
 
@@ -475,9 +654,12 @@ pub(crate) mod manifest_fixture;
 pub(crate) mod appearance_fixture;
 pub(crate) mod body_display_fixture;
 pub(crate) mod occurrence_appearance_fixture;
+pub(crate) mod occurrence_pin;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
+pub(crate) mod fillet_set_fixture;
+pub(crate) mod rigid_group_fixture;
 pub(crate) mod ruled_surface_fixture;
 pub(crate) mod scope_stream;
 pub(crate) mod streams_fixture;
@@ -515,14 +697,17 @@ pub(crate) mod pipe;
 
 pub(crate) mod work_plane;
 
+pub(crate) mod work_point;
+
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
+pub(crate) mod roster_design;
 
+pub(crate) mod round_trip;
 pub(crate) mod scan_counts;
 
 pub(crate) mod multiple_profiles;
 
-/// The loss codes of `losses`, in order.
 pub(crate) fn loss_codes(
     losses: &[cadmpeg_ir::report::loss::LossNote],
 ) -> Vec<cadmpeg_ir::report::loss::LossKind> {
@@ -533,9 +718,6 @@ pub(crate) mod move_face;
 
 pub(crate) mod typed_reference_scopes;
 
-/// The one give-up loss for `cause` of `losses` whose message starts with
-/// `head`, after checking that it names a stub of the F3D `unknowns` arena of
-/// `ir` and that its dropped list is `dropped`.
 pub(crate) fn charged_part<'a>(
     ir: &CadIr,
     losses: &'a [cadmpeg_ir::report::loss::LossNote],
@@ -564,8 +746,7 @@ pub(crate) fn charged_part<'a>(
     charge
 }
 
-/// Asserts that a pinned decode of `bytes` refuses through a
-/// `record.unreadable` loss whose message starts with `head`.
+#[track_caller]
 pub(crate) fn assert_pinned_refusal(bytes: Vec<u8>, head: &str) {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let mut options = DecodeOptions::default();
@@ -587,7 +768,6 @@ pub(crate) fn assert_pinned_refusal(bytes: Vec<u8>, head: &str) {
     );
 }
 
-/// A pinned decode of `bytes` accepts its `record.undecoded` give-ups.
 pub(crate) fn assert_pinned_acceptance(bytes: Vec<u8>) {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let mut options = DecodeOptions::default();
@@ -595,4 +775,70 @@ pub(crate) fn assert_pinned_acceptance(bytes: Vec<u8>) {
     F3dCodec
         .decode(&mut std::io::Cursor::new(bytes), &options)
         .expect("a pinned decode accepts the undecoded give-ups");
+}
+
+pub(crate) fn design_type_row(
+    type_guid: &str,
+    version: u32,
+    module: &str,
+    entities: &[u32],
+) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+    SegmentType::try_new(
+        "f3d:Design/MetaStream.dat:design-type#0".into(),
+        SegmentTypeData {
+            byte_offset: 0,
+            type_guid: type_guid.to_owned().try_into().unwrap(),
+            type_guid_offset: 0,
+            base_type_guid: BaseTypeGuid::Absent,
+            version,
+            version_offset: 0,
+            module: module.to_owned(),
+            entities: ReferenceRun::located(
+                entities
+                    .iter()
+                    .map(|&entity| Located {
+                        value: u64::from(entity),
+                        offset: 0,
+                    })
+                    .collect(),
+            ),
+        },
+    )
+    .unwrap()
+}
+
+pub(crate) fn read_emboss_construction(
+    scope: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    control_words: [u32; 2],
+) {
+    let construction = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "control_words": control_words,
+        "native_pair": [17, 23],
+        "depth_owner": {"value": 60, "offset": 29},
+        "auxiliary_group": {"value": 72, "offset": 40},
+        "horizontal_owner": {"value": 63, "offset": 51},
+        "rotation_owner": {"value": 69, "offset": 82},
+        "face_group": {"value": 48, "offset": 93},
+        "vertical_owner": {"value": 66, "offset": 104},
+        "profile_group": {"value": 41, "offset": 119}
+    }))
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 430;
+            draft.paired_byte_offset = 430;
+            draft.reference_count_offset = 235;
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    41, 44, 48, 51, 60, 63, 66, 69, 72,
+                ]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+            draft.payload = cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Emboss(
+                Some(construction),
+            );
+        })
+        .unwrap();
 }

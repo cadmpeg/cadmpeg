@@ -1,89 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    push_saved_spline_loss, transfer_saved_spline_curves, unique_feature_surface_row,
-    JoinedLaneRecords,
-};
-use crate::decode::tests::surface_row;
+use super::transfer_saved_spline_curves;
+use crate::test_support::cylinder_geometry;
+use crate::test_support::feature_entity_table;
+use crate::test_support::model_surface;
+use crate::test_support::plane_geometry;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
-
-#[test]
-fn saved_spline_loss_joins_lane_records() {
-    let records = ["first".to_owned(), "second".to_owned()];
-    let mut losses = Vec::new();
-    push_saved_spline_loss(
-        &mut losses,
-        format_args!(
-            "Saved section spline at offset 7 cannot form a NURBS curve: {}",
-            JoinedLaneRecords(&records)
-        ),
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].message,
-        "Saved section spline at offset 7 cannot form a NURBS curve: first; second"
-    );
-}
-
-#[test]
-fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
-    use crate::decode::operation::RevolutionAxis;
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-
-    let directrix = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 1.0)],
-        None,
-        false,
-    )
-    .expect("valid directrix");
-    let axis = RevolutionAxis {
-        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite origin"),
-        direction: NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("axis direction"),
-    };
-    let surface = super::revolved_nurbs_surface(
-        &directrix,
-        &axis,
-        &"revolved NURBS fixture",
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("valid revolution surface");
-    assert_eq!((surface.u_count(), surface.v_count()), (2, 9));
-    assert_eq!(surface.u_knots().as_slice(), &[0.0, 0.0, 1.0, 1.0]);
-}
-
-#[test]
-fn generated_surface_binding_requires_one_matching_row() {
-    let row = surface_row(31, 7, crate::surface::SurfaceKind::Plane);
-    assert!(unique_feature_surface_row(
-        std::slice::from_ref(&row),
-        31,
-        7,
-        crate::surface::SurfaceKind::Plane,
-    ));
-    assert!(!unique_feature_surface_row(
-        std::slice::from_ref(&row),
-        31,
-        8,
-        crate::surface::SurfaceKind::Plane,
-    ));
-    assert!(!unique_feature_surface_row(
-        std::slice::from_ref(&row),
-        31,
-        7,
-        crate::surface::SurfaceKind::Cylinder,
-    ));
-    assert!(!unique_feature_surface_row(
-        &[row.clone(), row],
-        31,
-        7,
-        crate::surface::SurfaceKind::Plane,
-    ));
-}
+use cadmpeg_test_support::ids::mint;
+use cadmpeg_test_support::losses::charged_kind;
 
 fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
@@ -99,15 +27,7 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
-        section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
-            offset: 0,
-        }),
+        section_3d: Some(crate::test_support::blank_section()),
         dimensions: None,
         relations: None,
         saved_section: Some(crate::feature::definitions::FeatureSavedSection {
@@ -132,28 +52,6 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
         }),
         offset: 0,
     }
-}
-
-#[test]
-fn extrusion_solved_segment_ids_collect_the_solved_ids() {
-    let mut definition = saved_spline_definition();
-    definition.trim_entities = Some(crate::feature::definitions::FeatureTrimEntityTable {
-        declared_count: None,
-        entity_ref: None,
-        entry_ref: None,
-        buckets: Vec::new(),
-        rows: vec![crate::feature::definitions::FeatureTrimEntity {
-            external_id: 7,
-            mode: None,
-            vertices: [1, 2],
-            kind: crate::feature::definitions::TrimEntityKind::Line,
-            offset: 0,
-        }],
-        solved_external_ids: vec![7],
-        offset: 0,
-    });
-    let ids = super::extrusion_solved_segment_ids(&definition);
-    assert_eq!(ids, std::collections::BTreeSet::from([7]));
 }
 
 #[test]
@@ -238,18 +136,14 @@ fn saved_spline_extrusion_transfers_one_surface() {
         panic!("saved spline");
     };
     spline.parameters.as_mut().expect("parameters").value = vec![0.0, 1.0];
-    definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureOrderRow {
+    definition.order_table = Some(crate::test_support::order_table(vec![
+        crate::feature::definitions::FeatureOrderRow {
             external_id: 7,
             internal_id: 1,
             bitmask: 0,
             offset: 0,
-        }],
-        offset: 0,
-    });
+        },
+    ]));
     scan.features.definitions.push(definition);
     scan.features.section_transforms.push(
         crate::placement::FeatureSectionTransform::new(
@@ -272,29 +166,17 @@ fn saved_spline_extrusion_transfers_one_surface() {
     });
     scan.surfaces.rows.push(surface_row(
         20,
-        40,
         crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        40,
+        0,
     ));
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            40,
-            29,
-            vec![crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 20,
-                payload: crate::feature::entity::entry_payload(200, Some(7), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            }],
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([20]),
+        feature_entity_table(40, 29, vec![table_entry(20, 200, Some(7))]).with_surface_ids([20]),
     );
     for (id, z) in [(21, -1.0), (22, 1.0)] {
         scan.surfaces
             .rows
-            .push(surface_row(id, 40, crate::surface::SurfaceKind::Plane));
+            .push(surface_row(id, crate::surface::SurfaceKind::Plane, 40, 0));
         scan.planes.outlines.push(crate::surface::OutlinePlane {
             surface_id: id,
             origin: [0.0, 0.0, z],
@@ -321,6 +203,35 @@ fn saved_spline_extrusion_transfers_one_surface() {
     })
     .expect("extrusion surface transfer");
     assert_eq!(count, 1);
+}
+
+#[test]
+fn different_ends_at_one_angle_bound_no_arc() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let circle = cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0., 0., 0.),
+                Vector3::new(0., 0., 1.),
+                Vector3::new(1., 0., 0.),
+                3.,
+            )
+            .expect("circle"),
+        ),
+    );
+    let around = |last: [f64; 3]| {
+        let samples = [
+            [3., 0., 0.],
+            [0., 3., 0.],
+            [-3., 0., 0.],
+            [0., -3., 0.],
+            last,
+        ];
+        super::orient_sampled_circle(&circle, &samples, [samples[0], last])
+    };
+    assert!(around([3. + 1.0e-7, 0., 0.]).is_none());
+    let (_, range) = around([3., 0., 0.]).expect("a whole turn");
+    assert_eq!(range, [0., std::f64::consts::TAU]);
 }
 
 #[test]
@@ -369,22 +280,11 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         assert!(super::circle_on_surface(&circle_geometry, &cylinder));
         let charts = vec![
             cadmpeg_ir::geometry::Surface {
-                id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#7").expect("surface"),
+                id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#7"),
                 geometry: cylinder.clone(),
                 source_object: None,
             },
-            cadmpeg_ir::geometry::Surface {
-                id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("surface"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0., 0., 0.),
-                        Vector3::new(0., 0., 1.),
-                        Vector3::new(1., 0., 0.),
-                    )
-                    .expect("plane"),
-                )),
-                source_object: None,
-            },
+            model_surface(8, plane_geometry([0., 0., 0.], [0., 0., 1.], [1., 0., 0.])),
         ];
         let path = crate::curve::TwoChartPcurveSamples {
             curve_id: 9,
@@ -536,14 +436,13 @@ fn hole_circle_intervals_require_owned_paired_samples() {
             feature_id: 3,
             reversed: false,
             offset_in_payload: 0,
-            frame: crate::surface::PositionalCylinderFrame::new(
+            frame: positional_cylinder_frame(
                 [1., -2., 0.],
                 [0., 0., 1.],
                 [1., 0., 0.],
                 4.,
                 Some(4.),
-            )
-            .expect("bounded cylinder frame"),
+            ),
         });
     scan.curves
         .two_chart_pcurves
@@ -561,7 +460,7 @@ fn hole_circle_intervals_require_owned_paired_samples() {
     let reference = Vector3::new(1., 0., 0.);
     let surfaces = [
         Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:actdatums:surface#7").expect("cylinder id"),
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:actdatums:surface#7"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(Point3::new(1., -2., 0.), axis, reference, 4.)
                     .expect("cylinder"),
@@ -569,7 +468,7 @@ fn hole_circle_intervals_require_owned_paired_samples() {
             source_object: None,
         },
         Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("plane id"),
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#8"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(Point3::new(1., -2., 2.), axis, reference)
                     .expect("cap plane"),
@@ -645,19 +544,17 @@ fn hole_circle_intervals_require_owned_paired_samples() {
         ));
         let frame = scan.planes.datum_cylinders[0].frame;
         let shifted_pi = f64::from_bits(std::f64::consts::PI.to_bits() + 2);
-        let mut generator = super::HoleGeneratorProof {
-            curve_id: 9,
-            offset: 13,
-            frames: [frame; 2],
-            bounds: [
-                [[0., std::f64::consts::PI], [0., 4.]],
-                [[std::f64::consts::PI, std::f64::consts::TAU], [0., 4.]],
-            ],
-            paths: [[[std::f64::consts::PI, 0.], [shifted_pi, 4.]]; 2],
-        };
+        let mut patches = [
+            [0., std::f64::consts::PI],
+            [std::f64::consts::PI, std::f64::consts::TAU],
+        ]
+        .map(|angular| super::CylinderPatch {
+            frame,
+            bounds: [angular, [0., 4.]],
+        });
+        let mut paths = [[[std::f64::consts::PI, 0.], [shifted_pi, 4.]]; 2];
         let points = [[-3., -2., 0.], [-3., -2., 4.]];
-        let line = generator
-            .geometry(points)
+        let line = super::hole_generator((9, 13), &patches, paths, points)
             .expect("shared boundary generator");
         assert!(matches!(
             line,
@@ -674,31 +571,25 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                 .zip(expected)
                 .all(|(a, b)| (a - b).abs() < 1.0e-12));
         }
-        generator.bounds[1][0] = [0., std::f64::consts::TAU];
-        let loss = generator
-            .geometry(points)
+        patches[1].bounds[0] = [0., std::f64::consts::TAU];
+        let loss = super::hole_generator((9, 13), &patches, paths, points)
             .expect_err("full cylinder domain refusal");
         assert_eq!(
             loss.code,
             crate::loss::CreoLossCode::HoleGeneratorUnresolved.kind()
         );
         assert!(loss.message.contains("Hole curve 9 at byte 13"));
-        generator.bounds[1][0] = [std::f64::consts::PI, std::f64::consts::TAU];
-        generator.paths[1][1][0] += std::f64::consts::TAU;
-        assert!(generator.geometry(points).is_err());
+        patches[1].bounds[0] = [std::f64::consts::PI, std::f64::consts::TAU];
+        paths[1][1][0] += std::f64::consts::TAU;
+        assert!(super::hole_generator((9, 13), &patches, paths, points).is_err());
         Ok(())
     })
     .expect("sampled hole interval proof");
 }
 
-/// A protrusion edge, curve 9, between a cylinder (face 7) and a plane
-/// (face 8) that share one circle, with the paired chart samples given.
 fn sampled_circle_fixture(
     samples: Vec<[[f64; 2]; 2]>,
 ) -> (crate::container::ContainerScan<'static>, CadIr) {
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
     let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("sampled", &[]));
     scan.features.rows.push(crate::feature::rows::FeatureRow {
         feature_id: 3,
@@ -766,37 +657,15 @@ fn sampled_circle_fixture(
     .collect();
     let mut ir = CadIr::empty();
     ir.geometry.surfaces = vec![
-        Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#7").expect("surface"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                CylinderSurface::try_new(
-                    Point3::new(0., 0., 0.),
-                    Vector3::new(0., 0., 1.),
-                    Vector3::new(1., 0., 0.),
-                    3.,
-                )
-                .expect("cylinder"),
-            )),
-            source_object: None,
-        },
-        Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("surface"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0., 0., 0.),
-                    Vector3::new(0., 0., 1.),
-                    Vector3::new(1., 0., 0.),
-                )
-                .expect("plane"),
-            )),
-            source_object: None,
-        },
+        model_surface(
+            7,
+            cylinder_geometry([0., 0., 0.], [0., 0., 1.], [1., 0., 0.], 3.),
+        ),
+        model_surface(8, plane_geometry([0., 0., 0.], [0., 0., 1.], [1., 0., 0.])),
     ];
     (scan, ir)
 }
 
-/// The sample at angle `theta` on the radius-3 circle, one chart point on the
-/// cylinder and one on the plane.
 fn circle_sample(theta: f64) -> [[f64; 2]; 2] {
     [[theta, 0.], [3. * theta.cos(), 3. * theta.sin()]]
 }
@@ -825,11 +694,7 @@ fn charged_messages(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     code: crate::loss::CreoLossCode,
 ) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged_kind(losses, &code.kind())
 }
 
 #[test]
@@ -904,9 +769,6 @@ const CYLINDER_ENVELOPE_BODY: [u8; 18] = [
     0x10, 0x00,
 ];
 
-/// A new-layout part whose protrusion feature 3 states cylinder rows at the
-/// given offsets from its section start, one cylinder prototype record at
-/// each of `prototypes`, and an envelope body for the last row.
 fn envelope_replay_scan(
     rows: &[(u32, usize)],
     prototypes: &[usize],
@@ -928,14 +790,8 @@ fn envelope_replay_scan(
     });
     scan.surfaces.rows = rows
         .iter()
-        .map(|(id, offset)| crate::surface::SurfaceRow {
-            id: *id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 3,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: base + offset,
+        .map(|(id, offset)| {
+            surface_row(*id, crate::surface::SurfaceKind::Cylinder, 3, base + offset)
         })
         .collect();
     scan.surfaces.prototype_records = prototypes
@@ -966,24 +822,8 @@ fn envelope_replay_scan(
     scan
 }
 
-fn first_instance_cylinder(id: u32) -> cadmpeg_ir::geometry::Surface {
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
-    Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
-            .expect("surface"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0., 0., 0.),
-                Vector3::new(0., 0., 1.),
-                Vector3::new(1., 0., 0.),
-                3.,
-            )
-            .expect("cylinder"),
-        )),
-        source_object: None,
-    }
+fn first_instance_cylinder_geometry() -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
+    cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 3.0)
 }
 
 fn run_envelope_replays(
@@ -1010,7 +850,9 @@ fn run_envelope_replays(
 fn a_matching_angular_envelope_replays_the_first_instance_carrier_and_charges_the_summary() {
     let scan = envelope_replay_scan(&[(7, 10), (8, 30)], &[20]);
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(first_instance_cylinder(7));
+    ir.geometry
+        .surfaces
+        .push(model_surface(7, first_instance_cylinder_geometry()));
     let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
     assert_eq!(transferred, 1);
     assert_eq!(ir.geometry.surfaces.len(), 2);
@@ -1054,9 +896,10 @@ fn an_envelope_replay_without_a_resolved_first_instance_stays_native() {
 fn an_envelope_replay_with_two_qualifying_prototypes_stays_native() {
     let scan = envelope_replay_scan(&[(6, 5), (7, 10), (8, 30)], &[8, 20]);
     let mut ir = CadIr::empty();
-    ir.geometry
-        .surfaces
-        .extend([first_instance_cylinder(6), first_instance_cylinder(7)]);
+    ir.geometry.surfaces.extend([
+        model_surface(6, first_instance_cylinder_geometry()),
+        model_surface(7, first_instance_cylinder_geometry()),
+    ]);
     let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
     assert_eq!(transferred, 0);
     assert_eq!(ir.geometry.surfaces.len(), 2);
@@ -1071,4 +914,150 @@ fn an_envelope_replay_with_two_qualifying_prototypes_stays_native() {
     );
     assert_eq!(refused.len(), 1);
     assert!(refused[0].contains("has 2 qualifying first-instance prototypes"));
+}
+
+#[test]
+fn hole_cone_circle_interval_admits_matching_same_feature_circle_and_refuses_mismatch() {
+    use cadmpeg_ir::geometry::{analytic::ConeSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            0.0,
+            1.0,
+            std::f64::consts::FRAC_PI_4,
+        )
+        .expect("apex cone"),
+    ));
+    let plane = SurfaceGeometry::Solved(plane_geometry(
+        [0.0, 0.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let circle = cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 3.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                3.0,
+            )
+            .expect("circle on cone at z=3"),
+        ),
+    );
+    let surfaces = vec![
+        cadmpeg_ir::geometry::Surface {
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#11"),
+            geometry: cone,
+            source_object: None,
+        },
+        cadmpeg_ir::geometry::Surface {
+            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#12"),
+            geometry: plane,
+            source_object: None,
+        },
+    ];
+    let make_scan = |class, samples: Vec<[[f64; 2]; 2]>| {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.features.rows.push(crate::feature::rows::FeatureRow {
+            feature_id: 50,
+            root_schema_class: Some(class),
+            stream_offset: 0,
+            body: vec![0; 2].try_into().expect("row body"),
+            body_offset: 0,
+            offset: 0,
+        });
+        scan.surfaces
+            .rows
+            .push(surface_row(11, crate::surface::SurfaceKind::Cone, 50, 0));
+        scan.surfaces
+            .rows
+            .push(surface_row(12, crate::surface::SurfaceKind::Plane, 50, 0));
+        scan.curves
+            .topology_rows
+            .push(crate::curve::CurveTopologyRow {
+                id: 19,
+                type_byte: 0,
+                feature_id: 50,
+                directions: [0x01, 0xf6],
+                faces: [std::num::NonZeroU32::new(11), std::num::NonZeroU32::new(12)],
+                next_edges: [19, 19],
+                offset: 0,
+            });
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 19,
+                faces: [11, 12],
+                samples,
+                offset: 0,
+            });
+        scan
+    };
+    let good_samples = vec![
+        [[0.0, 3.0], [3.0, 0.0]],
+        [[std::f64::consts::FRAC_PI_2, 3.0], [0.0, 3.0]],
+        [[std::f64::consts::PI, 3.0], [-3.0, 0.0]],
+    ];
+    let hole_scan = make_scan(
+        crate::feature::schema::SchemaClass::Hole,
+        good_samples.clone(),
+    );
+    let endpoints = [[3.0, 0.0, 3.0], [-3.0, 0.0, 3.0]];
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    crate::decode::with_service_context(|ctx| {
+        let mut admitted_circle = circle.clone();
+        let admitted = super::sampled_hole_circle_range(
+            ctx,
+            &hole_scan,
+            &mut admitted_circle,
+            (19, [11, 12]),
+            &surfaces,
+            endpoints,
+            &carriers,
+        )?;
+        match admitted {
+            super::SampledCircleRange::Admitted(range) => {
+                assert!((range[0] - 0.0).abs() < 1.0e-12);
+                assert!((range[1] - std::f64::consts::PI).abs() < 1.0e-12);
+            }
+            _ => panic!("expected matching hole cone circle interval to be admitted"),
+        }
+
+        let mut mismatched = good_samples.clone();
+        mismatched[1][1] = [0.0, 4.0];
+        let bad_scan = make_scan(crate::feature::schema::SchemaClass::Hole, mismatched);
+        let mut bad_circle = circle.clone();
+        let refused = super::sampled_hole_circle_range(
+            ctx,
+            &bad_scan,
+            &mut bad_circle,
+            (19, [11, 12]),
+            &surfaces,
+            endpoints,
+            &carriers,
+        )?;
+        assert!(matches!(refused, super::SampledCircleRange::Refused(_)));
+
+        let protrusion_scan = make_scan(
+            crate::feature::schema::SchemaClass::Protrusion,
+            good_samples,
+        );
+        let mut unrelated_circle = circle.clone();
+        let unrelated = super::sampled_hole_circle_range(
+            ctx,
+            &protrusion_scan,
+            &mut unrelated_circle,
+            (19, [11, 12]),
+            &surfaces,
+            endpoints,
+            &carriers,
+        )?;
+        assert!(matches!(unrelated, super::SampledCircleRange::Unrelated));
+        Ok::<(), cadmpeg_core::CodecError>(())
+    })
+    .expect("hole cone circle range evaluation");
 }

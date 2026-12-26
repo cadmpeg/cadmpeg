@@ -1,0 +1,1 @@
+Alibre side faces of extrusions and revolutions now name the sketch line or circle that swept them, in place of the bare face number, so a fillet or chamfer edge beside such a face states which wall it means. Faces swept from arcs and hole walls keep the number.

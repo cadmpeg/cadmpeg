@@ -7,6 +7,7 @@ use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{ChartPreamble, ChartSamples};
 
 use crate::geometry::Nodes;
 
@@ -44,9 +45,12 @@ fn terminator(nodes: &Nodes<'_>, curve: Node<'_>, name: &str) -> Option<Point3> 
     if !(1..=2).contains(&points.len()) {
         return None;
     }
-    let [x, y, z] = *points.first()?;
-    cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z))
+    cadmpeg_ir::units::FinitePoint3::new(millimetres(*points.first()?))
         .map(cadmpeg_ir::units::FinitePoint3::get)
+}
+
+fn millimetres([x, y, z]: [f64; 3]) -> Point3 {
+    Point3::new(x * MM_PER_METRE, y * MM_PER_METRE, z * MM_PER_METRE)
 }
 
 pub(crate) fn project(
@@ -69,43 +73,32 @@ pub(crate) fn project(
     if raw.len() < 2 || u32::try_from(raw.len()).ok() != chart.integer("chart_count") {
         return Err(invalid("intersection chart count is inconsistent"));
     }
-    let base = chart
-        .real("base_parameter")
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| invalid("intersection chart parameter is invalid"))?;
-    let scale = chart
-        .real("base_scale")
-        .filter(|value| value.is_finite() && *value != 0.0)
-        .ok_or_else(|| invalid("intersection chart scale is invalid"))?;
     if chart.is_null("base_scale") == Some(true) {
         return Err(invalid("intersection chart scale is absent"));
     }
+    let preamble = (|| {
+        Some(ChartPreamble::new(
+            chart.real("base_parameter")?,
+            chart.real("base_scale")?,
+            chart.real("chordal_error")?,
+            chart.real("angular_error")?,
+        ))
+    })()
+    .ok_or_else(|| invalid("intersection chart preamble is absent"))?
+    .map_err(invalid)?;
     let mut points = ctx.alloc_filled(
         raw.len(),
         Point3::new(0.0, 0.0, 0.0),
         "project intersection chart points",
     )?;
-    for (point, [x, y, z]) in points.iter_mut().zip(raw) {
-        *point = cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z))
-            .ok_or_else(|| invalid("intersection chart point is nonfinite"))?
-            .get();
+    for (point, metres) in points.iter_mut().zip(raw) {
+        *point = millimetres(metres);
     }
-    let mut parameters =
-        ctx.alloc_filled(points.len(), base, "project intersection chart parameters")?;
-    for (index, pair) in points.windows(2).enumerate() {
-        parameters[index + 1] = parameters[index] + pair[1].distance(pair[0]) * scale;
-    }
-    if !parameters.iter().all(|value| value.is_finite())
-        || !parameters.windows(2).all(|pair| {
-            if scale > 0.0 {
-                pair[0] < pair[1]
-            } else {
-                pair[0] > pair[1]
-            }
-        })
-    {
-        return Err(invalid("intersection chart parameters are not monotone"));
-    }
+    // A repeated point has no chord; its knot would only stop the refinement.
+    points.dedup();
+    let samples = ChartSamples::along_chords(points, preamble)
+        .ok_or_else(|| invalid("intersection chart points or parameters are invalid"))?;
+    let (mut points, mut parameters) = (samples.points(), samples.parameters());
     let last = points.len() - 1;
     let mut displacement = 0.0_f64;
     for (name, index) in [("start", 0), ("end", last)] {
@@ -114,16 +107,7 @@ pub(crate) fn project(
             points[index] = point;
         }
     }
-    for point in &mut points {
-        *point = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            point.x * MM_PER_METRE,
-            point.y * MM_PER_METRE,
-            point.z * MM_PER_METRE,
-        ))
-        .ok_or_else(|| invalid("intersection chart point overflows millimetres"))?
-        .get();
-    }
-    if scale < 0.0 {
+    if preamble.base_scale() < 0.0 {
         parameters.reverse();
         points.reverse();
     }
@@ -138,18 +122,11 @@ pub(crate) fn project(
     let closed = points[0] == points[last];
     let curve = NurbsCurve::from_lanes(1, knots, points, None, closed)
         .map_err(|_| invalid("intersection chart curve is invalid"))?;
-    let fit = if chart.is_null("chordal_error") == Some(true) {
-        None
-    } else {
-        let error = chart
-            .real("chordal_error")
-            .filter(|value| value.is_finite() && *value >= 0.0)
-            .ok_or_else(|| invalid("intersection chart fit tolerance is invalid"))?;
-        Some(
-            LegacyCache::try_new((error + displacement) * MM_PER_METRE)
-                .map_err(|_| invalid("intersection chart fit tolerance overflows millimetres"))?,
-        )
-    };
+    let fit = preamble
+        .chordal_error()
+        .map(|error| LegacyCache::try_new(error.get() * MM_PER_METRE + displacement))
+        .transpose()
+        .map_err(|_| invalid("intersection chart fit tolerance overflows millimetres"))?;
     Ok(Chart {
         supports,
         curve,
@@ -200,6 +177,37 @@ mod tests {
             );
             ctx.finish_session().expect("session");
         }
+    }
+
+    #[test]
+    fn a_repeated_chart_point_adds_no_knot() {
+        let mut bytes = crate::test_support::chart_partition(1.0);
+        let records = PrimaryRecords::read(&bytes)
+            .expect("header")
+            .expect("partition");
+        let rows = records
+            .nodes()
+            .find(|node| node.kind() == node_type::CHART)
+            .expect("chart")
+            .field_range("hvec")
+            .expect("points");
+        bytes[rows.start + 24..rows.start + 32].copy_from_slice(&0.0_f64.to_be_bytes());
+        let records = PrimaryRecords::read(&bytes)
+            .expect("header")
+            .expect("partition");
+        let nodes = records.nodes().map(|node| (node.index(), node)).collect();
+        let source = records
+            .nodes()
+            .find(|node| node.kind() == node_type::INTERSECTION)
+            .expect("intersection");
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
+        let chart = project(&ctx, &nodes, source).expect("chart");
+        assert_eq!(chart.curve.control_points().len(), 4);
+        assert_eq!(chart.curve.knots().as_slice()[..2], [0.0, 0.0]);
+        assert!(chart.curve.knots().as_slice()[2] > 0.0);
+        ctx.finish_session().expect("session");
     }
 
     #[test]

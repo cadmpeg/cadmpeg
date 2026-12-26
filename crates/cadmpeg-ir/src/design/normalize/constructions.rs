@@ -13,17 +13,16 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use crate::design::construction::AnyConstruction;
 use crate::design::construction::{
-    Construction, ConstructionInput, ConstructionKind, FrameAxis, InputReference, InputRole,
-    PostStep, Relation, ScalarDimension, Subject,
+    AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameAxis, InputReference,
+    InputRole, Kind, PostStep, Relation, ScalarDimension, Subject,
 };
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::ops::datum::DatumElement;
 use crate::design::ops::sketch::{
-    BoundedCurve, EntityDefinition, Planar, PlanarCurve, SketchEntity, Spatial, SpatialCurve,
+    BoundedCurve, Planar, PlanarCurve, SketchEntity, Spatial, SpatialCurve,
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{DatumPart, PickTarget, Picked, Picks, PrincipalEntity};
@@ -32,18 +31,6 @@ use crate::geometry::{CurveGeometry, InlineCurve, SolvedCurveGeometry};
 use crate::process::state::ProcessState;
 use crate::topology::EdgeCarrier;
 
-/// The kind of element a construction builds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
-    Point,
-    Direction,
-    Axis,
-    Plane,
-    Frame,
-    Curve,
-}
-
-/// Construction lookup facts queried during the normalizing walk.
 pub(super) trait ConstructionFacts {
     /// Whether a pick is known to pick a plane.
     fn picks_plane(&self, pick: &Picked) -> bool;
@@ -52,8 +39,6 @@ pub(super) trait ConstructionFacts {
     fn picks_straight_or_circular(&self, pick: &Picked) -> bool;
 }
 
-/// Lazily built index of curve carriers and edge carriers across the current
-/// geometry and stored evaluation/process deltas.
 struct CarrierIndex<'a> {
     curves: HashMap<&'a str, bool>,
     edges: HashMap<&'a str, Vec<Option<&'a str>>>,
@@ -100,13 +85,8 @@ impl<'a> CarrierIndex<'a> {
     }
 }
 
-/// What the construction rules read of the records a pick names, gathered
-/// before the walk changes any record.
 pub(super) struct Facts<'a> {
-    /// The datum features whose element is a plane.
     planar_datums: HashSet<String>,
-    /// The planar and spatial sketch entities whose curve the document
-    /// states as a line segment, a circle, or a circular arc.
     straight_or_circular: HashSet<String>,
     geometry: &'a Topology,
     evaluations: &'a [Evaluation],
@@ -136,13 +116,19 @@ impl<'a> Facts<'a> {
         let planar = sketch_entities
             .iter()
             .filter(|entity| {
-                stated_curve(&entity.definition).is_some_and(planar_straight_or_circular)
+                entity
+                    .definition
+                    .solved_curve()
+                    .is_some_and(planar_straight_or_circular)
             })
             .map(|entity| entity.id.as_str().to_owned());
         let spatial = spatial_sketch_entities
             .iter()
             .filter(|entity| {
-                stated_curve(&entity.definition).is_some_and(spatial_straight_or_circular)
+                entity
+                    .definition
+                    .solved_curve()
+                    .is_some_and(spatial_straight_or_circular)
             })
             .map(|entity| entity.id.as_str().to_owned());
         Self {
@@ -163,7 +149,6 @@ impl<'a> Facts<'a> {
 }
 
 impl ConstructionFacts for Facts<'_> {
-    /// Whether a pick is known to pick a plane.
     fn picks_plane(&self, pick: &Picked) -> bool {
         match &pick.target {
             PickTarget::Datum {
@@ -183,10 +168,6 @@ impl ConstructionFacts for Facts<'_> {
         }
     }
 
-    /// Whether the document states the one curve a pick picks as a line
-    /// segment, a circle, or a circular arc: a sketch entity's curve, or the
-    /// curves its witness and its resolved entities state, at least one of
-    /// them and each a line or a circle.
     fn picks_straight_or_circular(&self, pick: &Picked) -> bool {
         match &pick.target {
             PickTarget::SketchEntity(entity) => {
@@ -247,17 +228,6 @@ const fn inline_straight_or_circular(curve: &InlineCurve) -> bool {
     matches!(curve, InlineCurve::Line(_) | InlineCurve::Circle(_))
 }
 
-/// The curve an entity's definition states: a free curve, or a defining
-/// form's solved curve.
-fn stated_curve<S: crate::design::ops::sketch::SketchSpace>(
-    definition: &EntityDefinition<S>,
-) -> Option<&S::Curve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
-
 const fn planar_straight_or_circular(curve: &PlanarCurve) -> bool {
     matches!(
         curve,
@@ -275,21 +245,18 @@ const fn spatial_straight_or_circular(curve: &SpatialCurve) -> bool {
     )
 }
 
-/// Puts one construction's inputs and steps into their one spelling.
 pub(super) fn normalize<K: ConstructionKind>(
     construction: &mut Construction<K>,
-    kind: Kind,
     facts: &dyn ConstructionFacts,
 ) {
     for input in &mut construction.inputs {
         arc_length_ratio(input, facts);
     }
-    if matches!(kind, Kind::Plane | Kind::Frame) {
+    if matches!(K::KIND, Kind::Plane | Kind::Frame) {
         leading_offset(construction, facts);
     }
 }
 
-/// States a `ParameterRatio` value as the `Ratio` it agrees with.
 fn arc_length_ratio(input: &mut ConstructionInput, facts: &dyn ConstructionFacts) {
     let at_parameter = input
         .role
@@ -315,8 +282,6 @@ fn arc_length_ratio(input: &mut ConstructionInput, facts: &dyn ConstructionFacts
     }
 }
 
-/// Moves a leading translation along Z into the one `Coincident` input of
-/// the whole on a planar reference, which becomes an `Offset` input.
 fn leading_offset<K: ConstructionKind>(
     construction: &mut Construction<K>,
     facts: &dyn ConstructionFacts,

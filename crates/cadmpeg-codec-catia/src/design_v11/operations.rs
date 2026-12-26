@@ -5,7 +5,7 @@
 //! operand the record does not read marks the feature `unstated`.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Extract, Graft, Heal, Split, SplitMode, SplitTool,
@@ -25,8 +25,7 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, Helix, HelixShape, Revolve, Rib, SpineLimits, Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SheetOutput, SolidOutput, Solidify,
-    Targets,
+    BodyForm, Boolean, BooleanOp, NativeOptions, SheetOutput, SolidOutput, Solidify, Targets,
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Selection};
@@ -36,14 +35,11 @@ use super::datums;
 use super::selections::{self, unread_construction, Place};
 use crate::operation::{BooleanKind, Curve, Effect, Operation, ToolBody};
 
-/// The design operation and whether the feature leaves a stored operand unread.
 pub(super) struct Stated {
     pub(super) operation: FeatureOperation,
     pub(super) unstated: Option<Unstated>,
 }
 
-/// The design operation of `operation` at `place`. `options` are the options
-/// of an operation that the decoder admits from a design object.
 pub(super) fn design(
     operation: &Operation,
     place: Place<'_>,
@@ -74,19 +70,13 @@ fn feature_operation(
             datums::datum(DatumElement::Frame(unread_construction(at())), options)
         }
         Operation::Curve(kind) => curve(*kind, place),
-        Operation::Extrude { effect, profile } => {
-            let profile = match profile {
-                Some(sketch) => selections::sketch_profile(sketch, place)?,
-                None => unread(place),
-            };
-            extrude(profile, solid(*effect, place))
-        }
+        Operation::Extrude { effect } => extrude(solid(*effect, place), place),
         Operation::SurfaceExtrude => extrude(
-            unread(place),
             SolidOutput {
                 body: Some(BodyForm::Sheet),
                 boolean: Some(Boolean::NewBody),
             },
+            place,
         ),
         Operation::Revolve { effect } => FeatureOperation::Revolve(Box::new(Revolve {
             profile: unread(place),
@@ -148,6 +138,7 @@ fn feature_operation(
             center: unread(place),
             second: RoundSide::Faces(unread(place)),
         }),
+        Operation::FaceFillet => FeatureOperation::unresolved(OperationFamily::Fillet),
         Operation::Chamfer => FeatureOperation::Chamfer(Box::new(Chamfer {
             sets: vec![ChamferSet {
                 edges: unread(place),
@@ -156,7 +147,7 @@ fn feature_operation(
                 flip: None,
                 measure: None,
             }],
-            controls: blend_controls(),
+            controls: BlendControls::default(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
@@ -186,6 +177,7 @@ fn feature_operation(
         Operation::ThickSurface => FeatureOperation::Thicken(Box::new(Thicken {
             faces: unread(place),
             thickness: None,
+            join: None,
             boolean: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
@@ -277,6 +269,14 @@ fn feature_operation(
             source_settings: NativeOptions::new(),
         })),
         Operation::Transform => FeatureOperation::unresolved(OperationFamily::TransformBodies),
+        Operation::Shape(family) => FeatureOperation::unresolved(*family),
+        Operation::Stored | Operation::StoredSolid => FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        },
         Operation::Wall => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::Wall {
                 profile: unread(place),
@@ -284,6 +284,7 @@ fn feature_operation(
                 side: None,
                 rule: None,
             },
+            allowance: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
@@ -293,26 +294,20 @@ fn feature_operation(
     })
 }
 
-/// The class of the native placeholder for a member whose record is unread.
 const PLACEHOLDER_CLASS: &str = "feature";
 
 fn native(class: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
+    Ok(FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
             .ok_or_else(|| CodecError::malformed("CATIA compact class name is blank"))?,
-        marker: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })
+    ))
 }
 
 const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {
     selections::unread(place.anchor())
 }
 
-/// A solid feature of a body combines with that body, and the first of a
-/// body with no material makes the body.
-const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
+pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     match (effect, place) {
         (Effect::Add, Place::Body { first: true, .. }) => Boolean::NewBody,
         (Effect::Add, _) => apply(BooleanOp::Join, place),
@@ -320,20 +315,19 @@ const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     }
 }
 
-/// The field of a solid feature's `NewBody`. The file stores no Boolean: the
-/// value follows from the order of the body's members. A class that makes a
-/// sheet or a surface states its own.
 pub(super) fn inferred_boolean(operation: &FeatureOperation) -> Option<&'static str> {
     const OUTPUT: &str = "definition.operation.value.output.boolean";
     const RIB: &str = "definition.operation.value.boolean";
 
     let solid = |output: &SolidOutput| {
-        (output.body.is_none() && output.boolean == Some(Boolean::NewBody)).then_some(OUTPUT)
+        let sheet = matches!(output.body, Some(BodyForm::Sheet));
+        (!sheet && output.boolean == Some(Boolean::NewBody)).then_some(OUTPUT)
     };
     match operation {
         FeatureOperation::Extrude(extrude) => solid(&extrude.output),
         FeatureOperation::Revolve(revolve) => solid(&revolve.output),
         FeatureOperation::Sweep(sweep) => solid(&sweep.output),
+        FeatureOperation::Loft(loft) => solid(&loft.output),
         FeatureOperation::Rib(rib) => (rib.boolean == Some(Boolean::NewBody)).then_some(RIB),
         _ => None,
     }
@@ -349,7 +343,7 @@ const fn apply(op: BooleanOp, place: Place<'_>) -> Boolean {
 const fn targets(place: Place<'_>) -> Option<Targets> {
     match place {
         Place::Body { .. } => None,
-        Place::Unordered => Some(Targets::unread(Anchor::Current)),
+        Place::Unordered { .. } => Some(Targets::unread(Anchor::Current)),
     }
 }
 
@@ -360,9 +354,9 @@ const fn solid(effect: Effect, place: Place<'_>) -> SolidOutput {
     }
 }
 
-fn extrude(profile: ProfileRef, output: SolidOutput) -> FeatureOperation {
+fn extrude(output: SolidOutput, place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
+        profile: unread(place),
         loops: None,
         direction: None,
         origin: None,
@@ -421,13 +415,13 @@ fn curve(kind: Curve, place: Place<'_>) -> FeatureOperation {
 fn fillet(set: FilletSet) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: blend_controls(),
+        controls: BlendControls::default(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
 }
 
-const fn blend_controls() -> BlendControls {
+pub(super) const fn blend_controls() -> BlendControls {
     BlendControls {
         corner_style: None,
         corners: Vec::new(),
@@ -439,7 +433,6 @@ const fn blend_controls() -> BlendControls {
         round_corners: None,
     }
 }
-
 fn offset(result: OffsetResult, place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
@@ -513,8 +506,6 @@ fn knit(solid: Option<Solidify>, boolean: Option<Boolean>, place: Place<'_>) -> 
     }))
 }
 
-/// A Boolean acts on the body that lists it and absorbs its tool, whose
-/// result it picks at the tool's rollback position.
 fn combine(
     kind: BooleanKind,
     tool: Option<&ToolBody>,

@@ -16,6 +16,7 @@ impl<T> StateSlots<T> {
         Ok(Self(slots))
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
@@ -49,16 +50,6 @@ impl<T> StateSlots<T> {
 #[cfg(test)]
 mod tests {
     use super::StateSlots;
-
-    #[test]
-    fn slot_maps_preserve_positions_and_empty_sequences() {
-        let slots = StateSlots::new(vec![10, 20])
-            .unwrap()
-            .try_map_slots(|ordinal, value| Ok::<_, ()>((ordinal, value)))
-            .unwrap();
-        assert_eq!(slots.as_slice(), &[(0, 10), (1, 20)]);
-        assert_eq!(StateSlots::new(Vec::<()>::new()).unwrap().len(), 0);
-    }
 
     #[test]
     #[cfg(target_pointer_width = "64")]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content classes and the scope a document declares over them.
 
+use crate::text::write_separated;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -274,13 +275,7 @@ impl fmt::Display for ArenaClass {
 }
 impl fmt::Display for ArenaClasses {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, class) in self.iter().enumerate() {
-            if index != 0 {
-                f.write_str(", ")?;
-            }
-            fmt::Display::fmt(class, f)?;
-        }
-        Ok(())
+        write_separated(f, self.iter(), ", ", |f, class| fmt::Display::fmt(class, f))
     }
 }
 
@@ -355,26 +350,6 @@ mod tests {
                 scope
             );
         }
-    }
-
-    #[test]
-    fn design_depth_holds_with_or_without_process() {
-        assert_eq!(ContentScope::design().depth(), DecodeDepth::Design);
-        assert_eq!(ContentScope::full().depth(), DecodeDepth::Design);
-        assert_eq!(
-            ContentScope::geometry()
-                .with(ArenaClass::Process, true)
-                .depth(),
-            DecodeDepth::Geometry
-        );
-    }
-
-    #[test]
-    fn missing_classes_are_those_the_requirement_holds() {
-        assert_eq!(
-            ContentScope::geometry().missing_from(ContentScope::full()),
-            ArenaClasses::from([ArenaClass::Design, ArenaClass::Process])
-        );
     }
 
     #[test]

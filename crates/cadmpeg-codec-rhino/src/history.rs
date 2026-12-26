@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
 use crate::container::{OpaqueRecord, Record};
-use crate::objects::parse_class_wrapper;
+use crate::objects::{next_class_wrapper, parse_class_wrapper};
 use crate::polyedge::{EdgeDomains, HistoryPolyEdge, HistoryReference, PolyEdge, Segment};
 use crate::settings::{point, utf16_retained, vector, xform, Point3, Vector3, Xform};
 use crate::wire::{uuid, Uuid};
@@ -63,7 +63,6 @@ pub(crate) enum Value {
 }
 
 impl Value {
-    /// The stored type code.
     const fn type_code(&self) -> i32 {
         match self {
             Self::None => 0,
@@ -94,7 +93,6 @@ pub(crate) struct EmbeddedGeometry {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SubdEdgeChain {
     subd_id: Uuid,
-    /// `None` where the redundant counts of the chain disagree.
     edges: Option<Vec<SubdEdge>>,
 }
 
@@ -150,12 +148,7 @@ struct UuidList<'a>(&'a [Uuid]);
 
 impl serde::Serialize for UuidList<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for id in self.0 {
-            sequence.serialize_element(&UuidText(id))?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.iter().map(UuidText))
     }
 }
 
@@ -188,12 +181,9 @@ pub(crate) struct HistoryRecord {
     copy_on_replace: Option<bool>,
 }
 
-/// Result of scanning the history-record table.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HistoryScan {
-    /// Valid history records in source order.
     pub(crate) records: Vec<HistoryRecord>,
-    /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
@@ -236,11 +226,7 @@ fn uuid_list(
     archive: ArchiveVersion,
 ) -> Result<(Vec<Uuid>, usize), FramingError> {
     let (mut reader, next, _) = anonymous(bytes, offset, end, archive)?;
-    let count = count(&mut reader, 16)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
-        values.push(uuid(&mut reader)?);
-    }
+    let values = array(&mut reader, 16, uuid)?;
     reader.skip_remaining()?;
     Ok((values, next))
 }
@@ -255,6 +241,18 @@ fn array<'a, T>(
     for _ in 0..count {
         values.push(read(reader)?);
     }
+    Ok(values)
+}
+
+fn chunk_list<'a, T>(
+    parent: &mut BoundedReader<'_>,
+    mut list: BoundedReader<'a>,
+    next: usize,
+    read: impl FnMut(&mut BoundedReader<'a>) -> Result<T, FramingError>,
+) -> Result<Vec<T>, FramingError> {
+    let values = array(&mut list, 1, read)?;
+    list.skip_remaining()?;
+    parent.skip(next - parent.position())?;
     Ok(values)
 }
 
@@ -389,32 +387,24 @@ fn geometries(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<EmbeddedGeometry>, FramingError> {
-    let (mut nested, next, _) = anonymous(
+    let (list, next, _) = anonymous(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
     )?;
-    let count = count(&mut nested, 1)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
-        let start = nested.position();
-        let wrapper = chunk_at(nested.backing_bytes(), start, nested.end(), archive, false)?;
-        let class = parse_class_wrapper(
+    chunk_list(reader, list, next, |nested| {
+        let class = next_class_wrapper(
             nested.backing_bytes(),
-            start..wrapper.next_offset(),
+            nested,
             archive,
             &mut Diagnostics::new(),
         )?;
-        nested.skip(wrapper.next_offset() - start)?;
-        values.push(EmbeddedGeometry {
+        Ok(EmbeddedGeometry {
             class_id: class.class_uuid,
             class_data_range: class.class_data_range,
-        });
-    }
-    nested.skip_remaining()?;
-    reader.skip(next - reader.position())?;
-    Ok(values)
+        })
+    })
 }
 
 fn curve_proxy(
@@ -487,15 +477,13 @@ fn poly_edges(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<HistoryPolyEdge>, FramingError> {
-    let (mut nested, next, _) = anonymous(
+    let (list, next, _) = anonymous(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
     )?;
-    let count = count(&mut nested, 1)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
+    chunk_list(reader, list, next, |nested| {
         let (value, value_next) = poly_edge(
             nested.backing_bytes(),
             nested.position(),
@@ -503,11 +491,8 @@ fn poly_edges(
             archive,
         )?;
         nested.skip(value_next - nested.position())?;
-        values.push(value);
-    }
-    nested.skip_remaining()?;
-    reader.skip(next - reader.position())?;
-    Ok(values)
+        Ok(value)
+    })
 }
 
 fn subd_edge_chain(
@@ -564,7 +549,7 @@ fn subd_edge_chains(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<SubdEdgeChain>, FramingError> {
-    let (mut nested, next, minor) = anonymous(
+    let (list, next, minor) = anonymous(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
@@ -572,13 +557,11 @@ fn subd_edge_chains(
     )?;
     if minor < 1 {
         return Err(FramingError::unsupported(
-            nested.position(),
+            list.position(),
             "unsupported SubD edge-chain list version",
         ));
     }
-    let count = count(&mut nested, 1)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
+    chunk_list(reader, list, next, |nested| {
         let (value, value_next) = subd_edge_chain(
             nested.backing_bytes(),
             nested.position(),
@@ -587,11 +570,8 @@ fn subd_edge_chains(
             warnings,
         )?;
         nested.skip(value_next - nested.position())?;
-        values.push(value);
-    }
-    nested.skip_remaining()?;
-    reader.skip(next - reader.position())?;
-    Ok(values)
+        Ok(value)
+    })
 }
 
 #[cfg(test)]
@@ -676,23 +656,19 @@ fn parse_record(
     reader.skip(next - reader.position())?;
     let (antecedents, next) = uuid_list(bytes, reader.position(), reader.end(), archive)?;
     reader.skip(next - reader.position())?;
-    let (mut values_reader, next, _) = anonymous(bytes, reader.position(), reader.end(), archive)?;
-    let value_count = count(&mut values_reader, 1)?;
-    let mut values = Vec::new();
-    for _ in 0..value_count {
+    let (list, next, _) = anonymous(bytes, reader.position(), reader.end(), archive)?;
+    let values = chunk_list(&mut reader, list, next, |nested| {
         let (value, value_next) = parse_value_with_warnings(
             ctx,
             bytes,
-            values_reader.position(),
-            values_reader.end(),
+            nested.position(),
+            nested.end(),
             archive,
             warnings,
         )?;
-        values_reader.skip(value_next - values_reader.position())?;
-        values.push(value);
-    }
-    values_reader.skip_remaining()?;
-    reader.skip(next - reader.position())?;
+        nested.skip(value_next - nested.position())?;
+        Ok(value)
+    })?;
     let record_type = if minor >= 1 {
         let offset = reader.position();
         match reader.i32()? {
@@ -723,7 +699,6 @@ fn parse_record(
     })
 }
 
-/// Decodes valid built-in records and isolates malformed records at table boundaries.
 pub(crate) fn parse_records(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -761,8 +736,6 @@ pub(crate) enum ProjectionError {
     Codec(CodecError),
 }
 
-/// The identity key of each record: its UUID where no earlier record holds
-/// it and it is not nil, else its source offset.
 fn record_keys(records: &[HistoryRecord]) -> Vec<String> {
     let mut seen = HashSet::new();
     records
@@ -785,10 +758,6 @@ fn native_record_id(key: &str) -> String {
     format!("rhino:history:record#{key}")
 }
 
-/// Fills the native `history_records` arena. Design features are stated by
-/// [`v11::project`].
-///
-/// Returns the count of antecedents that several records produce.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixture builders shared by the CLI test groups.
 
+use std::collections::BTreeSet;
 use std::fs;
 #[cfg(feature = "fcstd")]
 use std::io::Write;
 
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::ids::ProductDefinitionId;
 
-/// The path of a committed corpus file, from its path below `corpus/`.
 #[cfg(any(
     feature = "fcstd",
     feature = "alibre",
@@ -18,6 +23,48 @@ pub(crate) fn corpus(relative: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(relative)
+}
+
+pub(crate) fn cube_fixture(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    fixture(
+        dir,
+        name,
+        &unit_cube().expect("unit cube fixture is admitted"),
+    )
+}
+
+pub(crate) fn invalid_cube() -> cadmpeg_ir::CadIr {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    ir.geometry.faces[0].surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing")
+        .expect("valid identity for an absent surface");
+    ir
+}
+
+pub(crate) fn configuration(
+    id: ConfigurationId,
+    scope: &ProductDefinitionId,
+    name: &str,
+) -> DesignConfiguration {
+    DesignConfiguration {
+        id,
+        scope: scope.clone(),
+        name: NonBlankString::new(name.to_owned()),
+        position: None,
+        parent: None,
+        comment: None,
+        overrides: Overrides::default(),
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        unstated: None,
+        native_ref: None,
+    }
+}
+
+pub(crate) fn bare_feature(id: FeatureId, name: &str, operation: FeatureOperation) -> Feature {
+    Feature {
+        name: Some(name.to_owned()),
+        ..cadmpeg_test_support::design::bare_feature(id, operation)
+    }
 }
 
 pub(crate) fn fixture(
@@ -152,8 +199,6 @@ pub(crate) fn synthetic_rhino_point(
     rhino_point_archive(dir, name, &payload)
 }
 
-/// A Rhino archive whose one point object record frames a payload that holds
-/// only the point's first coordinate, so its decoder gives the record up.
 #[cfg(feature = "rhino")]
 pub(crate) fn rhino_archive_with_unreadable_point(
     dir: &std::path::Path,
@@ -251,22 +296,6 @@ fn minimal_rhino_archive_with_comment(
     path
 }
 
-#[cfg(feature = "sldprt")]
-pub(crate) fn sldprt_cube() -> cadmpeg_ir::CadIr {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].name = None;
-    ir.geometry
-        .faces
-        .iter_mut()
-        .for_each(|face| face.name = None);
-    ir.geometry
-        .edges
-        .iter_mut()
-        .for_each(|edge| edge.set_param_range(None));
-    ir
-}
-
-/// A cube carrying source metadata with the given attributes.
 pub(crate) fn cube_with_source(attributes: &[(&str, &str)]) -> cadmpeg_ir::CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.source = Some(cadmpeg_ir::SourceMeta::classified(

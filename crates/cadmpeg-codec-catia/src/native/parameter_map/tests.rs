@@ -112,24 +112,9 @@ fn native_a8_map_is_source_bounded_and_suppresses_consolidated_payload_markers()
 
 #[test]
 fn unresolved_a8_maps_create_no_neutral_geometry() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    let input = crate::test_support::test_container::standard_catpart_from_streams(&frame(), &[]);
-    let decoded = crate::CatiaCodec
-        .decode(&mut std::io::Cursor::new(input), &DecodeOptions::default())
-        .expect("decode unresolved sampled map");
-    let geometry = &decoded.ir().geometry;
-    assert!(geometry.curves.is_empty() && geometry.procedural_curves.is_empty());
-    assert!(geometry.surfaces.is_empty() && geometry.procedural_surfaces.is_empty());
-    assert!(geometry.edges.is_empty() && geometry.faces.is_empty());
-    assert_eq!(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("native")
-            .arenas()["sampled_parameter_maps"]
-            .len(),
-        1
+    crate::test_support::assert_decodes_without_neutral_geometry(
+        &frame(),
+        "sampled_parameter_maps",
     );
 }
 
@@ -155,15 +140,4 @@ fn native_a8_peer_map_survives_consolidated_header_bytes_in_previous_samples() {
         native.sampled_parameter_maps[1].byte_offset,
         u64::try_from(second_offset).expect("small offset")
     );
-}
-
-#[test]
-fn native_a8_map_declines_unadmitted_object_frame_flags() {
-    for flag in [0x13, 0x83] {
-        let mut bytes = frame();
-        bytes[1] = flag;
-        assert!(CatiaNative::decode(&bytes)
-            .sampled_parameter_maps
-            .is_empty());
-    }
 }

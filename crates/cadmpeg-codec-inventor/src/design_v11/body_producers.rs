@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{BooleanField, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{Boolean, Targets};
@@ -16,28 +16,8 @@ use cadmpeg_ir::CadIr;
 
 use crate::feature::result::FeatureResult;
 
-fn boolean(operation: &FeatureOperation) -> Option<&Boolean> {
-    match operation {
-        FeatureOperation::Extrude(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Revolve(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Sweep(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Loft(v) => v.output.boolean.as_ref(),
-        FeatureOperation::HelicalSweep(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Thicken(v) => v.boolean.as_ref(),
-        FeatureOperation::Offset(v) => match &v.result {
-            cadmpeg_ir::design::ops::dressup::OffsetResult::Copy(output) => output.boolean.as_ref(),
-            cadmpeg_ir::design::ops::dressup::OffsetResult::Move {} => None,
-        },
-        _ => None,
-    }
-}
-
-/// Where each feature stands in the design history, and which ones create a body.
 struct Timeline<'a> {
-    /// The timeline and position of each feature, or none when it is held more than once.
     place: BTreeMap<&'a FeatureId, Option<(usize, usize)>>,
-    /// The features that create a new body, and whether each is active: not
-    /// suppressed, and before the rollback of its container.
     new_bodies: BTreeMap<&'a FeatureId, bool>,
 }
 
@@ -78,7 +58,7 @@ impl<'a> Timeline<'a> {
             .filter(|feature| {
                 let operation = &feature.definition.operation;
                 matches!(operation, FeatureOperation::Knit(_))
-                    || matches!(boolean(operation), Some(Boolean::NewBody))
+                    || operation.boolean() == BooleanField::Stated(&Boolean::NewBody)
             })
             .map(|feature| {
                 let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
@@ -93,8 +73,6 @@ impl<'a> Timeline<'a> {
         *self.place.get(feature)?
     }
 
-    /// The feature that makes the body `wrapper` names, for a `consumer` after it. `listing` is
-    /// every result that lists the wrapper.
     fn producer(&self, listing: &[&FeatureResult], consumer: &FeatureId) -> Option<FeatureId> {
         let (container, end) = self.position(consumer)?;
         let mut earlier = listing
@@ -119,7 +97,6 @@ impl<'a> Timeline<'a> {
     }
 }
 
-/// The results that list each body wrapper.
 fn listings(results: &[FeatureResult]) -> BTreeMap<&str, Vec<&FeatureResult>> {
     let mut listings: BTreeMap<&str, Vec<&FeatureResult>> = BTreeMap::new();
     for result in results {
@@ -160,15 +137,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
             })
         };
         let operation = &mut feature.definition.operation;
-        let output = match operation {
-            FeatureOperation::Extrude(v) => Some(&mut v.output),
-            FeatureOperation::Revolve(v) => Some(&mut v.output),
-            FeatureOperation::Sweep(v) => Some(&mut v.output),
-            FeatureOperation::Loft(v) => Some(&mut v.output),
-            FeatureOperation::HelicalSweep(v) => Some(&mut v.output),
-            _ => None,
-        };
-        if let Some(output) = output {
+        if let Some(output) = operation.solid_output_mut() {
             if let Some(Boolean::Apply { targets, .. }) = &mut output.boolean {
                 if targets.as_ref().is_none_or(
                     |t| matches!(t, Targets::Selected(s) if matches!(s.picks, Picks::Unread)),
@@ -222,7 +191,6 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                     }
                 }
             }
-            // An open Knit takes at least two picks, so a sole operand stays unread.
             FeatureOperation::Knit(v) if matches!(v.elements.picks, Picks::Named(_)) => {
                 resolve_selection(&mut v.elements, |w| {
                     claims.get(&(id.clone(), w.to_owned())).cloned()

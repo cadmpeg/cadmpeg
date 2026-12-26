@@ -9,9 +9,11 @@ use crate::history::tests::feature;
 use crate::history::tests::feature_input_lane;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
+use crate::test_support::records::feature_node;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 fn configuration(
@@ -40,15 +42,7 @@ fn node(
     native: &str,
     role: crate::design_read::nodes::Role,
 ) -> crate::design_read::nodes::Node {
-    crate::design_read::nodes::Node {
-        id,
-        name: Some(native.into()),
-        suppressed: false,
-        native_ref: native.into(),
-        role,
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(id, Some(native), native, role)
 }
 
 fn sketch_states(
@@ -113,12 +107,10 @@ fn configuration_lane_loss_uses_stored_ids_not_partition_indices() {
     );
 }
 
-#[test]
-fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
+fn model_with_one_surface() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#model-surface")
-            .expect("identity grammar"),
+        id: mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#model-surface"),
         geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
@@ -129,6 +121,12 @@ fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
         )),
         source_object: None,
     });
+    ir
+}
+
+#[test]
+fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
+    let ir = model_with_one_surface();
 
     assert_eq!(
         configuration_surface_carriers(&ir, None),
@@ -138,20 +136,7 @@ fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
 
 #[test]
 fn resolved_empty_configuration_body_membership_has_no_surface_carriers() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#model-surface")
-            .expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
+    let ir = model_with_one_surface();
 
     assert!(configuration_surface_carriers(&ir, Some(&[])).is_empty());
 }
@@ -175,13 +160,12 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
         configurations: Vec::new(),
         features: vec![native_feature],
     };
-    let feature_id = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#sketch")
-        .expect("identity grammar");
+    let feature_id = mint::<cadmpeg_ir::design::ids::FeatureId>("synthetic:test:id#sketch");
     let mut ir = cadmpeg_ir::CadIr::empty();
     let spatial_feature_id =
-        cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#spatial").unwrap();
-    let spatial_sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#spatial").unwrap();
-    let sketch_id = SketchId::mint("synthetic:test:id#projected-sketch").unwrap();
+        mint::<cadmpeg_ir::design::ids::FeatureId>("sldprt:model:feature#spatial");
+    let spatial_sketch_id = mint::<SpatialSketchId>("sldprt:model:spatial-sketch#spatial");
+    let sketch_id = mint::<SketchId>("synthetic:test:id#projected-sketch");
     let mut read = crate::design_read::DesignRead::default();
     read.sketches.push(Sketch {
         id: sketch_id.clone(),
@@ -198,7 +182,7 @@ fn configuration_sketch_state_reuses_projected_neutral_sketch() {
     });
     read.sketch_entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#configuration-line").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#configuration-line"),
             sketch_id.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
                 start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
@@ -368,12 +352,10 @@ fn configuration_sketch_states_reuse_shared_geometry_across_lanes() {
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::ids::SpatialSketchId;
 
-    let feature_id = FeatureId::mint("sldprt:model:feature#spatial").expect("identity grammar");
-    let sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#spatial").unwrap();
-    let planar_state_id =
-        FeatureId::mint("sldprt:model:feature#planar-state").expect("identity grammar");
-    let planar_sketch_id =
-        SpatialSketchId::mint("sldprt:model:spatial-sketch#planar-state").unwrap();
+    let feature_id = mint::<FeatureId>("sldprt:model:feature#spatial");
+    let sketch_id = mint::<SpatialSketchId>("sldprt:model:spatial-sketch#spatial");
+    let planar_state_id = mint::<FeatureId>("sldprt:model:feature#planar-state");
+    let planar_sketch_id = mint::<SpatialSketchId>("sldprt:model:spatial-sketch#planar-state");
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut read = crate::design_read::DesignRead::default();
     read.spatial_sketches.push(SpatialSketch {
@@ -446,9 +428,8 @@ fn configuration_sketch_state_reuses_scoped_spatial_sketch() {
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::ids::SpatialSketchId;
 
-    let feature_id =
-        FeatureId::mint("sldprt:model:feature#scoped-spatial").expect("identity grammar");
-    let sketch_id = SpatialSketchId::mint("sldprt:model:spatial-sketch#scoped-spatial").unwrap();
+    let feature_id = mint::<FeatureId>("sldprt:model:feature#scoped-spatial");
+    let sketch_id = mint::<SpatialSketchId>("sldprt:model:spatial-sketch#scoped-spatial");
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut read = crate::design_read::DesignRead::default();
     read.spatial_sketches.push(SpatialSketch {
@@ -492,11 +473,11 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
     use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 
     let mut read = crate::design_read::DesignRead::default();
-    let parameter_id = ParameterId::mint("test:model:parameter#depth").expect("identity grammar");
-    let count_id = ParameterId::mint("test:model:parameter#count").expect("identity grammar");
+    let parameter_id = mint::<ParameterId>("test:model:parameter#depth");
+    let count_id = mint::<ParameterId>("test:model:parameter#count");
     read.parameters.push(Parameter {
         id: parameter_id.clone(),
-        owner: Some(FeatureId::mint("test:model:feature#extrude").expect("identity grammar")),
+        owner: Some(mint::<FeatureId>("test:model:feature#extrude")),
         ordinal: 0,
         name: "Depth".into(),
         expression: "7mm".into(),
@@ -509,7 +490,7 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
     });
     read.parameters.push(Parameter {
         id: count_id.clone(),
-        owner: Some(FeatureId::mint("test:model:feature#pattern").expect("identity grammar")),
+        owner: Some(mint::<FeatureId>("test:model:feature#pattern")),
         ordinal: 0,
         name: "Count".into(),
         expression: "7".into(),
@@ -520,8 +501,7 @@ fn configuration_numeric_override_inherits_parameter_dimension() {
         pmi: None,
         native_ref: None,
     });
-    let configuration =
-        ConfigurationId::mint("test:model:configuration#default").expect("identity grammar");
+    let configuration = mint::<ConfigurationId>("test:model:configuration#default");
     read.values.insert(
         configuration.clone(),
         BTreeMap::from([
@@ -600,7 +580,7 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
     use cadmpeg_ir::scalar::FiniteReal;
 
     let mut read = crate::design_read::DesignRead::default();
-    let count_id = ParameterId::mint("test:model:parameter#count").expect("identity grammar");
+    let count_id = mint::<ParameterId>("test:model:parameter#count");
     read.parameters.push(Parameter {
         id: count_id.clone(),
         owner: None,
@@ -646,12 +626,9 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
     }
 }
 
-/// A plane offset from a plane offset from the Top plane inherits the
-/// reference whose frame its lane stores, and one whose base references
-/// return to it inherits none.
 #[test]
 fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
-    use super::inherit_plane_references;
+    use super::SharedPlanes;
     use crate::classification::PrincipalPlane;
     use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
     use cadmpeg_ir::design::ids::FeatureId;
@@ -686,7 +663,7 @@ fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
         offset("back", of("round")),
     ];
     let mut own = ["third", "second", "round", "back"].map(|key| offset(key, None));
-    inherit_plane_references(&mut own, &base);
+    SharedPlanes::new(&base).inherit(&mut own);
     let references = own.map(|node| match node.role {
         Role::Plane(Plane::Offset { reference, .. }) => reference,
         role => panic!("an offset plane: {role:?}"),

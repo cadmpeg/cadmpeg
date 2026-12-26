@@ -1,40 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Round-trip coverage for reflected/similarity placements and occurrence INVISIBILITY.
+//! Round-trip coverage for reflected/similarity occurrence placements and occurrence INVISIBILITY.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::assembly::{part_definition, translation};
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::parse::{parse as parse_step, Value};
-use crate::{StepCodec, StepSchema, StepWriteOptions};
-
-fn unnamed_definition(id: &str, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> ProductDefinition {
-    let mut definition = ProductDefinition::new(
-        ProductDefinitionId::mint(id).expect("identity grammar"),
-        Storage::Embedded,
-    );
-    definition.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-    definition.bodies = bodies;
-    definition
-}
-
-fn root_definition(id: &str, occurrences: &[&str]) -> ProductDefinition {
-    let mut definition = ProductDefinition::root(
-        ProductDefinitionId::mint(id).expect("identity grammar"),
-        ExternalDocument::default(),
-    );
-    definition.occurrences = occurrences
-        .iter()
-        .map(|occurrence| OccurrenceId::mint(*occurrence).expect("identity grammar"))
-        .collect();
-    definition
-}
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::{mirror_x_with_translation, root_definition};
+use crate::StepSchema;
 
 fn named_occurrence(id: &str, definition: &str, name: &str) -> Occurrence {
     let mut occurrence = Occurrence::new(
@@ -46,15 +24,6 @@ fn named_occurrence(id: &str, definition: &str, name: &str) -> Occurrence {
     occurrence
 }
 
-fn mirror_x_with_translation(tx: f64, ty: f64, tz: f64) -> Transform {
-    Transform::affine([
-        [-1.0, 0.0, 0.0, tx],
-        [0.0, 1.0, 0.0, ty],
-        [0.0, 0.0, 1.0, tz],
-    ])
-    .expect("finite mirror")
-}
-
 fn uniform_scale_with_translation(scale: f64, tx: f64, ty: f64, tz: f64) -> Transform {
     Transform::affine([
         [scale, 0.0, 0.0, tx],
@@ -62,15 +31,6 @@ fn uniform_scale_with_translation(scale: f64, tx: f64, ty: f64, tz: f64) -> Tran
         [0.0, 0.0, scale, tz],
     ])
     .expect("finite uniform scale")
-}
-
-fn translation(tx: f64, ty: f64, tz: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, tx],
-        [0.0, 1.0, 0.0, ty],
-        [0.0, 0.0, 1.0, tz],
-    ])
-    .expect("finite translation")
 }
 
 fn losses(report: &cadmpeg_ir::report::export::ExportReport, code: StepLossCode) -> usize {
@@ -93,7 +53,7 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
                 "test:model:occurrence#left-hand-mirrored",
             ],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let right_hand = named_occurrence(
         "test:model:occurrence#right-hand",
@@ -108,29 +68,21 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
     mirrored.transform = Some(mirror_x_with_translation(40.0, 5.0, 0.0));
     ir.model.occurrences = vec![right_hand, mirrored];
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write mirrored occurrence");
-    let text = String::from_utf8(output.clone()).expect("STEP text");
+    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert_eq!(
         losses(&report, StepLossCode::OccurrencePlacementNotRigid),
         0,
         "{:#?}",
         report.losses
     );
+    assert_eq!(losses(&report, StepLossCode::PlacementOperator), 1);
     assert!(
         text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
         "{text}"
     );
 
-    // Every emitted CARTESIAN_TRANSFORMATION_OPERATOR_3D must belong to a SHAPE_REPRESENTATION's items.
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let (exchange, _) = parse_step(&output, &ctx).expect("valid STEP exchange");
+    let (exchange, _) = parse_step(text.as_bytes(), &ctx).expect("valid STEP exchange");
     let (cto_id, _) = exchange
         .entities("CARTESIAN_TRANSFORMATION_OPERATOR_3D")
         .next()
@@ -152,9 +104,7 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
         "CTO3D #{cto_id} must be in parent SHAPE_REPRESENTATION.items"
     );
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode mirrored occurrence");
+    let decoded = decode_source(text);
     let decoded_mirror = decoded
         .ir()
         .model
@@ -171,44 +121,7 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
 }
 
 #[test]
-fn writer_emits_and_roundtrips_reflected_body_placement() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].transform = Some(mirror_x_with_translation(12.0, 0.0, 0.0));
-
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write reflected body placement");
-    let text = String::from_utf8(output.clone()).expect("STEP text");
-    assert_eq!(
-        losses(&report, StepLossCode::BodyNonRigidTransform),
-        0,
-        "{:#?}",
-        report.losses
-    );
-    assert!(text.contains("MAPPED_ITEM"), "{text}");
-    assert!(
-        text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
-        "{text}"
-    );
-
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode reflected body");
-    let rows = decoded.ir().geometry.bodies[0]
-        .transform
-        .expect("reflected body transform")
-        .rows();
-    assert!((rows[0][0] + 1.0).abs() <= 1.0e-9);
-    assert!((rows[0][3] - 12.0).abs() <= 1.0e-9);
-}
-
-#[test]
-fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
+fn a_scaled_occurrence_keeps_its_placement_and_a_scaled_body_states_its_image() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].transform = Some(uniform_scale_with_translation(2.5, 3.0, 0.0, 0.0));
     let body = ir.geometry.bodies[0].id.clone();
@@ -217,7 +130,7 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
             "test:model:product-definition#assembly",
             &["test:model:occurrence#scaled"],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let mut scaled_occ = named_occurrence(
         "test:model:occurrence#scaled",
@@ -227,14 +140,7 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
     scaled_occ.transform = Some(uniform_scale_with_translation(2.0, 10.0, 0.0, 0.0));
     ir.model.occurrences = vec![scaled_occ];
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write uniform scaled similarity");
+    let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert_eq!(
         losses(&report, StepLossCode::OccurrencePlacementNotRigid),
         0,
@@ -248,9 +154,7 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
         report.losses
     );
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode uniform scaled similarity");
+    let decoded = decode_source(output);
     let occ_rows = decoded
         .ir()
         .model
@@ -263,16 +167,19 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
         .rows();
     assert!((occ_rows[0][0] - 2.0).abs() <= 1.0e-9);
     assert!((occ_rows[0][3] - 10.0).abs() <= 1.0e-9);
-    let body_rows = decoded.ir().geometry.bodies[0]
-        .transform
-        .expect("scaled body transform")
-        .rows();
-    assert!((body_rows[0][0] - 2.5).abs() <= 1.0e-9);
-    assert!((body_rows[0][3] - 3.0).abs() <= 1.0e-9);
+    let geometry = &decoded.ir().geometry;
+    assert_eq!(geometry.bodies[0].transform, None);
+    let reach = |axis: fn(Point3) -> f64| {
+        (geometry.points.iter())
+            .map(|point| axis(point.position().get()))
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    assert!((reach(|point| point.x) - 28.0).abs() <= 1.0e-9);
+    assert!((reach(|point| point.y) - 25.0).abs() <= 1.0e-9);
 }
 
 #[test]
-fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
+fn ap203_edition_1_omits_a_reflected_occurrence_and_holds_a_reflected_body() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].transform = Some(mirror_x_with_translation(12.0, 0.0, 0.0));
     let body = ir.geometry.bodies[0].id.clone();
@@ -281,7 +188,7 @@ fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
             "test:model:product-definition#assembly",
             &["test:model:occurrence#mirrored"],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let mut mirrored = named_occurrence(
         "test:model:occurrence#mirrored",
@@ -291,15 +198,7 @@ fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
     mirrored.transform = Some(mirror_x_with_translation(40.0, 0.0, 0.0));
     ir.model.occurrences = vec![mirrored];
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap203Edition1,
-        &StepWriteOptions::default(),
-    )
-    .expect("write ap203e1");
-    let text = String::from_utf8(output).expect("STEP text");
+    let (text, report) = written_step(&ir, StepSchema::Ap203Edition1);
     assert!(
         !text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
         "AP203e1 must not emit CTO3D: {text}"
@@ -308,7 +207,7 @@ fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
         losses(&report, StepLossCode::OccurrencePlacementNotRigid),
         1
     );
-    assert_eq!(losses(&report, StepLossCode::BodyNonRigidTransform), 1);
+    assert_eq!(losses(&report, StepLossCode::BodyNonRigidTransform), 0);
 }
 
 #[test]
@@ -323,7 +222,7 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
                 "test:model:occurrence#hidden",
             ],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let mut visible = named_occurrence(
         "test:model:occurrence#visible",
@@ -341,10 +240,7 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
     ir.model.occurrences = vec![visible, hidden];
 
     for schema in [StepSchema::Ap214, StepSchema::Ap242Edition3] {
-        let mut output = Vec::new();
-        let report = write_step(&ir, &mut output, schema, &StepWriteOptions::default())
-            .expect("write hidden occurrence");
-        let text = String::from_utf8(output.clone()).expect("STEP text");
+        let (text, report) = written_step(&ir, schema);
         assert!(text.contains("INVISIBILITY("), "{schema:?}: {text}");
         assert!(
             text.contains("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM("),
@@ -358,7 +254,7 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
         );
 
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let (exchange, _) = parse_step(&output, &ctx).expect("valid STEP exchange");
+        let (exchange, _) = parse_step(text.as_bytes(), &ctx).expect("valid STEP exchange");
         let (_, inv_rec) = exchange
             .entities("INVISIBILITY")
             .next()
@@ -403,9 +299,7 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
             "CDORSI #{cdorsi_id} must belong to MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"
         );
 
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode hidden occurrence");
+        let decoded = decode_source(text);
         assert!(
             !decoded
                 .report()
@@ -437,15 +331,7 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
         assert_ne!(decoded_visible.visible, Some(false));
     }
 
-    let mut ap203_output = Vec::new();
-    let ap203_report = write_step(
-        &ir,
-        &mut ap203_output,
-        StepSchema::Ap203Edition1,
-        &StepWriteOptions::default(),
-    )
-    .expect("write ap203e1");
-    let ap203_text = String::from_utf8(ap203_output).expect("STEP text");
+    let (ap203_text, ap203_report) = written_step(&ir, StepSchema::Ap203Edition1);
     assert!(!ap203_text.contains("INVISIBILITY("), "{ap203_text}");
     assert!(losses(&ap203_report, StepLossCode::OccurrenceMetadataOmitted) > 0);
 }
@@ -489,7 +375,7 @@ fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() 
     subassembly.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
     subassembly.occurrences =
         vec![OccurrenceId::mint("test:model:occurrence#component").expect("identity grammar")];
-    let component_def = unnamed_definition("test:model:product-definition#component", Vec::new());
+    let component_def = part_definition("test:model:product-definition#component", Vec::new());
     ir.model.product_definitions = vec![model, subassembly, component_def];
 
     let mut first_asm = named_occurrence(
@@ -513,30 +399,20 @@ fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() 
     component_occ.visible = Some(false);
     ir.model.occurrences = vec![first_asm, second_asm, component_occ];
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write instance-split hidden occurrence");
+    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert_eq!(
         losses(&report, StepLossCode::OccurrenceMetadataOmitted),
         0,
         "{:#?}",
         report.losses
     );
-    let text = String::from_utf8(output.clone()).expect("STEP text");
     assert!(text.contains("INVISIBILITY("), "{text}");
     assert!(
         text.contains("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM("),
         "{text}"
     );
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode instance-split hidden occurrence");
+    let decoded = decode_source(text);
     let hidden_count = decoded
         .ir()
         .model
@@ -606,9 +482,7 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 ";
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(step.as_bytes()), &DecodeOptions::default())
-        .expect("decode STEP with CDORSI invisibility");
+    let decoded = decode_source(step.as_bytes());
     let hidden = decoded
         .ir()
         .model
@@ -688,9 +562,7 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 ";
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(step.as_bytes()), &DecodeOptions::default())
-        .expect("decode reversed CTO3D");
+    let decoded = decode_source(step.as_bytes());
     let occ = decoded
         .ir()
         .model

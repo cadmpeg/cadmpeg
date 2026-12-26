@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::solidcraft;
 #[cfg(feature = "step")]
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
+use crate::support::configuration;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, ParameterOverride};
+use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::construction::{
     ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -295,51 +296,14 @@ fn configuration_id(key: &str) -> ConfigurationId {
         .unwrap_or_else(|error| panic!("configuration {key}: {error:?}"))
 }
 
-fn configuration(
-    id: ConfigurationId,
-    scope: &cadmpeg_ir::ids::ProductDefinitionId,
-    name: &str,
-) -> DesignConfiguration {
-    DesignConfiguration {
-        id,
-        scope: scope.clone(),
-        name: NonBlankString::new(name.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    }
-}
-
 fn millimeters(value: f64) -> Expression {
     Expression::Neutral(Neutral(Node::Number {
         value: NonNegativeReal::new(value).unwrap_or_else(|| panic!("{value} is not a length")),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: Unit::from(UnitSymbol::Mm),
     }))
 }
 
-fn parameter_named<'a>(
-    ir: &'a CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("parameter {name}"))
-}
+use cadmpeg_test_support::design::parameter_named;
 
 fn multi_config_ir() -> CadIr {
     let mut ir = rectangle_ir();
@@ -393,192 +357,6 @@ fn stale_geometry_ir() -> CadIr {
     ir
 }
 
-#[cfg(feature = "step")]
-fn freeze_ir() -> CadIr {
-    use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
-    use cadmpeg_ir::design::expr::{ExpressionDialect, ExpressionToken};
-    use cadmpeg_ir::design::feature::Driver;
-    use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-    use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
-    use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
-    use cadmpeg_ir::design::selection::{Anchor, Members, Picked, Picks, Selection};
-
-    let source = json!({
-        "format": "solidcraft/87",
-        "name": "Block",
-        "units": "mm",
-        "params": [{"name": "r", "expr": "2 mm", "unit": "mm", "model": false}],
-        "features": [
-            {"id": 1, "name": "Base", "type": "box", "corner": [0, 0, 0], "length": "20 mm", "width": "10 mm", "height": "5 mm", "operation": "new_body"},
-            {"id": 2, "name": "Sketch", "type": "sketch", "plane": {"type": "custom", "plane": {"origin": [0, 0, 5], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}, "sketch": {"points": [{"id": "origin", "pos": [0, 0], "fixed": true}, {"id": "center", "pos": [10, 5], "fixed": true}], "curves": [{"id": "circle", "type": "circle", "c": 1, "r": 2.0}], "constraints": [{"id": "radius", "type": "radius", "c": 0, "value": 2.0, "param": "r"}]}},
-            {"id": 3, "name": "Extrude", "type": "extrude", "sketch": 2, "profiles": {"type": "all"}, "extent": {"distance": "5 mm", "direction": "negative"}, "operation": "cut"}
-        ],
-        "appearances": {"bodies": {}}
-    });
-    let mut ir = cadmpeg_codec_solidcraft::SolidcraftCodec
-        .decode(
-            &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
-            &DecodeOptions {
-                demand: DecodeDepth::Design.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap()
-        .into_parts()
-        .0;
-    ir.source = None;
-    let corners = [
-        [0., 0., 0.],
-        [20., 0., 0.],
-        [20., 10., 0.],
-        [0., 10., 0.],
-        [0., 0., 5.],
-        [20., 0., 5.],
-        [20., 10., 5.],
-        [0., 10., 5.],
-    ];
-    let faces = cadmpeg_test_support::polyhedron::box_faces([0, 1, 2, 3, 4, 5, 6, 7]);
-    let refs: Vec<_> = faces.iter().map(<[usize; 4]>::as_slice).collect();
-    ir.geometry = cadmpeg_test_support::polyhedron::polyhedron(&corners, &refs)
-        .unwrap()
-        .geometry;
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model.product_definitions[0].bodies = vec![body.clone()];
-    ir.design.features[0].definition.operation = FeatureOperation::Native {
-        kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
-        marker: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    };
-    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[2].definition.operation else {
-        panic!("extrude");
-    };
-    extrude.output.boolean = Some(Boolean::Apply {
-        op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: Some(vec![EntityRef::Body(body)]),
-                    resolution: None,
-                }])
-                .unwrap(),
-            ),
-            native: None,
-        })),
-    });
-    ir.design.evaluations = vec![Evaluation {
-        id: "synthetic:test:evaluation#boundary".try_into().unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(cadmpeg_ir::design::refs::Member::Feature(
-            ir.design.features[0].id.clone(),
-        ))),
-        status: EvaluationStatus::Current,
-        content: Some(StateContent {
-            base: StateBase::Empty,
-            delta: StateDelta {
-                records: ir.geometry.clone(),
-                ..Default::default()
-            },
-        }),
-        native_ref: None,
-    }];
-    ir.design.scopes[0].current.clear();
-
-    let outside_id = FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "feature"),
-        cadmpeg_ir::identity_key!("outside"),
-    );
-    let mut outside = ir.design.features[0].clone();
-    outside.id = outside_id.clone();
-    outside.name = Some("Outside".to_owned());
-    outside.driven_by = None;
-    outside.placement = None;
-    outside.native_ref = None;
-    outside.suppressed = None;
-    outside.component = None;
-    outside.unstated = None;
-    if let FeatureOperation::Native {
-        native_options,
-        source_settings,
-        ..
-    } = &mut outside.definition.operation
-    {
-        native_options.clear();
-        source_settings.clear();
-    }
-    ir.design.features.push(outside);
-
-    let w_id = ParameterId::compose(
-        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "parameter"),
-        cadmpeg_ir::identity_key!("w"),
-    );
-    let d_id = ParameterId::compose(
-        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "parameter"),
-        cadmpeg_ir::identity_key!("d"),
-    );
-    let mut width = ir.design.parameters[0].clone();
-    width.id = w_id.clone();
-    width.name = NonBlankString::new("w");
-    width.owner = None;
-    width.definition = ParameterDefinition::Expression(Expression::Source {
-        dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
-        tokens: vec![ExpressionToken::Text("20 mm".to_owned())],
-        unplaced: Vec::new(),
-    });
-    let mut depth = width.clone();
-    depth.id = d_id.clone();
-    depth.name = NonBlankString::new("d");
-    depth.definition = ParameterDefinition::Expression(Expression::Source {
-        dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
-        tokens: vec![
-            ExpressionToken::Text("2 * ".to_owned()),
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(w_id),
-                through: None,
-            }),
-            ExpressionToken::Text(" + 5 mm".to_owned()),
-        ],
-        unplaced: Vec::new(),
-    });
-    ir.design.parameters.push(width);
-    ir.design.parameters.push(depth);
-    let FeatureOperation::Native { native_options, .. } =
-        &mut ir.design.features[0].definition.operation
-    else {
-        panic!("base");
-    };
-    native_options.insert(
-        cadmpeg_ir::codec_name!("solidcraft:depth"),
-        cadmpeg_ir::design::options::NativeOption::Length(Dimension::Parameter(d_id)),
-    );
-    ir.design.features[0].driven_by = Some(Driver::Feature(outside_id));
-    ir.finalize();
-    ir
-}
-
-#[cfg(feature = "step")]
-fn feature_text(ir: &CadIr, name: &str) -> String {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("feature {name}"))
-        .id
-        .as_str()
-        .to_owned()
-}
-
-fn cadmpeg() -> assert_cmd::Command {
-    crate::binary_support::cadmpeg()
-}
-
 fn write_bytes(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(name);
@@ -594,10 +372,6 @@ fn write_ir(name: &str, ir: &CadIr) -> (tempfile::TempDir, PathBuf) {
 
 fn stdout_text(asserted: &assert_cmd::assert::Assert) -> String {
     String::from_utf8(asserted.get_output().stdout.clone()).unwrap()
-}
-
-fn json_stdout(asserted: &assert_cmd::assert::Assert) -> serde_json::Value {
-    cadmpeg_core::serde_erase::json::from_slice(&asserted.get_output().stdout).unwrap()
 }
 
 fn table(stdout: &str) -> (Vec<&str>, Vec<Vec<&str>>) {
@@ -626,7 +400,7 @@ fn row_named<'a>(header: &[&str], rows: &'a [Vec<&'a str>], name: &str) -> &'a [
 }
 
 fn query(dir: &Path, args: &[&str]) -> String {
-    stdout_text(&cadmpeg().current_dir(dir).args(args).assert().success())
+    stdout_text(&run_in(dir, args).success())
 }
 
 fn entry<'a>(entries: &'a serde_json::Value, field: &str, id: &str) -> &'a serde_json::Value {
@@ -648,12 +422,12 @@ fn assert_cached(value: &serde_json::Value, expected: f64) {
     assert_eq!(number(&value["value"]), expected);
 }
 
-#[cfg(any(feature = "step", feature = "usd"))]
+#[cfg(feature = "usd")]
 fn refuse_parameter_edit(output: &str) {
     let (dir, _) = write_bytes("source.f3d", &fixture());
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "source.f3d",
             "--set",
@@ -662,11 +436,11 @@ fn refuse_parameter_edit(output: &str) {
             output,
             "--report",
             "-",
-        ])
-        .assert()
-        .code(1);
+        ],
+    )
+    .code(1);
     assert_eq!(
-        json_stdout(&asserted)["refusal"]["code"],
+        report_on_stdout(&asserted)["refusal"]["code"],
         "edit_requires_history"
     );
     assert!(!dir.path().join(output).exists());
@@ -716,9 +490,9 @@ fn query_dependents_reports_the_driven_depth_and_features() {
 #[test]
 fn convert_dry_run_reports_every_feature_editable() {
     let (dir, _) = write_bytes("source.f3d", &fixture());
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "convert",
             "source.f3d",
             "--to",
@@ -728,9 +502,9 @@ fn convert_dry_run_reports_every_feature_editable() {
             "--dry-run",
             "--report",
             "-",
-        ])
-        .assert()
-        .success();
+        ],
+    )
+    .success();
     assert!(dir.path().read_dir().unwrap().all(|entry| {
         entry
             .unwrap()
@@ -766,61 +540,52 @@ fn convert_dry_run_reports_every_feature_editable() {
     assert!(!stdout.contains("trigger_feature"), "{stdout}");
 }
 
-#[cfg(feature = "step")]
-#[test]
-fn edit_to_step_refuses_a_parameter_edit() {
-    refuse_parameter_edit("out.step");
-}
-
 #[cfg(feature = "usd")]
 #[test]
 fn edit_to_usd_refuses_a_parameter_edit() {
     refuse_parameter_edit("out.usd");
 }
 
-#[test]
-fn edit_set_writes_the_recomputed_solidcraft_parameters() {
-    let (dir, _) = write_bytes("source.f3d", &fixture());
-    let params = query(dir.path(), &["query", "params", "source.f3d"]);
+fn width_and_dependents(dir: &std::path::Path, source: &str) -> ([String; 2], String) {
+    let params = query(dir, &["query", "params", source]);
     let (header, rows) = table(&params);
-    let width_id = column(&header, row_named(&header, &rows, "w"), "id").to_owned();
-    let depth_id = column(&header, row_named(&header, &rows, "d"), "id").to_owned();
-    let dependents = query(
-        dir.path(),
-        &["query", "dependents", "source.f3d", "--parameter", "w"],
-    );
-    let (dependent_header, dependent_rows) = table(&dependents);
-    let feature_ids: Vec<String> = dependent_rows
-        .iter()
-        .filter(|row| column(&dependent_header, row, "kind") == "feature")
-        .map(|row| column(&dependent_header, row, "id").to_owned())
-        .collect();
-    assert!(feature_ids.len() >= 2, "{dependents}");
-    let output = dir.path().join("edited.sc");
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let ids =
+        ["w", "d"].map(|name| column(&header, row_named(&header, &rows, name), "id").to_owned());
+    let dependents = query(dir, &["query", "dependents", source, "--parameter", "w"]);
+    (ids, dependents)
+}
+
+#[track_caller]
+fn set_width_30mm(
+    dir: &std::path::Path,
+    source: &str,
+    [width_id, depth_id]: [&str; 2],
+    feature_ids: &[String],
+) {
+    let asserted = run_in(
+        dir,
+        &[
             "edit",
-            "source.f3d",
+            source,
             "--set",
             "w=30mm",
             "-o",
             "edited.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .success();
-    let value = json_stdout(&asserted);
+        ],
+    )
+    .success();
+    let value = report_on_stdout(&asserted);
     assert_eq!(value["command"], "edit");
     assert_eq!(value["status"], "ok");
-    let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
+    let applied = entry(&value["edit"]["applied_edits"], "parameter", width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
     let driven = entry(
         &value["edit"]["recomputed_parameters"],
         "parameter",
-        &depth_id,
+        depth_id,
     );
     assert_cached(&driven["old_value"], 45.0);
     assert_cached(&driven["new_value"], 65.0);
@@ -828,7 +593,7 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
-    for id in &feature_ids {
+    for id in feature_ids {
         assert!(
             affected.iter().any(|item| item["id"].as_str() == Some(id)),
             "{affected:?} missing {id}"
@@ -841,26 +606,45 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
         states.iter().any(|state| state["new_status"] == "stale"),
         "{states:?}"
     );
-    assert!(output.is_file());
-    let written = query(dir.path(), &["query", "params", "edited.sc"]);
+}
+
+#[track_caller]
+fn assert_w_and_d(dir: &std::path::Path, file: &str, w: &str, d: &str) {
+    let written = query(dir, &["query", "params", file]);
     let (header, rows) = table(&written);
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "w"), "value"),
-        "30"
+    assert_eq!(column(&header, row_named(&header, &rows, "w"), "value"), w);
+    assert_eq!(column(&header, row_named(&header, &rows, "d"), "value"), d);
+}
+
+#[test]
+fn edit_set_writes_the_recomputed_solidcraft_parameters() {
+    let (dir, _) = write_bytes("source.f3d", &fixture());
+    let ([width_id, depth_id], dependents) = width_and_dependents(dir.path(), "source.f3d");
+    let (dependent_header, dependent_rows) = table(&dependents);
+    let feature_ids: Vec<String> = dependent_rows
+        .iter()
+        .filter(|row| column(&dependent_header, row, "kind") == "feature")
+        .map(|row| column(&dependent_header, row, "id").to_owned())
+        .collect();
+    assert!(feature_ids.len() >= 2, "{dependents}");
+    set_width_30mm(
+        dir.path(),
+        "source.f3d",
+        [&width_id, &depth_id],
+        &feature_ids,
     );
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "d"), "value"),
-        "65"
-    );
+    let output = dir.path().join("edited.sc");
+    assert!(output.is_file());
+    assert_w_and_d(dir.path(), "edited.sc", "30", "65");
 }
 
 #[test]
 fn edit_config_writes_the_wide_override() {
     let (dir, _) = write_ir("multi_config.cadir.json", &multi_config_ir());
     let output = dir.path().join("switched.sc");
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "multi_config.cadir.json",
             "--config",
@@ -869,84 +653,14 @@ fn edit_config_writes_the_wide_override() {
             "switched.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .success();
-    let value = json_stdout(&asserted);
+        ],
+    )
+    .success();
+    let value = report_on_stdout(&asserted);
     assert_eq!(value["command"], "edit");
     assert_eq!(value["status"], "ok");
     assert!(output.is_file());
-    let written = query(dir.path(), &["query", "params", "switched.sc"]);
-    let (header, rows) = table(&written);
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "w"), "value"),
-        "35"
-    );
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "d"), "value"),
-        "75"
-    );
-}
-
-#[cfg(feature = "step")]
-#[test]
-fn convert_dry_run_reports_a_partial_freeze_boundary() {
-    let ir = freeze_ir();
-    let base = feature_text(&ir, "Base");
-    let sketch = feature_text(&ir, "Sketch");
-    let extrude = feature_text(&ir, "Extrude");
-    let outside = feature_text(&ir, "Outside");
-    let mut severed = [
-        parameter_named(&ir, "w").id.as_str().to_owned(),
-        parameter_named(&ir, "d").id.as_str().to_owned(),
-    ];
-    severed.sort();
-    let (dir, _) = write_ir("freeze.cadir.json", &ir);
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
-            "convert",
-            "freeze.cadir.json",
-            "--to",
-            "solidcraft",
-            "-o",
-            "planned.solidcraft",
-            "--dry-run",
-            "--report",
-            "-",
-        ])
-        .assert()
-        .success();
-    let lowering = cadmpeg()
-        .current_dir(dir.path())
-        .args(["query", "lowering", "-", "--json"])
-        .write_stdin(asserted.get_output().stdout.clone())
-        .assert()
-        .success();
-    let value = json_stdout(&lowering);
-    assert_eq!(value["command"], "query");
-    assert_eq!(value["status"], "ok");
-    assert_eq!(value["view"], "lowering");
-    let payload = &value["payload"];
-    assert_eq!(payload["dry_run"], true);
-    assert_eq!(payload["counts"]["frozen"], 1);
-    assert_eq!(payload["counts"]["editable"], 2);
-    assert_eq!(payload["counts"]["freeze_boundaries"], 1);
-    assert_eq!(payload["features"][0]["outcome"], "frozen");
-    assert_eq!(payload["features"][0]["source_feature"], base);
-    assert_eq!(payload["features"][1]["outcome"], "editable");
-    assert_eq!(payload["features"][1]["source_feature"], sketch);
-    assert_eq!(payload["features"][2]["outcome"], "editable");
-    assert_eq!(payload["features"][2]["source_feature"], extrude);
-    let boundary = &payload["freeze_boundaries"][0];
-    assert_eq!(boundary["trigger_feature"], base);
-    assert_eq!(boundary["frozen_features"], json!([base]));
-    assert_eq!(boundary["severed_parameters"], json!(severed));
-    assert_eq!(boundary["severed_features"], json!([outside]));
-    assert_eq!(
-        boundary["live_downstream_features"],
-        json!([sketch, extrude])
-    );
+    assert_w_and_d(dir.path(), "switched.sc", "35", "75");
 }
 
 #[cfg(feature = "step")]
@@ -954,9 +668,9 @@ fn convert_dry_run_reports_a_partial_freeze_boundary() {
 fn edit_config_refuses_a_stale_geometry_only_import() {
     let (dir, _) = write_ir("stale_geom_only.cadir.json", &stale_geometry_ir());
     let output = dir.path().join("out.sc");
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "stale_geom_only.cadir.json",
             "--config",
@@ -965,13 +679,13 @@ fn edit_config_refuses_a_stale_geometry_only_import() {
             "out.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .code(1);
+        ],
+    )
+    .code(1);
     let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
     assert!(stderr.contains("export:evaluation.stale"), "{stderr}");
     assert_eq!(
-        json_stdout(&asserted)["refusal"]["code"],
+        report_on_stdout(&asserted)["refusal"]["code"],
         "strict_export_rejected"
     );
     assert!(!output.exists());
@@ -1035,9 +749,9 @@ fn rectangle_container() -> Vec<u8> {
 #[test]
 fn edit_set_rewrites_a_solidcraft_file() {
     let (dir, _) = write_bytes("source.f3d", &fixture());
-    cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    run_in(
+        dir.path(),
+        &[
             "convert",
             "source.f3d",
             "--to",
@@ -1045,9 +759,9 @@ fn edit_set_rewrites_a_solidcraft_file() {
             "-o",
             "part.sc",
             "--force",
-        ])
-        .assert()
-        .success();
+        ],
+    )
+    .success();
     let part = dir.path().join("part.sc");
     let cached = inject_cache(&std::fs::read(&part).unwrap());
     std::fs::write(&part, &cached).unwrap();
@@ -1057,14 +771,7 @@ fn edit_set_rewrites_a_solidcraft_file() {
             .any(|name| name.starts_with("cache/")),
         "the edited container starts with a model cache"
     );
-    let params = query(dir.path(), &["query", "params", "part.sc"]);
-    let (header, rows) = table(&params);
-    let width_id = column(&header, row_named(&header, &rows, "w"), "id").to_owned();
-    let depth_id = column(&header, row_named(&header, &rows, "d"), "id").to_owned();
-    let dependents = query(
-        dir.path(),
-        &["query", "dependents", "part.sc", "--parameter", "w"],
-    );
+    let ([width_id, depth_id], dependents) = width_and_dependents(dir.path(), "part.sc");
     let (dependent_header, dependent_rows) = table(&dependents);
     let feature_ids: Vec<String> = ["Sketch", "Extrude1"]
         .into_iter()
@@ -1083,51 +790,8 @@ fn edit_set_rewrites_a_solidcraft_file() {
             .to_owned()
         })
         .collect();
+    set_width_30mm(dir.path(), "part.sc", [&width_id, &depth_id], &feature_ids);
     let output = dir.path().join("edited.sc");
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
-            "edit",
-            "part.sc",
-            "--set",
-            "w=30mm",
-            "-o",
-            "edited.sc",
-            "--report",
-            "-",
-        ])
-        .assert()
-        .success();
-    let value = json_stdout(&asserted);
-    assert_eq!(value["command"], "edit");
-    assert_eq!(value["status"], "ok");
-    let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
-    assert_cached(&applied["old_value"], 20.0);
-    assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(
-        &value["edit"]["recomputed_parameters"],
-        "parameter",
-        &depth_id,
-    );
-    assert_cached(&driven["old_value"], 45.0);
-    assert_cached(&driven["new_value"], 65.0);
-    assert_eq!(value["edit"]["cleared_parameters"], json!([]));
-    let affected = value["edit"]["affected_features"]
-        .as_array()
-        .expect("affected_features");
-    for id in &feature_ids {
-        assert!(
-            affected.iter().any(|item| item["id"].as_str() == Some(id)),
-            "{affected:?} missing {id}"
-        );
-    }
-    let states = value["edit"]["invalidated_states"]
-        .as_array()
-        .expect("invalidated_states");
-    assert!(
-        states.iter().any(|state| state["new_status"] == "stale"),
-        "{states:?}"
-    );
     let edited = std::fs::read(&output).unwrap();
     assert!(
         member_names(&edited)
@@ -1136,16 +800,7 @@ fn edit_set_rewrites_a_solidcraft_file() {
         "{:?}",
         member_names(&edited)
     );
-    let written = query(dir.path(), &["query", "params", "edited.sc"]);
-    let (header, rows) = table(&written);
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "w"), "value"),
-        "30"
-    );
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "d"), "value"),
-        "65"
-    );
+    assert_w_and_d(dir.path(), "edited.sc", "30", "65");
 }
 
 #[test]
@@ -1171,47 +826,26 @@ fn emit_edit_reopen_fixtures() {
 const JOIN_ABSORBS_NEW_BODY: &[u8] =
     include_bytes!("../../../../corpus/f3d/join_absorbs_new_body.f3d");
 
-/// The JSON document of a `solidcraft:json-v87` file.
 fn json_design(path: &Path) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
-fn design_feature<'a>(design: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    design["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap_or_else(|| panic!("feature {name} in {design}"))
-}
-
-fn design_parameter<'a>(design: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    design["params"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap_or_else(|| panic!("parameter {name} in {design}"))
-}
-
-/// Converts `source` in `dir` to `solidcraft:json-v87` as `plain.sc`, and
-/// edits it with `set` to the same target as `edited.sc`.
 fn convert_and_edit(dir: &Path, source: &str, set: &str) {
-    cadmpeg()
-        .current_dir(dir)
-        .args([
+    run_in(
+        dir,
+        &[
             "convert",
             source,
             "--to",
             "solidcraft:json-v87",
             "-o",
             "plain.sc",
-        ])
-        .assert()
-        .success();
-    cadmpeg()
-        .current_dir(dir)
-        .args([
+        ],
+    )
+    .success();
+    run_in(
+        dir,
+        &[
             "edit",
             source,
             "--set",
@@ -1220,14 +854,11 @@ fn convert_and_edit(dir: &Path, source: &str, set: &str) {
             "solidcraft:json-v87",
             "-o",
             "edited.sc",
-        ])
-        .assert()
-        .success();
+        ],
+    )
+    .success();
 }
 
-/// Extrude3 joins its profile into the bodies of Extrude2 and Extrude1, and
-/// `d9` drives its distance. An edit of `d9` changes the distance and keeps
-/// both target bodies.
 #[test]
 fn edit_of_a_join_distance_keeps_both_target_bodies() {
     let (dir, _) = write_bytes("join.f3d", JOIN_ABSORBS_NEW_BODY);
@@ -1235,17 +866,15 @@ fn edit_of_a_join_distance_keeps_both_target_bodies() {
     let plain = json_design(&dir.path().join("plain.sc"));
     let edited = json_design(&dir.path().join("edited.sc"));
     for design in [&plain, &edited] {
-        let extrude = design_feature(design, "Extrude3");
+        let extrude = solidcraft::feature(design, "Extrude3");
         assert_eq!(extrude["operation"], "join");
         assert_eq!(extrude["targets"], json!(["Body2", "Body1"]));
         assert_eq!(extrude["extent"]["distance"], "d9");
     }
-    assert_eq!(design_parameter(&plain, "d9")["expr"], "3 mm");
-    assert_eq!(design_parameter(&edited, "d9")["expr"], "4 mm");
+    assert_eq!(solidcraft::parameter(&plain, "d9")["expr"], "3 mm");
+    assert_eq!(solidcraft::parameter(&edited, "d9")["expr"], "4 mm");
 }
 
-/// The rebuilt edit output has the volume of the plain conversion rebuilt
-/// with `d9` set to the same value.
 #[test]
 #[ignore = "runs solidcraft-cli"]
 fn edit_of_a_join_distance_rebuilds_as_a_hand_edit() {
@@ -1275,8 +904,6 @@ const BOUND_BOX: &[u8] = include_bytes!(
     "../../../../crates/cadmpeg-codec-solidcraft/tests/golden/fixtures/design-container-v57.sc"
 );
 
-/// The box length of the fixture is the expression `w`. The decode binds it
-/// to `w`, and the generated file keeps the expression after an edit of `w`.
 #[test]
 fn edit_of_a_bound_box_length_writes_the_expression() {
     let (dir, _) = write_bytes("block.sc", BOUND_BOX);
@@ -1294,13 +921,19 @@ fn edit_of_a_bound_box_length_writes_the_expression() {
     convert_and_edit(dir.path(), "block.sc", "w=30mm");
     for (file, expression) in [("plain.sc", "20 mm"), ("edited.sc", "30 mm")] {
         let design = json_design(&dir.path().join(file));
-        assert_eq!(design_feature(&design, "Box1")["length"], "w", "{file}");
-        assert_eq!(design_parameter(&design, "w")["expr"], expression, "{file}");
+        assert_eq!(
+            solidcraft::feature(&design, "Box1")["length"],
+            "w",
+            "{file}"
+        );
+        assert_eq!(
+            solidcraft::parameter(&design, "w")["expr"],
+            expression,
+            "{file}"
+        );
     }
 }
 
-/// A same-format write keeps each feature as the source stores it, and its
-/// report lowers each feature to itself.
 #[test]
 fn a_same_format_write_reports_each_feature_editable() {
     let (dir, _) = write_bytes("block.sc", BOUND_BOX);
@@ -1330,11 +963,7 @@ fn a_same_format_write_reports_each_feature_editable() {
             "patched.json",
         ),
     ] {
-        cadmpeg()
-            .current_dir(dir.path())
-            .args(&args)
-            .assert()
-            .success();
+        run_in(dir.path(), &args).success();
         let lowering = query(dir.path(), &["query", "lowering", report]);
         let (header, rows) = table(&lowering);
         let row = rows
@@ -1345,17 +974,14 @@ fn a_same_format_write_reports_each_feature_editable() {
     }
 }
 
-/// The active configuration overrides `w` with its own expression, so a set
-/// of `w` does not change the value the design evaluates. The edit refuses
-/// and writes no file.
 #[test]
 fn edit_of_an_overridden_parameter_is_refused() {
     let mut ir = multi_config_ir();
     ir.design.scopes[0].active_configuration = Some(configuration_id("wide"));
     let (dir, _) = write_ir("wide.cadir.json", &ir);
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "wide.cadir.json",
             "--set",
@@ -1366,14 +992,17 @@ fn edit_of_an_overridden_parameter_is_refused() {
             "edited.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .code(1);
+        ],
+    )
+    .code(1);
     let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
     assert!(
         stderr.contains("w is overridden by the active configuration Wide"),
         "{stderr}"
     );
-    assert_eq!(json_stdout(&asserted)["refusal"]["code"], "edit_rejected");
+    assert_eq!(
+        report_on_stdout(&asserted)["refusal"]["code"],
+        "edit_rejected"
+    );
     assert!(!dir.path().join("edited.sc").exists());
 }

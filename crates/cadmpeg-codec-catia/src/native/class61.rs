@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete counted class-0x61 allocation rosters and occurrence bits.
 
+#[cfg(test)]
+use crate::native::test_only::require_ordered_records;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
@@ -201,23 +203,13 @@ pub(super) fn records(
 pub(super) fn validate(
     records: &[CatiaConsolidatedClass61Record],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (index, record) in records.iter().enumerate() {
-        let source_order_valid = index == 0
-            || (
-                records[index - 1].source_index,
-                records[index - 1].source_offset,
-            ) < (record.source_index, record.source_offset);
-        if record.id != format!("catia:consolidated:class61-record#{index}")
-            || !valid_payload(record)
-            || !source_order_valid
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "class-0x61 record `{}` has an invalid counted roster",
-                record.id
-            )));
-        }
-    }
-    Ok(())
+    require_ordered_records(
+        records,
+        "consolidated:class61-record",
+        |record| (&record.id, (record.source_index, record.source_offset)),
+        |record| !valid_payload(record),
+        |id| format!("class-0x61 record `{id}` has an invalid counted roster"),
+    )
 }
 
 #[cfg(test)]

@@ -34,8 +34,6 @@ pub(in super::super) fn section_entity_external_ids(
     ids
 }
 
-/// A saved-section entity may stand in for one opaque segment row, but it
-/// must not override a decoded segment family with a different identity.
 pub(in super::super) fn saved_section_entity_fallback_allowed(
     definition: &crate::feature::definitions::FeatureDefinition,
     external_id: u32,
@@ -47,8 +45,6 @@ pub(in super::super) fn saved_section_entity_fallback_allowed(
         || matches!(segments.rows.get(external_id), Some(SegmentRow::Opaque(_)))
 }
 
-/// A saved line or arc may reconcile one ordinary row, but not a different
-/// decoded segment family carrying the same external identifier.
 pub(in super::super) fn saved_section_ordinary_geometry_allowed(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
@@ -61,9 +57,6 @@ pub(in super::super) fn saved_section_ordinary_geometry_allowed(
             if std::mem::discriminant(&candidate.kind) == std::mem::discriminant(&segment.kind))
 }
 
-/// A saved line may supply an axis witness only for an absent or uniquely
-/// identified ordinary line row.  Special-family and conflicting identities
-/// remain unresolved.
 pub(in super::super) fn saved_section_line_witness_allowed(
     definition: &crate::feature::definitions::FeatureDefinition,
     external_id: u32,
@@ -373,6 +366,8 @@ mod tests {
         saved_section_ordinary_geometry_allowed,
     };
     use crate::decode::tests::opaque;
+    use crate::test_support::blank_definition;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn unresolved_saved_dummy_takes_an_offset_identity() {
@@ -384,8 +379,7 @@ mod tests {
                 offset: 9,
             },
         );
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#5")
-            .expect("valid sketch ID");
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#5");
         let (entity, offset) = super::unresolved_saved_section_entity(
             &definition,
             &sketch,
@@ -402,60 +396,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn section_entity_suffix_without_a_unique_id_uses_the_offset() {
-        let segment = crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 42,
-            body: Vec::new(),
-            offset: 9,
-        };
-        assert_eq!(
-            super::section_segment_identity_suffix(&std::collections::BTreeSet::new(), &segment),
-            "offset:9"
-        );
-    }
-
-    #[test]
-    fn opaque_entity_suffix_without_a_unique_id_uses_the_offset() {
-        let segment = opaque(42);
-        let expected = format!("opaque:offset:{}", segment.offset);
-        assert_eq!(
-            super::opaque_section_segment_identity_suffix(
-                &std::collections::BTreeSet::new(),
-                &segment
-            ),
-            expected
-        );
-    }
-
     fn definition(
         segments: Option<crate::feature::definitions::FeatureSegmentTable>,
     ) -> crate::feature::definitions::FeatureDefinition {
         crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         }
     }
 
@@ -470,18 +416,11 @@ mod tests {
     }
 
     fn ordinary_line(external_id: u32) -> crate::feature::definitions::FeatureSegment {
-        crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
+        crate::test_support::feature_segment(
+            crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
             external_id,
-            body: Vec::new(),
-            offset: usize::try_from(external_id).expect("fixture index fits usize"),
-        }
+            usize::try_from(external_id).expect("fixture index fits usize"),
+        )
     }
 
     fn circle(external_id: u32) -> crate::feature::definitions::FeatureCircleSegment {
@@ -495,18 +434,14 @@ mod tests {
 
     fn saved_line_definition() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(None);
-        definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+        definition.order_table = Some(crate::test_support::order_table(vec![
+            crate::feature::definitions::FeatureOrderRow {
                 external_id: 42,
                 internal_id: 3,
                 bitmask: 0,
                 offset: 0,
-            }],
-            offset: 0,
-        });
+            },
+        ]));
         definition.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
             entities: vec![crate::feature::definitions::FeatureSavedEntity::Line(
                 crate::feature::definitions::FeatureSavedLine {

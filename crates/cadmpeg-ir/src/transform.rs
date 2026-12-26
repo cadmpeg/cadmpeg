@@ -89,11 +89,8 @@ impl Transform2 {
     /// Applies this affine transform to a two-dimensional point.
     pub fn apply_point(self, point: Point2) -> Point2 {
         let components = [point.u, point.v, 1.0];
-        let apply = |row: [f64; 3]| {
-            // A coordinate that is not finite is the plain
-            // `row[0] * u + row[1] * v + row[2]`.
-            finite_dot(row, components).map_or_else(|plain| plain, FiniteReal::get)
-        };
+        let apply =
+            |row: [f64; 3]| finite_dot(row, components).map_or_else(|plain| plain, FiniteReal::get);
         Point2::new(apply(self.rows[0]), apply(self.rows[1]))
     }
 
@@ -101,8 +98,6 @@ impl Transform2 {
     pub fn apply_vector(self, vector: Point2) -> Point2 {
         let components = [vector.u, vector.v];
         let apply = |row: [f64; 3]| {
-            // A component that is not finite is the plain
-            // `row[0] * u + row[1] * v`.
             finite_dot([row[0], row[1]], components).map_or_else(|plain| plain, FiniteReal::get)
         };
         Point2::new(apply(self.rows[0]), apply(self.rows[1]))
@@ -135,8 +130,6 @@ impl Transform2 {
     }
 }
 
-/// Add one cyclic cofactor multiplied by a finite scalar. Cyclic row and
-/// column order includes the alternating cofactor sign.
 fn add_cofactor_product(
     sum: &mut ExactSignedSum,
     matrix: &[[f64; 3]; 3],
@@ -262,50 +255,42 @@ impl Transform {
         [self.rows[0], self.rows[1], self.rows[2], BOTTOM_ROW_4]
     }
 
+    /// The transform of a row-major 4×4 matrix, the inverse of [`Self::rows`].
+    /// It is absent where a coefficient is not finite or the bottom row is not
+    /// `[0, 0, 0, 1]`.
+    #[must_use]
+    pub fn from_matrix([x, y, z, bottom]: [[f64; 4]; 4]) -> Option<Self> {
+        if bottom != BOTTOM_ROW_4 {
+            return None;
+        }
+        Self::affine([x, y, z])
+    }
+
     /// Whether this is a finite, right-handed rigid transform.
     pub fn is_proper_rigid(&self) -> bool {
-        const EPSILON: f64 = 1.0e-9;
-        let x = [self.rows[0][0], self.rows[1][0], self.rows[2][0]];
-        let y = [self.rows[0][1], self.rows[1][1], self.rows[2][1]];
-        let z = [self.rows[0][2], self.rows[1][2], self.rows[2][2]];
-        let dot = |left: [f64; 3], right: [f64; 3]| {
-            left.into_iter()
-                .zip(right)
-                .map(|(left, right)| left * right)
-                .sum::<f64>()
-        };
-        let cross = [
-            x[1] * y[2] - x[2] * y[1],
-            x[2] * y[0] - x[0] * y[2],
-            x[0] * y[1] - x[1] * y[0],
-        ];
-        [x, y, z]
-            .into_iter()
-            .all(|axis| (dot(axis, axis) - 1.0).abs() <= EPSILON)
-            && dot(x, y).abs() <= EPSILON
-            && dot(x, z).abs() <= EPSILON
-            && dot(y, z).abs() <= EPSILON
-            && (dot(cross, z) - 1.0).abs() <= EPSILON
+        let [x, y, z] = self.linear_columns().map(FiniteVector3::get);
+        self.rigid_deviation() <= similarity::EPS_RIGID
+            && (x.cross(y).dot(z) - 1.0).abs() <= similarity::EPS_RIGID
     }
 
     /// Whether `self` agrees with `other`: their translations lie within
-    /// `linear` of each other, and each column of their linear parts within
-    /// `angular` times the length of `other`'s column.
-    pub(crate) fn agrees_with(self, other: Self, linear: f64, angular: f64) -> bool {
-        let column =
-            |transform: &Self, index: usize| [0, 1, 2].map(|row| transform.rows[row][index]);
-        let distance = |left: [f64; 3], right: [f64; 3]| {
-            left.into_iter()
-                .zip(right)
-                .map(|(left, right)| (left - right) * (left - right))
-                .sum::<f64>()
-                .sqrt()
+    /// `translation` of each other, and each pair of columns of their linear
+    /// parts, the images of the axes, within `axes` times the length of the
+    /// longer column.
+    #[must_use]
+    pub fn agrees_with(self, other: Self, translation: f64, axes: f64) -> bool {
+        let length = |vector: Vector3| {
+            (vector.x * vector.x + vector.y * vector.y + vector.z * vector.z).sqrt()
         };
-        distance(column(&self, 3), column(&other, 3)) <= linear
-            && (0..3).all(|index| {
-                let expected = column(&other, index);
-                distance(column(&self, index), expected) <= angular * distance(expected, [0.0; 3])
-            })
+        let apart = |left: FiniteVector3, right: FiniteVector3| length(left.get() - right.get());
+        apart(self.translation(), other.translation()) <= translation
+            && self
+                .linear_columns()
+                .into_iter()
+                .zip(other.linear_columns())
+                .all(|(left, right)| {
+                    apart(left, right) <= axes * length(left.get()).max(length(right.get()))
+                })
     }
 
     /// Composes transforms as `self * right` for column-vector application.
@@ -332,9 +317,6 @@ impl Transform {
         self.apply_point_reaching(point).ok()
     }
 
-    /// Applies this affine transform to a point, or gives the point it
-    /// reaches when a coordinate is not finite. Such a coordinate is the
-    /// plain sum of its row's products.
     pub(crate) fn apply_point_reaching(self, point: Point3) -> Result<FinitePoint3, Point3> {
         let components = [point.x, point.y, point.z, 1.0];
         match self.rows.map(|row| finite_dot(row, components)) {
@@ -384,7 +366,6 @@ impl Transform {
         self.apply_finite_normal(*normal.as_raw())
     }
 
-    /// The inverse-transpose map of a normal with finite components.
     fn apply_finite_normal(self, normal: Vector3) -> Option<UnitVector3> {
         let matrix = self.rows.map(|row| [row[0], row[1], row[2]]);
         let determinant = linear_determinant(&matrix)?;
@@ -433,6 +414,12 @@ impl Transform {
         Ok(inverse)
     }
 }
+
+mod similarity;
+mod turn;
+
+pub use similarity::Similarity;
+pub use turn::Turn;
 
 #[cfg(test)]
 mod tests {
@@ -621,8 +608,6 @@ mod tests {
         nonfinite[0][0] = f64::NAN;
         assert!(Transform::affine(nonfinite).is_none());
 
-        // The wire is the affine rows. A fourth row has no spelling, so there
-        // is no bottom row to compare and no "is not affine" refusal.
         assert!(serde_json::from_str::<Transform>(
             "[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]"
         )

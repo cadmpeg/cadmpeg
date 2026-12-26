@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
+fn tokens(paths: &[&str]) -> RecordFields {
+    RecordFields {
+        tokens: paths.iter().map(|&path| path.into()).collect(),
+        payloads: BTreeSet::new(),
+    }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Shape {
@@ -31,10 +38,7 @@ fn repro_native_privacy_classifies_internal_enum_and_raw_text() {
         Ok(())
     })
     .unwrap();
-    assert_eq!(
-        fields["synthetic:s:record#1"],
-        BTreeSet::from(["/shape/kind".into()])
-    );
+    assert_eq!(fields["synthetic:s:record#1"], tokens(&["/shape/kind"]));
 }
 
 #[test]
@@ -94,6 +98,32 @@ fn repro_native_privacy_preserves_custom_admission_tokens() {
     .unwrap();
     assert_eq!(
         fields["synthetic:s:record#1"],
-        BTreeSet::from(["/source_kind".into(), "/kind".into()])
+        tokens(&["/source_kind", "/kind"])
+    );
+}
+
+#[test]
+fn repro_native_privacy_tells_byte_payloads_from_tokens() {
+    use crate::native::bytes::NativeBytes;
+
+    #[derive(serde::Deserialize)]
+    struct Framed {
+        _shape: Shape,
+        _raw_bytes: NativeBytes,
+        _tails: Vec<NativeBytes<[u8; 2]>>,
+    }
+
+    let json = r#"{"_shape":{"kind":"line","length":3.0},"_raw_bytes":"4b6172","_tails":["0001"]}"#;
+    let fields = collect(20, || {
+        observe::<Framed>("synthetic:s:record#1", json);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        fields["synthetic:s:record#1"],
+        RecordFields {
+            tokens: BTreeSet::from(["/_shape/kind".into()]),
+            payloads: BTreeSet::from(["/_raw_bytes".into(), "/_tails/0".into()]),
+        }
     );
 }

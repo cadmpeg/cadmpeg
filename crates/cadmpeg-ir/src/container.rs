@@ -33,6 +33,8 @@ pub enum ContainerKind {
     Flat,
     /// STEP Part 21 clear text.
     Iso10303ClearText,
+    /// STEP Part 21 as a GZIP stream.
+    Iso10303Gzip,
     /// STEP Part 21 inside ZIP.
     Iso10303Zip,
     /// Creo PSB.
@@ -62,6 +64,7 @@ impl ContainerKind {
             "fixed-ascii" => Self::FixedAscii,
             "flat" => Self::Flat,
             "iso-10303-21-clear-text" => Self::Iso10303ClearText,
+            "iso-10303-21-gzip" => Self::Iso10303Gzip,
             "iso-10303-21-zip" => Self::Iso10303Zip,
             "psb" => Self::Psb,
             "sldprt-blocks" => Self::SldprtBlocks,
@@ -85,6 +88,7 @@ impl ContainerKind {
             Self::FixedAscii => "fixed-ascii",
             Self::Flat => "flat",
             Self::Iso10303ClearText => "iso-10303-21-clear-text",
+            Self::Iso10303Gzip => "iso-10303-21-gzip",
             Self::Iso10303Zip => "iso-10303-21-zip",
             Self::Psb => "psb",
             Self::SldprtBlocks => "sldprt-blocks",

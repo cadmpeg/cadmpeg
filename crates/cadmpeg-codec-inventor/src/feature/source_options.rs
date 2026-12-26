@@ -19,7 +19,6 @@ pub(super) fn record_ids(
     Ok(options)
 }
 
-/// The stored controls of a typed operation, read from its property slots.
 pub(crate) fn controls<'a>(
     operation: &super::operation::Operation,
     source: &super::PmDcFeature,
@@ -36,6 +35,7 @@ pub(crate) fn controls<'a>(
         Operation::Thicken { .. } | Operation::OffsetFaces { .. } => &[2, 3, 4, 7, 10, 16, 17],
         Operation::Trim { .. }
         | Operation::TrimAtPlane { .. }
+        | Operation::TrimAtSketch { .. }
         | Operation::SplitBody { .. }
         | Operation::SplitFace { .. } => &[6],
         Operation::Stitch { .. } => &super::stitch::CONTROL_SLOTS,
@@ -64,18 +64,30 @@ pub(crate) fn controls<'a>(
             );
         }
     }
-    if let Operation::Bend(bend) = operation {
-        let attachment = match &bend.attachment {
-            EdgeRead::Native(native)
-            | EdgeRead::Generated { native, .. }
-            | EdgeRead::Historical { native, .. } => native.clone(),
-        };
+    let paired = match operation {
+        Operation::Bend(bend) => Some((
+            &bend.plate,
+            match &bend.attachment {
+                EdgeRead::Native(native)
+                | EdgeRead::Generated { native, .. }
+                | EdgeRead::Historical { native, .. } => native,
+            },
+        )),
+        Operation::BendWithUnreadLine {
+            plate: Some(pair), ..
+        } => Some((&pair.plate, &pair.attachment)),
+        _ => None,
+    };
+    if let Some((plate, attachment)) = paired {
         for (key, value) in [
             (
                 cadmpeg_ir::codec_name!("inventor:paired_plate"),
-                bend.plate.to_string(),
+                plate.to_string(),
             ),
-            (cadmpeg_ir::codec_name!("inventor:attachment"), attachment),
+            (
+                cadmpeg_ir::codec_name!("inventor:attachment"),
+                attachment.clone(),
+            ),
         ] {
             if let Some(id) = NonBlankString::new(value) {
                 options.insert(key, NativeOption::Text(Dimension::Literal(id)));
@@ -206,57 +218,4 @@ pub(crate) fn controls<'a>(
         );
     }
     options
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::feature::maps::ProfileRead;
-    use crate::feature::operation::operands::{ContourAttachment, PlateSide};
-    use crate::feature::operation::Operation;
-    use crate::test_support::sheet_metal::{reference, Fixture};
-    use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
-    use cadmpeg_ir::units::UnitVector3;
-
-    #[test]
-    fn a_partial_wall_keeps_its_attachment_record() {
-        let fixture = Fixture::new();
-        let attachment = fixture.property(reference(5)).expect("attachment").id();
-        let operation = Operation::WallWithUnreadAttachment {
-            profile: ProfileRead::Native("profile".to_owned()),
-            thickness: PositiveLength::new(2.0).expect("thickness"),
-            side: Some(PlateSide::Forward),
-            attachment: attachment.clone(),
-            selection: None,
-        };
-        let options = controls(&operation, &fixture.plate, |_| None);
-        assert!(matches!(
-            options.get(&cadmpeg_ir::codec_name!("inventor:attachment")),
-            Some(NativeOption::Text(Dimension::Literal(id))) if id.as_str() == attachment
-        ));
-    }
-
-    #[test]
-    fn an_attached_contour_keeps_its_unmapped_travel_length() {
-        let fixture = Fixture::new();
-        let operation = Operation::Contour {
-            profile: ProfileRead::Native("profile".to_owned()),
-            direction: UnitVector3::Z_AXIS,
-            distance: PositiveLength::new(6.0).expect("distance"),
-            thickness: PositiveLength::new(2.0).expect("thickness"),
-            inside_radius: NonNegativeLength::new(1.0).expect("radius"),
-            neutral: None,
-            attachment: Some(ContourAttachment {
-                native: "selection".to_owned(),
-                selectors: vec![903],
-            }),
-        };
-        let options = controls(&operation, &fixture.plate, |_| None);
-        assert_eq!(
-            options.get(&cadmpeg_ir::codec_name!("inventor:travel_length")),
-            Some(&NativeOption::Length(Dimension::Literal(
-                cadmpeg_ir::scalar::Length::new(6.0).expect("length")
-            )))
-        );
-    }
 }

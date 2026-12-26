@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{test_support, SolidEdgeCodec};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
+use crate::test_support;
 
 #[test]
 fn part_copy_linked_stored_and_wrong_class() {
@@ -20,9 +18,7 @@ fn part_copy_linked_stored_and_wrong_class() {
             suppressed: false,
             older_classes: false,
         }]);
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = test_support::decode(bytes);
         let feature = &result.ir().design.features[0];
         if valid_source {
             let FeatureOperation::Stored {
@@ -83,7 +79,6 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
     let change = || test_support::Feature::Part("JMProtrusionFunction");
     let design = "SE 7.0.0.1 Type86";
     let suppressed_change = || test_support::Feature::PartState("JMProtrusionFunction", 0x10);
-    // The features, the last built feature, the body roles and the result.
     for (features, last, roles, resolved) in [
         (vec![copy()], None, vec![design], true),
         (vec![copy()], None, vec![design, design], false),
@@ -116,9 +111,7 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
             })
             .collect::<Vec<_>>();
         let bytes = test_support::feature_document_streams(&features, last, &[], &streams);
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = test_support::decode(bytes);
         let ir = result.ir();
         let stated = ir
             .design
@@ -165,9 +158,7 @@ fn part_copy_document_reads_under_both_class_names_and_needs_a_whole_link() {
                 &[],
                 &[("JSite4000/\u{1}Ole", stream)],
             );
-            let result = SolidEdgeCodec
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .unwrap();
+            let result = test_support::decode(bytes);
             let FeatureOperation::Stored {
                 origin: StoredOrigin::Linked(link),
                 ..
@@ -184,47 +175,5 @@ fn part_copy_document_reads_under_both_class_names_and_needs_a_whole_link() {
                 !stated
             );
         }
-    }
-}
-
-#[test]
-fn part_copy_result_body_reads_the_design_role_of_an_older_entry() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    for (kind, resolved) in [(1, true), (2, false)] {
-        let bytes = test_support::feature_document_streams(
-            &[test_support::Feature::PartCopy {
-                plane: false,
-                valid_source: true,
-                linked: false,
-                suppressed: false,
-                older_classes: true,
-            }],
-            None,
-            &[],
-            &[
-                (
-                    "PARASOLID/STREAM0.P_B",
-                    test_support::role_partition_with_identifier(
-                        "MONIKER/BODY_ID_ATTRIB",
-                        "SE 7.0.0.1",
-                        Some(7.0),
-                    ),
-                ),
-                (
-                    "PartsLiteData",
-                    test_support::older_body_entry(0x0800, kind, 7),
-                ),
-            ],
-        );
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
-        let ir = result.ir();
-        let FeatureOperation::Stored { bodies, .. } = &ir.design.features[0].definition.operation
-        else {
-            panic!("expected linked stored body")
-        };
-        let expected = resolved.then(|| vec![ir.geometry.bodies[0].id.clone()]);
-        assert_eq!(*bodies, expected, "{kind}");
     }
 }

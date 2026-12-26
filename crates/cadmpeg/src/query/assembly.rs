@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use cadmpeg_ir::design::edit::ResolvedOccurrence;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::transform::Transform;
@@ -46,11 +45,8 @@ const BOM_HEADER: &[&str] = &[
     "active_count",
 ];
 
-/// Separates the occurrences of a path in TSV, as `measure --instances` does.
 const PATH_SEPARATOR: &str = " > ";
 
-/// Relative tolerance of a transform that the source stores in single
-/// precision.
 const SINGLE_PRECISION_TOLERANCE: f64 = 1.0e-5;
 
 /// Arguments for `query assembly`.
@@ -80,7 +76,6 @@ pub(crate) struct AssemblyArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query assembly`.
 pub(super) fn run(inputs: &InputCatalog, args: &AssemblyArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "assembly")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -123,6 +118,7 @@ fn render(ir: &CadIr, args: &AssemblyArgs) -> Result<()> {
             .collect(),
         ir,
         requested: requested.map(|record| &record.id),
+        rolled_back: ir.rolled_back_occurrences(),
         rows: Vec::new(),
     };
     for root in &roots {
@@ -155,11 +151,10 @@ struct Walk<'a> {
     owners: BTreeMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     names: BTreeMap<&'a OccurrenceId, Option<&'a str>>,
     requested: Option<&'a ConfigurationId>,
+    rolled_back: BTreeSet<&'a OccurrenceId>,
     rows: Vec<Instance>,
 }
 
-/// The product definitions no occurrence places in any configuration or
-/// arrangement, else the first definition that owns occurrences.
 fn roots(ir: &CadIr) -> Vec<ProductDefinitionId> {
     let mut used: BTreeSet<&ProductDefinitionId> = ir
         .model
@@ -237,14 +232,7 @@ impl Walk<'_> {
     fn visit(&mut self, path: &[OccurrenceId]) -> Result<ProductDefinitionId> {
         let ir = self.ir;
         let id = path.last().context("an occurrence path is empty")?;
-        let steps = OccurrencePath(
-            path.iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence.clone()),
-                    configuration: None,
-                })
-                .collect(),
-        );
+        let steps = path.iter().cloned().collect();
         let levels = ir
             .resolved_occurrences(&steps, self.requested)?
             .with_context(|| format!("occurrence {} is not in the document", id.as_str()))?;
@@ -271,7 +259,11 @@ impl Walk<'_> {
                 .filter(|name| !name.trim().is_empty())
                 .cloned(),
             external_doc: definition.and_then(|definition| external_doc(&definition.storage)),
-            suppressed: suppressed(&self.definitions, owner, &levels),
+            suppressed: if path.iter().any(|id| self.rolled_back.contains(id)) {
+                Some(true)
+            } else {
+                suppressed(&self.definitions, owner, &levels)
+            },
             visible: visible(&levels),
             transform_kind: composed(&levels).map(transform_kind),
         });
@@ -279,9 +271,6 @@ impl Walk<'_> {
     }
 }
 
-/// `Some(true)` where an occurrence is suppressed or a definition it uses
-/// is inactive, `Some(false)` where every occurrence states that it is not
-/// suppressed, else unknown.
 fn suppressed(
     definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
     owner: Option<&ProductDefinitionId>,
@@ -302,8 +291,6 @@ fn suppressed(
         .then_some(false)
 }
 
-/// `Some(false)` where an occurrence is hidden, `Some(true)` where every
-/// occurrence states that it is visible, else unknown.
 fn visible(levels: &[ResolvedOccurrence]) -> Option<bool> {
     if levels.iter().any(|level| level.visible == Some(false)) {
         return Some(false);
@@ -339,47 +326,16 @@ fn external_doc(storage: &Storage) -> Option<String> {
         })
 }
 
-/// `identity`, `rigid`, `similarity`, or `affine`, within the tolerance of
-/// a single-precision source.
 fn transform_kind(transform: Transform) -> &'static str {
     if transform == Transform::identity() {
         return "identity";
     }
-    let rows = transform.affine_rows();
-    let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
-    let columns = [column(0), column(1), column(2)];
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-    };
-    let first = dot(columns[0], columns[0]);
-    if !(first.is_finite() && first > 0.0) {
-        return "affine";
-    }
-    let close = |axis: [f64; 3]| {
-        let length = dot(axis, axis);
-        length.is_finite() && (length - first).abs() <= SINGLE_PRECISION_TOLERANCE * first
-    };
-    let orthogonal = |left: [f64; 3], right: [f64; 3]| {
-        let product = dot(left, right);
-        product.is_finite() && product.abs() <= SINGLE_PRECISION_TOLERANCE * first
-    };
-    let similar = columns.iter().all(|axis| close(*axis))
-        && orthogonal(columns[0], columns[1])
-        && orthogonal(columns[0], columns[2])
-        && orthogonal(columns[1], columns[2]);
-    if !similar {
-        return "affine";
-    }
-    let cross = [
-        columns[0][1] * columns[1][2] - columns[0][2] * columns[1][1],
-        columns[0][2] * columns[1][0] - columns[0][0] * columns[1][2],
-        columns[0][0] * columns[1][1] - columns[0][1] * columns[1][0],
-    ];
-    let proper = dot(cross, columns[2]) > 0.0;
-    if proper && (first - 1.0).abs() <= SINGLE_PRECISION_TOLERANCE {
-        "rigid"
-    } else {
-        "similarity"
+    match transform.similarity(SINGLE_PRECISION_TOLERANCE) {
+        None => "affine",
+        Some(fit) if !fit.mirrored && transform.rigid_deviation() <= SINGLE_PRECISION_TOLERANCE => {
+            "rigid"
+        }
+        Some(_) => "similarity",
     }
 }
 
@@ -414,8 +370,6 @@ fn instance_table(instances: Vec<Instance>) -> Table {
     }
 }
 
-/// One row per prototype. `active_count` counts the instances not known to
-/// be suppressed.
 fn bom_table(instances: &[Instance]) -> Result<Table> {
     let mut totals: BTreeMap<&str, (&Instance, usize, usize)> = BTreeMap::new();
     for instance in instances {

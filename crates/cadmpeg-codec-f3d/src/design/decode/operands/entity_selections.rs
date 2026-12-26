@@ -2,38 +2,43 @@
 //! Entity selection operands and work point sketch point frames.
 
 use super::face_sources::indexed_operand_headers;
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
+use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
     coil_compact_persistent_selection_prefix as coil_persist_sel,
     coil_modern_selection_prefix as coil_modern_sel,
     indexed_design_record_header as indexed_header, marked_sketch_curve_identity as marked_curve,
+    sketch_item_placement_transform as plane_frame,
     typed_persistent_selection_prefix as typed_persist_sel,
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
-use crate::metastream::next_indexed_record_offset;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
+use crate::metastream::{
+    indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, SelectionSerializationForm,
-};
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::mirror::{DesignMirrorPlaneFrame, PLANE_FRAME_TYPE};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignWorkPlaneInputSelection,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, SelectionSerializationForm,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-/// The wrapper, carrier, and following records of every decoded tracking
-/// path. A tracking path can follow identity wrappers whose record indices are
-/// unrelated to its own, so its headers are named by the path itself.
 pub(crate) fn tracking_path_record_indices(
     identities: &[DesignConstructionOperandIdentity],
 ) -> impl Iterator<Item = (&str, u32)> {
@@ -52,7 +57,6 @@ pub(crate) fn tracking_path_record_indices(
     })
 }
 
-/// Decode nested persistent-entity frames named by construction groups.
 pub(crate) fn decode_entity_selection_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -129,8 +133,6 @@ pub(in crate::design::decode) fn parse_entity_selection_operand(
     parse_entity_selection_operand_with(bytes, group, group_member_ordinal, header, false)
 }
 
-/// `parse_entity_selection_operand`; `sketch_point` also admits the compact
-/// sketch-point identity of a Loft point member.
 pub(super) fn parse_entity_selection_operand_with(
     bytes: &[u8],
     group: &DesignConstructionOperandGroup,
@@ -154,7 +156,7 @@ pub(super) fn parse_entity_selection_operand_with(
         )
     })?;
     DesignEntitySelectionOperand::try_new(
-        crate::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
+        cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
             id: String::new(),
             scope_record_index: group.scope_record_index,
             group_record_index: group.record_index,
@@ -182,13 +184,11 @@ pub(super) fn parse_entity_selection_operand_with(
     .ok()
 }
 
-/// Persistent identity payload shared by entity-selection consumers that do
-/// not belong to a construction-operand group.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::design::decode) struct EntitySelectionFrame {
     pub(in crate::design::decode) record_index: u32,
     pub(in crate::design::decode) byte_offset: u64,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
+    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(in crate::design::decode) asset_id: String,
     pub(in crate::design::decode) asset_id_offset: u64,
     pub(in crate::design::decode) context_id: String,
@@ -199,7 +199,9 @@ pub(in crate::design::decode) struct EntitySelectionFrame {
     pub(in crate::design::decode) primary_identity: u64,
     pub(in crate::design::decode) primary_identity_offset: u64,
     pub(in crate::design::decode) secondary: Option<
-        crate::records::identity::DesignSecondaryIdentity<crate::records::identity::Located<u64>>,
+        cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity<
+            cadmpeg_f3d_native::records::identity::Located<u64>,
+        >,
     >,
     pub(in crate::design::decode) next_record_index: u32,
     pub(in crate::design::decode) next_byte_offset: u64,
@@ -212,20 +214,6 @@ pub(in crate::design::decode) struct EntitySelectionPrefix {
     pub(in crate::design::decode) context_id_offset: u64,
     pub(in crate::design::decode) serialization_form: SelectionSerializationForm,
     pub(super) after_context_id: usize,
-}
-
-/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
-/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
-/// its first UUID code unit.
-fn unbraced_guid(text: String, units_at: usize) -> Option<(String, usize)> {
-    match text
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-    {
-        Some(inner) if inner.len() == 36 => Some((inner.to_owned(), units_at.checked_add(2)?)),
-        Some(_) => None,
-        None => Some((text, units_at)),
-    }
 }
 
 pub(in crate::design::decode) fn parse_entity_selection_prefix(
@@ -270,7 +258,7 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
     } else if bytes
         .get(start + typed_persist_sel::ZERO_RUN_10..start + typed_persist_sel::NESTED_REFERENCE)?
         == [0; 10]
-        && crate::bytes::typed_local_reference_target(
+        && cadmpeg_f3d_native::bytes::typed_local_reference_target(
             bytes,
             start + typed_persist_sel::NESTED_REFERENCE,
         ) == Some(record_index.checked_add(3)?)
@@ -305,6 +293,52 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
     })
 }
 
+/// The frame that the plane selection of `header` stores: the one reference
+/// after its prefix names a record of type [`PLANE_FRAME_TYPE`].
+pub(in crate::design::decode) fn selection_plane_frame(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    header: &DesignRecordHeader,
+    stream_types: &StreamTypes<'_>,
+) -> Option<DesignMirrorPlaneFrame> {
+    let start = usize::try_from(header.byte_offset).ok()?;
+    let prefix = parse_entity_selection_prefix(bytes, start, header.record_index)?;
+    let count_at = prefix.after_context_id.checked_add(8)?;
+    if View::u32_le_at(bytes, count_at)? != 1 {
+        return None;
+    }
+    let mut cursor = count_at.checked_add(4)?;
+    let (target, _) =
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
+    if stream_types.get(target) != Some(PLANE_FRAME_TYPE) {
+        return None;
+    }
+    let record_index = u32::try_from(target).ok()?;
+    let frame_at = *records.offsets(record_index).first()?;
+    let frame = bytes.get(frame_at..frame_at.checked_add(plane_frame::LEN)?)?;
+    if frame.get(plane_frame::ZERO_RUN..plane_frame::ORIGIN)? != [0; 11]
+        || frame.get(plane_frame::MARKER) != Some(&1)
+    {
+        return None;
+    }
+    let vector = |at: usize| {
+        Some(Vector3::new(
+            View::f64_le_at(frame, at)?,
+            View::f64_le_at(frame, at + 8)?,
+            View::f64_le_at(frame, at + 16)?,
+        ))
+    };
+    let origin = vector(plane_frame::ORIGIN)?;
+    let stored = DesignMirrorPlaneFrame {
+        record_index,
+        origin_offset: u64::try_from(frame_at.checked_add(plane_frame::ORIGIN)?).ok()?,
+        origin: FinitePoint3::new(Point3::new(origin.x, origin.y, origin.z))?,
+        u_axis: UnitVector3::new(vector(plane_frame::FIRST_AXIS)?)?,
+        v_axis: UnitVector3::new(vector(plane_frame::SECOND_AXIS)?)?,
+    };
+    stored.normal().is_some().then_some(stored)
+}
+
 /// The byte after the selection's inline-typed nested reference, where the
 /// asset UUID length starts. A container generation whose references carry
 /// inline type GUIDs writes the reference to record `N+3` as a typed
@@ -337,21 +371,37 @@ fn typed_nested_selection_asset_start(
     after_type_guid.checked_add(6)
 }
 
-/// Match the selected curve identity carried by a nested entity-selection frame.
-pub(in crate::design) fn entity_selection_matches_curve(
-    operand: &DesignEntitySelectionOperand,
-    curve: &SketchCurveIdentity,
-) -> bool {
-    operand.sketch_point().is_none()
-        && operand.secondary().is_some_and(|secondary| {
-            curve.primary_id.get() == secondary.identity.value
-                && secondary
-                    .curve_identity
-                    .is_none_or(|identity| curve.secondary_id == identity.value)
-        })
+struct NestedIdentity {
+    identity_at: usize,
+    next_at: usize,
+    next_record_index: u32,
 }
 
-/// Direct sketch-point identity carried by a `WorkPoint` input.
+fn nested_identity<const NESTED: u32>(
+    bytes: &[u8],
+    after_context_id: usize,
+    record_index: u32,
+) -> Option<NestedIdentity> {
+    let mut identity_at = next_indexed_record_offset(bytes, after_context_id.checked_add(8)?)?;
+    for ordinal in 0..=NESTED {
+        if ordinal > 0 {
+            identity_at =
+                next_indexed_record_offset(bytes, identity_at.checked_add(indexed_header::LEN)?)?;
+        }
+        if indexed_record_header_at(bytes, identity_at)?.record_index
+            != record_index.checked_add(ordinal)?
+        {
+            return None;
+        }
+    }
+    let next_at = next_indexed_record_offset(bytes, identity_at.checked_add(indexed_header::LEN)?)?;
+    Some(NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index: indexed_record_header_at(bytes, next_at)?.record_index,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WorkPointSketchPointFrame {
     pub(super) asset_id: String,
@@ -384,29 +434,11 @@ pub(super) fn parse_work_point_sketch_point_frame(
 ) -> Option<WorkPointSketchPointFrame> {
     let start = usize::try_from(byte_offset).ok()?;
     let prefix = parse_entity_selection_prefix(bytes, start, record_index)?;
-    let paired_at = next_indexed_record_offset(bytes, prefix.after_context_id + 8)?;
-    let nested_one_at = next_indexed_record_offset(bytes, paired_at + indexed_header::LEN)?;
-    let nested_two_at = next_indexed_record_offset(bytes, nested_one_at + indexed_header::LEN)?;
-    let identity_at = next_indexed_record_offset(bytes, nested_two_at + indexed_header::LEN)?;
-    let next_at = next_indexed_record_offset(bytes, identity_at + indexed_header::LEN)?;
-    let expected = [
-        record_index,
-        record_index.checked_add(1)?,
-        record_index.checked_add(2)?,
-        record_index.checked_add(3)?,
-    ];
-    for (offset, expected) in [paired_at, nested_one_at, nested_two_at, identity_at]
-        .into_iter()
-        .zip(expected)
-    {
-        let (_, after_tag) = lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_tag)? != expected {
-            return None;
-        }
-    }
-    let (_, after_next_tag) =
-        lp_ascii_filtered_view(bytes, next_at, 0..=2000, u8::is_ascii_graphic)?;
-    let next_record_index = View::u32_le_at(bytes, after_next_tag)?;
+    let NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index,
+    } = nested_identity::<3>(bytes, prefix.after_context_id, record_index)?;
     if next_record_index != record_index.checked_add(4)? {
         return None;
     }
@@ -482,7 +514,6 @@ pub(super) fn parse_work_point_sketch_point_frame(
     })
 }
 
-/// Parse the nested persistent-entity frame without assigning group ownership.
 pub(in crate::design::decode) fn parse_entity_selection_frame(
     bytes: &[u8],
     record_index: u32,
@@ -492,8 +523,29 @@ pub(in crate::design::decode) fn parse_entity_selection_frame(
     parse_entity_selection_frame_with(bytes, record_index, byte_offset, class_tag, false)
 }
 
-/// `parse_entity_selection_frame`; `sketch_point` also admits the compact
-/// sketch-point identity of a Loft point member.
+pub(in crate::design::decode) fn sole_identity_selection(
+    bytes: &[u8],
+    record_index: u32,
+    start: usize,
+) -> Option<DesignWorkPlaneInputSelection> {
+    let header = indexed_record_header_at(bytes, start)
+        .filter(|header| header.record_index == record_index)?;
+    let frame = parse_entity_selection_frame(
+        bytes,
+        record_index,
+        u64::try_from(start).ok()?,
+        header.class_tag.as_str(),
+    )?;
+    frame
+        .secondary
+        .is_none()
+        .then_some(DesignWorkPlaneInputSelection {
+            record_index,
+            primary_identity: frame.primary_identity,
+            primary_identity_offset: frame.primary_identity_offset,
+        })
+}
+
 pub(in crate::design::decode) fn parse_entity_selection_frame_with(
     bytes: &[u8],
     record_index: u32,
@@ -503,29 +555,11 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
 ) -> Option<EntitySelectionFrame> {
     let start = usize::try_from(byte_offset).ok()?;
     let prefix = parse_entity_selection_prefix(bytes, start, record_index)?;
-    let paired_at = next_indexed_record_offset(bytes, prefix.after_context_id + 8)?;
-    let nested_one_at = next_indexed_record_offset(bytes, paired_at + 11)?;
-    let nested_two_at = next_indexed_record_offset(bytes, nested_one_at + 11)?;
-    let identity_at = next_indexed_record_offset(bytes, nested_two_at + 11)?;
-    let next_at = next_indexed_record_offset(bytes, identity_at + 11)?;
-    let expected = [
-        record_index,
-        record_index.checked_add(1)?,
-        record_index.checked_add(2)?,
-        record_index.checked_add(3)?,
-    ];
-    for (offset, expected) in [paired_at, nested_one_at, nested_two_at, identity_at]
-        .into_iter()
-        .zip(expected)
-    {
-        let (_, after_tag) = lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_tag)? != expected {
-            return None;
-        }
-    }
-    let (_, after_next_tag) =
-        lp_ascii_filtered_view(bytes, next_at, 0..=2000, u8::is_ascii_graphic)?;
-    let next_record_index = View::u32_le_at(bytes, after_next_tag)?;
+    let NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index,
+    } = nested_identity::<3>(bytes, prefix.after_context_id, record_index)?;
     let (primary_identity_offset, primary_identity, secondary) = if bytes
         .get(identity_at + marked_curve::ZERO_PREFIX..identity_at + marked_curve::PRESENCE)?
         == [0; 9]
@@ -550,16 +584,18 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         (
             identity_at.checked_add(marked_curve::OWNER_RECORD_INDEX)?,
             primary_identity,
-            Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: secondary_identity,
-                    offset: u64::try_from(
-                        identity_at.checked_add(marked_curve::CURVE_PERSISTENT_ID)?,
-                    )
-                    .ok()?,
+            Some(
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: secondary_identity,
+                        offset: u64::try_from(
+                            identity_at.checked_add(marked_curve::CURVE_PERSISTENT_ID)?,
+                        )
+                        .ok()?,
+                    },
+                    curve_identity: None,
                 },
-                curve_identity: None,
-            }),
+            ),
         )
     } else if bytes.get(identity_at + 11..identity_at + 21)? == [0; 10]
         && identity_at.checked_add(45)? == next_at
@@ -570,17 +606,19 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         (
             primary_identity_offset,
             View::u64_le_at(bytes, primary_identity_offset)?,
-            Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: View::u64_le_at(bytes, secondary_identity_offset)?,
-                    offset: u64::try_from(secondary_identity_offset).ok()?,
+            Some(
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u64_le_at(bytes, secondary_identity_offset)?,
+                        offset: u64::try_from(secondary_identity_offset).ok()?,
+                    },
+                    curve_identity: Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u64_le_at(bytes, curve_secondary_identity_offset)?,
+                        offset: u64::try_from(curve_secondary_identity_offset).ok()?,
+                    })
+                    .filter(|identity| identity.value != 0),
                 },
-                curve_identity: Some(crate::records::identity::Located {
-                    value: View::u64_le_at(bytes, curve_secondary_identity_offset)?,
-                    offset: u64::try_from(curve_secondary_identity_offset).ok()?,
-                })
-                .filter(|identity| identity.value != 0),
-            }),
+            ),
         )
     } else if sketch_point
         && bytes.get(identity_at + 11..identity_at + compact_identity::SKETCH_RECORD_INDEX)?
@@ -594,13 +632,15 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         (
             primary_identity_offset,
             View::u64_le_at(bytes, primary_identity_offset)?,
-            Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: View::u64_le_at(bytes, secondary_identity_offset)?,
-                    offset: u64::try_from(secondary_identity_offset).ok()?,
+            Some(
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: View::u64_le_at(bytes, secondary_identity_offset)?,
+                        offset: u64::try_from(secondary_identity_offset).ok()?,
+                    },
+                    curve_identity: None,
                 },
-                curve_identity: None,
-            }),
+            ),
         )
     } else if bytes.get(identity_at + 11..identity_at + 21)? == [0; 10]
         && identity_at.checked_add(29)? == next_at
@@ -670,27 +710,11 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
     {
         return None;
     }
-    let paired_at = next_indexed_record_offset(bytes, after_context_id + 8)?;
-    let nested_one_at = next_indexed_record_offset(bytes, paired_at + 11)?;
-    let identity_at = next_indexed_record_offset(bytes, nested_one_at + 11)?;
-    let next_at = next_indexed_record_offset(bytes, identity_at + 11)?;
-    let expected = [
-        record_index,
-        record_index.checked_add(1)?,
-        identity_record_index,
-    ];
-    for (offset, expected) in [paired_at, nested_one_at, identity_at]
-        .into_iter()
-        .zip(expected)
-    {
-        let (_, after_tag) = lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-        if View::u32_le_at(bytes, after_tag)? != expected {
-            return None;
-        }
-    }
-    let (_, after_next_tag) =
-        lp_ascii_filtered_view(bytes, next_at, 0..=2000, u8::is_ascii_graphic)?;
-    let next_record_index = View::u32_le_at(bytes, after_next_tag)?;
+    let NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index,
+    } = nested_identity::<2>(bytes, after_context_id, record_index)?;
     if next_record_index != next_expected
         || bytes.get(identity_at + 11..identity_at + 21)? != [0; 10]
         || identity_at.checked_add(29)? != next_at

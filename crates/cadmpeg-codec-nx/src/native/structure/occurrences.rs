@@ -5,7 +5,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::{FastLoadComponentOccurrence, FastLoadComponentOccurrenceWire, OccurrenceLaneForm};
+use super::{
+    FastLoadComponentOccurrence, FastLoadComponentOccurrenceWire, OccurrenceLaneFlags,
+    OccurrenceLaneForm,
+};
 
 /// Occurrences sharing one roster-level lane form.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -15,13 +18,14 @@ pub(crate) struct FastLoadOccurrences(Option<OccurrenceLane>);
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OccurrenceLane {
     form: OccurrenceLaneForm,
-    /// At least one occurrence.
+    flags: OccurrenceLaneFlags,
     records: Vec<FastLoadComponentOccurrence>,
 }
 
 impl FastLoadOccurrences {
     pub(super) fn from_decoded(
         form: OccurrenceLaneForm,
+        flags: OccurrenceLaneFlags,
         records: Vec<FastLoadComponentOccurrence>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         if records.is_empty() {
@@ -29,7 +33,11 @@ impl FastLoadOccurrences {
                 "empty NX fast-load occurrence lane",
             ));
         }
-        Ok(Self(Some(OccurrenceLane { form, records })))
+        Ok(Self(Some(OccurrenceLane {
+            form,
+            flags,
+            records,
+        })))
     }
 
     pub(in crate::native) fn as_slice(&self) -> &[FastLoadComponentOccurrence] {
@@ -40,9 +48,9 @@ impl FastLoadOccurrences {
         &self,
     ) -> impl Iterator<Item = FastLoadComponentOccurrenceWire> + '_ {
         self.0.iter().flat_map(|lane| {
-            lane.records
-                .iter()
-                .map(move |record| FastLoadComponentOccurrenceWire::from((record, lane.form)))
+            lane.records.iter().map(move |record| {
+                FastLoadComponentOccurrenceWire::from((record, lane.form, &lane.flags))
+            })
         })
     }
 
@@ -60,12 +68,22 @@ impl FastLoadOccurrences {
             return Ok(Self::default());
         };
         let form = first.occurrence_lane_form;
+        let flags = first.occurrence_lane_flags.clone();
         if wire
             .iter()
             .any(|record| record.occurrence_lane_form != form)
         {
             return Err(NativeConvertError::InvalidCollection(
                 "fast_load_component_occurrences.occurrence_lane_form disagrees across the roster"
+                    .into(),
+            ));
+        }
+        if wire
+            .iter()
+            .any(|record| record.occurrence_lane_flags != flags)
+        {
+            return Err(NativeConvertError::InvalidCollection(
+                "fast_load_component_occurrences.occurrence_lane_flags disagrees across the roster"
                     .into(),
             ));
         }
@@ -76,7 +94,11 @@ impl FastLoadOccurrences {
                     .map_err(|error| NativeConvertError::InvalidCollection(error.into()))?,
             );
         }
-        Ok(Self(Some(OccurrenceLane { form, records })))
+        Ok(Self(Some(OccurrenceLane {
+            form,
+            flags,
+            records,
+        })))
     }
 }
 

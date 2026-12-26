@@ -1,34 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design sketch placements, headers, relations, and geometry.
 
-use crate::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 
-use crate::records::sketch_placement::{
-    DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
-};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use cadmpeg_core::container::ContainerRole;
 
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{
-    f64s_at, take_reference, typed_local_reference, Reference, TYPED_LOCAL_REFERENCE_LEN,
-};
 use crate::container::ContainerScan;
+use crate::design::decode::entity_offsets::EntityOffsets;
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::rigid_transform_at;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::design_record_id;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{f64s_at, take_matrix_rows, take_reference, Reference};
 
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::{self, native_stream};
 use crate::layout::sketch_container_visibility_member_prefix as visibility_member;
+use crate::layout::sketch_curve_members_end as members_end;
+use crate::layout::sketch_curve_members_v7 as members_v7;
+use crate::layout::sketch_curve_members_v8 as members_v8;
+use crate::layout::sketch_curve_members_v9 as members_v9;
 use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_item_geometry_member_run_head as member_run_head;
+use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::TextPlacement;
-use crate::records::{
+use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::sketch_geometry::TextPlacement;
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     entity_header::{DesignEntityHeader, DESIGN_MODULE_SKETCH},
     feature::scope::DesignParameterScope,
@@ -42,9 +52,6 @@ use crate::records::{
     sketch_placement::{DesignSketchPlacement, DesignSketchVisibility},
     sketch_relations::{SketchGlyphTransform, SketchRelation, SketchRelationOperand},
 };
-use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
@@ -61,8 +68,6 @@ use super::meta::{
     stream_types_by_class_tag,
 };
 
-#[cfg(test)]
-use crate::metastream::indexed_record_offsets;
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordHeader, IndexedRecordOffsets,
 };
@@ -74,11 +79,6 @@ fn entity_meta_scope(bulk_scope: &str) -> Option<String> {
     Some(format!("{prefix}MetaStream.dat"))
 }
 
-/// Decode the unique local-to-model placement frame referenced by every
-/// parameter-owning sketch scope, and every member-run head placement. A
-/// localized Sketch scope follows its entity container within the same
-/// stream interval even though its generic reference table does not repeat
-/// the entity suffix.
 pub(crate) fn decode_sketch_placements(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -93,7 +93,7 @@ pub(crate) fn decode_sketch_placements(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         record_offsets.insert(scope, scan.design_record_offsets(&entry.name)?);
     }
     let mut visibilities = HashMap::new();
@@ -107,7 +107,7 @@ pub(crate) fn decode_sketch_placements(
         let Some(metadata) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some((key, _)) = record_offsets.get_key_value(&scope) else {
             continue;
         };
@@ -158,7 +158,7 @@ pub(crate) fn decode_sketch_placements(
             .iter()
             .filter(|candidate| scan.is_design_stream(candidate, ContainerRole::Bulkstream))
         {
-            let candidate_scope = crate::ids::native_scope(&candidate.name);
+            let candidate_scope = cadmpeg_f3d_native::ids::native_scope(&candidate.name);
             if scope
                 .id
                 .strip_prefix(candidate_scope.as_str())
@@ -172,7 +172,7 @@ pub(crate) fn decode_sketch_placements(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream_scope = crate::ids::native_scope(&entry.name);
+        let stream_scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let Some(records) = record_offsets.get(&stream_scope) else {
             continue;
         };
@@ -196,27 +196,27 @@ pub(crate) fn decode_sketch_placements(
             out.push(placement);
         }
     }
-    // A sketch entity header pairs with a same-index member-run record whose
-    // leading marked reference names a head record carrying the row-major
-    // 4×4 placement. A Sketch scope whose entity binding names the entity owns
-    // it. Otherwise a localized Sketch scope belongs to the preceding sketch
-    // entity interval: it follows that entity and precedes the next sketch
-    // entity in the same stream. Some member-run sketches have no scope.
-    let initial_placements = out.len();
-    for entity in entities.iter().filter(|entity| entity.in_sketch_module()) {
+    let sketch_entities = || entities.iter().filter(|entity| entity.in_sketch_module());
+    let offsets = EntityOffsets::of(sketch_entities());
+    let scope_placed = out
+        .iter()
+        .filter_map(|placement| Some((native_stream(&placement.id)?, placement.entity_id.suffix())))
+        .collect::<HashSet<_>>();
+    let mut member_runs = Vec::new();
+    for entity in sketch_entities() {
         let Some(stream) = native_stream(&entity.id) else {
             continue;
         };
-        if out.iter().take(initial_placements).any(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.entity_id.suffix() == entity.entity_id.suffix()
-        }) {
+        if scope_placed.contains(&(stream, entity.entity_id.suffix())) {
             continue;
         }
-        let Some(entry_name) = stream.strip_prefix(ids::SCHEME_PREFIX) else {
+        let Some(entry_name) = stream
+            .strip_prefix(ids::SCHEME_PREFIX)
+            .and_then(ids::decode_identity_key_component)
+        else {
             continue;
         };
-        let bytes = scan.entry_bytes(entry_name)?;
+        let bytes = scan.entry_bytes(&entry_name)?;
         let Some(records) = record_offsets.get(stream) else {
             continue;
         };
@@ -225,27 +225,20 @@ pub(crate) fn decode_sketch_placements(
         else {
             continue;
         };
-        let next_entity_offset = entities
-            .iter()
-            .filter(|candidate| {
-                candidate.in_sketch_module()
-                    && native_stream(&candidate.id) == Some(stream)
-                    && candidate.byte_offset > entity.byte_offset
-            })
-            .map(|candidate| candidate.byte_offset)
-            .min();
+        let next_entity_offset = offsets.next_after(stream, entity.byte_offset);
         let owner = member_run_sketch_scope(scopes, stream, entity, next_entity_offset);
         if let Some(scope) = owner {
             placement.scope_record_index = Some(scope.record_index);
         }
         placement.id = design_record_id(
-            entry_name,
+            &entry_name,
             ":design-sketch-placement#",
             placement.byte_offset(),
         );
 
-        out.push(placement);
+        member_runs.push(placement);
     }
+    out.extend(member_runs);
     for placement in &mut out {
         let Some(stream) = native_stream(&placement.id) else {
             continue;
@@ -268,8 +261,6 @@ const SKETCH_CONTAINER_MEMBER_VERSION: u32 = 4;
 
 type SketchContainerRow = (u64, DesignSketchVisibility, Option<String>);
 
-/// The visibility and display name of one current sketch container, or `None`
-/// where its entity header has no recognised form.
 fn sketch_container_row(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -281,7 +272,7 @@ fn sketch_container_row(
             .design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             .is_some_and(|base| base.eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_TYPE_GUID))
     {
         return Err(crate::design::text::malformed_design(format_args!(
@@ -323,11 +314,7 @@ fn sketch_container_row(
             "F3D sketch container {entity_suffix} has an invalid Geometry-member class tag"
         )));
     };
-    let member_type = class_tag
-        .parse::<usize>()
-        .ok()
-        .and_then(|tag| tag.checked_sub(256))
-        .and_then(|ordinal| metadata.types.get(ordinal));
+    let member_type = metadata.tagged_type(class_tag).map(|(_, row)| row);
     if after_tag != member_at + 7
         || !member_type.is_some_and(|member_type| {
             member_type
@@ -339,7 +326,7 @@ fn sketch_container_row(
                 && member_type
                     .base_type_guid
                     .value()
-                    .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+                    .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
                     .is_some_and(|base| {
                         base.eq_ignore_ascii_case(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
                     })
@@ -362,9 +349,6 @@ fn sketch_container_row(
     Ok(Some((entity_suffix, visibility, display_name)))
 }
 
-/// Decode the direct display flag in every current sketch container's typed
-/// Geometry member. Other sketch-container versions do not expose this member
-/// layout and therefore leave neutral visibility unknown.
 #[cfg(test)]
 fn decode_sketch_visibilities_in_stream(
     bytes: &[u8],
@@ -420,7 +404,6 @@ fn decode_sketch_visibilities_in_stream_with_scan(
         .iter()
         .map(|&(suffix, vis, _)| (suffix, vis))
         .collect::<HashMap<_, _>>();
-    // Containers whose own loss already states that their sketches are unbound.
     let mut unread_containers = std::collections::HashSet::new();
     let listing_sketches = |container: u64| {
         let names = out
@@ -668,7 +651,6 @@ fn parse_sketch_folder(bytes: &[u8]) -> Option<SketchFolder> {
     })
 }
 
-/// The member run of an ordinal collection and the byte length of each of its references.
 fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usize)> {
     use crate::layout::sketch_geometry_ordinal_collection_reference as reference;
     use crate::layout::sketch_ordinal_collection_prefix as collection;
@@ -676,8 +658,9 @@ fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usiz
     if bytes.get(collection::ZERO_RUN..collection::LEN)? != [0; 9] {
         return None;
     }
-    let mut cursor = collection::LEN;
-    read_property_block(bytes, &mut cursor)?.find("crv_tag_id_idx")?;
+    let properties = PropertyBlock::read(bytes, collection::LEN)?;
+    properties.unsigned("crv_tag_id_idx")?;
+    let mut cursor = properties.end();
     match version {
         3 => {
             cursor = cursor
@@ -780,12 +763,10 @@ pub(super) fn decode_sketch_member_display_name(bytes: &[u8], member_at: usize) 
     (!name.trim().is_empty() && !name.chars().any(char::is_control)).then_some(name)
 }
 
-/// The LP-UTF16 display name of a sketch Geometry member and the offset after
-/// it. The name follows the direct-container reference.
 fn sketch_member_display_name_field(
     bytes: &[u8],
     member_at: usize,
-) -> Option<(crate::bytes::utf16::Utf16View<'_>, usize)> {
+) -> Option<(cadmpeg_f3d_native::bytes::utf16::Utf16View<'_>, usize)> {
     let mut collection_at = member_at + visibility_member::TAIL_MARKER;
     let reference = take_reference(bytes, &mut collection_at)?;
     match reference {
@@ -799,7 +780,6 @@ fn sketch_member_display_name_field(
     lp_utf16_bounded_view(bytes, collection_at, 0..=256)
 }
 
-/// The Sketch scope that owns a member-run sketch entity.
 fn member_run_sketch_scope<'a>(
     scopes: &'a [DesignParameterScope],
     stream: &str,
@@ -835,20 +815,17 @@ fn member_run_sketch_scope<'a>(
 fn parse_member_run_head_placement(
     bytes: &[u8],
     entity_byte_offset: u64,
-    entity_id: &crate::records::identity::DesignEntityId,
+    entity_id: &cadmpeg_f3d_native::records::identity::DesignEntityId,
     records: &IndexedRecordOffsets,
 ) -> Option<DesignSketchPlacement> {
     let parsed = (|| {
         let start = usize::try_from(entity_byte_offset).ok()?;
-        // Locate the paired same-index record after the entity header.
         let entity_index = u32::try_from(entity_id.suffix()).ok()?;
         let paired_at = records.first_at_or_after(start.checked_add(1)?, entity_index)?;
         let (paired_class_tag, paired_after_tag) =
             lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
         let paired_class_tag =
             crate::design::decode::text::class_tag_from_view(paired_class_tag).ok()?;
-        // The paired record's prologue: the u32 index, zero bytes to offset 19,
-        // then a marked u64 reference naming the head record.
         if paired_after_tag != paired_at + 7
             || bytes.get(paired_at + 11..paired_at + 19) != Some(&[0u8; 8][..])
             || bytes.get(paired_at + 19) != Some(&1)
@@ -859,7 +836,6 @@ fn parse_member_run_head_placement(
         if bytes.get(paired_at + 24..paired_at + 28) != Some(&[0u8; 4][..]) {
             return None;
         }
-        // Locate the head record and decode its transform.
         let head_at = records.offsets(head_index).first().copied()?;
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, head_at, 0..=2000, u8::is_ascii_graphic)?;
@@ -876,13 +852,25 @@ fn parse_member_run_head_placement(
                     && bytes.get(
                         head_at + typed_compact::FLAGS..head_at + typed_compact::REFERENCE,
                     ) == Some(&typed_compact::FLAGS_VALUE[..])
-                    && crate::bytes::typed_local_reference_target(
+                    && cadmpeg_f3d_native::bytes::typed_local_reference_target(
                         bytes,
                         head_at + typed_compact::REFERENCE,
                     )
                     .is_some() =>
             {
                 DesignSketchFrameForm::MemberTypedCompact {
+                    paired_byte_offset: u64_from_index(paired_at),
+                }
+            }
+            null_compact::LEN
+                if bytes.get(head_at + null_compact::ZERO_RUN..head_at + null_compact::FLAGS)
+                    == Some(&null_compact::ZERO_RUN_VALUE[..])
+                    && bytes.get(
+                        head_at + null_compact::FLAGS..head_at + null_compact::CLOSING_REFERENCE,
+                    ) == Some(&null_compact::FLAGS_VALUE[..])
+                    && bytes.get(head_at + null_compact::CLOSING_REFERENCE) == Some(&0) =>
+            {
+                DesignSketchFrameForm::MemberNullCompact {
                     paired_byte_offset: u64_from_index(paired_at),
                 }
             }
@@ -917,7 +905,7 @@ fn parse_member_run_head_placement(
                 };
                 if bytes.get(head_at + zero_run..head_at + transform_at) != Some(&[0u8; 11][..])
                     || (frame_length == typed_head::LEN
-                        && crate::bytes::typed_local_reference_target(
+                        && cadmpeg_f3d_native::bytes::typed_local_reference_target(
                             bytes,
                             head_at + closing_reference,
                         )
@@ -925,18 +913,13 @@ fn parse_member_run_head_placement(
                 {
                     return None;
                 }
-                let values = f64s_at::<16>(bytes, head_at + transform_at)?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.iter().copied().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
+                let transform = rigid_transform_at(bytes, head_at + transform_at)?;
                 if bytes.get(head_at + padding) != Some(&0)
                     || bytes.get(head_at + closing_reference)
                         != Some(&u8::from(frame_length != null_head::LEN))
                 {
                     return None;
                 }
-                let transform = SketchPlacementMatrix::try_from(transform).ok()?;
                 if frame_length == null_head::LEN {
                     DesignSketchFrameForm::MemberNullExplicit {
                         paired_byte_offset: u64_from_index(paired_at),
@@ -973,14 +956,15 @@ pub(in crate::design) fn parse_scope_sketch_placement(
     bytes: &[u8],
     frame: &[u8],
     scope_record_index: u32,
-    entity_id: &crate::records::identity::DesignEntityId,
+    entity_id: &cadmpeg_f3d_native::records::identity::DesignEntityId,
     records: &IndexedRecordOffsets,
 ) -> Option<DesignSketchPlacement> {
     let mut referenced_indices = HashSet::new();
     let mut candidates = Vec::new();
     for at in memchr::memchr_iter(1, frame) {
-        let Some(record_index) = crate::bytes::local_reference_target(frame, at, false)
-            .or_else(|| crate::bytes::local_reference_target(frame, at, true))
+        let Some(record_index) =
+            cadmpeg_f3d_native::bytes::local_reference_target(frame, at, false)
+                .or_else(|| cadmpeg_f3d_native::bytes::local_reference_target(frame, at, true))
         else {
             continue;
         };
@@ -1004,7 +988,7 @@ pub(in crate::design) fn parse_scope_sketch_placement(
 fn parse_sketch_placement_candidates(
     bytes: &[u8],
     scope_record_index: u32,
-    entity_id: &crate::records::identity::DesignEntityId,
+    entity_id: &cadmpeg_f3d_native::records::identity::DesignEntityId,
     record_index: u32,
     records: &IndexedRecordOffsets,
 ) -> Vec<DesignSketchPlacement> {
@@ -1045,14 +1029,7 @@ fn parse_sketch_placement_candidates(
         let form = match frame_length {
             201 => DesignSketchFrameForm::ScopeCompact,
             305 | 325 => {
-                let Some(values) = f64s_at::<16>(bytes, start + 48) else {
-                    continue;
-                };
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.iter().copied().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
-                let Ok(transform) = SketchPlacementMatrix::try_from(transform) else {
+                let Some(transform) = rigid_transform_at(bytes, start + 48) else {
                     continue;
                 };
                 if frame_length == 305 {
@@ -1062,14 +1039,7 @@ fn parse_sketch_placement_candidates(
                 }
             }
             329 => {
-                let Some(values) = f64s_at::<16>(bytes, start + 55) else {
-                    continue;
-                };
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.iter().copied().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
-                let Ok(transform) = SketchPlacementMatrix::try_from(transform) else {
+                let Some(transform) = rigid_transform_at(bytes, start + 55) else {
                     continue;
                 };
                 DesignSketchFrameForm::ScopeExplicit(transform)
@@ -1089,14 +1059,7 @@ fn parse_sketch_placement_candidates(
                 match (frame_length, bytes.get(start + 65)) {
                     (213, Some(&1)) => DesignSketchFrameForm::ScopeGenesisCompact,
                     (341, Some(&0)) => {
-                        let Some(values) = f64s_at::<16>(bytes, start + 66) else {
-                            continue;
-                        };
-                        let mut transform = [[0.0; 4]; 4];
-                        for (ordinal, value) in values.iter().copied().enumerate() {
-                            transform[ordinal / 4][ordinal % 4] = value;
-                        }
-                        let Ok(transform) = SketchPlacementMatrix::try_from(transform) else {
+                        let Some(transform) = rigid_transform_at(bytes, start + 66) else {
                             continue;
                         };
                         DesignSketchFrameForm::ScopeGenesisExplicit(transform)
@@ -1125,10 +1088,6 @@ fn parse_sketch_placement_candidates(
     out
 }
 
-/// Decode the persistent u64 point and curve identity references
-/// (`pt_tag`, `crv_primary_id`, `crv_secondary_id`, each typed
-/// `IntrinsicMetaTypeuint64`) from every design `BulkStream` entry in `scan`,
-/// sorted by stream offset.
 pub(crate) fn decode_persistent_references(
     scan: &ContainerScan,
 ) -> Result<Vec<PersistentReference>, CodecError> {
@@ -1238,8 +1197,6 @@ fn decode_persistent_references_from_stream(
     Ok(())
 }
 
-/// Decode every indexed `EDGE_REFERENCE_LOST` record from each design
-/// `BulkStream` entry in `scan`.
 pub(crate) fn decode_lost_edge_references(
     scan: &ContainerScan,
 ) -> Result<Vec<LostEdgeReference>, CodecError> {
@@ -1325,9 +1282,6 @@ fn decode_lost_edge_references_from_stream(
     Ok(())
 }
 
-/// Parse the fixed entity-header layout at `start`: a u64 entity suffix, five
-/// zero bytes, an optional slot, and the UTF-16LE entity id whose numeric
-/// suffix equals the header's entity suffix.
 pub(super) fn parse_settled_entity_header(bytes: &[u8], start: usize) -> Option<NamedEntityHeader> {
     let entity_suffix = View::u64_le_at(bytes, start + 7)?;
     if entity_suffix == 0 || bytes.get(start + 15..start + 20) != Some(&[0u8; 5]) {
@@ -1339,7 +1293,8 @@ pub(super) fn parse_settled_entity_header(bytes: &[u8], start: usize) -> Option<
         _ => return None,
     };
     let (entity_id, end) = lp_utf16_bounded(bytes, string_offset, 1..=256)?;
-    let Ok(entity_id) = crate::records::identity::DesignEntityId::try_from(entity_id) else {
+    let Ok(entity_id) = cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(entity_id)
+    else {
         return None;
     };
     (entity_id.suffix() == entity_suffix).then_some(NamedEntityHeader {
@@ -1350,24 +1305,14 @@ pub(super) fn parse_settled_entity_header(bytes: &[u8], start: usize) -> Option<
     })
 }
 
-/// An admitted entity identity and its source header locations.
 pub(super) struct NamedEntityHeader {
-    pub(super) entity_id: crate::records::identity::DesignEntityId,
+    pub(super) entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId,
     pub(super) entity_id_offset: usize,
     optional_slot_present: bool,
     pub(super) end: usize,
 }
 
-/// Parse the `EntityGenesis` entity-header layout at `start`: the u32 record
-/// index doubles as the entity suffix and is followed by a zero run, a
-/// `0x01`-marked u32 key count, that many key entries, the UTF-16LE entity id
-/// whose numeric suffix equals the record index. A key entry is a counted
-/// ASCII key, a counted ASCII type string, and a value. The
-/// `IntrinsicMetaTypeuint64` value is a u64; the `IntrinsicMetaTypeHString`
-/// value is a zero u32 (empty string). Exactly one entry is the
-/// `EntityGenesis` key with the u64 type.
 pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<NamedEntityHeader> {
-    const GENESIS_KEY_ENTRY_LIMIT: u32 = 16;
     let entity_suffix = View::u32_le_at(bytes, start + 7).map(u64::from)?;
     if entity_suffix == 0 {
         return None;
@@ -1379,36 +1324,18 @@ pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<
     if cursor == start + 11 || bytes.get(cursor) != Some(&1) {
         return None;
     }
-    let key_count = View::u32_le_at(bytes, cursor + 1)?;
-    if !(1..=GENESIS_KEY_ENTRY_LIMIT).contains(&key_count) {
+    let properties = PropertyBlock::read(bytes, cursor)?;
+    let mut genesis = properties
+        .iter()
+        .filter(|property| property.key == "EntityGenesis");
+    genesis.next()?.value.unsigned()?;
+    if genesis.next().is_some() {
         return None;
     }
-    let mut at = cursor + 5;
-    let mut genesis_entries = 0usize;
-    for _ in 0..key_count {
-        let (key, after_key) =
-            lp_ascii_filtered_view(bytes, at, 1..=64, u8::is_ascii_alphanumeric)?;
-        if let Some(after_type) = lp_ascii_matches(bytes, after_key, b"IntrinsicMetaTypeuint64") {
-            if key == "EntityGenesis" {
-                genesis_entries += 1;
-            }
-            at = after_type + 8;
-        } else {
-            let after_type = lp_ascii_matches(bytes, after_key, b"IntrinsicMetaTypeHString")?;
-            if key == "EntityGenesis" || View::u32_le_at(bytes, after_type)? != 0 {
-                return None;
-            }
-            at = after_type + 4;
-        }
-        if at > bytes.len() {
-            return None;
-        }
-    }
-    if genesis_entries != 1 {
-        return None;
-    }
+    let at = properties.end();
     let (entity_id, end) = lp_utf16_bounded(bytes, at, 1..=256)?;
-    let Ok(entity_id) = crate::records::identity::DesignEntityId::try_from(entity_id) else {
+    let Ok(entity_id) = cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(entity_id)
+    else {
         return None;
     };
     (entity_id.suffix() == entity_suffix).then_some(NamedEntityHeader {
@@ -1417,16 +1344,6 @@ pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<
         optional_slot_present: false,
         end,
     })
-}
-
-fn lp_ascii_matches(bytes: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if count != expected.len() {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(count)?;
-    (bytes.get(start..end) == Some(expected)).then_some(end)
 }
 
 /// Parse the counted member-record run of the Geometry member paired with an
@@ -1438,7 +1355,7 @@ fn parse_sketch_member_run(
     bytes: &[u8],
     from: usize,
     entity_suffix: u64,
-) -> Vec<crate::records::identity::Located<u32>> {
+) -> Vec<cadmpeg_f3d_native::records::identity::Located<u32>> {
     let empty = Vec::new();
     let Some(paired) = next_indexed_record_offset(bytes, from) else {
         return empty;
@@ -1485,7 +1402,7 @@ fn parse_sketch_member_run(
         let Some(record_index) = View::u32_le_at(bytes, marker + 1) else {
             return empty;
         };
-        members.push(crate::records::identity::Located {
+        members.push(cadmpeg_f3d_native::records::identity::Located {
             value: record_index,
             offset: u64_from_index(marker + 1),
         });
@@ -1495,14 +1412,9 @@ fn parse_sketch_member_run(
 
 /// Offset of the u32 sketch ordinal in a typed member-run record: the
 /// 51-byte head-placement reference at offset 19 ends here.
-const TYPED_RUN_ORDINAL: usize = 19 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
-/// Offset of the u32 character count of the sketch name in a typed
-/// member-run record.
+const TYPED_RUN_ORDINAL: usize = 19 + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
 const TYPED_RUN_NAME_LENGTH: usize = TYPED_RUN_ORDINAL + 6;
-/// Offset of the first UTF-16LE code unit of the sketch name.
 const TYPED_RUN_NAME: usize = TYPED_RUN_NAME_LENGTH + 4;
-/// Largest sketch name, in UTF-16 code units, that a typed member-run record
-/// stores.
 const TYPED_RUN_NAME_LIMIT: usize = 1024;
 
 /// Parse the counted member-reference run of a typed-reference sketch
@@ -1515,8 +1427,8 @@ const TYPED_RUN_NAME_LIMIT: usize = 1024;
 fn parse_typed_sketch_member_run(
     bytes: &[u8],
     paired: usize,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
-    use crate::bytes::{typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
+    use cadmpeg_f3d_native::bytes::{typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
     if bytes.get(paired + 11..paired + 19) != Some(&[0u8; 8][..])
         || typed_local_reference_target(bytes, paired + 19).is_none()
     {
@@ -1542,7 +1454,7 @@ fn parse_typed_sketch_member_run(
     (0..count)
         .map(|ordinal| {
             let marker = first + ordinal * TYPED_LOCAL_REFERENCE_LEN;
-            Some(crate::records::identity::Located {
+            Some(cadmpeg_f3d_native::records::identity::Located {
                 value: typed_local_reference_target(bytes, marker)?,
                 offset: u64_from_index(marker + 1),
             })
@@ -1559,7 +1471,7 @@ fn parse_legacy_sketch_member_run(
     bytes: &[u8],
     primary_at: usize,
     entity_suffix: u32,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
     parse_legacy_sketch_member_run_with(bytes, primary_at, entity_suffix, false)
         .or_else(|| parse_legacy_sketch_member_run_with(bytes, primary_at, entity_suffix, true))
 }
@@ -1574,9 +1486,9 @@ fn parse_legacy_sketch_member_run_with(
     primary_at: usize,
     entity_suffix: u32,
     typed: bool,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
     let width = if typed {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         11
     };
@@ -1584,7 +1496,8 @@ fn parse_legacy_sketch_member_run_with(
         let paired_at = next_indexed_record_offset(bytes, primary_at + 11)?;
         if View::u32_le_at(bytes, paired_at + 7) != Some(entity_suffix)
             || bytes.get(paired_at + 11..paired_at + 19) != Some(&[0u8; 8][..])
-            || crate::bytes::local_reference_target(bytes, paired_at + 19, typed).is_none()
+            || cadmpeg_f3d_native::bytes::local_reference_target(bytes, paired_at + 19, typed)
+                .is_none()
         {
             return None;
         }
@@ -1597,7 +1510,6 @@ fn parse_legacy_sketch_member_run_with(
             return None;
         }
         let count_at = if typed {
-            // The sketch name sits between the ordinal and the count.
             let units = usize::try_from(View::u32_le_at(bytes, paired_at + TYPED_RUN_NAME_LENGTH)?)
                 .ok()
                 .filter(|units| *units <= TYPED_RUN_NAME_LIMIT)?;
@@ -1620,28 +1532,27 @@ fn parse_legacy_sketch_member_run_with(
     let mut members = Vec::new();
     for ordinal in 0..count {
         let marker = first + ordinal * width;
-        members.push(crate::records::identity::Located {
-            value: crate::bytes::local_reference_target(bytes, marker, typed)?,
+        members.push(cadmpeg_f3d_native::records::identity::Located {
+            value: cadmpeg_f3d_native::bytes::local_reference_target(bytes, marker, typed)?,
             offset: u64_from_index(marker + 1),
         });
     }
     Some(members)
 }
 
-/// Recognize either legacy sketch-container tail. A counted container owns
-/// its complete member run. A localized container omits that run and is
-/// accepted only when its paired record names an exact placement-head frame.
 fn parse_legacy_sketch_container_members(
     bytes: &[u8],
     primary_at: usize,
     entity_suffix: u32,
     records: &IndexedRecordOffsets,
-) -> Option<Vec<crate::records::identity::Located<u32>>> {
+) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
     if let Some(members) = parse_legacy_sketch_member_run(bytes, primary_at, entity_suffix) {
         return Some(members);
     }
-    let entity_id =
-        crate::records::identity::DesignEntityId::from_parts("Sketch", u64::from(entity_suffix));
+    let entity_id = cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
+        "Sketch",
+        u64::from(entity_suffix),
+    );
     parse_member_run_head_placement(bytes, u64_from_index(primary_at), &entity_id, records)
         .map(|_| Vec::new())
 }
@@ -1655,10 +1566,9 @@ pub(crate) fn decode_entity_headers(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignEntityHeader>, CodecError> {
     let mut out = Vec::new();
-    // Entity ids are unique per Design stream, not archive-wide.
     let mut entity_modules = HashMap::<&str, HashMap<u64, &str>>::new();
     let types = decode_types(scan)?;
-    let mut legacy_sketch_candidates = HashMap::<&str, std::collections::HashSet<u32>>::new();
+    let mut legacy_sketch_candidates = HashMap::<String, std::collections::HashSet<u32>>::new();
     for design_type in &types {
         if let Some(stream) = native_stream(design_type.id()) {
             for &entity_id in design_type.entities.values() {
@@ -1673,17 +1583,19 @@ pub(crate) fn decode_entity_headers(
             let Some(prefix) = stream
                 .strip_prefix(ids::SCHEME_PREFIX)
                 .and_then(|name| name.strip_suffix("MetaStream.dat"))
+                .and_then(ids::decode_identity_key_component)
             else {
                 continue;
             };
-            for identity in design_type
-                .entities
-                .values()
-                .copied()
-                .filter_map(|id| u32::try_from(id).ok())
-            {
-                insert_legacy_candidate(&mut legacy_sketch_candidates, prefix, identity);
-            }
+            insert_legacy_candidates(
+                &mut legacy_sketch_candidates,
+                prefix,
+                design_type
+                    .entities
+                    .values()
+                    .copied()
+                    .filter_map(|id| u32::try_from(id).ok()),
+            );
         }
     }
     for entry in scan
@@ -1692,8 +1604,7 @@ pub(crate) fn decode_entity_headers(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        // Modules come from the type table of this stream's own `MetaStream`.
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let meta_scope = entity_meta_scope(&scope);
         let stream_modules = meta_scope
             .as_ref()
@@ -1729,14 +1640,13 @@ pub(crate) fn decode_entity_headers(
                 None
             };
             let record_end = list.as_ref().map_or(end, |list| list.end);
-            let references =
-                list.map(
-                    |list| crate::records::entity_header::SketchHeaderReferences {
-                        record_reference: list.record_reference.value,
-                        record_reference_offset: list.record_reference.offset,
-                        references: list.references,
-                    },
-                );
+            let references = list.map(|list| {
+                cadmpeg_f3d_native::records::entity_header::SketchHeaderReferences {
+                    record_reference: list.record_reference.value,
+                    record_reference_offset: list.record_reference.offset,
+                    references: list.references,
+                }
+            });
             let members = if genesis_form && in_sketch_module {
                 parse_sketch_member_run(bytes, record_end, entity_suffix)
             } else {
@@ -1748,12 +1658,13 @@ pub(crate) fn decode_entity_headers(
                 entity_id,
                 class_tag,
                 optional_slot_present,
-                registration: crate::records::entity_header::DesignEntityRegistration::new(
-                    module,
-                    references,
-                    crate::records::identity::ReferenceRun::located(members),
-                )
-                .map_err(CodecError::Malformed)?,
+                registration:
+                    cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+                        module,
+                        references,
+                        cadmpeg_f3d_native::records::identity::ReferenceRun::located(members),
+                    )
+                    .map_err(CodecError::Malformed)?,
             });
         }
 
@@ -1802,18 +1713,19 @@ pub(crate) fn decode_entity_headers(
             out.push(DesignEntityHeader {
                 id: design_record_id(&entry.name, ":design-entity-header#", u64_from_index(start)),
                 byte_offset: u64_from_index(start),
-                entity_id: crate::records::identity::DesignEntityId::from_parts(
+                entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
                     "Sketch",
                     u64::from(entity_suffix),
                 ),
                 class_tag,
                 optional_slot_present: false,
-                registration: crate::records::entity_header::DesignEntityRegistration::new(
-                    Some(DESIGN_MODULE_SKETCH.to_owned()),
-                    None,
-                    crate::records::identity::ReferenceRun::located(members),
-                )
-                .map_err(CodecError::Malformed)?,
+                registration:
+                    cadmpeg_f3d_native::records::entity_header::DesignEntityRegistration::new(
+                        Some(DESIGN_MODULE_SKETCH.to_owned()),
+                        None,
+                        cadmpeg_f3d_native::records::identity::ReferenceRun::located(members),
+                    )
+                    .map_err(CodecError::Malformed)?,
             });
         }
     }
@@ -1831,13 +1743,12 @@ fn insert_entity_module<'a>(
     stream_modules.entry(entity_id).or_insert(module);
 }
 
-fn insert_legacy_candidate<'a>(
-    streams: &mut HashMap<&'a str, std::collections::HashSet<u32>>,
-    prefix: &'a str,
-    identity: u32,
+fn insert_legacy_candidates(
+    streams: &mut HashMap<String, std::collections::HashSet<u32>>,
+    prefix: String,
+    identities: impl Iterator<Item = u32>,
 ) {
-    let candidates = streams.entry(prefix).or_default();
-    candidates.insert(identity);
+    streams.entry(prefix).or_default().extend(identities);
 }
 
 /// Decode the indexed dynamic-class record headers ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)) that `entities`'
@@ -1859,7 +1770,7 @@ pub(crate) fn decode_record_headers(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let stream_types = stream_types_by_class_tag(&types, &entry.name);
         for record_index in registered_relation_record_indices(stream_types.into_values()) {
             relation_records.push((scope.clone(), record_index));
@@ -1885,11 +1796,8 @@ pub(crate) fn decode_record_headers(
     decode_headers_for_indices(scan, &wanted)
 }
 
-/// Record indices of the sketch-relation records a type table registers:
-/// every entity of a sketch-relation class type, whose entity ID repeats its
-/// record index.
 pub(in crate::design) fn registered_relation_record_indices<'a>(
-    types: impl IntoIterator<Item = &'a crate::records::entity_header::SegmentType>,
+    types: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> Vec<u32> {
     let mut out = Vec::new();
     for design_type in types {
@@ -1945,7 +1853,7 @@ fn decode_headers_for_indices(
     for entry in scan.entries.iter().filter(|entry| {
         super::sheet_metal_settings::is_settings_stream(scan, entry, ContainerRole::Bulkstream)
     }) {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let records = scan.design_record_offsets(&entry.name)?;
         let first = out.len();
         for &(wanted_scope, record_index) in wanted {
@@ -1996,39 +1904,6 @@ fn decode_headers_for_indices(
     Ok(out)
 }
 
-#[cfg(test)]
-fn decode_headers_for_indices_from_stream(
-    stream_name: &str,
-    scope: &str,
-    bytes: &[u8],
-    wanted: &std::collections::HashSet<(&str, u32)>,
-    out: &mut Vec<DesignRecordHeader>,
-) {
-    let mut emitted = std::collections::HashSet::new();
-    for header in indexed_record_offsets(bytes) {
-        let position = header.offset;
-        let record_index = header.record_index;
-        if wanted.contains(&(scope, record_index)) && !emitted.contains(&record_index) {
-            emitted.insert(record_index);
-
-            out.push(DesignRecordHeader {
-                id: design_record_id(
-                    stream_name,
-                    ":design-record-header#",
-                    u64_from_index(position),
-                ),
-                record_index,
-                class_tag: header.class_tag,
-                byte_offset: u64_from_index(position),
-            });
-        }
-    }
-}
-
-/// Decode the sketch-relation body at each `records` entry's offset: the
-/// owning sketch relation's member reference list, owner reference, state,
-/// and return-member list. `records` supplies the byte offsets and class tags
-/// (typically from [`decode_related_record_headers`]).
 pub(crate) fn decode_sketch_relations(
     scan: &ContainerScan,
     records: &[DesignRecordHeader],
@@ -2049,7 +1924,7 @@ pub(crate) fn decode_sketch_relations(
         let scope = ids::native_scope(&entry.name);
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut framed_offsets = std::collections::HashSet::new();
-        let mut final_ones = 0usize;
+        let mut final_ones = NamedRecords::default();
         if let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? {
             for frame in scan_design_primary_frames(scan, &entry.name, &meta)? {
                 let design_type = frame.design_type;
@@ -2126,11 +2001,14 @@ pub(crate) fn decode_sketch_relations(
                 (&mut final_ones, given_up),
             )?;
         }
-        if final_ones != 0 {
-            losses.push(F3dLossCode::SketchRelationFinalByteAssumed.note(format!(
-                "{final_ones} sketch relation(s) in {} store 1 in their final byte; their members, mask and return order are read as for 0.",
-                entry.name
-            )));
+        if !final_ones.is_empty() {
+            losses.push(F3dLossCode::SketchRelationFinalByteAssumed.note_records(
+                &final_ones,
+                &format!(
+                    "sketch relation(s) in {} store 1 in their final byte; their members, mask and return order are read as for 0.",
+                    entry.name
+                ),
+            ));
         }
     }
     Ok(out)
@@ -2142,7 +2020,7 @@ fn decode_sketch_relation_or_give_up(
     record: &DesignRecordHeader,
     payload: &[u8],
     (type_guid, version): (&str, u32),
-    (final_ones, given_up): (&mut usize, &mut Vec<GivenUpFrame>),
+    (final_ones, given_up): (&mut NamedRecords, &mut Vec<GivenUpFrame>),
 ) -> Result<(), CodecError> {
     let previous = out.len();
     let result = decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version)
@@ -2153,7 +2031,9 @@ fn decode_sketch_relation_or_give_up(
                 ))
             } else {
                 if final_byte == Some(1) {
-                    *final_ones += 1;
+                    for relation in out.iter().skip(previous) {
+                        final_ones.push(&relation.id);
+                    }
                 }
                 Ok(())
             }
@@ -2173,8 +2053,6 @@ fn decode_sketch_relation_or_give_up(
     .map(|_| ())
 }
 
-/// The final byte of a shared-grammar relation record whose mask and return
-/// count agree with `state` and `return_count`.
 pub(crate) fn plain_relation_final_byte(
     record: &[u8],
     state: u64,
@@ -2197,7 +2075,6 @@ pub(crate) fn decode_sketch_relation_record(
     decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version).map(|_| ())
 }
 
-/// Decode one sketch relation and return its final byte when it is admitted.
 fn decode_admitted_sketch_relation(
     out: &mut Vec<SketchRelation>,
     stream: &str,
@@ -2221,7 +2098,10 @@ fn decode_admitted_sketch_relation(
     let final_byte = parsed.final_byte;
     let pattern = decode_pattern_definition(payload, &mut parsed);
     let Ok(definition) =
-        crate::records::sketch_relations::SketchRelationDefinition::new(parsed.state, pattern)
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+            parsed.state,
+            pattern,
+        )
     else {
         return Ok(None);
     };
@@ -2246,8 +2126,22 @@ pub(crate) fn rectangular_pattern_flags(payload: &[u8]) -> Option<[u8; 3]> {
     Some(flags)
 }
 
+/// Whether a pattern relation has no suppressed instance and no flag state
+/// that a neutral pattern cannot hold.
 pub(crate) fn sketch_pattern_neutral_state(relation: &SketchRelation) -> Option<bool> {
-    use crate::records::sketch_relations::SketchPatternDefinition;
+    let (flags_supported, suppressed) = sketch_pattern_state(relation)?;
+    Some(flags_supported && suppressed.is_empty())
+}
+
+/// The suppressed full-pattern instance ordinals of a pattern relation whose
+/// flag state a neutral pattern can hold.
+pub(crate) fn sketch_pattern_suppressed_ordinals(relation: &SketchRelation) -> Option<Vec<u32>> {
+    let (flags_supported, suppressed) = sketch_pattern_state(relation)?;
+    flags_supported.then_some(suppressed)
+}
+
+fn sketch_pattern_state(relation: &SketchRelation) -> Option<(bool, Vec<u32>)> {
+    use cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition;
     let class = match relation.definition.pattern()? {
         SketchPatternDefinition::Circular { .. } => SketchRelationClass::CircularPattern,
         SketchPatternDefinition::Rectangular { .. } => SketchRelationClass::RectangularPattern,
@@ -2264,14 +2158,10 @@ pub(crate) fn sketch_pattern_neutral_state(relation: &SketchRelation) -> Option<
         return None;
     }
     match parsed.class_members {
-        RelationClassMembers::CircularPattern {
-            has_suppression, ..
-        } => Some(!has_suppression),
+        RelationClassMembers::CircularPattern { suppressed, .. } => Some((true, suppressed)),
         RelationClassMembers::Rectangular {
-            flags,
-            has_suppression,
-            ..
-        } => Some(!has_suppression && matches!(flags, [0 | 1, 0, 0])),
+            flags, suppressed, ..
+        } => Some((matches!(flags, [0 | 1, 0, 0]), suppressed)),
         _ => None,
     }
 }
@@ -2282,7 +2172,7 @@ fn admit_sketch_relation(
     record: &DesignRecordHeader,
     payload: &[u8],
     parsed: ParsedSketchRelation,
-    definition: crate::records::sketch_relations::SketchRelationDefinition,
+    definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition,
 ) -> Result<(), CodecError> {
     let rectangular_counted_reference_count = match &parsed.class_members {
         RelationClassMembers::Rectangular {
@@ -2290,17 +2180,18 @@ fn admit_sketch_relation(
         } => Some(*reference_count),
         _ => None,
     };
-    let members = crate::records::sketch_relations::SketchRelationMembers::from_indices(
-        parsed.members.into_iter().map(|member| {
-            (
-                member.reference.value,
-                member.reference.offset,
-                member.relation_ordinal,
-            )
-        }),
-    )?;
+    let members =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationMembers::from_indices(
+            parsed.members.into_iter().map(|member| {
+                (
+                    member.reference.value,
+                    member.reference.offset,
+                    member.relation_ordinal,
+                )
+            }),
+        )?;
     let return_members =
-        crate::records::sketch_relations::SketchRelationReturnMembers::from_indices(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMembers::from_indices(
             parsed
                 .return_members
                 .into_iter()
@@ -2309,49 +2200,50 @@ fn admit_sketch_relation(
 
     let mut auxiliary_references = Vec::new();
     for row in parsed.auxiliary_references {
-        auxiliary_references.push(crate::records::identity::Located {
+        auxiliary_references.push(cadmpeg_f3d_native::records::identity::Located {
             value: row.value,
             offset: u32::try_from(row.offset).map_err(|_| {
                 CodecError::malformed("f3d sketch relation auxiliary offset exceeds u32")
             })?,
         });
     }
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
-        id: design_record_id(stream, ":sketch-relation#", u64::from(record.record_index)),
-        record_index: record.record_index,
-        class_tag: record.class_tag.clone(),
-        byte_offset: record.byte_offset,
-        state_offset: u32::try_from(parsed.state_offset)
-            .map_err(|_| CodecError::malformed("f3d sketch relation state offset exceeds u32"))?,
-        owner_reference: parsed.owner_reference,
-        owner_entity_id: None,
-        owner_reference_offset: u32::try_from(parsed.owner_reference_offset)
-            .map_err(|_| CodecError::malformed("f3d sketch relation owner offset exceeds u32"))?,
-        auxiliary_references: crate::records::identity::ReferenceRun::located(auxiliary_references),
-        rectangular_counted_reference_count,
-        members,
-        definition,
-        entity_genesis: parsed.entity_genesis,
-        return_members,
-        raw_bytes: payload.to_vec(),
-    })
+    let relation = SketchRelation::try_new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
+            id: design_record_id(stream, ":sketch-relation#", u64::from(record.record_index)),
+            record_index: record.record_index,
+            class_tag: record.class_tag.clone(),
+            byte_offset: record.byte_offset,
+            state_offset: u32::try_from(parsed.state_offset).map_err(|_| {
+                CodecError::malformed("f3d sketch relation state offset exceeds u32")
+            })?,
+            owner_reference: parsed.owner_reference,
+            owner_entity_id: None,
+            owner_reference_offset: u32::try_from(parsed.owner_reference_offset).map_err(|_| {
+                CodecError::malformed("f3d sketch relation owner offset exceeds u32")
+            })?,
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                auxiliary_references,
+            ),
+            rectangular_counted_reference_count,
+            members,
+            definition,
+            entity_genesis: parsed.entity_genesis,
+            return_members,
+            raw_bytes: payload.to_vec(),
+        },
+    )
     .map_err(|error| CodecError::malformed(error.to_string()))?;
     out.push(relation);
     Ok(())
 }
 
-/// Decode the pattern definition a relation's class members carry, reading them
-/// beside the auxiliary references the parse recorded. Circular patterns store
-/// optional angle- and count-parameter references, the evaluated f64 total
-/// angle, and the evaluated u32 instance count. Rectangular direction clauses
-/// store an evaluated count, optional count reference, unit direction, evaluated
-/// signed distance, and optional distance reference. Text-frame relations retain
-/// the second class reference as the text entity.
 fn decode_pattern_definition(
     payload: &[u8],
     parsed: &mut ParsedSketchRelation,
-) -> Option<crate::records::sketch_relations::SketchPatternDefinition> {
-    use crate::records::sketch_relations::{SketchPatternDefinition, SketchPatternDirection};
+) -> Option<cadmpeg_f3d_native::records::sketch_relations::SketchPatternDefinition> {
+    use cadmpeg_f3d_native::records::sketch_relations::{
+        SketchPatternDefinition, SketchPatternDirection,
+    };
     match &mut parsed.class_members {
         RelationClassMembers::CircularPattern {
             angle_parameter,
@@ -2363,10 +2255,11 @@ fn decode_pattern_definition(
                 return None;
             }
             let evaluated_angle = FiniteReal::new(View::f64_le_at(payload, *evaluated_offset)?)?;
-            let evaluated_count = crate::records::sketch_relations::SketchPatternCount::try_from(
-                View::u32_le_at(payload, *evaluated_offset + 8)?,
-            )
-            .ok()?;
+            let evaluated_count =
+                cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(
+                    View::u32_le_at(payload, *evaluated_offset + 8)?,
+                )
+                .ok()?;
             return Some(SketchPatternDefinition::Circular {
                 angle_parameter: *angle_parameter,
                 count_parameter: *count_parameter,
@@ -2380,7 +2273,7 @@ fn decode_pattern_definition(
             }
             let directions = clauses.map(|clause| {
                 let evaluated_count =
-                    crate::records::sketch_relations::SketchPatternCount::try_from(
+                    cadmpeg_f3d_native::records::sketch_relations::SketchPatternCount::try_from(
                         View::u32_le_at(payload, clause.count_offset)?,
                     )
                     .ok()?;
@@ -2436,11 +2329,7 @@ fn decode_pattern_definition(
 }
 
 fn trailing_sketch_owner_reference(record: &[u8]) -> Option<u32> {
-    let tail = record.len().checked_sub(11)?;
-    if record.get(tail) != Some(&1) || record.get(tail + 5..tail + 11) != Some(&[0u8; 6][..]) {
-        return None;
-    }
-    View::u32_le_at(record, tail + 1)
+    marked_record_reference(record, record.len().checked_sub(MARKED_REFERENCE_LEN)?)
 }
 
 #[cfg(test)]
@@ -2554,19 +2443,21 @@ fn decode_sketch_points_with_frames(
                     ))
                 })?;
 
-            let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
-                id: design_record_id(stream, ":sketch-point#", u64_from_index(frame.start)),
-                record_index,
-                owner_reference: backlink.map(|backlink| backlink.owner),
-                geometry_group: backlink.and_then(|backlink| backlink.geometry_group),
-                class_tag: frame.class_tag.clone(),
-                byte_offset: u64_from_index(frame.start),
-                coordinate_offset: decoded.coordinate_offset,
-                record_form,
-                companion,
-                paired_reference: decoded.paired_reference,
-                coordinates: Point2::new(u, v),
-            })
+            let point = SketchPoint::try_from(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
+                    id: design_record_id(stream, ":sketch-point#", u64_from_index(frame.start)),
+                    record_index,
+                    owner_reference: backlink.map(|backlink| backlink.owner),
+                    geometry_group: backlink.and_then(|backlink| backlink.geometry_group),
+                    class_tag: frame.class_tag.clone(),
+                    byte_offset: u64_from_index(frame.start),
+                    coordinate_offset: decoded.coordinate_offset,
+                    record_form,
+                    companion,
+                    paired_reference: decoded.paired_reference,
+                    coordinates: Point2::new(u, v),
+                },
+            )
             .map_err(CodecError::Malformed)?;
             Ok((point, backlink.is_some_and(|backlink| backlink.unlisted)))
         })();
@@ -2607,116 +2498,11 @@ pub(crate) fn decode_sketch_points(
     })
 }
 
-struct SketchProperty<'a> {
-    name: &'a str,
-    value: u64,
-}
-
-/// Read a class property block: a presence byte, and when it is `01`, a u32
-/// count and that many `(key, type name, value)` triples.
-///
-/// Which keys a record carries varies by record, so a caller addresses a
-/// property by name. Reading the block by fixed offset misframes every record
-/// whose key set differs from the one the offsets were taken from.
-pub(crate) struct SketchProperties<'a> {
-    payload: &'a [u8],
-    first: usize,
-    count: usize,
-}
-
-impl SketchProperties<'_> {
-    fn find(&self, key: &str) -> Option<u64> {
-        let mut cursor = self.first;
-        for _ in 0..self.count {
-            let (name, after_name) =
-                lp_ascii_filtered_view(self.payload, cursor, 0..=256, u8::is_ascii_graphic)?;
-            let (_, after_type) =
-                lp_ascii_filtered_view(self.payload, after_name, 0..=256, u8::is_ascii_graphic)?;
-            let value = View::u64_le_at(self.payload, after_type)?;
-            if name == key {
-                return Some(value);
-            }
-            cursor = after_type.checked_add(8)?;
-        }
-        None
-    }
-
-    fn first_two(&self) -> Option<(SketchProperty<'_>, Option<SketchProperty<'_>>)> {
-        if !matches!(self.count, 1 | 2) {
-            return None;
-        }
-        let (first_name, after_name) =
-            lp_ascii_filtered_view(self.payload, self.first, 0..=256, u8::is_ascii_graphic)?;
-        let (_, after_type) =
-            lp_ascii_filtered_view(self.payload, after_name, 0..=256, u8::is_ascii_graphic)?;
-        let first_value = View::u64_le_at(self.payload, after_type)?;
-        let second = if self.count == 2 {
-            let at = after_type.checked_add(8)?;
-            let (name, after_name) =
-                lp_ascii_filtered_view(self.payload, at, 0..=256, u8::is_ascii_graphic)?;
-            let (_, after_type) =
-                lp_ascii_filtered_view(self.payload, after_name, 0..=256, u8::is_ascii_graphic)?;
-            Some(SketchProperty {
-                name,
-                value: View::u64_le_at(self.payload, after_type)?,
-            })
-        } else {
-            None
-        };
-        Some((
-            SketchProperty {
-                name: first_name,
-                value: first_value,
-            },
-            second,
-        ))
-    }
-}
-
-pub(crate) fn read_property_block<'a>(
-    payload: &'a [u8],
-    cursor: &mut usize,
-) -> Option<SketchProperties<'a>> {
-    let mut count = 0;
-    let mut first = *cursor;
-    match payload.get(*cursor)? {
-        0 => *cursor += 1,
-        1 => {
-            *cursor += 1;
-            count = usize::try_from(View::u32_le_at(payload, *cursor)?).ok()?;
-            if count > MAX_RELATION_RUN {
-                return None;
-            }
-            *cursor += 4;
-            first = *cursor;
-            for _ in 0..count {
-                let (_, after_key) =
-                    lp_ascii_filtered_view(payload, *cursor, 0..=256, u8::is_ascii_graphic)?;
-                let (type_name, after_type) =
-                    lp_ascii_filtered_view(payload, after_key, 0..=256, u8::is_ascii_graphic)?;
-                if type_name != "IntrinsicMetaTypeuint64" {
-                    return None;
-                }
-                View::u64_le_at(payload, after_type)?;
-                *cursor = after_type.checked_add(8)?;
-            }
-        }
-        _ => return None,
-    }
-    Some(SketchProperties {
-        payload,
-        first,
-        count,
-    })
-}
-
 const SKETCH_TEXT_TYPE_GUIDS: [&str; 2] = [
     "E0618268-3A06-450E-9E94-7CF4C2E66802",
     "F0B1AFA3-3BAF-42D0-B2F3-94B95662F2A9",
 ];
 
-/// Decode sketch-text records carrying persistent identities, font metrics,
-/// UTF-16 content, and an owning-sketch reference.
 #[cfg(test)]
 fn decode_sketch_texts_from_stream(
     bytes: &[u8],
@@ -2783,8 +2569,6 @@ fn decode_sketch_texts_with_frames(
     Ok(out)
 }
 
-/// Decode sketch-text records carrying persistent identities, font metrics,
-/// UTF-16 content, and an owning-sketch reference.
 pub(crate) fn decode_sketch_texts(
     scan: &ContainerScan,
     given_up: &mut Vec<GivenUpFrame>,
@@ -2794,10 +2578,6 @@ pub(crate) fn decode_sketch_texts(
     })
 }
 
-/// Whether a sketch-text record carries one of the two parameter-reference
-/// members. A record either writes the member, whose own presence byte then
-/// says whether it targets a parameter, or omits the member entirely; nothing
-/// ahead of the slot distinguishes the two.
 #[derive(Clone, Copy)]
 enum TextReferenceSlot {
     Omitted,
@@ -2807,21 +2587,11 @@ enum TextReferenceSlot {
 const TEXT_REFERENCE_SLOTS: [TextReferenceSlot; 2] =
     [TextReferenceSlot::Omitted, TextReferenceSlot::Written];
 
-/// Bytes between a sketch-text record's last class member and its
-/// owning-sketch reference, in either identity form.
 const SKETCH_TEXT_TRAILING_RUN: usize = 30;
-/// Zero bytes a `textex_tag` record can store between its trailing run and
-/// its owning-sketch reference.
 const TEXTEX_OWNER_PADDING: usize = 4;
 
-/// How far a placement-transform element may sit from the constant a planar
-/// rigid placement writes there. The transform is composed in floating point,
-/// so its constants arrive rounded; the bound is far tighter than a run of
-/// misframed bytes would meet.
 const TEXT_PLACEMENT_TOLERANCE: f64 = 1.0e-9;
 
-/// Bytes between the end of the stored `txt_tag` rotation and the four f32 RGBA
-/// components: one style byte and four residual bytes.
 const TXT_TAG_POST_ROTATION_RUN: usize = 5;
 
 /// Bytes between the text-anchor coordinates and the u32 text count in the
@@ -2830,14 +2600,8 @@ const TXT_TAG_POST_ROTATION_RUN: usize = 5;
 /// holds the glyph outline.
 const TXT_TAG_ANCHOR_RUN: usize = 11;
 
-/// The `txt_tag` class version that adds the eleventh byte of the run between
-/// the text anchor and the text count.
 const TXT_TAG_ANCHOR_MEMBER_VERSION: u32 = 4;
 
-/// The `txt_tag` class version from which a record writes its persistent
-/// identity as a property-block key. A property block carrying neither identity
-/// key belongs to a `txt_tag` record below this version, which stores no
-/// persistent identity at all.
 const TXT_TAG_IDENTITY_KEY_VERSION: u32 = 4;
 
 /// The `txt_tag` class version that stores the glyph outline of the text
@@ -2845,45 +2609,30 @@ const TXT_TAG_IDENTITY_KEY_VERSION: u32 = 4;
 /// of the text count.
 const TXT_TAG_OUTLINE_VERSION: u32 = 2;
 
-/// The eight-byte lane that follows the `txt_tag` anchor coordinates.
 const TXT_TAG_ANCHOR_LANE: usize = 8;
 
-/// Bytes of one `txt_tag` outline curve ahead of its three counted arrays.
 const TXT_TAG_OUTLINE_CURVE_HEAD: usize = 14;
 
-/// The eight-byte token that follows the degree of a `txt_tag` outline curve.
 const TXT_TAG_OUTLINE_CURVE_TOKEN: [u8; 8] = [0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e];
 
-/// Bytes of one `txt_tag` outline curve after its three counted arrays.
 const TXT_TAG_OUTLINE_CURVE_TAIL: usize = 26;
 
-/// Bytes of one `txt_tag` outline line.
 const TXT_TAG_OUTLINE_LINE: usize = 48;
 
-/// Three unknown bytes, one i32 font weight, and eight further bytes between
-/// the `txt_tag` form's counted reference run and the thirty-byte class tail.
 const TXT_TAG_MEMBER_RUN: usize = 15;
 const TXT_TAG_FONT_WEIGHT_AT: usize = 3;
 
-/// Which identity key a sketch-text record carries. The key selects the layout
-/// the record uses from the property block onward.
 #[derive(Clone, Copy, PartialEq)]
 enum SketchTextIdentity {
-    /// `textex_tag`: a `1` byte, the width factor, a zero byte between the font
-    /// family and the height, and the anchor inside a placement transform.
     TextexTag { width_factor: NonNegativeReal },
-    /// `txt_tag`: a `0` byte, no width factor, the height directly after the
-    /// font family, and the anchor stored on its own.
     TxtTag { rotation: Angle },
 }
 
-/// Read one parameter-reference slot in the given form, advancing `cursor` by
-/// what that form occupies. An omitted member reads as a null reference.
 fn read_text_reference<'a>(
     payload: &'a [u8],
     cursor: &mut usize,
     slot: TextReferenceSlot,
-) -> Option<Reference<&'a str, crate::bytes::utf16::Utf16View<'a>>> {
+) -> Option<Reference<&'a str, cadmpeg_f3d_native::bytes::utf16::Utf16View<'a>>> {
     match slot {
         TextReferenceSlot::Omitted => Some(Reference::Null),
         TextReferenceSlot::Written => take_reference(payload, cursor),
@@ -2908,11 +2657,9 @@ fn read_sketch_text_color(payload: &[u8], cursor: &mut usize) -> Option<Color> {
     Color::new(r, g, b, a)
 }
 
-/// Placement a frame-text record's 4×4 transform describes.
 enum FrameTextPlacement {
     /// A planar rigid placement: an anchor in millimetres and a rotation.
     Planar(TextPlacement<FinitePoint2>),
-    /// The sketch plane turned over: the text is mirrored in the sketch.
     Mirrored,
 }
 
@@ -2958,14 +2705,12 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     }))
 }
 
-/// The record index a reference names, absent when the reference is null.
 fn reference_index<G: AsRef<str>, L>(reference: &Reference<G, L>) -> Option<u32> {
     reference
         .target()
         .and_then(|target| u32::try_from(target).ok())
 }
 
-/// Class-level fields of a sketch-text record, ending at the text height.
 struct SketchTextHead {
     entity_genesis: Option<u64>,
     persistent_id: Option<u64>,
@@ -2977,7 +2722,6 @@ struct SketchTextHead {
     cursor: usize,
 }
 
-/// Fields following the height, whose framing depends on the two slot forms.
 struct SketchTextTail {
     layout: SketchTextLayout,
     text: String,
@@ -2986,9 +2730,6 @@ struct SketchTextTail {
     neutral_orientation: bool,
 }
 
-/// Read the class-defined leading block: the presence byte, and when it is
-/// `01`, a u32 count and that many `(reference, u32)` pairs. The `txt_tag` form
-/// writes such a block; the `textex_tag` form writes the `00` byte alone.
 fn read_sketch_text_leading_block(payload: &[u8], cursor: &mut usize) -> Option<()> {
     match payload.get(*cursor)? {
         0 => *cursor += 1,
@@ -3010,14 +2751,11 @@ fn read_sketch_text_leading_block(payload: &[u8], cursor: &mut usize) -> Option<
     Some(())
 }
 
-/// Read the record prefix, property block, and the metrics up to the height.
 fn decode_sketch_text_head(
     payload: &[u8],
     class_version: u32,
 ) -> Result<Option<(SketchTextHead, SketchTextIdentity)>, CodecError> {
     (|| {
-        // Record prefix: the LP-ASCII class tag, the u64 entity ID, and the
-        // LP-ASCII record name.
         let (_, after_tag) = lp_ascii_filtered_view(payload, 0, 3..=3, u8::is_ascii_digit)?;
         let (_, mut cursor) = lp_ascii_filtered_view(
             payload,
@@ -3026,14 +2764,14 @@ fn decode_sketch_text_head(
             u8::is_ascii_graphic,
         )?;
         read_sketch_text_leading_block(payload, &mut cursor)?;
-        // The block carries the text identities under keys that vary by record, so
-        // each is addressed by name. The identity key is `textex_tag` or `txt_tag`,
-        // and which of the two the record carries selects the layout that follows.
+        // The identity key is `textex_tag` or `txt_tag`, and which of the two the
+        // record carries selects the layout that follows.
         // A `txt_tag` record below TXT_TAG_IDENTITY_KEY_VERSION writes neither key
         // and carries no persistent identity, so its class version selects the
         // layout in place of a key.
-        let properties = read_property_block(payload, &mut cursor)?;
-        let property = |key: &str| properties.find(key);
+        let properties = PropertyBlock::read(payload, cursor)?;
+        cursor = properties.end();
+        let property = |key: &str| properties.unsigned(key);
         let is_txt_tag = match (property("textex_tag"), property("txt_tag")) {
             (Some(_), _) => false,
             (None, Some(_)) => true,
@@ -3111,8 +2849,9 @@ fn decode_indexed_sketch_text_head(
             return None;
         }
         let mut cursor = 20;
-        let properties = read_property_block(payload, &mut cursor)?;
-        let property = |key: &str| properties.find(key);
+        let properties = PropertyBlock::read(payload, cursor)?;
+        cursor = properties.end();
+        let property = |key: &str| properties.unsigned(key);
         let persistent_id = property("textex_tag")?;
         (payload.get(cursor)? == &0).then_some(())?;
         cursor += 1;
@@ -3146,17 +2885,10 @@ fn decode_indexed_sketch_text_head(
     .transpose()
 }
 
-/// Read the `textex_tag` class tail at `cursor`: the text-type enum, the flag
-/// byte that repeats it, the placement transform of frame text, the trailing
-/// run, and the owning-sketch reference, which ends the record. Returns the
-/// placement, whether the transform mirrors the text, and the owner.
 fn textex_class_tail(
     payload: &[u8],
     mut cursor: usize,
 ) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
-    // The flag byte repeats the enum, so a slot form that has desynchronized
-    // fails here instead of framing a transform out of whatever bytes the walk
-    // landed on.
     let text_type = View::u32_le_at(payload, cursor)?;
     (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
     cursor = cursor.checked_add(5)?;
@@ -3182,19 +2914,18 @@ fn textex_class_tail(
     Some((placement, mirrored, reference_index(&owner)?))
 }
 
-/// Read the alignment fields, text content, and class tail under one pair of
-/// slot forms, requiring the walk to end exactly on the owning-sketch
-/// reference.
+type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)>;
+
 fn decode_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
     first_slot: TextReferenceSlot,
     second_slot: TextReferenceSlot,
     width_factor: NonNegativeReal,
+    class_tail: ReadClassTail,
 ) -> Result<Option<SketchTextTail>, CodecError> {
     (|| {
         let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
-        // Horizontal alignment enum and three flag bytes.
         let horizontal_alignment = View::u32_le_at(payload, cursor)?;
         let horizontal_neutral = payload.get(cursor + 4..cursor + 7)? == [0; 3];
         cursor = cursor.checked_add(7)?;
@@ -3205,12 +2936,11 @@ fn decode_sketch_text_tail(
         let (text, after_text) = lp_utf16_bounded(payload, cursor, text_count..=text_count)?;
         cursor = after_text;
         let second_reference = read_text_reference(payload, &mut cursor, second_slot)?;
-        // Vertical alignment enum, one flag byte, and the font weight.
         let vertical_alignment = View::u32_le_at(payload, cursor)?;
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        let (placement, mirrored, owner) = textex_class_tail(payload, cursor)?;
+        let (placement, mirrored, owner) = class_tail(payload, cursor)?;
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3373,68 +3103,21 @@ fn decode_txt_tag_sketch_text_tail(
     .transpose()
 }
 
-/// Read the indexed `textex_tag` tail. The member and alignment fields match
-/// the common text body. The indexed class then writes a text-type u32, the
-/// frame (`0`) or path (`1`) discriminator of the legacy class tail, and closes
-/// the record with the fixed suffix of [`indexed_text_suffix`]. Frame text can
-/// instead close with the rest of the legacy class tail ([`textex_class_tail`]).
-/// A record that closes with the fixed suffix carries no neutral anchor or
-/// rotation.
-fn decode_indexed_sketch_text_tail(
+fn indexed_textex_class_tail(
     payload: &[u8],
-    mut cursor: usize,
-    first_slot: TextReferenceSlot,
-    second_slot: TextReferenceSlot,
-    width_factor: NonNegativeReal,
-) -> Result<Option<SketchTextTail>, CodecError> {
-    (|| {
-        let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
-        let horizontal_alignment = View::u32_le_at(payload, cursor)?;
-        let horizontal_neutral = payload.get(cursor + 4..cursor + 7)? == [0; 3];
-        cursor = cursor.checked_add(7)?;
-        let text_count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
-        if text_count == 0 || text_count > 1_048_576 {
-            return None;
-        }
-        let (text, after_text) = lp_utf16_bounded(payload, cursor, text_count..=text_count)?;
-        cursor = after_text;
-        let second_reference = read_text_reference(payload, &mut cursor, second_slot)?;
-        let vertical_alignment = View::u32_le_at(payload, cursor)?;
-        let vertical_neutral = payload.get(cursor + 4)? == &0;
-        let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
-        cursor = cursor.checked_add(9)?;
-        let text_type = View::u32_le_at(payload, cursor)?;
-        let suffix = matches!(text_type, 0 | 1)
-            .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
-            .flatten();
-        let (placement, mirrored, owner) = match (suffix, text_type) {
-            (Some(owner), _) => (None, false, owner),
-            (None, 0) => textex_class_tail(payload, cursor)?,
-            (None, _) => return None,
-        };
-        Some(Ok(SketchTextTail {
-            layout: SketchTextLayout::TextexTag {
-                width_factor,
-                alignment: Some(SketchTextAlignment {
-                    horizontal: horizontal_alignment,
-                    vertical: vertical_alignment,
-                }),
-                first_reference: reference_index(&first_reference),
-                second_reference: reference_index(&second_reference),
-                placement,
-            },
-            text,
-            font_weight,
-            owner_reference: owner,
-            neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
-        }))
-    })()
-    .transpose()
+    cursor: usize,
+) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+    let text_type = View::u32_le_at(payload, cursor)?;
+    let suffix = matches!(text_type, 0 | 1)
+        .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
+        .flatten();
+    match (suffix, text_type) {
+        (Some(owner), _) => Some((None, false, owner)),
+        (None, 0) => textex_class_tail(payload, cursor),
+        (None, _) => None,
+    }
 }
 
-/// Read the suffix of an indexed `textex_tag` record at `at`: u32 values `1,
-/// 256, 0, 0`, two zero bytes, two positive f32 scales, five zero bytes, and
-/// the owning-sketch reference, which ends the record. Returns the owner.
 fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     if View::u32_le_at(payload, at)? != 1
         || View::u32_le_at(payload, at.checked_add(4)?)? != 256
@@ -3465,20 +3148,22 @@ fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     reference_index(&owner)
 }
 
-fn decode_indexed_sketch_text_record_tail(
+fn decode_closed_sketch_text_tail(
     payload: &[u8],
     cursor: usize,
     width_factor: NonNegativeReal,
+    class_tail: ReadClassTail,
 ) -> Result<Option<SketchTextTail>, CodecError> {
     let mut closed = None;
     for first_slot in TEXT_REFERENCE_SLOTS {
         for second_slot in TEXT_REFERENCE_SLOTS {
-            let Some(tail) = decode_indexed_sketch_text_tail(
+            let Some(tail) = decode_sketch_text_tail(
                 payload,
                 cursor,
                 first_slot,
                 second_slot,
                 width_factor,
+                class_tail,
             )?
             else {
                 continue;
@@ -3502,23 +3187,7 @@ fn decode_legacy_sketch_text_record_tail(
             decode_txt_tag_sketch_text_tail(payload, cursor, class_version, rotation)
         }
         SketchTextIdentity::TextexTag { width_factor } => {
-            let mut closed = None;
-            for first_slot in TEXT_REFERENCE_SLOTS {
-                for second_slot in TEXT_REFERENCE_SLOTS {
-                    if let Some(tail) = decode_sketch_text_tail(
-                        payload,
-                        cursor,
-                        first_slot,
-                        second_slot,
-                        width_factor,
-                    )? {
-                        if closed.replace(tail).is_some() {
-                            return Ok(None);
-                        }
-                    }
-                }
-            }
-            Ok(closed)
+            decode_closed_sketch_text_tail(payload, cursor, width_factor, textex_class_tail)
         }
     }
 }
@@ -3542,14 +3211,19 @@ pub(crate) fn sketch_text_neutral_state(text: &SketchText) -> Option<bool> {
         }
     }
     let (head, width_factor) = decode_indexed_sketch_text_head(payload).ok()??;
-    let tail =
-        decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor).ok()??;
+    let tail = decode_closed_sketch_text_tail(
+        payload,
+        head.cursor,
+        width_factor,
+        indexed_textex_class_tail,
+    )
+    .ok()??;
     Some(tail.neutral_orientation)
 }
 
 struct SketchTextRecord<'a> {
     stream: &'a str,
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     class_version: u32,
     record_index: u32,
     byte_offset: usize,
@@ -3600,7 +3274,7 @@ fn assemble_sketch_text(
 pub(crate) fn decode_sketch_text_record(
     payload: &[u8],
     stream: &str,
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     class_version: u32,
     record_index: u32,
     byte_offset: usize,
@@ -3639,8 +3313,12 @@ pub(crate) fn decode_sketch_text_record(
             Ok(head) => head?,
             Err(error) => return Some(Err(error)),
         };
-        let tail = match decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor)
-        {
+        let tail = match decode_closed_sketch_text_tail(
+            payload,
+            head.cursor,
+            width_factor,
+            indexed_textex_class_tail,
+        ) {
             Ok(tail) => tail?,
             Err(error) => return Some(Err(error)),
         };
@@ -3747,7 +3425,7 @@ fn decode_version_zero_sketch_point(
 /// carries the point property block, and its nested base-type frame carries the
 /// version-11 point record.
 fn is_derived_sketch_point_type(
-    design_type: &crate::records::entity_header::SegmentTypeData,
+    design_type: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
 ) -> bool {
     design_type
         .type_guid
@@ -3773,9 +3451,10 @@ fn decode_derived_sketch_point_record(
         return None;
     }
     cursor = cursor.checked_add(9)?;
-    let properties = read_property_block(primary, &mut cursor)?;
+    let properties = PropertyBlock::read(primary, cursor)?;
+    cursor = properties.end();
     let nested_at = frame.start.checked_add(cursor)?;
-    if properties.count == 0
+    if properties.count() == 0
         || nested_at >= frame.end
         || (frame.member_end != frame.end && frame.member_end != nested_at)
     {
@@ -3783,7 +3462,7 @@ fn decode_derived_sketch_point_record(
     }
     let nested_class_tag =
         super::meta::record_header_class_tag(bytes, nested_at, frame.end, frame.entity_id)?;
-    let (_, base_type) = super::meta::dynamic_type(meta, &nested_class_tag)?;
+    let (_, base_type) = meta.tagged_type(nested_class_tag.as_str())?;
     if !base_type
         .type_guid
         .as_str()
@@ -3812,13 +3491,10 @@ fn decode_sketch_point_record(payload: &[u8], class_version: u32) -> Option<Deco
     decode_sketch_point_members(payload, class_version, None)
 }
 
-/// Decode one sketch-point member sequence. `inherited` is the property block
-/// of a derived point's primary frame; the member sequence then stores eight
-/// zero bytes and no property block.
 fn decode_sketch_point_members(
     payload: &[u8],
     class_version: u32,
-    inherited: Option<SketchProperties<'_>>,
+    inherited: Option<PropertyBlock<'_>>,
 ) -> Option<DecodedSketchPoint> {
     let (_, after_class_tag) = lp_ascii_filtered_view(payload, 0, 3..=3, u8::is_ascii_digit)?;
     let header_end = after_class_tag.checked_add(4)?;
@@ -3834,29 +3510,17 @@ fn decode_sketch_point_members(
     let mut cursor = header_end.checked_add(zero_run)?;
     let properties = match inherited {
         Some(inherited) => inherited,
-        None => read_property_block(payload, &mut cursor)?,
+        None => {
+            let own = PropertyBlock::read(payload, cursor)?;
+            cursor = own.end();
+            own
+        }
     };
-    let (entity_genesis, persistent_id) = match properties.first_two()? {
-        (
-            SketchProperty {
-                name: "pt_tag",
-                value: persistent_id,
-            },
-            None,
-        ) => (None, persistent_id),
-        (
-            SketchProperty {
-                name: "EntityGenesis",
-                value: entity_genesis,
-            },
-            Some(SketchProperty {
-                name: "pt_tag",
-                value: persistent_id,
-            }),
-        ) if class_version == 11 => (Some(entity_genesis), persistent_id),
-        _ => return None,
-    };
-    let persistent_id = std::num::NonZeroU64::new(persistent_id)?;
+    let entity_genesis = properties.unsigned("EntityGenesis");
+    if entity_genesis.is_some() && class_version != 11 {
+        return None;
+    }
+    let persistent_id = std::num::NonZeroU64::new(properties.unsigned("pt_tag")?)?;
     let (paired_reference, paired_type_guid) = take_local_sketch_reference(payload, &mut cursor)?;
     let inline_typed = match (class_version, paired_type_guid) {
         (8 | 10 | 11, None) => false,
@@ -3934,7 +3598,7 @@ fn decode_sketch_point_members(
                     depth,
                     persistent_id,
                     flags: seven.map(|flag| flag == 1),
-                    closure: crate::records::sketch_geometry::SketchPointClosure10::from_closure(
+                    closure: cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure10::from_closure(
                         closure,
                     )?,
                 },
@@ -3956,7 +3620,7 @@ fn decode_sketch_point_members(
                     persistent_id,
                     flags: seven.map(|flag| flag == 1),
                     closure:
-                        crate::records::sketch_geometry::SketchPointClosure10Inline::from_closure(
+                        cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure10Inline::from_closure(
                             closure,
                         )?,
                 },
@@ -4100,17 +3764,10 @@ const SKETCH_GEOMETRY_GROUP_TYPE: (&str, u32, &str) =
 const SKETCH_GEOMETRY_GROUP_BASE_TYPE: (&str, u32, &str) =
     ("0F551F3B-B195-4486-93D0-711CB83482CE", 0, "Geometry");
 
-fn matches_sketch_type(
-    data: &crate::records::entity_header::SegmentTypeData,
-    expected: (&str, u32, &str),
+fn is_sketch_geometry_group_type(
+    data: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
 ) -> bool {
-    data.type_guid.as_str().eq_ignore_ascii_case(expected.0)
-        && data.version == expected.1
-        && data.module == expected.2
-}
-
-fn is_sketch_geometry_group_type(data: &crate::records::entity_header::SegmentTypeData) -> bool {
-    matches_sketch_type(data, SKETCH_GEOMETRY_GROUP_TYPE)
+    data.is_registered_as(SKETCH_GEOMETRY_GROUP_TYPE)
 }
 
 #[derive(Debug)]
@@ -4189,8 +3846,6 @@ fn parse_sketch_geometry_group(payload: &[u8]) -> Option<ParsedSketchGeometryGro
 struct SketchGeometryGroups {
     records: HashMap<u32, SketchGeometryGroup>,
     unread: HashSet<u64>,
-    /// The frames of the groups the reader gives up. Exactly one caller gives
-    /// them up, so three readers of one stream do not repeat them.
     given_up: Vec<GivenUpFrame>,
 }
 
@@ -4253,9 +3908,9 @@ fn collect_sketch_geometry_groups(
                 payload,
                 crate::layout::sketch_geometry_group_prefix::NESTED_HEADER,
             )?;
-            let (_, base) = super::meta::dynamic_type(meta, &nested.class_tag)?;
+            let (_, base) = meta.tagged_type(nested.class_tag.as_str())?;
             if nested.record_index != index
-                || !matches_sketch_type(base, SKETCH_GEOMETRY_GROUP_BASE_TYPE)
+                || !base.is_registered_as(SKETCH_GEOMETRY_GROUP_BASE_TYPE)
                 || !containers.contains(&u64::from(group.sketch))
             {
                 return None;
@@ -4457,13 +4112,15 @@ const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
 const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
-/// Base type of the sketch line, the circular curve, and the conic.
-const SKETCH_CURVE_BASE_TYPE: (&str, u32, &str) =
-    ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", 9, "Geometry");
+/// Version of the conic class that stores no reference after the shape ratio.
+const UNREFERENCED_SKETCH_CONIC_VERSION: u32 = 0;
+/// Reference slots between the curve block and the nested members of a conic.
+const CONIC_REFERENCE_SLOTS: usize = 5;
+/// Largest difference of the shape ratio that the weights of a conic give from
+/// its stored shape ratio.
+const CONIC_SHAPE_RATIO_TOLERANCE: f64 = 1.0e-9;
+const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
 
-/// Geometry grammar selected by a sketch curve's stable type identity and
-/// record version. Dynamic class tags are segment-local table ordinals and do
-/// not identify a family without this resolution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SketchCurveClass {
     Line,
@@ -4472,6 +4129,8 @@ enum SketchCurveClass {
     Nurbs,
     TextFrameLine,
     Conic,
+    /// The conic class version without a reference after the shape ratio.
+    UnreferencedConic,
 }
 
 impl SketchCurveClass {
@@ -4498,10 +4157,13 @@ impl SketchCurveClass {
         {
             Some(Self::TextFrameLine)
         } else if type_guid.eq_ignore_ascii_case(SKETCH_CONIC_TYPE.0)
-            && version == SKETCH_CONIC_TYPE.1
             && module == SKETCH_CONIC_TYPE.2
         {
-            Some(Self::Conic)
+            match version {
+                UNREFERENCED_SKETCH_CONIC_VERSION => Some(Self::UnreferencedConic),
+                _ if version == SKETCH_CONIC_TYPE.1 => Some(Self::Conic),
+                _ => None,
+            }
         } else {
             None
         }
@@ -4533,14 +4195,12 @@ fn decode_sketch_curve_identities_with_frames(
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchCurveIdentity>, CodecError> {
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
-    let mut conics = 0usize;
+    let base_version = sketch_curve_base_version(meta);
     let mut unlisted = Vec::new();
-    let mut short_tails = 0usize;
-    let mut typed_tails = 0usize;
-    let mut pad_byte_tails = 0usize;
-    let mut short_pad_byte_tails = 0usize;
-    let mut ellipses = 0usize;
-    let mut unread_fixed_tails = 0usize;
+    let mut unread_members = NamedRecords::default();
+    let mut open_construction = NamedRecords::default();
+    let mut unread_fixed = NamedRecords::default();
+    let mut other_colour = <[NamedRecords; 2]>::default();
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];
@@ -4555,8 +4215,6 @@ fn decode_sketch_curve_identities_with_frames(
                     .map(|primary_id| (primary_id, secondary_id, geometry_shift, entity_genesis))
             },
         );
-        // A frame of a curve class is a sketch curve, so one whose identity
-        // does not read is given up; a frame of another class is no curve.
         let identity = match identity {
             Some(identity) => Ok(identity),
             None if curve_class.is_some() => Err(CodecError::malformed(
@@ -4585,6 +4243,7 @@ fn decode_sketch_curve_identities_with_frames(
             super::record::recover_partial(
                 decode_sketch_curve_geometry(
                     payload,
+                    frame.member_end - frame.start,
                     geometry_shift,
                     record_index,
                     curve_class,
@@ -4598,67 +4257,45 @@ fn decode_sketch_curve_identities_with_frames(
         } else {
             None
         };
-        let (geometry, geometry_offset, tail_payload_len, planar_z_noise) = parsed_geometry.map_or(
+        let (geometry, geometry_offset, slots, planar_z_noise) = parsed_geometry.map_or(
             (
                 None,
                 unread_geometry_offset(payload, geometry_shift, curve_class),
-                PLANAR_ANALYTIC_PAYLOAD_LEN,
+                None,
                 None,
             ),
             |parsed| {
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
-                    parsed.tail_payload_len,
+                    parsed.slots,
                     parsed.planar_z_noise,
                 )
             },
         );
 
-        let planar_tail = geometry
-            .as_ref()
-            .filter(|geometry| {
-                matches!(
-                    geometry,
-                    SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
-                )
-            })
-            .and_then(|geometry| {
-                planar_curve_tail_for_payload(
-                    payload,
-                    geometry_offset,
-                    tail_payload_len,
-                    matches!(geometry, SketchCurveGeometry::Line { .. }),
-                )
-            });
-        if planar_tail.is_some_and(|tail| tail.short) {
-            short_tails += 1;
-        }
-        if let Some(tail) = planar_tail.filter(|tail| tail.pad_byte_assumed) {
-            if tail.short {
-                short_pad_byte_tails += 1;
-            } else {
-                pad_byte_tails += 1;
+        let id = design_record_id(
+            stream,
+            ":sketch-curve-identity#",
+            u64_from_index(frame.start),
+        );
+        let members = base_version.and_then(|version| match (slots, geometry.as_ref()) {
+            (Some(slots), _) => sketch_curve_members(payload, slots, version),
+            (None, Some(SketchCurveGeometry::Conic { .. })) => {
+                conic_curve_members(bytes, meta, frame, version)
             }
+            (None, _) => None,
+        });
+        let construction = members.map(|members| match members.construction {
+            CurveConstruction::Stated(construction) => construction,
+            CurveConstruction::Open => {
+                open_construction.push(&id);
+                false
+            }
+        });
+        if geometry.is_some() && members.is_none() {
+            unread_members.push(&id);
         }
-        if planar_tail.is_some_and(|tail| tail.typed_assumed) {
-            typed_tails += 1;
-        }
-        let elliptical_construction = geometry
-            .as_ref()
-            .filter(|geometry| matches!(geometry, SketchCurveGeometry::Ellipse { .. }))
-            .map(|_| elliptical_curve_construction(payload, geometry_offset));
-        if elliptical_construction == Some(None) {
-            ellipses += 1;
-        }
-        let conic_construction = geometry
-            .as_ref()
-            .filter(|geometry| matches!(geometry, SketchCurveGeometry::Conic { .. }))
-            .map(|_| conic_curve_construction(bytes, meta, frame));
-        if conic_construction == Some(None) {
-            conics += 1;
-        }
-        let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
             Some(SketchCurveGeometry::Conic { .. }) => false,
             Some(SketchCurveGeometry::Line { .. }) => geometry_offset
@@ -4684,13 +4321,13 @@ fn decode_sketch_curve_identities_with_frames(
             Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
             | None => false,
         };
-        let construction = elliptical_construction
-            .or(conic_construction)
-            .unwrap_or_else(|| planar_tail.and_then(|tail| tail.construction));
-        let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
-        let fixed = planar_tail.and_then(|tail| tail.fixed);
-        if !unit_line && fixed == Some(true) {
-            unread_fixed_tails += 1;
+        let fixed = members.map(|members| members.fixed);
+        if !analytic && fixed == Some(true) {
+            unread_fixed.push(&id);
+        }
+        if analytic && members.is_some_and(|members| members.fixed && !members.fixed_colour) {
+            let circular = matches!(geometry, Some(SketchCurveGeometry::Arc { .. }));
+            other_colour[usize::from(circular)].push(&id);
         }
         let Some(geometry_offset) = super::record::recover_frame(
             u32::try_from(geometry_offset)
@@ -4709,11 +4346,7 @@ fn decode_sketch_curve_identities_with_frames(
             unlisted.push(record_index);
         }
         out.push(SketchCurveIdentity {
-            id: design_record_id(
-                stream,
-                ":sketch-curve-identity#",
-                u64_from_index(frame.start),
-            ),
+            id,
             record_index,
             owner_reference: backlink.map(|backlink| backlink.owner),
             geometry_group: backlink.and_then(|backlink| backlink.geometry_group),
@@ -4725,47 +4358,50 @@ fn decode_sketch_curve_identities_with_frames(
             secondary_id,
             geometry,
             planar_z_noise,
-            tail_marker,
+            tail_marker: None,
             construction,
-            fixed: fixed.filter(|_| unit_line),
+            fixed: fixed.filter(|_| analytic),
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
-    if ellipses != 0 {
-        losses.push(F3dLossCode::SketchEllipseConstructionAssumed.note(format!(
-            "{ellipses} elliptical sketch curve(s) in {stream} do not store the complete tail form that f3d.md §3.1 gives; each is read as profile geometry."
-        )));
-    }
-    if unread_fixed_tails != 0 {
+    if !unread_fixed.is_empty() {
         let scope = ids::native_scope(stream);
-        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{unread_fixed_tails} planar sketch curve(s) in {scope} store `1` in the third pad byte after two point references, as a fixed line does, but are not lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
-        )));
+        losses.push(F3dLossCode::SketchFixedLineUnprojected.note_records(
+            &unread_fixed,
+            &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
+        ));
     }
-    if short_tails != 0 {
-        losses.push(F3dLossCode::SketchCurveTailMarkerAssumed.note(format!(
-            "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."
-        )));
+    for (code, curves, what) in [
+        (
+            F3dLossCode::SketchFixedLineAssumed,
+            &other_colour[0],
+            "sketch line(s)",
+        ),
+        (
+            F3dLossCode::SketchFixedArcAssumed,
+            &other_colour[1],
+            "circular sketch curve(s)",
+        ),
+    ] {
+        if !curves.is_empty() {
+            let scope = ids::native_scope(stream);
+            losses.push(code.note_records(
+                curves,
+                &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
+            ));
+        }
     }
-    if short_pad_byte_tails != 0 {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
-            "{short_pad_byte_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail after two point references, a first pad byte of 1, and u32 lane 1 or a third pad byte of 1; the lane is read as the construction state (DR-898)."
-        )));
+    if !open_construction.is_empty() {
+        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+            &open_construction,
+            &format!("sketch curve(s) in {stream} store construction value 2, whose meaning is open (DR-463); each is read as profile geometry."),
+        ));
     }
-    if pad_byte_tails != 0 {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
-            "{pad_byte_tails} planar sketch curve(s) in {stream} store three opaque bytes, u32 0 and flag byte 1 in the tail; a first pad byte of 1 is read as construction geometry (DR-898)."
-        )));
-    }
-    if typed_tails != 0 {
-        losses.push(F3dLossCode::SketchTypedCurveTailAssumed.note(format!(
-            "{typed_tails} planar sketch-line tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: the zero byte in the marker position is read as the tail marker, the first pad byte as the construction state where the lane is 1, as the stored Extrude region loops leave out the lines that store 1 there, and the zero third pad byte as a line that is not fixed; the opaque bytes and the lanes 0x101 and 0x201 carry no reading (DR-463)."
-        )));
-    }
-    if conics != 0 {
-        losses.push(F3dLossCode::SketchConicConstructionAssumed.note(format!(
-            "{conics} conic sketch curve(s) in {stream} do not end with the nested sketch-curve sequence in the form that DR-1243 gives, so they keep their construction state unread and each is read as profile geometry."
-        )));
+    if !unread_members.is_empty() {
+        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+            &unread_members,
+            &format!("sketch curve(s) in {stream} do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."),
+        ));
     }
     Ok(out)
 }
@@ -4800,34 +4436,23 @@ struct SketchSurfaceFrame {
     u_knot_count: usize,
     v_knots_at: usize,
     v_knot_count: usize,
+    coordinates_at: usize,
     coordinate_count: usize,
     v_count: usize,
 }
 
 fn parse_sketch_surface_frame(payload: &[u8]) -> Option<SketchSurfaceFrame> {
-    if payload.get(20) != Some(&1)
-        || View::u32_le_at(payload, 21) != Some(2)
-        || View::u32_le_at(payload, 25) != Some(13)
-        || payload.get(29..42) != Some(b"EntityGenesis")
-        || View::u32_le_at(payload, 42) != Some(23)
-        || payload.get(46..69) != Some(b"IntrinsicMetaTypeuint64")
-        || View::u32_le_at(payload, 77) != Some(11)
-        || payload.get(81..92) != Some(b"surface_tag")
-        || View::u32_le_at(payload, 92) != Some(23)
-        || payload.get(96..119) != Some(b"IntrinsicMetaTypeuint64")
-    {
-        return None;
-    }
-    let entity_genesis = View::u64_le_at(payload, 69);
-    let persistent_id = std::num::NonZeroU64::new(View::u64_le_at(payload, 119)?)?;
-    let point_count = usize::try_from(View::u32_le_at(payload, 127)?).ok()?;
+    let properties = PropertyBlock::read(payload, 20)?;
+    let persistent_id = std::num::NonZeroU64::new(properties.unsigned("surface_tag")?)?;
+    let coordinates_at = properties.end().checked_add(4)?;
+    let point_count = usize::try_from(View::u32_le_at(payload, properties.end())?).ok()?;
     if point_count == 0 || point_count > 100_000 {
         return None;
     }
     let coordinate_count = point_count.checked_mul(3)?;
     let coordinate_bytes = point_count.checked_mul(24)?;
-    payload.get(131..131usize.checked_add(coordinate_bytes)?)?;
-    let degrees_at = 131usize.checked_add(coordinate_bytes)?;
+    let degrees_at = coordinates_at.checked_add(coordinate_bytes)?;
+    payload.get(coordinates_at..degrees_at)?;
     let u_degree = View::u32_le_at(payload, degrees_at)?;
     let v_degree = View::u32_le_at(payload, degrees_at.checked_add(4)?)?;
     let u_knot_count =
@@ -4841,13 +4466,11 @@ fn parse_sketch_surface_frame(payload: &[u8]) -> Option<SketchSurfaceFrame> {
     let grid_at = v_knots_at.checked_add(v_knot_count.checked_mul(8)?)?;
     let u_count = usize::try_from(View::u32_le_at(payload, grid_at)?).ok()?;
     let v_count = usize::try_from(View::u32_le_at(payload, grid_at.checked_add(4)?)?).ok()?;
-    // The grid count determines safe row framing. Geometry admission follows
-    // after source coordinates are scaled to millimetres.
     if u_count.checked_mul(v_count) != Some(point_count) {
         return None;
     }
     Some(SketchSurfaceFrame {
-        entity_genesis,
+        entity_genesis: properties.unsigned("EntityGenesis"),
         persistent_id,
         u_degree,
         v_degree,
@@ -4855,6 +4478,7 @@ fn parse_sketch_surface_frame(payload: &[u8]) -> Option<SketchSurfaceFrame> {
         u_knot_count,
         v_knots_at,
         v_knot_count,
+        coordinates_at,
         coordinate_count,
         v_count,
     })
@@ -4875,7 +4499,9 @@ fn parse_sketch_surface(
     let Some(frame) = parse_sketch_surface_frame(payload) else {
         return Ok(None);
     };
-    let Some(coordinates) = sketch_scalar_values(payload, 131, frame.coordinate_count) else {
+    let Some(coordinates) =
+        sketch_scalar_values(payload, frame.coordinates_at, frame.coordinate_count)
+    else {
         return Ok(None);
     };
     let Some(u_knots) = sketch_scalar_values(payload, frame.u_knots_at, frame.u_knot_count) else {
@@ -4920,7 +4546,6 @@ fn parse_sketch_surface(
     }))
 }
 
-/// Decode tensor-product surface entities owned by spatial Design sketches.
 pub(crate) fn decode_sketch_surfaces(
     scan: &ContainerScan,
     losses: &mut Vec<LossNote>,
@@ -4979,7 +4604,6 @@ pub(crate) fn decode_sketch_surfaces(
     Ok(out)
 }
 
-/// Bind relation-connected sketch geometry to its unique owning sketch.
 pub(crate) fn bind_sketch_graph(
     entities: &[DesignEntityHeader],
     points: &mut [SketchPoint],
@@ -5103,10 +4727,6 @@ pub(crate) fn bind_sketch_graph(
             }
         }
     }
-    // A direct backlink, a typed relation, and the sketch container's counted
-    // member run are the three independent ownership joins. Payload-internal
-    // references in an otherwise unowned Geometry record do not name a Sketch.
-    // Apply the container join after relations and require all joins to agree.
     for entity in entities.iter().filter(|entity| entity.in_sketch_module()) {
         let (Some(scope), Ok(suffix)) = (
             native_stream(&entity.id),
@@ -5203,388 +4823,218 @@ pub(crate) fn bind_sketch_graph(
 }
 
 fn decode_sketch_curve_identity(payload: &[u8]) -> Option<(u64, u64, usize, Option<u64>)> {
-    if let Some((primary, secondary)) = decode_sketch_curve_identity_variant(payload, 0, 2) {
-        return Some((primary, secondary, 0, None));
-    }
-    if View::u32_le_at(payload, 25) != Some(13)
-        || payload.get(29..42) != Some(b"EntityGenesis")
-        || View::u32_le_at(payload, 42) != Some(23)
-        || payload.get(46..69) != Some(b"IntrinsicMetaTypeuint64")
-    {
-        return None;
-    }
-    let entity_genesis = View::u64_le_at(payload, 69)?;
-    decode_sketch_curve_identity_variant(payload, 52, 3)
-        .map(|(primary, secondary)| (primary, secondary, 52, Some(entity_genesis)))
-}
-
-fn decode_sketch_curve_identity_variant(
-    payload: &[u8],
-    shift: usize,
-    property_count: u32,
-) -> Option<(u64, u64)> {
-    if payload.get(20) != Some(&1)
-        || View::u32_le_at(payload, 21) != Some(property_count)
-        || View::u32_le_at(payload, 25 + shift) != Some(14)
-        || payload.get(29 + shift..43 + shift) != Some(b"crv_primary_id")
-        || View::u32_le_at(payload, 43 + shift) != Some(23)
-        || payload.get(47 + shift..70 + shift) != Some(b"IntrinsicMetaTypeuint64")
-        || View::u32_le_at(payload, 78 + shift) != Some(16)
-        || payload.get(82 + shift..98 + shift) != Some(b"crv_secondary_id")
-        || View::u32_le_at(payload, 98 + shift) != Some(23)
-        || payload.get(102 + shift..125 + shift) != Some(b"IntrinsicMetaTypeuint64")
-    {
-        return None;
-    }
+    let properties = PropertyBlock::read(payload, 20)?;
     Some((
-        View::u64_le_at(payload, 70 + shift)?,
-        View::u64_le_at(payload, 125 + shift)?,
+        properties.unsigned("crv_primary_id")?,
+        properties.unsigned("crv_secondary_id")?,
+        properties
+            .end()
+            .checked_sub(CURVE_IDENTITY_PROPERTIES_END)?,
+        properties.unsigned("EntityGenesis"),
     ))
 }
 
-/// Bytes of the planar analytic payload that precede the reference run.
+const CURVE_IDENTITY_PROPERTIES_END: usize = 133;
 const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
-/// Bytes of the planar tail that the reference run, pad, and marker occupy.
-const PLANAR_TAIL_WINDOW_LEN: usize = 80;
+const ELLIPTICAL_ANALYTIC_PAYLOAD_LEN: usize = 104;
+const NURBS_CURVE_TRAILER_LEN: usize = 26;
 
-/// Fields of the planar analytic tail after its reference run and pad.
+#[derive(Clone, Copy, Debug)]
+struct CurveSlots {
+    at: usize,
+    count: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PlanarCurveTail {
-    pub(crate) marker: u8,
-    pub(crate) construction: Option<bool>,
-    /// The tail stores two opaque bytes before the marker.
-    pub(crate) short: bool,
-    /// Whether the third pad byte after two references is `1`, which a fixed
-    /// line stores; `None` for one or three references.
-    pub(crate) fixed: Option<bool>,
-    /// The tail follows two inline-typed point references and is read at the
-    /// DR-463 field positions.
-    pub(crate) typed_assumed: bool,
-    /// The first pad byte is `1` in a form whose construction state is open
-    /// (DR-898): three opaque bytes, u32 `0` and flag byte `1`, read by that
-    /// byte; or two opaque bytes and lane `1` or third pad byte `1`, read by
-    /// the lane.
-    pub(crate) pad_byte_assumed: bool,
+enum CurveConstruction {
+    Stated(bool),
+    /// Value `2`, whose meaning is open (DR-463).
+    Open,
 }
 
-/// Read the planar analytic tail that follows the payload at
-/// `geometry_offset`: `N` (1 to 3) marked references, `P` pad bytes (zero,
-/// except the first and third after two references, which are `0` or `1`),
-/// three or two opaque bytes, the marker, the u32 lane, and the construction
-/// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
-/// `1`. Two inline-typed sketch-point references can take the place of the
-/// marked references, or open a spline control-frame tail.
-/// `None` for a tail of another shape.
-#[cfg(test)]
-pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Option<PlanarCurveTail> {
-    planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN, true)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SketchCurveMembers {
+    construction: CurveConstruction,
+    fixed: bool,
+    fixed_colour: bool,
 }
 
-#[cfg(test)]
-pub(crate) fn planar_curve_tail_for_test(
+const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
+
+fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
+    let mut rows = meta.types.iter().filter(|row| {
+        row.module == SKETCH_CURVE_BASE_TYPE.1
+            && row
+                .type_guid
+                .as_str()
+                .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
+    });
+    let version = rows.next()?.version;
+    rows.next().is_none().then_some(version)
+}
+
+struct CurveMembersHead {
+    len: usize,
+    construction: usize,
+    fixed: usize,
+    flags: &'static [usize],
+    zeros: &'static [usize],
+}
+
+const CURVE_MEMBERS_HEAD_V7: CurveMembersHead = CurveMembersHead {
+    len: members_v7::LEN,
+    construction: members_v7::CONSTRUCTION,
+    fixed: members_v7::FIXED,
+    flags: &[
+        members_v7::FLAG_Z,
+        members_v7::CURVE_FLAG_A,
+        members_v7::REFERENCE_FLAG_B,
+        members_v7::FLAG_I,
+    ],
+    zeros: &[members_v7::ZERO_A, members_v7::ZERO_B],
+};
+const CURVE_MEMBERS_HEAD_V8: CurveMembersHead = CurveMembersHead {
+    len: members_v8::LEN,
+    construction: members_v8::CONSTRUCTION,
+    fixed: members_v8::FIXED,
+    flags: &[
+        members_v8::FLAG_G,
+        members_v8::CURVE_FLAG_A,
+        members_v8::REFERENCE_FLAG_B,
+        members_v8::FLAG_I,
+    ],
+    zeros: &[members_v8::ZERO_A, members_v8::ZERO_B],
+};
+const CURVE_MEMBERS_HEAD_V9: CurveMembersHead = CurveMembersHead {
+    len: members_v9::LEN,
+    construction: members_v9::CONSTRUCTION,
+    fixed: members_v9::FIXED,
+    flags: &[
+        members_v9::FLAG_G,
+        members_v9::CURVE_FLAG_A,
+        members_v9::REFERENCE_FLAG_B,
+        members_v9::FLAG_I,
+    ],
+    zeros: &[
+        members_v9::ZERO_A,
+        members_v9::ZERO_PAIR,
+        members_v9::ZERO_PAIR + 1,
+    ],
+};
+
+/// Read the sketch-curve base members that follow `slots`, in the layout of
+/// base-type `version` (f3d.md §3.1). `None` for another version or for bytes
+/// outside that layout.
+fn sketch_curve_members(
     payload: &[u8],
-    geometry_offset: usize,
-    payload_len: usize,
-) -> Option<PlanarCurveTail> {
-    planar_curve_tail_for_payload(payload, geometry_offset, payload_len, true)
-}
-
-/// Read the planar tail after the analytic payload of a line (`line`) or an
-/// arc record.
-fn planar_curve_tail_for_payload(
-    payload: &[u8],
-    geometry_offset: usize,
-    payload_len: usize,
-    line: bool,
-) -> Option<PlanarCurveTail> {
-    let start = geometry_offset.checked_add(payload_len)?;
-    let end = start
-        .checked_add(PLANAR_TAIL_WINDOW_LEN)?
-        .min(payload.len());
-    let tail = payload.get(start..end)?;
-    let mut references = 0usize;
-    let mut cursor = 0usize;
-    while tail.get(cursor) == Some(&1) && tail.get(cursor + 5..cursor + 11) == Some(&[0; 6][..]) {
-        references += 1;
-        cursor += 11;
-    }
-    if !(1..=3).contains(&references) {
-        return inline_guid_control_frame_tail(payload, start).or_else(|| {
-            line.then(|| typed_point_reference_tail(payload, start))
-                .flatten()
-        });
-    }
-    let pad = tail_pad(tail, cursor, references)?;
-    if let Some(lane) = short_lane(tail, pad.fields) {
-        return Some(PlanarCurveTail {
-            marker: *tail.get(pad.fields + 2)?,
-            construction: Some(lane == 1),
-            short: true,
-            fixed: (references == 2).then_some(pad.third == 1),
-            typed_assumed: false,
-            pad_byte_assumed: pad.first == 1 && (lane == 1 || pad.third == 1),
-        });
-    }
-    let fields = long_tail_fields(tail, pad.fields)?;
-    Some(PlanarCurveTail {
-        marker: fields.marker,
-        construction: fields.lane.zip(fields.flag).and_then(|pair| match pair {
-            (0, 1) | (1, 0) => Some(pad.first == 1),
-            (1, 1) => Some(true),
-            _ => None,
-        }),
-        short: false,
-        fixed: (references == 2).then_some(pad.third == 1),
-        typed_assumed: false,
-        pad_byte_assumed: pad.first == 1 && (fields.lane, fields.flag) == (Some(0), Some(1)),
-    })
-}
-
-/// The pad after a run of point references.
-struct TailPad {
-    /// The first pad byte after two references; `0` otherwise.
-    first: u8,
-    /// The third pad byte after two references; `0` otherwise.
-    third: u8,
-    /// Offset in the tail of the byte after the pad.
-    fields: usize,
-}
-
-/// Read the pad after `references` point references that end at `cursor`:
-/// five zero bytes after one reference, three bytes after two or three, all
-/// zero except the first and third after two references, which are `0` or
-/// `1`.
-fn tail_pad(tail: &[u8], cursor: usize, references: usize) -> Option<TailPad> {
-    let len = if references == 1 { 5 } else { 3 };
-    let bytes = tail.get(cursor..cursor + len)?;
-    let (first, zeros, third) = if references == 2 {
-        (bytes[0], &bytes[1..2], bytes[2])
-    } else {
-        (0, bytes, 0)
+    slots: CurveSlots,
+    version: u32,
+) -> Option<SketchCurveMembers> {
+    let layout = match version {
+        7 => CURVE_MEMBERS_HEAD_V7,
+        8 => CURVE_MEMBERS_HEAD_V8,
+        9 => CURVE_MEMBERS_HEAD_V9,
+        _ => return None,
     };
-    if first > 1 || zeros.iter().any(|&byte| byte != 0) || third > 1 {
-        return None;
+    let mut at = slots.at;
+    for _ in 0..slots.count {
+        take_curve_reference(payload, &mut at)?;
     }
-    Some(TailPad {
-        first,
-        third,
-        fields: cursor + len,
-    })
-}
-
-/// The u32 lane of the two-opaque-byte form at `fields`: a lane of `0` or
-/// `1` followed by byte `1`.
-fn short_lane(tail: &[u8], fields: usize) -> Option<u32> {
-    View::u32_le_at(tail, fields + 3).filter(|lane| *lane <= 1 && tail.get(fields + 7) == Some(&1))
-}
-
-/// The marker, u32 lane, and flag byte that follow three opaque bytes at
-/// `fields`; the lane and flag are `None` past the end of `tail`.
-struct LongTailFields {
-    marker: u8,
-    lane: Option<u32>,
-    flag: Option<u8>,
-}
-
-fn long_tail_fields(tail: &[u8], fields: usize) -> Option<LongTailFields> {
-    Some(LongTailFields {
-        marker: *tail.get(fields + 3)?,
-        lane: View::u32_le_at(tail, fields + 4),
-        flag: tail.get(fields + 8).copied(),
-    })
-}
-
-/// Whether `tail[at..at + 51]` is an inline-typed local reference to a sketch
-/// point whose record index is a nonzero u32.
-fn typed_point_reference(tail: &[u8], at: usize) -> bool {
-    typed_local_reference(tail, at)
-        .is_some_and(|(index, guid)| index != 0 && guid == SKETCH_POINT_TYPE_GUID)
-}
-
-/// The number of consecutive inline-typed point references at the start of
-/// `tail`, and the offset of the byte after them.
-fn typed_point_reference_run(tail: &[u8]) -> (usize, usize) {
-    let mut references = 0usize;
-    let mut cursor = 0usize;
-    while typed_point_reference(tail, cursor) {
-        references += 1;
-        cursor += TYPED_LOCAL_REFERENCE_LEN;
-    }
-    (references, cursor)
-}
-
-/// The u32 values that the lane position of an inline-typed tail stores.
-const TYPED_TAIL_LANES: [u32; 3] = [1, 0x101, 0x201];
-
-/// Read a planar line tail whose two point references are inline-typed
-/// references, at the positions of the three-opaque-byte eleven-byte tail,
-/// when its bytes take the values DR-463 gives: first pad byte `0` or `1`,
-/// second and third pad bytes zero, opaque bytes `0` or `1`, a zero marker, a
-/// u32 in `TYPED_TAIL_LANES`, and a zero flag byte. Lane `1` states
-/// construction geometry when the first pad byte is `1` and profile geometry
-/// when it is `0`; the other lanes leave the construction state undecoded.
-fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
-    let tail = payload.get(start..)?;
-    let (references, cursor) = typed_point_reference_run(tail);
-    if references != 2 {
-        return None;
-    }
-    let pad = tail_pad(tail, cursor, references)?;
-    let opaque = tail.get(pad.fields..pad.fields + 3)?;
-    let fields = long_tail_fields(tail, pad.fields)?;
-    let lane = fields.lane?;
-    if pad.third != 0
-        || opaque.iter().any(|&byte| byte > 1)
-        || fields.marker != 0
-        || !TYPED_TAIL_LANES.contains(&lane)
-        || fields.flag != Some(0)
+    let head = payload.get(at..at.checked_add(layout.len)?)?;
+    if layout.flags.iter().any(|&flag| head[flag] > 1)
+        || layout.zeros.iter().any(|&zero| head[zero] != 0)
+        || head[layout.fixed] > 1
     {
         return None;
     }
-    Some(PlanarCurveTail {
-        marker: 0,
-        construction: (lane == 1).then_some(pad.first == 1),
-        short: false,
-        fixed: Some(false),
-        typed_assumed: true,
-        pad_byte_assumed: false,
-    })
-}
-
-/// Read a planar line tail whose two point references carry an inline
-/// sketch-point type GUID: two 51-byte entries (`0x01`, u32 record index,
-/// four zero bytes, u32 length `36`, ASCII `SKETCH_POINT_TYPE_GUID`, two zero
-/// bytes) followed by pad `[1, 0, 0]`, three zero opaque bytes, zero marker,
-/// zero u32 lane, zero flag byte, and trailing byte `1`. That form marks a
-/// spline control-frame line, which is construction geometry and bounds no
-/// profile loop.
-fn inline_guid_control_frame_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
-    const TRAILER: [u8; 13] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-
-    let tail = payload.get(start..)?;
-    let (references, cursor) = typed_point_reference_run(tail);
-    if references != 2 {
-        return None;
-    }
-    // pad = [1, 0, 0], opaque = [0, 0, 0], marker = 0, lane = 0 (u32),
-    // flag = 0, followed by byte 1.
-    if tail.get(cursor..cursor + TRAILER.len()) != Some(&TRAILER[..]) {
-        return None;
-    }
-    Some(PlanarCurveTail {
-        marker: 0,
-        construction: Some(true),
-        short: false,
-        fixed: Some(false),
-        typed_assumed: false,
-        pad_byte_assumed: false,
-    })
-}
-
-/// Bytes of the elliptical analytic payload that precede the slot run.
-const ELLIPTICAL_ANALYTIC_PAYLOAD_LEN: usize = 104;
-
-/// Whether the elliptical curve whose payload starts at `geometry_offset` is
-/// construction geometry: after its payload, five nullable slots that hold
-/// three marked references to nonzero record indices, seven zero bytes, a u32 lane of `0` or `1`, and a
-/// byte `1`. Lane `1` marks construction geometry. `None` for a tail of
-/// another shape.
-pub(crate) fn elliptical_curve_construction(
-    payload: &[u8],
-    geometry_offset: usize,
-) -> Option<bool> {
-    let tail = payload.get(geometry_offset.checked_add(ELLIPTICAL_ANALYTIC_PAYLOAD_LEN)?..)?;
-    let mut cursor = 0usize;
-    let mut references = 0usize;
-    for _ in 0..5 {
-        match tail.get(cursor)? {
-            0 => cursor += 1,
-            1 if View::u32_le_at(tail, cursor + 1)? != 0
-                && tail.get(cursor + 5..cursor + 11)? == [0; 6] =>
-            {
-                references += 1;
-                cursor += 11;
-            }
-            _ => return None,
+    // Version 7 stores the construction value as a u8, later versions as a u32.
+    let construction = match version {
+        7 => u32::from(head[layout.construction]),
+        _ => View::u32_le_at(head, layout.construction)?,
+    };
+    let construction = match construction {
+        0 => CurveConstruction::Stated(false),
+        1 => CurveConstruction::Stated(true),
+        2 => CurveConstruction::Open,
+        _ => return None,
+    };
+    at += layout.len;
+    let references = View::u32_le_at(payload, at)?;
+    at += 4;
+    for _ in 0..references {
+        if !take_curve_reference(payload, &mut at)? {
+            return None;
         }
     }
-    if references != 3 || tail.get(cursor..cursor + 7)? != [0; 7] {
+    let end = payload.get(at..at.checked_add(members_end::LEN)?)?;
+    if end[members_end::PROJECTED_MARKER] > 1
+        || View::f32_le_at(end, members_end::SCALE_A) != Some(members_end::SCALE_A_VALUE)
+        || View::f32_le_at(end, members_end::SCALE_B) != Some(members_end::SCALE_B_VALUE)
+        || end[members_end::ZERO] != 0
+    {
         return None;
     }
-    let lane = View::u32_le_at(tail, cursor + 7)?;
-    match (lane, tail.get(cursor + 11)?) {
-        (0 | 1, 1) => Some(lane == 1),
+    Some(SketchCurveMembers {
+        construction,
+        fixed: head[layout.fixed] == 1,
+        fixed_colour: [members_end::RED, members_end::GREEN, members_end::BLUE]
+            .map(|channel| View::f32_le_at(end, channel))
+            == FIXED_CURVE_COLOUR.map(Some),
+    })
+}
+
+fn take_curve_reference(payload: &[u8], at: &mut usize) -> Option<bool> {
+    match take_reference(payload, at)? {
+        Reference::Null => Some(false),
+        Reference::Local { target, .. } => {
+            (target != 0 && u32::try_from(target).is_ok()).then_some(true)
+        }
         _ => None,
     }
 }
 
-/// Whether the conic in `frame` is construction geometry. The frame ends with
-/// a nested class-member sequence of the sketch-curve base type: the indexed
-/// header with the conic's record index, eight zero bytes, the 42-byte curve
-/// tail of a sketch curve with two point references, and the marked sketch
-/// container reference. The reader admits that sequence with zero pad bytes,
-/// curve and reference flags `0`, the stated values of the tail's other
-/// fields, and a construction flag of `0` or `1`; flag `1` marks construction
-/// geometry. `None` for a frame of another shape.
-fn conic_curve_construction(
+fn conic_curve_members(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
     frame: &super::meta::DesignPrimaryFrame<'_>,
-) -> Option<bool> {
+    version: u32,
+) -> Option<SketchCurveMembers> {
     use crate::layout::sketch_conic_curve_members_head as head;
-    use crate::layout::sketch_item_curve_tail_points as tail;
 
     if frame.member_end >= frame.end {
         return None;
     }
     let class_tag =
         super::meta::record_header_class_tag(bytes, frame.member_end, frame.end, frame.entity_id)?;
-    let (_, base_type) = super::meta::dynamic_type(meta, &class_tag)?;
+    let (_, base_type) = meta.tagged_type(class_tag.as_str())?;
+    let members = bytes.get(frame.member_end..frame.end)?;
     if !base_type
         .type_guid
         .as_str()
         .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
-        || base_type.version != SKETCH_CURVE_BASE_TYPE.1
-        || base_type.module != SKETCH_CURVE_BASE_TYPE.2
+        || base_type.module != SKETCH_CURVE_BASE_TYPE.1
+        || base_type.version != version
+        || members.get(head::ZERO_RUN..head::LEN)? != [0; 8]
     {
         return None;
     }
-    let members = bytes.get(frame.member_end..frame.end)?;
-    let tail_fields = members.get(head::LEN..head::LEN + tail::LEN)?;
-    let container = members.get(head::LEN + tail::LEN..)?;
-    let zero = |run: Option<&[u8]>| run.is_some_and(|run| run.iter().all(|byte| *byte == 0));
-    if !zero(members.get(head::ZERO_RUN..head::LEN))
-        || !zero(tail_fields.get(tail::PAD..tail::CURVE_FLAG_A))
-        || tail_fields.get(tail::CURVE_FLAG_A) != Some(&0)
-        || tail_fields.get(tail::REFERENCE_FLAG_B) != Some(&0)
-        || !zero(tail_fields.get(tail::ZERO_PAIR..tail::CONSTRUCTION_FLAG))
-        || tail_fields.get(tail::MARKER) != Some(&tail::MARKER_VALUE)
-        || !zero(tail_fields.get(tail::ZERO_RUN_4..tail::PROJECTED_MARKER))
-        || tail_fields.get(tail::PROJECTED_MARKER) != Some(&1)
-        || View::f32_le_at(tail_fields, tail::SCALE_A) != Some(tail::SCALE_A_VALUE)
-        || View::f32_le_at(tail_fields, tail::SCALE_B) != Some(tail::SCALE_B_VALUE)
-        || !zero(tail_fields.get(tail::ZERO_RUN_5..))
-        || !marked_u32(container, 0).is_some_and(|(sketch_container, after)| {
-            sketch_container != 0 && container.get(after..) == Some(&[0; 6][..])
-        })
-    {
-        return None;
-    }
-    match View::u32_le_at(tail_fields, tail::CONSTRUCTION_FLAG)? {
-        flag @ (0 | 1) => Some(flag == 1),
-        _ => None,
-    }
+    let slots = CurveSlots {
+        at: head::LEN,
+        count: 0,
+    };
+    sketch_curve_members(members, slots, version)
 }
 
 struct DecodedSketchCurveGeometry {
     geometry: SketchCurveGeometry,
     geometry_offset: usize,
-    tail_payload_len: usize,
+    slots: Option<CurveSlots>,
     planar_z_noise: Option<[f64; 3]>,
 }
 
 fn decode_sketch_curve_geometry(
     payload: &[u8],
+    member_end: usize,
     geometry_shift: usize,
     record_index: u32,
     class: SketchCurveClass,
@@ -5593,13 +5043,13 @@ fn decode_sketch_curve_geometry(
     let Some(geometry_payload) = payload.get(geometry_shift..) else {
         return Ok(None);
     };
-    let mut tail_payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
+    let mut payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
     let mut planar_z_noise = None;
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
-                if form == COMPACT_PLANAR_LINE_VALUES {
-                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
+                if form == COMPACT_LINE_VALUES {
+                    payload_len = COMPACT_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(geometry_payload);
                 }
                 Some((geometry, 133))
@@ -5607,9 +5057,9 @@ fn decode_sketch_curve_geometry(
                 let decoded = decode_line_family(referenced, record_at)?;
                 if decoded
                     .as_ref()
-                    .is_some_and(|(_, form)| *form == COMPACT_PLANAR_LINE_VALUES)
+                    .is_some_and(|(_, form)| *form == COMPACT_LINE_VALUES)
                 {
-                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
+                    payload_len = COMPACT_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(referenced);
                 }
                 decoded.map(|(geometry, _)| (geometry, 11 + 133))
@@ -5641,7 +5091,10 @@ fn decode_sketch_curve_geometry(
                 Some(geometry) => Some(geometry),
                 None => decode_sketch_nurbs(geometry_payload, record_at).transpose()?,
             };
-            geometry.map(|(geometry, _)| (geometry, 133))
+            geometry.map(|(geometry, end)| {
+                payload_len = end - 133 + NURBS_CURVE_TRAILER_LEN;
+                (geometry, 133)
+            })
         }
         SketchCurveClass::TextFrameLine => {
             decode_text_frame_line(payload, geometry_shift, record_index, record_at)?.and_then(
@@ -5654,12 +5107,31 @@ fn decode_sketch_curve_geometry(
         SketchCurveClass::Conic => {
             decode_conic(geometry_payload, record_at)?.map(|geometry| (geometry, 133))
         }
+        SketchCurveClass::UnreferencedConic => match payload.get(geometry_shift..member_end) {
+            Some(members) => {
+                decode_unreferenced_conic(members, record_at)?.map(|geometry| (geometry, 133))
+            }
+            None => None,
+        },
+    };
+    let slot_count = match class {
+        SketchCurveClass::Line | SketchCurveClass::TextFrameLine => Some(2),
+        SketchCurveClass::Circular => Some(3),
+        SketchCurveClass::Ellipse => {
+            payload_len = ELLIPTICAL_ANALYTIC_PAYLOAD_LEN;
+            Some(5)
+        }
+        SketchCurveClass::Nurbs => Some(1),
+        SketchCurveClass::Conic | SketchCurveClass::UnreferencedConic => None,
     };
     Ok(
         decoded.map(|(geometry, offset)| DecodedSketchCurveGeometry {
             geometry,
             geometry_offset: geometry_shift + offset,
-            tail_payload_len,
+            slots: slot_count.map(|count| CurveSlots {
+                at: geometry_shift + offset + payload_len,
+                count,
+            }),
             planar_z_noise,
         }),
     )
@@ -5669,13 +5141,9 @@ fn decode_circular_arc(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let mut values = [0.0; 12];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(parsed) = View::f64_le_at(payload, 133 + ordinal * 8) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some(values) = f64s_at::<12>(payload, 133) else {
+        return Ok(None);
+    };
     let (Some(center_cm), Some(normal), Some(reference_direction), Some(radius_cm)) = (
         FinitePoint3::new(Point3::new(values[0], values[1], values[2])),
         UnitVector3::new(Vector3::new(values[3], values[4], values[5])),
@@ -5706,19 +5174,13 @@ fn decode_circular_arc(
     .ok())
 }
 
-/// Read the thirteen f64 values of an elliptical arc: center, major and minor
-/// axis directions, major and minor radii, and start and end parameters.
 fn decode_elliptical_arc(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let mut values = [0.0; 13];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(parsed) = View::f64_le_at(payload, 133 + ordinal * 8) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some(values) = f64s_at::<13>(payload, 133) else {
+        return Ok(None);
+    };
     let (
         Some(center_cm),
         Some(major_direction),
@@ -5774,8 +5236,6 @@ fn scaled_sketch_point(point_centimetres: FinitePoint3) -> Option<FinitePoint3> 
     FinitePoint3::new(Point3::new(point.x * 10.0, point.y * 10.0, point.z * 10.0))
 }
 
-/// The geometry offset reported for a curve whose geometry is unread: the
-/// payload behind a referenced analytic wrapper, or else the inline field.
 fn unread_geometry_offset(
     payload: &[u8],
     geometry_shift: usize,
@@ -5856,7 +5316,8 @@ fn decode_sketch_nurbs(
         .ok()?
         .to_string();
     let subtype_class_tag =
-        crate::records::references::DesignClassTag::try_from(subtype_class_tag).ok()?;
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(subtype_class_tag)
+            .ok()?;
     let degree = View::u32_le_at(payload, base + 90)?;
     let fit_tolerance = View::f64_le_at(payload, base + 94)?;
     let knot_count = usize::try_from(View::u32_le_at(payload, base + 102)?).ok()?;
@@ -5915,22 +5376,63 @@ fn decode_sketch_nurbs(
     )))
 }
 
-/// Read a conic at offset 133: the f64 rho, a marked reference, the bytes `01
-/// 00`, the u32 degree, the outline-curve token, the knot, weight and
-/// control-point arrays (each `u32 count, u32 capacity, u32 8`), an f64, two
-/// Boolean bytes, and the first and last knots.
+/// Read a conic at offset 133: the f64 rho, a marked reference, and the curve
+/// block.
 fn decode_conic(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
+    // A marked same-segment reference: `01`, a u32 record index, six zero
+    // bytes.
+    if payload.get(141) != Some(&1) || payload.get(146..152) != Some(&[0; 6][..]) {
+        return Ok(None);
+    }
+    Ok(conic_with_block_at(payload, 152, record_at)?.map(|(geometry, _)| geometry))
+}
+
+/// Read a conic whose curve block directly follows the f64 rho at offset 133.
+/// `payload` ends at the nested members of the record. The reference slots
+/// after the block must end there, and the weights must state rho.
+fn decode_unreferenced_conic(
+    payload: &[u8],
+    record_at: usize,
+) -> Result<Option<SketchCurveGeometry>, CodecError> {
+    let Some((geometry, mut cursor)) = conic_with_block_at(payload, 141, record_at)? else {
+        return Ok(None);
+    };
+    let closes = (0..CONIC_REFERENCE_SLOTS)
+        .all(|_| take_curve_reference(payload, &mut cursor).is_some())
+        && cursor == payload.len();
+    Ok((closes && conic_weights_state_rho(&geometry)).then_some(geometry))
+}
+
+/// Whether the weights of a conic are `1`, `rho / (1 - rho)`, and `1`.
+fn conic_weights_state_rho(conic: &SketchCurveGeometry) -> bool {
+    let SketchCurveGeometry::Conic { rho, geometry } = conic else {
+        return false;
+    };
+    let weights: Vec<_> = geometry.poles().weights().collect();
+    let [start, apex, end] = weights.as_slice() else {
+        return false;
+    };
+    [(*start, 1.0), (*end, 1.0), (apex / (1.0 + apex), rho.get())]
+        .into_iter()
+        .all(|(stored, stated)| (stored - stated).abs() <= CONIC_SHAPE_RATIO_TOLERANCE)
+}
+
+/// Read the f64 rho at offset 133 and the curve block of a conic at
+/// `block_at`: the bytes `01 00`, the u32 degree, the outline-curve token, the
+/// knot, weight and control-point arrays (each `u32 count, u32 capacity, u32
+/// 8`), an f64, two Boolean bytes, and the first and last knots. Returns the
+/// conic and the end of the block.
+fn conic_with_block_at(
+    payload: &[u8],
+    block_at: usize,
+    record_at: usize,
+) -> Result<Option<(SketchCurveGeometry, usize)>, CodecError> {
     let parsed = (|| {
         let rho = View::f64_le_at(payload, 133)?;
-        // A marked same-segment reference: `01`, a u32 record index, six zero
-        // bytes.
-        if payload.get(141) != Some(&1) || payload.get(146..152) != Some(&[0; 6][..]) {
-            return None;
-        }
-        let mut cursor = 152usize;
+        let mut cursor = block_at;
         if payload.get(cursor..cursor.checked_add(2)?)? != [1, 0] {
             return None;
         }
@@ -5968,9 +5470,16 @@ fn decode_conic(
         {
             return None;
         }
-        Some((rho, degree, knots, weights, coordinates))
+        Some((
+            rho,
+            degree,
+            knots,
+            weights,
+            coordinates,
+            cursor.checked_add(26)?,
+        ))
     })();
-    let Some((rho, degree, knots, weights, coordinates)) = parsed else {
+    let Some((rho, degree, knots, weights, coordinates, end)) = parsed else {
         return Ok(None);
     };
     let Some(geometry) =
@@ -5978,7 +5487,9 @@ fn decode_conic(
     else {
         return Ok(None);
     };
-    Ok(SketchCurveGeometry::conic_from_parts(rho, geometry).ok())
+    Ok(SketchCurveGeometry::conic_from_parts(rho, geometry)
+        .ok()
+        .map(|geometry| (geometry, end)))
 }
 
 #[derive(Clone, Copy)]
@@ -5993,20 +5504,17 @@ fn decode_legacy_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
-    decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainFour)
-        .or_else(|| {
-            decode_reference_run_sketch_nurbs(
-                payload,
-                record_at,
-                NurbsReferenceRunLayout::TypedFour,
-            )
-        })
-        .or_else(|| {
-            decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainTwo)
-        })
-        .or_else(|| {
-            decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::TypedTwo)
-        })
+    [
+        NurbsReferenceRunLayout::PlainFour,
+        NurbsReferenceRunLayout::TypedFour,
+        NurbsReferenceRunLayout::PlainTwo,
+        NurbsReferenceRunLayout::TypedTwo,
+    ]
+    .into_iter()
+    .flat_map(|layout| [(layout, true), (layout, false)])
+    .find_map(|(layout, stores_word)| {
+        decode_reference_run_sketch_nurbs(payload, record_at, layout, stores_word)
+    })
 }
 
 /// Decode the NURBS record whose local references precede the degree:
@@ -6014,10 +5522,14 @@ fn decode_legacy_sketch_nurbs(
 /// - `TypedFour`: four 51-byte references.
 /// - `PlainTwo`: two 11-byte references, followed by `00 00`.
 /// - `TypedTwo`: two 51-byte references, followed by `00 00`.
+///
+/// `stores_word` states whether the u32 word follows the fit tolerance: version
+/// `4` of the nested NURBS class stores it, and version `3` does not.
 fn decode_reference_run_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
     layout: NurbsReferenceRunLayout,
+    stores_word: bool,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
     let base = 133usize;
     let carrier = View::u64_le_at(payload, base)?;
@@ -6028,23 +5540,22 @@ fn decode_reference_run_sketch_nurbs(
     };
     let first = base + 27;
     let tolerance_at = first + reference_len + 4;
-    let second = tolerance_at + 8 + 5;
+    let word_len = if stores_word { 4 } else { 0 };
+    let second = tolerance_at + 8 + word_len + 1;
     let (refs_ok, flags_at) = match layout {
         NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::TypedFour => {
             let third = second + reference_len;
             let fourth = third + reference_len;
-            let tail_ok = typed || payload.get(fourth + 3..fourth + 11) == Some(&[0; 8]);
-            let ok = [first, second, third, fourth]
-                .iter()
-                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some())
-                && tail_ok;
+            let ok = [first, second, third, fourth].iter().all(|at| {
+                cadmpeg_f3d_native::bytes::local_reference_target(payload, *at, typed).is_some()
+            });
             (ok, fourth + reference_len)
         }
         NurbsReferenceRunLayout::PlainTwo | NurbsReferenceRunLayout::TypedTwo => {
-            let ok = [first, second]
-                .iter()
-                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some())
-                && payload.get(second + reference_len..second + reference_len + 2) == Some(&[0; 2]);
+            let ok = [first, second].iter().all(|at| {
+                cadmpeg_f3d_native::bytes::local_reference_target(payload, *at, typed).is_some()
+            }) && payload.get(second + reference_len..second + reference_len + 2)
+                == Some(&[0; 2]);
             (ok, second + reference_len + 2)
         }
     };
@@ -6052,7 +5563,7 @@ fn decode_reference_run_sketch_nurbs(
         || payload.get(base + 19..base + 27) != Some(&[0; 8])
         || !refs_ok
         || payload.get(first + reference_len..tolerance_at) != Some(&[0; 4])
-        || !matches!(View::u32_le_at(payload, tolerance_at + 8), Some(0 | 5))
+        || (stores_word && !matches!(View::u32_le_at(payload, tolerance_at + 8), Some(0 | 5)))
         || !matches!(payload.get(second - 1), Some(0 | 1))
         || payload.get(flags_at).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 1).is_none_or(|value| *value > 1)
@@ -6065,7 +5576,8 @@ fn decode_reference_run_sketch_nurbs(
         .ok()?
         .to_string();
     let subtype_class_tag =
-        crate::records::references::DesignClassTag::try_from(subtype_class_tag).ok()?;
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(subtype_class_tag)
+            .ok()?;
     let degree = View::u32_le_at(payload, flags_at + 2)?;
     let fit_tolerance = View::f64_le_at(payload, tolerance_at)?;
     let knot_count = usize::try_from(View::u32_le_at(payload, flags_at + 14)?).ok()?;
@@ -6132,7 +5644,7 @@ fn admit_source_sketch_nurbs(
     weights: Vec<f64>,
     coordinates: &[f64],
     record_at: usize,
-) -> Result<Option<crate::records::sketch_geometry::SketchNurbsGeometry>, CodecError> {
+) -> Result<Option<cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry>, CodecError> {
     let Some(fit_tolerance_cm) = NonNegativeLength::new(fit_tolerance_cm) else {
         return Ok(None);
     };
@@ -6150,14 +5662,16 @@ fn admit_source_sketch_nurbs(
         };
         control_points.push(scale_sketch_point(source, record_at, "NURBS")?);
     }
-    let Ok(poles) = crate::records::sketch_geometry::SketchNurbsPoles::from_checked_points(
-        control_points,
-        weights,
-    ) else {
+    let Ok(poles) =
+        cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_checked_points(
+            control_points,
+            weights,
+        )
+    else {
         return Ok(None);
     };
     Ok(
-        crate::records::sketch_geometry::SketchNurbsGeometry::from_checked_parts(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_checked_parts(
             degree,
             fit_tolerance_mm,
             knots,
@@ -6174,10 +5688,9 @@ fn decode_line(
     decode_line_values(payload, 133, record_at)
 }
 
-/// Value count that `decode_line_family` reports for the compact planar line.
-const COMPACT_PLANAR_LINE_VALUES: usize = 9;
+const COMPACT_LINE_VALUES: usize = 9;
 
-fn decode_compact_planar_line(
+fn decode_compact_line(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
@@ -6189,42 +5702,57 @@ fn decode_compact_planar_line(
         };
         *value = parsed;
     }
-    // Each z component is zero or floating-point noise below the resolution
-    // of the same vector's own coordinates; the projection reads it as zero.
-    for z in [2, 5, 8] {
-        if !planar_z_is_zero(values[z - 2], values[z - 1], values[z]) {
+    // A z component that is floating-point noise below the resolution of the
+    // same vector's own coordinates reads as zero.
+    let planar = [2, 5, 8]
+        .iter()
+        .all(|&z| planar_z_is_zero(values[z - 2], values[z - 1], values[z]));
+    let normal = if planar {
+        for z in [2, 5, 8] {
+            values[z] = 0.0;
+        }
+        Vector3::new(0.0, 0.0, 1.0)
+    } else {
+        let direction = Vector3::new(values[6], values[7], values[8]);
+        let Some(displaced) =
+            UnitVector3::normalized(Vector3::new(values[3], values[4], values[5]))
+        else {
+            return Ok(None);
+        };
+        let apart = (*displaced.as_raw() - direction).norm();
+        if !apart.is_finite() || apart > EPS_SKETCH_DECODE_LINE_COMPONENTS_E12 {
             return Ok(None);
         }
-        values[z] = 0.0;
-    }
-    // The values are followed by one reference: the plain eleven-byte
-    // spelling or the 51-byte typed spelling.
+        direction
+    };
     let reference_at = values_at + 9 * 8;
     let plain = marked_u32(payload, reference_at).is_some_and(|(_, reference_end)| {
         payload.get(reference_end..reference_end + 6) == Some(&[0; 6])
     });
-    if !plain && crate::bytes::typed_local_reference_target(payload, reference_at).is_none() {
+    if !plain
+        && cadmpeg_f3d_native::bytes::typed_local_reference_target(payload, reference_at).is_none()
+    {
         return Ok(None);
     }
-    decode_line_components(&values, Vector3::new(0.0, 0.0, 1.0), record_at)
+    decode_line_components(&values, normal, record_at)
 }
 
-/// Largest z noise of a planar vector, in units of `f64::EPSILON` times the
-/// vector's own largest planar coordinate (floored at 1 cm).
 const PLANAR_Z_NOISE_ULPS: f64 = 1024.0;
 
-/// Whether `z` is zero for a planar vector `(x, y, z)` stored in centimetres:
-/// exactly zero, or at most `PLANAR_Z_NOISE_ULPS * f64::EPSILON * max(|x|, |y|, 1 cm)`.
 pub(in crate::design) fn planar_z_is_zero(x: f64, y: f64, z: f64) -> bool {
     z == 0.0 || z.abs() <= PLANAR_Z_NOISE_ULPS * f64::EPSILON * x.abs().max(y.abs()).max(1.0)
 }
 
 /// Raw z components of a compact planar line at `payload` offset 133 when
-/// at least one is nonzero noise admitted by [`planar_z_is_zero`].
+/// at least one is nonzero and each is noise admitted by [`planar_z_is_zero`].
 pub(in crate::design) fn compact_planar_line_z_noise(payload: &[u8]) -> Option<[f64; 3]> {
-    let raw = [2usize, 5, 8].map(|index| View::f64_le_at(payload, 133 + index * 8));
-    let raw = [raw[0]?, raw[1]?, raw[2]?];
-    raw.iter().any(|z| *z != 0.0).then_some(raw)
+    let values = f64s_at::<9>(payload, 133)?;
+    let raw = [values[2], values[5], values[8]];
+    let noise = raw.iter().any(|z| *z != 0.0)
+        && values
+            .chunks_exact(3)
+            .all(|vector| planar_z_is_zero(vector[0], vector[1], vector[2]));
+    noise.then_some(raw)
 }
 
 fn decode_line_family(
@@ -6234,8 +5762,7 @@ fn decode_line_family(
     if let Some(geometry) = decode_line(payload, record_at)? {
         return Ok(Some((geometry, 12)));
     }
-    Ok(decode_compact_planar_line(payload, record_at)?
-        .map(|geometry| (geometry, COMPACT_PLANAR_LINE_VALUES)))
+    Ok(decode_compact_line(payload, record_at)?.map(|geometry| (geometry, COMPACT_LINE_VALUES)))
 }
 
 fn decode_line_values(
@@ -6340,75 +5867,49 @@ fn decode_line_components(
 }
 
 struct ParsedSketchRelationMember {
-    reference: crate::records::identity::Located<u32, usize>,
+    reference: cadmpeg_f3d_native::records::identity::Located<u32, usize>,
     relation_ordinal: u32,
 }
 
 struct ParsedSketchRelation {
     members: Vec<ParsedSketchRelationMember>,
-    auxiliary_references: Vec<crate::records::identity::Located<u32, usize>>,
+    auxiliary_references: Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
     owner_reference: u32,
     owner_reference_offset: usize,
     state: u64,
     state_offset: usize,
     entity_genesis: Option<u64>,
     class_members: RelationClassMembers,
-    return_members: Vec<crate::records::identity::Located<u32, usize>>,
+    return_members: Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
     final_byte: u8,
     parsed_end: usize,
 }
 
-/// Type GUID of the shared sketch-relation class, which adds no member of its
-/// own between the property block and `ParentNode`.
 const RELATION_TYPE_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
-/// Type GUID of the offset class, whose relations carry mask `0x2000000000`.
 const OFFSET_RELATION_TYPE_GUID: &str = "D3BD153B-EB8A-405E-9D29-69EE0C3D227C";
-/// Type GUID of the spline-group class, whose relations carry mask `0x80000000`.
 const SPLINE_RELATION_TYPE_GUID: &str = "73762C3B-82DC-4632-93B0-B8FE1CC5282F";
-/// Type GUID of the tangency class, whose relations carry mask `0x100`.
 const TANGENT_RELATION_TYPE_GUID: &str = "24DB790E-3DCD-4336-AFA3-6F119EF2239B";
-/// Type GUID of the circular-pattern class, mask `0x10000000`.
 const CIRCULAR_PATTERN_RELATION_TYPE_GUID: &str = "8269E861-0BB7-47E0-9911-5AE3EC475058";
-/// Type GUID of the rectangular-pattern class, mask `0x20000000`.
 const RECTANGULAR_PATTERN_RELATION_TYPE_GUID: &str = "40800FB9-C2BE-494E-A047-7D76E82B9F6C";
-/// Type GUID of the text-frame class, mask `0x10000000000`.
 const TEXT_FRAME_RELATION_TYPE_GUID: &str = "8B369926-123F-4F9D-878E-6D4C076128D3";
-/// Type GUID of the text-path class, mask `0x20000000000`.
 const TEXT_PATH_RELATION_TYPE_GUID: &str = "9D30FCDC-EA07-4141-93E2-918B1A59E962";
 
-/// A sketch-relation record class, named by the type GUID its segment's type
-/// table carries for the record's entity. The class fixes the members written
-/// between the property block and the base class's `ParentNode`. A class tag
-/// cannot name it: a tag is `256` plus an index into the segment's own type
-/// table, so one tag names different relation classes in different segments.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SketchRelationClass {
-    /// A class whose most-derived level adds no member: the shared relation
-    /// class, the offset class, and the spline-group class.
     Plain,
-    /// Three `u8` flags, each `0` or `1`.
     Tangent,
-    /// The angle-parameter reference, the count-parameter reference, the
-    /// evaluated f64 total angle in radians, the evaluated u32 instance count,
-    /// the pattern tables, and one `u8`.
     CircularPattern,
-    /// Three `u8` flags, a u32-counted run of references, the pattern tables,
-    /// and two direction clauses.
     RectangularPattern,
-    /// Two references.
     TextFrame,
     /// The text-entity reference, a u32 character count, and that many glyph
     /// blocks. `leading_flag` is the `u8` the class writes before the
     /// reference, which it does from class version 1.
     TextPath {
-        /// Whether the class version writes the leading `u8`.
         leading_flag: bool,
     },
 }
 
 impl SketchRelationClass {
-    /// The relation class `type_guid` names at class version `version`, or
-    /// `None` where the GUID is not a sketch-relation class.
     fn of(type_guid: &str, version: u32) -> Option<Self> {
         let matches = |known: &str| type_guid.eq_ignore_ascii_case(known);
         if matches(RELATION_TYPE_GUID)
@@ -6438,12 +5939,9 @@ impl SketchRelationClass {
     }
 }
 
-/// Largest plausible counted run inside a sketch relation; a larger count is a
-/// misparse rather than a record that owns that many members.
 // resource-cap: MAX_RELATION_RUN = 1
 const MAX_RELATION_RUN: usize = 4096;
 
-/// Serialized width selected by a sketch relation's leading-block member.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SketchRelationMaskWidth {
     U32,
@@ -6464,7 +5962,6 @@ impl SketchRelationMaskWidth {
     }
 }
 
-/// Read the relation's mask width from its leading-block presence member.
 pub(crate) fn relation_mask_width(record: &[u8]) -> Option<SketchRelationMaskWidth> {
     let (_, start) = lp_ascii_filtered_view(record, 15, 0..=256, u8::is_ascii_graphic)?;
     SketchRelationMaskWidth::from_leading_block(*record.get(start)?)
@@ -6477,10 +5974,10 @@ pub(crate) fn relation_mask_width(record: &[u8]) -> Option<SketchRelationMaskWid
 fn take_relation_reference(
     payload: &[u8],
     cursor: &mut usize,
-) -> Option<crate::records::identity::Located<u32, usize>> {
+) -> Option<cadmpeg_f3d_native::records::identity::Located<u32, usize>> {
     let at = *cursor;
     let reference = take_reference(payload, cursor)?;
-    Some(crate::records::identity::Located {
+    Some(cadmpeg_f3d_native::records::identity::Located {
         value: u32::try_from(reference.target()?).ok()?,
         offset: at + 1,
     })
@@ -6489,7 +5986,7 @@ fn take_relation_reference(
 #[derive(Clone, Copy)]
 enum AuxiliaryRelationReference {
     Absent,
-    Present(crate::records::identity::Located<u32, usize>),
+    Present(cadmpeg_f3d_native::records::identity::Located<u32, usize>),
 }
 
 impl AuxiliaryRelationReference {
@@ -6501,13 +5998,10 @@ impl AuxiliaryRelationReference {
     }
 }
 
-/// Take one reference member that the class may leave absent, recording it in
-/// the auxiliary run when it is present. An absent reference is one zero byte
-/// and names nothing, so it contributes no entry.
 fn take_auxiliary_relation_reference(
     payload: &[u8],
     cursor: &mut usize,
-    auxiliary_references: &mut Vec<crate::records::identity::Located<u32, usize>>,
+    auxiliary_references: &mut Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
 ) -> Option<AuxiliaryRelationReference> {
     let at = *cursor;
     let reference = take_reference(payload, cursor)?;
@@ -6515,7 +6009,7 @@ fn take_auxiliary_relation_reference(
         return Some(AuxiliaryRelationReference::Absent);
     };
     let value = u32::try_from(target).ok()?;
-    let located = crate::records::identity::Located {
+    let located = cadmpeg_f3d_native::records::identity::Located {
         value,
         offset: at + 1,
     };
@@ -6524,10 +6018,11 @@ fn take_auxiliary_relation_reference(
     Some(AuxiliaryRelationReference::Present(located))
 }
 
-/// Skip the two tables both pattern classes write after their own leading
-/// members: a u32-counted map whose entry is a u64 key, a u32 count, and that
-/// many u64 values; then a u32-counted run of u32.
-fn skip_pattern_tables(payload: &[u8], cursor: &mut usize) -> Option<usize> {
+/// The suppressed instance ordinals in the second of the two tables that both
+/// pattern classes write after their own leading members: a u32-counted map
+/// whose entry is a u64 key, a u32 count, and that many u64 values; then a
+/// u32-counted run of u32.
+fn take_suppressed_ordinals(payload: &[u8], cursor: &mut usize) -> Option<Vec<u32>> {
     let entries = usize::try_from(View::u32_le_at(payload, *cursor)?).ok()?;
     if entries > MAX_RELATION_RUN {
         return None;
@@ -6544,8 +6039,13 @@ fn skip_pattern_tables(payload: &[u8], cursor: &mut usize) -> Option<usize> {
     if ordinals > MAX_RELATION_RUN {
         return None;
     }
-    *cursor += 4 + ordinals * 4;
-    (*cursor <= payload.len()).then_some(ordinals)
+    *cursor += 4;
+    let mut suppressed = Vec::new();
+    for _ in 0..ordinals {
+        suppressed.push(View::u32_le_at(payload, *cursor)?);
+        *cursor += 4;
+    }
+    Some(suppressed)
 }
 
 #[derive(Clone, Copy)]
@@ -6556,7 +6056,6 @@ struct ParsedSketchPatternDirection {
     distance_parameter: Option<u32>,
 }
 
-/// What a sketch-relation subclass leaves behind after its own members.
 enum RelationClassMembers {
     Plain,
     Tangent,
@@ -6564,13 +6063,13 @@ enum RelationClassMembers {
         angle_parameter: Option<u32>,
         count_parameter: Option<u32>,
         evaluated_offset: usize,
-        has_suppression: bool,
+        suppressed: Vec<u32>,
     },
     Rectangular {
         flags: [u8; 3],
         reference_count: u32,
         clauses: [ParsedSketchPatternDirection; 2],
-        has_suppression: bool,
+        suppressed: Vec<u32>,
     },
     TextFrame {
         text_reference: Option<u32>,
@@ -6588,7 +6087,7 @@ fn parse_relation_class_members(
     payload: &[u8],
     cursor: &mut usize,
     class: SketchRelationClass,
-    auxiliary_references: &mut Vec<crate::records::identity::Located<u32, usize>>,
+    auxiliary_references: &mut Vec<cadmpeg_f3d_native::records::identity::Located<u32, usize>>,
 ) -> Result<Option<RelationClassMembers>, CodecError> {
     let parsed = (|| {
         macro_rules! take {
@@ -6600,7 +6099,6 @@ fn parse_relation_class_members(
             SketchRelationClass::Plain => RelationClassMembers::Plain,
             SketchRelationClass::Tangent => {
                 for _ in 0..3 {
-                    // A flag outside `{0, 1}` is a misparse, not a third state.
                     if !matches!(payload.get(*cursor)?, 0 | 1) {
                         return None;
                     }
@@ -6618,7 +6116,7 @@ fn parse_relation_class_members(
                 let count_parameter = take!()?.value();
                 let evaluated_offset = *cursor;
                 *cursor += 12;
-                let has_suppression = skip_pattern_tables(payload, cursor)? != 0;
+                let suppressed = take_suppressed_ordinals(payload, cursor)?;
                 if payload.get(*cursor)? != &0 {
                     return None;
                 }
@@ -6627,7 +6125,7 @@ fn parse_relation_class_members(
                     angle_parameter,
                     count_parameter,
                     evaluated_offset,
-                    has_suppression,
+                    suppressed,
                 }
             }
             SketchRelationClass::RectangularPattern => {
@@ -6645,7 +6143,7 @@ fn parse_relation_class_members(
                 for _ in 0..references {
                     take!()?;
                 }
-                let has_suppression = skip_pattern_tables(payload, cursor)? != 0;
+                let suppressed = take_suppressed_ordinals(payload, cursor)?;
                 let mut clauses = [ParsedSketchPatternDirection {
                     count_offset: 0,
                     count_parameter: None,
@@ -6664,7 +6162,7 @@ fn parse_relation_class_members(
                     flags,
                     reference_count,
                     clauses,
-                    has_suppression,
+                    suppressed,
                 }
             }
 
@@ -6681,7 +6179,7 @@ fn parse_relation_class_members(
                     Ok(None) => return None,
                     Err(error) => return Some(Err(error)),
                 };
-                auxiliary_references.push(crate::records::identity::Located {
+                auxiliary_references.push(cadmpeg_f3d_native::records::identity::Located {
                     value: text_reference,
                     offset: *cursor + 1,
                 });
@@ -6710,8 +6208,6 @@ fn parse_classed_sketch_relation(
     class: SketchRelationClass,
 ) -> Result<Option<ParsedSketchRelation>, CodecError> {
     let parsed = (|| {
-        // The record header is the LP-ASCII class tag, the u64 entity id, and the
-        // LP-ASCII record name; the member payload follows it.
         let (_, start) = lp_ascii_filtered_view(payload, 15, 0..=256, u8::is_ascii_graphic)?;
         let mask_width = SketchRelationMaskWidth::from_leading_block(*payload.get(start)?)?;
         let paired_run = mask_width.has_paired_member_run();
@@ -6733,10 +6229,9 @@ fn parse_classed_sketch_relation(
                 cursor += 4;
             }
         }
-        // The base class level opens with its property-block presence byte. The
-        // block is `u32 count` and that many `(key, type name, value)` triples;
-        // `EntityGenesis` is one such key.
-        let entity_genesis = read_property_block(payload, &mut cursor)?.find("EntityGenesis");
+        let properties = PropertyBlock::read(payload, cursor)?;
+        cursor = properties.end();
+        let entity_genesis = properties.unsigned("EntityGenesis");
         let mut auxiliary_references = Vec::new();
         let class_members = match parse_relation_class_members(
             payload,
@@ -6818,12 +6313,7 @@ fn parse_text_glyph_run(payload: &[u8], at: usize) -> Result<Option<TextGlyphRun
             if view.u32_le()? != 16 {
                 return None;
             }
-            let mut transform = [[0.0; 4]; 4];
-            for row in &mut transform {
-                for cell in row {
-                    *cell = view.f64_le()?;
-                }
-            }
+            let transform = take_matrix_rows(&mut view)?;
             transforms.push(SketchGlyphTransform::try_from(transform).ok()?);
         }
         Some(Ok((text_reference, transforms, view.position())))
@@ -6837,8 +6327,8 @@ fn marked_u32(bytes: &[u8], position: usize) -> Option<(u32, usize)> {
 }
 
 struct SketchReferenceList {
-    record_reference: crate::records::identity::Located<Option<u32>>,
-    references: Vec<crate::records::identity::Located<u32>>,
+    record_reference: cadmpeg_f3d_native::records::identity::Located<Option<u32>>,
+    references: Vec<cadmpeg_f3d_native::records::identity::Located<u32>>,
     end: usize,
 }
 
@@ -6885,14 +6375,14 @@ fn decode_reference_list(bytes: &[u8], position: usize) -> Option<SketchReferenc
         if references.len() == declared_count {
             return None;
         }
-        references.push(crate::records::identity::Located {
+        references.push(cadmpeg_f3d_native::records::identity::Located {
             value: reference,
             offset: u64_from_index(offset),
         });
         view = probe;
     }
     (references.len() == declared_count).then_some(SketchReferenceList {
-        record_reference: crate::records::identity::Located {
+        record_reference: cadmpeg_f3d_native::records::identity::Located {
             value: record_reference,
             offset: u64_from_index(position),
         },

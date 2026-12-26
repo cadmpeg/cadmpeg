@@ -6,10 +6,6 @@ use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 
 use crate::families::standard::decode::EmitStandardTopologyInputs;
-use crate::families::standard::topology::{
-    admitted::StandardTopology, BoundaryDraft, CoedgeUse, EdgeBoundaryLayout, EdgeRow,
-    FaceTopologyDraft, StandardTopologyDraft,
-};
 
 use super::*;
 
@@ -35,21 +31,15 @@ fn half_bounds(y: f64, z: f64) -> StandardFaceBounds {
     }
 }
 
-fn strip(boundary: [(usize, bool, usize, usize); 4]) -> FaceTopologyDraft {
-    let coedges = boundary
-        .map(|(edge_row, reversed, start_vertex, end_vertex)| CoedgeUse {
-            edge_row,
-            reversed,
-            start_vertex,
-            end_vertex,
-        })
-        .to_vec();
-    FaceTopologyDraft {
-        boundaries: vec![BoundaryDraft::new(coedges).expect("closed strip")],
-    }
+fn emit_strip(tilt: f64, strips: [bool; 2]) -> CadIr {
+    emit_sampled_strip(tilt, strips, &[])
 }
 
-fn emit_strip(tilt: f64, [first_strip, second_strip]: [bool; 2]) -> CadIr {
+fn emit_sampled_strip(
+    tilt: f64,
+    [first_strip, second_strip]: [bool; 2],
+    edge_samples: &[Option<Vec<Point3>>],
+) -> CadIr {
     let points = [
         [2.0, 0.0, 0.0],
         [-2.0, 0.0, 0.0],
@@ -125,46 +115,25 @@ fn emit_strip(tilt: f64, [first_strip, second_strip]: [bool; 2]) -> CadIr {
         line(7, 2),
     ];
     let edges = [[0, 1], [1, 3], [2, 3], [2, 0], [0, 4], [4, 5], [5, 1]];
-    let topology = StandardTopology::new(StandardTopologyDraft {
-        faces: vec![
-            if first_strip {
-                strip([
-                    (0, false, 0, 1),
-                    (1, false, 1, 3),
-                    (2, true, 3, 2),
-                    (3, false, 2, 0),
-                ])
-            } else {
-                FaceTopologyDraft {
-                    boundaries: Vec::new(),
-                }
-            },
-            FaceTopologyDraft {
-                boundaries: Vec::new(),
-            },
-            if second_strip {
-                strip([
-                    (0, true, 1, 0),
-                    (4, false, 0, 4),
-                    (5, false, 4, 5),
-                    (6, false, 5, 1),
-                ])
-            } else {
-                FaceTopologyDraft {
-                    boundaries: Vec::new(),
-                }
-            },
+    let boundary = |stored: bool, rows: [(usize, bool); 4]| {
+        if stored {
+            vec![rows.to_vec()]
+        } else {
+            Vec::new()
+        }
+    };
+    let topology = StandardTopology::new(
+        &[
+            boundary(first_strip, [(0, false), (1, false), (2, true), (3, false)]),
+            Vec::new(),
+            boundary(
+                second_strip,
+                [(0, true), (4, false), (5, false), (6, false)],
+            ),
         ],
-        edge_rows: edges
-            .iter()
-            .map(|&[a, b]| {
-                EdgeRow::new(1, vec![a, b], EdgeBoundaryLayout::CompleteBoundaryRun)
-                    .expect("valid row")
-            })
-            .collect(),
-        vertex_points: points.to_vec(),
-        logical_vertex_count: points.len(),
-    })
+        edges.to_vec(),
+        points.map(point).to_vec(),
+    )
     .expect("admitted strip topology");
     let mut annotations = AnnotationBuilder::new();
     crate::test_support::with_service_context(|ctx| {
@@ -182,10 +151,8 @@ fn emit_strip(tilt: f64, [first_strip, second_strip]: [bool; 2]) -> CadIr {
                 ],
                 surface_indices: &surface_indices,
                 supports: &supports,
-                edge_vertices: &edges
-                    .map(|pair| pair.map(|vertex| usize::try_from(vertex).expect("vertex index"))),
-                point_assignment: &[0, 1, 2, 3, 4, 5],
                 topology: &topology,
+                edge_samples,
                 native_edge_supports: &[None; 7],
                 limit_curve_bindings: &[None; 7],
                 limit_curves: &[],
@@ -216,6 +183,34 @@ fn cylindrical_arc_recovery_reverses_the_edge_and_its_occurrence() {
         "catia:standard:v#0"
     );
     assert_eq!(ir.geometry.coedges[0].sense, Sense::Reversed);
+}
+
+#[test]
+fn stored_samples_select_the_arc_before_the_strip_witness() {
+    let half = std::f64::consts::FRAC_1_SQRT_2 * 2.0;
+    let samples = [
+        Point3::new(half, half, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+        Point3::new(-half, half, 0.0),
+    ];
+    let ir = emit_sampled_strip(0.0, [true, false], &[Some(samples.to_vec())]);
+    let edge = &ir.geometry.edges[0];
+    let range = edge.param_range().expect("sampled arc").get();
+    let curve = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| Some(&curve.id) == edge.curve())
+        .expect("edge carrier");
+    let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry else {
+        panic!("solved circular carrier");
+    };
+    let middle = range[0].midpoint(range[1]);
+    let reference = *circle.frame().reference().as_raw();
+    let tangent = circle.frame().axis().as_raw().cross(reference);
+    let radial = reference.scale(middle.cos()) + tangent.scale(middle.sin());
+    assert!((range[1] - range[0] - PI).abs() < 1e-12);
+    assert!((radial.y - 1.0).abs() < 1e-12);
 }
 
 #[test]

@@ -13,11 +13,8 @@ use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
-use cadmpeg_ir::design::expr::{
-    self, BinaryOp, Expression, ExpressionDialect, ExpressionToken, Function, MulOp, Neutral, Node,
-    UnaryOp,
-};
+use cadmpeg_ir::design::edit::parameter_expression_matches;
+use cadmpeg_ir::design::expr::{self, Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
@@ -29,12 +26,12 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeConvertError;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
 
+use crate::formula::{tokens, Token};
 use crate::loss::NxLossCode;
 use crate::native::operation::Operation;
 
-/// One expression the design states, with the parameter id its record mints.
 struct Row {
     id: ParameterId,
     native_ref: String,
@@ -46,18 +43,11 @@ struct Row {
     cached_value: Option<FiniteReal>,
 }
 
-/// The parameters of a scope.
 pub(super) struct Parameters {
     pub(super) stated: Vec<DesignParameter>,
-    /// The parameters whose unit, or a name of whose formula, is unread.
     pub(super) unread: Vec<ParameterId>,
 }
 
-/// The parameters of the scope of `definition`, one per expression record,
-/// each placed by the record order of the one expression table that holds
-/// them. The owner is the record the expression names, and only when that
-/// record is a history feature; every other expression is a user parameter
-/// of the scope.
 pub(super) fn state(
     token: NativeToken,
     ir: &CadIr,
@@ -139,8 +129,9 @@ pub(super) fn state(
         let definition_expression = expression(&text, &declared, &resolve);
         let value = rows[index]
             .cached_value
-            .and_then(|value| stored_value(value, &declared))
-            .or_else(|| literal_value(&text, &declared));
+            .map(FiniteReal::get)
+            .or_else(|| literal(&text))
+            .and_then(|value| stored_value(value, &declared));
         let owner = owner_record.as_deref().and_then(|record| {
             let feature = FeatureId::mint(record).ok()?;
             history
@@ -177,7 +168,6 @@ pub(super) fn state(
     })
 }
 
-/// A parameter's declared quantity and unit, from its expression header.
 struct Declared {
     kind: ValueKind,
     unit: Option<Unit>,
@@ -193,7 +183,7 @@ fn declared(token: &str) -> Declared {
         token => token,
     };
     let quantity = declared_unit(token).and_then(|unit| {
-        let (_, quantity) = canonical(1.0, &unit)?;
+        let (_, quantity) = unit.canonical()?;
         Some((quantity, unit))
     });
     match quantity {
@@ -208,9 +198,6 @@ fn declared(token: &str) -> Declared {
     }
 }
 
-/// An NX unit token as a product of unit symbols: factors joined by `*`, a
-/// denominator after each `/`, a power after `^`, and an optional display
-/// label in parentheses.
 fn declared_unit(token: &str) -> Option<Unit> {
     let token = match token.split_once('(') {
         Some((head, label)) if label.ends_with(')') => head,
@@ -255,137 +242,30 @@ fn declared_unit(token: &str) -> Option<Unit> {
     (!factors.is_empty()).then_some(Unit(factors))
 }
 
-/// `value` in `unit` as the canonical value of its quantity.
-fn canonical(value: f64, unit: &Unit) -> Option<(f64, Quantity)> {
-    let literal = Node::Number {
-        value: NonNegativeReal::new(value)?,
-        unit: unit.clone(),
-    };
-    match cadmpeg_ir::design::edit::evaluate(&literal, &mut |_| None).ok()? {
-        Value::Number { value, quantity } => Some((value.get(), quantity)),
-        _ => None,
-    }
-}
-
-fn unit_of(symbol: UnitSymbol) -> Option<Unit> {
-    NonZeroI8::new(1).map(|power| Unit(vec![UnitFactor { symbol, power }]))
-}
-
-/// A formula that is one number: whether it is negated, and its magnitude.
-fn literal(text: &str) -> Option<(bool, f64)> {
+fn literal(text: &str) -> Option<f64> {
     let text = text.trim();
-    let (negated, digits) = match text.strip_prefix('-') {
-        Some(digits) => (true, digits.trim_start()),
-        None => (false, text),
-    };
+    let digits = text.strip_prefix('-').map_or(text, str::trim_start);
     if !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
         return None;
     }
-    Some((negated, digits.parse::<f64>().ok()?))
-}
-
-/// The stored value of a formula that is one number in the declared unit:
-/// the literal is its own value. The decoder states no value it evaluates
-/// from other expressions.
-fn literal_value(text: &str, declared: &Declared) -> Option<ParameterValue> {
-    let (negated, magnitude) = literal(text)?;
-    let (value, _) = canonical(magnitude, declared.unit.as_ref()?)?;
-    FiniteReal::new(if negated { -value } else { value }).map(ParameterValue::Number)
-}
-
-fn stored_value(value: FiniteReal, declared: &Declared) -> Option<ParameterValue> {
-    let value = value.get();
-    let (magnitude, _) = canonical(value.abs(), declared.unit.as_ref()?)?;
-    FiniteReal::new(if value < 0.0 { -magnitude } else { magnitude }).map(ParameterValue::Number)
-}
-
-/// A formula that is one number, in the unit the expression declares (§5.13:
-/// a literal that is the whole expression of a parameter whose unit the
-/// source declares is in that unit by the source's own statement).
-fn literal_tree(text: &str, declared: &Declared) -> Option<Node<ParameterRef>> {
-    let (negated, magnitude) = literal(text)?;
-    let number = Node::Number {
-        value: NonNegativeReal::new(magnitude)?,
-        unit: declared.unit.clone()?,
-    };
-    Some(if negated {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(number),
-        }
-    } else {
+    let number = digits.parse::<f64>().ok()?;
+    Some(if digits.len() == text.len() {
         number
+    } else {
+        -number
     })
 }
 
-/// One lexical token of NX formula text.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Token<'a> {
-    Number(&'a str),
-    Name(&'a str),
-    Mark(char),
-    Space(&'a str),
+fn stored_value(value: f64, declared: &Declared) -> Option<ParameterValue> {
+    let (factor, _) = declared.unit.as_ref()?.canonical()?;
+    FiniteReal::new(value * factor).map(ParameterValue::Number)
 }
 
-fn tokens(text: &str) -> Option<Vec<(usize, Token<'_>)>> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let start = at;
-        let byte = bytes[at];
-        let token = if byte.is_ascii_whitespace() {
-            while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
-            Token::Space(&text[start..at])
-        } else if byte.is_ascii_digit() || byte == b'.' {
-            while bytes
-                .get(at)
-                .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
-            {
-                at += 1;
-            }
-            if matches!(bytes.get(at), Some(b'e' | b'E'))
-                && bytes
-                    .get(at + 1)
-                    .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-'))
-            {
-                at += 2;
-                while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-                    at += 1;
-                }
-            }
-            Token::Number(&text[start..at])
-        } else if byte.is_ascii_alphabetic() || byte == b'_' {
-            while bytes
-                .get(at)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-            {
-                at += 1;
-            }
-            Token::Name(&text[start..at])
-        } else if matches!(byte, b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b',') {
-            at += 1;
-            Token::Mark(char::from(byte))
-        } else {
-            return None;
-        };
-        out.push((start, token));
-    }
-    Some(out)
-}
-
-/// Whether each name of a formula that is not the name of a function resolves.
 fn reads_names(text: &str, resolve: &impl Fn(&str) -> Option<(ParameterId, String)>) -> bool {
     let Some(lexed) = tokens(text) else {
         return false;
     };
-    let mut tokens = lexed
-        .iter()
-        .map(|(_, token)| *token)
-        .filter(|token| !matches!(token, Token::Space(_)))
-        .peekable();
+    let mut tokens = lexed.into_iter().map(|(_, token)| token).peekable();
     while let Some(token) = tokens.next() {
         let Token::Name(name) = token else {
             continue;
@@ -399,49 +279,41 @@ fn reads_names(text: &str, resolve: &impl Fn(&str) -> Option<(ParameterId, Strin
 
 /// The expression of a formula: the neutral tree where it translates, else
 /// the source text with each resolved name as a reference.
+///
+/// A formula that is one number is in the unit the expression declares
+/// (§5.13: a literal that is the whole expression of a parameter whose unit
+/// the source declares is in that unit by the source's own statement).
 fn expression(
     text: &str,
     declared: &Declared,
     resolve: &impl Fn(&str) -> Option<(ParameterId, String)>,
 ) -> Expression {
-    if let Some(neutral) =
-        literal_tree(text, declared).or_else(|| neutral(text, &declared.kind, resolve))
-    {
-        return Expression::Neutral(Neutral(neutral));
+    let tree = literal(text)
+        .and_then(|number| Node::literal(number, declared.unit.clone()?))
+        .or_else(|| neutral(text, &declared.kind, resolve));
+    if let Some(tree) = tree {
+        return Expression::Neutral(Neutral(tree));
     }
-    let mut tokens_out = Vec::new();
-    let mut pending = String::new();
-    let lexed = tokens(text);
-    let mut cursor = 0;
-    for (start, token) in lexed.iter().flatten() {
-        if let Token::Name(name) = token {
-            if let Some((id, _)) = resolve(name) {
-                pending.push_str(&text[cursor..*start]);
-                if !pending.is_empty() {
-                    tokens_out.push(ExpressionToken::Text(std::mem::take(&mut pending)));
-                }
-                tokens_out.push(ExpressionToken::Reference(reference(&id)));
-                cursor = start + name.len();
-            }
-        }
-    }
-    pending.push_str(&text[cursor..]);
-    if !pending.is_empty() {
-        tokens_out.push(ExpressionToken::Text(pending));
-    }
-    Expression::Source {
-        dialect: ExpressionDialect::Nx,
-        tokens: tokens_out,
-        unplaced: Vec::new(),
-    }
+    let placed = tokens(text)
+        .into_iter()
+        .flatten()
+        .filter_map(|(start, token)| {
+            let Token::Name(name) = token else {
+                return None;
+            };
+            let (id, _) = resolve(name)?;
+            Some((start..start + name.len(), reference(&id)))
+        });
+    Expression::source(ExpressionDialect::Nx, text, placed, [])
 }
 
-/// What a closing parenthesis ends in the canonical text.
 #[derive(Clone, Copy)]
 enum Group {
     Plain,
-    /// NX `deg(x)` returns the number `x · 180 / π`.
     Degrees,
+    /// The argument of `sin` or `cos`, from its place in the canonical text.
+    /// NX reads a dimensionless argument in degrees.
+    Angle(usize),
 }
 
 /// The neutral tree of a formula with no number that translates exactly and
@@ -453,22 +325,13 @@ fn neutral(
     kind: &ValueKind,
     resolve: &impl Fn(&str) -> Option<(ParameterId, String)>,
 ) -> Option<Node<ParameterRef>> {
-    let ValueKind::Quantity(expected) = kind else {
-        return None;
-    };
-    let lexed = tokens(text)?;
     let mut canonical = String::new();
     let mut refs = Vec::<ParameterRef>::new();
-    let mut quantities = Vec::new();
+    let mut kinds = Vec::<ValueKind>::new();
     let mut groups = Vec::new();
-    let mut tokens = lexed
-        .iter()
-        .map(|(_, token)| *token)
-        .filter(|token| !matches!(token, Token::Space(_)))
-        .peekable();
+    let mut tokens = tokens(text)?.into_iter().map(|(_, token)| token).peekable();
     while let Some(token) = tokens.next() {
         match token {
-            Token::Space(_) => {}
             Token::Number(_) => return None,
             Token::Name(name) if tokens.peek() == Some(&Token::Mark('(')) => {
                 tokens.next();
@@ -487,7 +350,10 @@ fn neutral(
                     _ => return None,
                 }
                 canonical.push('(');
-                groups.push(Group::Plain);
+                groups.push(match name {
+                    "sin" | "cos" => Group::Angle(canonical.len()),
+                    _ => Group::Plain,
+                });
             }
             Token::Name(name) => {
                 let (id, unit) = resolve(name)?;
@@ -496,7 +362,7 @@ fn neutral(
                     Some(index) => index,
                     None => {
                         refs.push(reference);
-                        quantities.push(quantity_of(&declared(&unit).kind));
+                        kinds.push(declared(&unit).kind);
                         refs.len() - 1
                     }
                 };
@@ -509,6 +375,15 @@ fn neutral(
             }
             Token::Mark(')') => match groups.pop()? {
                 Group::Plain => canonical.push(')'),
+                Group::Angle(start) => {
+                    let argument = expr::parse(&canonical[start..], &refs, &[]).ok()?;
+                    let number = ValueKind::Quantity(Quantity::REAL);
+                    if parameter_expression_matches(&argument, &number, &kind_of(&refs, &kinds)) {
+                        canonical.insert(start, '(');
+                        canonical.push_str(") * 1[deg]");
+                    }
+                    canonical.push(')');
+                }
                 Group::Degrees => canonical.push_str(") * 1[rad] / 1[deg])"),
             },
             Token::Mark(mark) => {
@@ -519,127 +394,19 @@ fn neutral(
         }
     }
     groups.is_empty().then_some(())?;
-    let mut tree = expr::parse(&canonical, &refs, &[]).ok()?;
-    let lookup = |reference: &ParameterRef| {
-        refs.iter()
-            .position(|known| known == reference)
-            .and_then(|index| quantities.get(index).copied().flatten())
-    };
-    (typed(&mut tree, &lookup)? == *expected).then_some(tree)
+    let tree = expr::parse(&canonical, &refs, &[]).ok()?;
+    let agrees = parameter_expression_matches(&tree, kind, &kind_of(&refs, &kinds));
+    agrees.then_some(tree)
 }
 
-fn quantity_of(kind: &ValueKind) -> Option<Quantity> {
-    match kind {
-        ValueKind::Quantity(quantity) => Some(*quantity),
-        _ => None,
+fn kind_of<'a>(
+    refs: &'a [ParameterRef],
+    kinds: &'a [ValueKind],
+) -> impl Fn(&ParameterRef) -> Option<&'a ValueKind> {
+    move |reference| {
+        let place = refs.iter().position(|known| known == reference)?;
+        kinds.get(place)
     }
-}
-
-/// The quantity of a translated tree under §5.13's operator rules. NX reads
-/// the argument of `sin` and `cos` in degrees, so a dimensionless argument
-/// becomes an angle in degrees.
-fn typed(
-    tree: &mut Node<ParameterRef>,
-    lookup: &dyn Fn(&ParameterRef) -> Option<Quantity>,
-) -> Option<Quantity> {
-    match tree {
-        Node::Number { unit, .. } => unit_quantity(unit),
-        Node::Constant(_) => Some(Quantity::REAL),
-        Node::Reference(reference) => lookup(reference),
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => typed(operand, lookup),
-        Node::Binary { op, left, right } => {
-            let a = typed(left, lookup)?;
-            let b = typed(right, lookup)?;
-            match op {
-                BinaryOp::Power if a == Quantity::REAL && b == Quantity::REAL => {
-                    Some(Quantity::REAL)
-                }
-                _ => None,
-            }
-        }
-        Node::Sum { first, rest } => {
-            let a = typed(first, lookup)?;
-            for (_, operand) in rest.iter_mut() {
-                (typed(operand, lookup)? == a).then_some(())?;
-            }
-            Some(a)
-        }
-        Node::Product { first, rest } => {
-            let mut held = typed(first, lookup)?;
-            for (op, operand) in rest.iter_mut() {
-                let b = typed(operand, lookup)?;
-                held = match op {
-                    MulOp::Multiply => combine(held, b, i8::checked_add),
-                    MulOp::Divide => combine(held, b, i8::checked_sub),
-                }?;
-            }
-            Some(held)
-        }
-        Node::Call { function, args } => match (function, args.as_mut_slice()) {
-            (Function::Sin | Function::Cos, [argument]) => {
-                let quantity = typed(argument, lookup)?;
-                if quantity == Quantity::REAL {
-                    let operand = std::mem::replace(argument, Node::Constant(expr::Constant::Pi));
-                    *argument = Node::mul(
-                        operand,
-                        MulOp::Multiply,
-                        Node::Number {
-                            value: NonNegativeReal::new(1.0)?,
-                            unit: unit_of(UnitSymbol::Deg)?,
-                        },
-                    );
-                } else if quantity != Quantity::ANGLE {
-                    return None;
-                }
-                Some(Quantity::REAL)
-            }
-            (Function::Sqrt, [argument]) => scale(typed(argument, lookup)?, 0.5),
-            (Function::Abs, [argument]) => typed(argument, lookup),
-            (Function::Min | Function::Max, [first, rest @ ..]) if !rest.is_empty() => {
-                let quantity = typed(first, lookup)?;
-                for argument in rest {
-                    (typed(argument, lookup)? == quantity).then_some(())?;
-                }
-                Some(quantity)
-            }
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn unit_quantity(unit: &Unit) -> Option<Quantity> {
-    canonical(1.0, unit).map(|(_, quantity)| quantity)
-}
-
-fn combine(a: Quantity, b: Quantity, op: fn(i8, i8) -> Option<i8>) -> Option<Quantity> {
-    Some(Quantity {
-        length: op(a.length, b.length)?,
-        mass: op(a.mass, b.mass)?,
-        angle: op(a.angle, b.angle)?,
-        time: op(a.time, b.time)?,
-    })
-}
-
-/// A quantity raised to `exponent`, where every scaled exponent is an
-/// integer.
-fn scale(quantity: Quantity, exponent: f64) -> Option<Quantity> {
-    let power = |value: i8| {
-        let scaled = f64::from(value) * exponent;
-        if scaled.fract() != 0.0 {
-            return None;
-        }
-        i8::try_from(cadmpeg_core::convert::truncate_f64_to_i32(scaled)?).ok()
-    };
-    Some(Quantity {
-        length: power(quantity.length)?,
-        mass: power(quantity.mass)?,
-        angle: power(quantity.angle)?,
-        time: power(quantity.time)?,
-    })
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {

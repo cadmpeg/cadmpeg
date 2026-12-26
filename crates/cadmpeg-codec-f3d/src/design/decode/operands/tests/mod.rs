@@ -16,6 +16,7 @@ mod recipes;
 mod registered_split_face_bounds;
 mod selection;
 mod split_groups;
+mod tail_marker;
 mod typed_profile;
 mod work_plane_references;
 mod work_plane_selections;
@@ -24,6 +25,7 @@ mod work_point;
 mod body_recipes;
 mod body_target_groups;
 mod loft_point_groups;
+mod past_datum_faces;
 mod slotted_face_targets;
 
 mod construction_paths;
@@ -31,3 +33,10 @@ mod construction_paths;
 mod multiple_profiles;
 mod point_data_references;
 mod text_selections;
+
+fn compact_identity(sketch: u64, point: u64) -> Vec<u8> {
+    let mut identity = vec![0; 10];
+    identity.extend_from_slice(&sketch.to_le_bytes());
+    identity.extend_from_slice(&point.to_le_bytes());
+    identity
+}

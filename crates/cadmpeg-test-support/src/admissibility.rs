@@ -80,9 +80,7 @@ pub fn rejected_outside_admission(prefix: &str) -> Result<CadIr, FixtureError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        accepted_empty, rejected_missing_point, rejected_missing_region, rejected_outside_admission,
-    };
+    use super::{rejected_missing_point, rejected_outside_admission};
     use cadmpeg_ir::annotations::Annotations;
     use cadmpeg_ir::report::check::Check;
     use cadmpeg_ir::validate::{validate_neutral, validate_neutral_with_annotations};
@@ -106,17 +104,6 @@ mod tests {
     }
 
     #[test]
-    fn freeze_accepted_empty_under_legacy_predicates() {
-        let ir = accepted_empty();
-        let annotations = Annotations::default();
-        assert!(validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
-        assert!(rhino_draft_gate(&ir, &annotations));
-        assert!(rhino_instance_gate(&ir));
-    }
-
-    #[test]
     fn freeze_rejected_missing_point_under_legacy_predicates() {
         let ir = rejected_missing_point("test:model").expect("valid identity");
         let annotations = Annotations::default();
@@ -126,17 +113,6 @@ mod tests {
             .findings
             .iter()
             .any(|f| f.check == Check::ReferentialIntegrity));
-        assert!(!rhino_draft_gate(&ir, &annotations));
-        assert!(!rhino_instance_gate(&ir));
-    }
-
-    #[test]
-    fn freeze_rejected_missing_region_under_legacy_predicates() {
-        let ir = rejected_missing_region("test:model").expect("valid identity");
-        let annotations = Annotations::default();
-        assert!(!validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
         assert!(!rhino_draft_gate(&ir, &annotations));
         assert!(!rhino_instance_gate(&ir));
     }

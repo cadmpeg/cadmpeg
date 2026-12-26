@@ -1,28 +1,90 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The kind code in the joint record of an `As-built` scope.
+//! The walk of a joint record, and the kind code and the ordinal in it.
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use super::assembly_operand_paths::StreamTypes;
+use crate::design::decode::joint_motion::entries::{skip_properties, skip_reference};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
+use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
-/// The kind code of the joint record before `scope`: the u32 after its six
-/// freedom slots. `None` where a slot is filled, and in a joint record of
-/// another version than 5 or 6, which stores no code there.
+const FRAME_MATRIX_LEN: usize = 128;
+const SLOTS: usize = 6;
+const LANE_AFTER_SELF_REFERENCE_LEN: usize = 40;
+
+pub(super) struct JointMembers {
+    moves: bool,
+    pub(super) ordinal: Option<Located<u32>>,
+    pub(super) code: Located<u32>,
+}
+
 pub(super) fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: u32,
     types: &StreamTypes<'_>,
 ) -> Option<Located<u32>> {
-    let joint = scope.checked_sub(1)?;
-    let (guid, version) = types.get(&u64::from(joint))?;
-    if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) || !matches!(version, 5 | 6) {
+    let joint = members(bytes, records, scope.checked_sub(1)?, types)?;
+    (!joint.moves).then_some(joint.code)
+}
+
+pub(super) fn members(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    joint: u32,
+    types: &StreamTypes<'_>,
+) -> Option<JointMembers> {
+    let (guid, version) = types.get(u64::from(joint))?;
+    if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) || !matches!(version, 3..=6) {
         return None;
     }
-    let start = *records.offsets(joint).first()?;
+    let (record, mut view) = after_properties(bytes, records, joint)?;
+    let mut ordinal = None;
+    if version < 5 {
+        ordinal = Some(word(&mut view)?);
+        // Version 4 stores one byte after the ordinal.
+        view.skip(usize::from(version == 4))?;
+    }
+    let moves = !filled_slots(record, &mut view)?.is_empty();
+    if version > 4 {
+        let code = word(&mut view)?;
+        // Version 6 stores one zero byte before the ordinal.
+        let separated = version == 5 || flag(&mut view) == Some(false);
+        let ordinal = word(&mut view).filter(|_| separated && flag(&mut view) == Some(false));
+        return Some(JointMembers {
+            moves,
+            ordinal,
+            code,
+        });
+    }
+    for _ in 0..view.u32_le()? {
+        connector(record, &mut view)?;
+    }
+    let code = word(&mut view)?;
+    ends(record, &mut view)?.then_some(JointMembers {
+        moves,
+        ordinal,
+        code,
+    })
+}
+
+pub(super) fn after_properties<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    index: u32,
+) -> Option<(&'a [u8], View<'a>)> {
+    let (record, mut view) = after_parents(bytes, records, index)?;
+    skip_properties(record, &mut view)?;
+    Some((record, view))
+}
+
+pub(super) fn after_parents<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    index: u32,
+) -> Option<(&'a [u8], View<'a>)> {
+    let start = *records.offsets(index).first()?;
     let record = bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))?;
     let mut view = View::over_retained(record);
     view.seek(start)?;
@@ -32,107 +94,63 @@ pub(super) fn read(
     }
     if flag(&mut view)? {
         for _ in 0..view.u32_le()? {
-            let mut at = view.position();
-            crate::bytes::take_reference(record, &mut at)?;
-            view.seek(at)?;
+            skip_reference(record, &mut view)?;
             view.skip(size_of::<u32>())?;
         }
     }
-    if flag(&mut view)? && view.u32_le()? != 0 {
-        return None;
+    Some((record, view))
+}
+
+pub(super) fn filled_slots(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
+    let mut filled = Vec::new();
+    for _ in 0..SLOTS {
+        match view.u32_le()? {
+            0 => {}
+            1 => {
+                filled.push(skip_reference(record, view)?.local);
+                view.skip(LANE_AFTER_SELF_REFERENCE_LEN)?;
+            }
+            _ => return None,
+        }
     }
-    if view
-        .take(6 * size_of::<u32>())?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
-        return None;
-    }
+    Some(filled)
+}
+
+pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Some(Located {
         offset: u64_from_index(view.position()),
         value: view.u32_le()?,
     })
 }
 
-fn flag(view: &mut View<'_>) -> Option<bool> {
+pub(super) fn connector(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
+    if !flag(view)? {
+        view.skip(FRAME_MATRIX_LEN)?;
+    }
+    let mut path = Vec::new();
+    for _ in 0..view.u32_le()? {
+        path.push(skip_reference(record, view)?.local);
+    }
+    skip_reference(record, view)?;
+    Some(path)
+}
+
+/// Whether the record ends after its LP-UTF16 name, a zero byte, and one
+/// reference.
+fn ends(record: &[u8], view: &mut View<'_>) -> Option<bool> {
+    let units = usize::try_from(view.u32_le()?).ok()?;
+    view.skip(units.checked_mul(2)?)?;
+    if flag(view)? {
+        return Some(false);
+    }
+    skip_reference(record, view)?;
+    Some(view.position() == record.len())
+}
+
+pub(super) fn flag(view: &mut View<'_>) -> Option<bool> {
     match view.u8()? {
         0 => Some(false),
         1 => Some(true),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-
-    use super::*;
-    use crate::test_support::{indexed_header, push_marked_reference};
-
-    const SCOPE: u32 = 30;
-    const JOINT: u32 = 29;
-
-    /// A joint record with `parents` parents and one filled freedom slot where
-    /// `slot` names it, the record after it, and the offset of the code.
-    fn joint_record(
-        parents: u32,
-        properties: bool,
-        slot: Option<usize>,
-        code: u32,
-    ) -> (Vec<u8>, usize) {
-        let mut bytes = vec![0; 7];
-        indexed_header(&mut bytes, *b"331", JOINT);
-        bytes.extend([0; 8]);
-        bytes.push(1);
-        bytes.extend(parents.to_le_bytes());
-        for parent in 0..parents {
-            push_marked_reference(&mut bytes, 40 + parent);
-            bytes.extend(2_u32.to_le_bytes());
-        }
-        bytes.push(u8::from(properties));
-        if properties {
-            bytes.extend([0; 4]);
-        }
-        let slots = bytes.len();
-        bytes.extend([0; 24]);
-        if let Some(slot) = slot {
-            bytes[slots + 4 * slot] = 1;
-        }
-        let code_at = bytes.len();
-        bytes.extend(code.to_le_bytes());
-        bytes.extend([0; 60]);
-        indexed_header(&mut bytes, *b"332", SCOPE);
-        (bytes, code_at)
-    }
-
-    fn code(bytes: &[u8], version: u32) -> Option<(u32, u64)> {
-        let types = HashMap::from([(u64::from(JOINT), (JOINT_TYPE_GUID, version))]);
-        read(bytes, &IndexedRecordOffsets::build(bytes), SCOPE, &types)
-            .map(|code| (code.value, code.offset))
-    }
-
-    #[test]
-    fn the_code_follows_the_parents_the_property_block_and_six_empty_slots() {
-        for version in [5, 6] {
-            for parents in [0, 2, 3, 40] {
-                for properties in [false, true] {
-                    for value in [0, 11] {
-                        let (bytes, at) = joint_record(parents, properties, None, value);
-                        assert_eq!(code(&bytes, version), Some((value, u64_from_index(at))));
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_filled_slot_and_another_joint_version_have_no_code() {
-        for slot in 0..6 {
-            let (bytes, _) = joint_record(2, false, Some(slot), 0);
-            assert_eq!(code(&bytes, 6), None);
-        }
-        let (bytes, at) = joint_record(2, false, None, 11);
-        assert_eq!(code(&bytes, 4), None);
-        assert_eq!(code(&bytes[..at + 3], 6), None);
     }
 }

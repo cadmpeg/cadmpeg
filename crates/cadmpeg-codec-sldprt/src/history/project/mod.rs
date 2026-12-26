@@ -2,13 +2,14 @@
 //! Identities and document records read from Keywords histories.
 
 use crate::records::{Feature, FeatureContent, FeatureHistory};
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::{AttributeId, PmiId};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::{self, Write};
+use std::fmt;
 
 use crate::history::classify::{is_custom_property, is_note, HistoryMetadata};
 use crate::records::FeatureSource;
@@ -33,7 +34,6 @@ const FEATURE_REFERENCE_PROPERTIES: &[&str] = &[
     "Profiles",
     "Guides",
     "Seeds",
-    crate::records::CIRCULAR_PATTERN_SEED_SOURCES,
     "Dependency",
     "Dependencies",
     "ParentFeatures",
@@ -57,7 +57,6 @@ pub(crate) fn source_lookup_key(source: FeatureSource) -> String {
     }
 }
 
-/// Whether the features of `history` are in the order of their source ids.
 pub(crate) fn source_ordered(history: &FeatureHistory) -> bool {
     history.features.iter().any(|feature| {
         feature.input_class.is_none()
@@ -67,7 +66,6 @@ pub(crate) fn source_ordered(history: &FeatureHistory) -> bool {
     })
 }
 
-/// The place of `feature` in its history.
 pub(crate) fn feature_ordinal(feature: &Feature, source_ordered: bool) -> u64 {
     source_ordered
         .then(|| feature.source_value().map(u64::from))
@@ -76,7 +74,6 @@ pub(crate) fn feature_ordinal(feature: &Feature, source_ordered: bool) -> u64 {
         .unwrap_or(u64::from(feature.ordinal))
 }
 
-/// The presentations of the standalone notes of `histories`.
 pub(crate) fn project_notes(
     histories: &[FeatureHistory],
 ) -> Result<Vec<PmiAnnotation>, CodecError> {
@@ -113,27 +110,10 @@ struct EncodedNativeKey<'a>(&'a str);
 
 impl fmt::Display for EncodedNativeKey<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
-        if self.0.is_empty() {
-            return formatter.write_str("%EMPTY");
-        }
-        for character in self.0.chars() {
-            if character == '%' || character == '#' || character.is_whitespace() {
-                let mut buffer = [0u8; 4];
-                for byte in character.encode_utf8(&mut buffer).as_bytes() {
-                    formatter.write_str("%")?;
-                    formatter.write_char(char::from(HEX[usize::from(byte >> 4)]))?;
-                    formatter.write_char(char::from(HEX[usize::from(byte & 0x0f)]))?;
-                }
-            } else {
-                formatter.write_char(character)?;
-            }
-        }
-        Ok(())
+        cadmpeg_ir::ids::IdentityKey::write_key_text(formatter, self.0)
     }
 }
 
-/// Project Keywords custom-property records into document-owned attributes.
 pub(crate) fn custom_property_attributes(
     histories: &[FeatureHistory],
 ) -> Result<Vec<SourceAttribute>, CodecError> {
@@ -177,26 +157,25 @@ pub(crate) struct SourceBinding<'a> {
 pub(crate) fn unique_source_bindings(
     history: &FeatureHistory,
 ) -> Result<HashMap<FeatureSource, Option<SourceBinding<'_>>>, CodecError> {
-    let mut bindings = HashMap::new();
     let metadata = HistoryMetadata::new(&history.features);
-    for feature in &history.features {
-        if metadata.contains(feature) {
-            continue;
-        }
-        let Some(source) = feature.source_id.filter(|_| feature.names_object()) else {
-            continue;
-        };
-        if let Some(existing) = bindings.get_mut(&source) {
-            *existing = None;
-            continue;
-        }
-        let binding = SourceBinding {
-            native: feature.id.as_str(),
-            neutral: neutral_feature_id(&feature.id)?,
-        };
-        bindings.insert(source, Some(binding));
-    }
-    Ok(bindings)
+    unique_index(
+        history
+            .features
+            .iter()
+            .filter(|feature| !metadata.contains(feature))
+            .filter_map(|feature| Some((feature.object_identity()?, feature))),
+    )
+    .into_iter()
+    .map(|(source, feature)| {
+        let binding = feature.map(|feature| {
+            Ok::<_, CodecError>(SourceBinding {
+                native: feature.id.as_str(),
+                neutral: neutral_feature_id(&feature.id)?,
+            })
+        });
+        Ok((source, binding.transpose()?))
+    })
+    .collect()
 }
 
 pub(crate) fn incomplete_history_reference_features(
@@ -255,7 +234,6 @@ pub(crate) fn incomplete_history_reference_features(
     Ok(incomplete)
 }
 
-/// Count the `KeyWords` identifiers that name history elements of more than one tag.
 pub(crate) fn tag_scoped_history_source_ids(histories: &[FeatureHistory]) -> usize {
     histories
         .iter()
@@ -273,11 +251,6 @@ pub(crate) fn tag_scoped_history_source_ids(histories: &[FeatureHistory]) -> usi
         .sum()
 }
 
-/// Duplicate source identities with the source spans that state them.
-///
-/// Each entry names a restated native `id` and the byte spans of the records
-/// carrying it, as retained on the history properties during decode, so the
-/// diagnostic retains the evidence instead of counting it.
 pub(crate) fn duplicate_history_source_diagnostics(histories: &[FeatureHistory]) -> Vec<String> {
     let mut diagnostics = Vec::new();
     for history in histories {
@@ -296,8 +269,6 @@ pub(crate) fn duplicate_history_source_diagnostics(histories: &[FeatureHistory])
     diagnostics
 }
 
-/// The feature source ids that the feature-reference properties of
-/// `properties` name, in property order.
 pub(crate) fn referenced_sources(
     properties: &BTreeMap<cadmpeg_core::text::NonBlankString, String>,
 ) -> impl Iterator<Item = &str> {
@@ -312,7 +283,6 @@ pub(crate) fn referenced_sources(
         .filter(|reference| !reference.is_empty())
 }
 
-/// The neutral identity of the native configuration record `native_id`.
 pub(crate) fn neutral_configuration_id(native_id: &str) -> Result<ConfigurationId, CodecError> {
     let key = native_id
         .strip_prefix("sldprt:history:configuration#")

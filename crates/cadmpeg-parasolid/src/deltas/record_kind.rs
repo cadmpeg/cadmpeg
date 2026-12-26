@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Named node kinds admitted by the deltas framing grammar.
 
-/// Named Parasolid node kind, independent of full-record payload form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum RecordKind {

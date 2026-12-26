@@ -31,7 +31,6 @@ impl Space for u8 {
     type Id = u32;
 }
 
-/// A field reader that adds one, so the probes show that it ran.
 fn successor<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     u32::deserialize(deserializer).map(|value| value + 1)
 }
@@ -148,7 +147,6 @@ probes! {
     }
 }
 
-/// What a reader makes of `text`: the value, or the refusal's message.
 fn read<T: DeserializeOwned + Debug>(text: &str) -> String {
     match serde_json::from_str::<T>(text) {
         Ok(value) => format!("ok {value:?}"),
@@ -156,7 +154,6 @@ fn read<T: DeserializeOwned + Debug>(text: &str) -> String {
     }
 }
 
-/// What a reader makes of the `serde_json::Value` of `text`.
 fn value<T: DeserializeOwned + Debug>(text: &str) -> String {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         return "no JSON value".to_owned();
@@ -167,7 +164,6 @@ fn value<T: DeserializeOwned + Debug>(text: &str) -> String {
     }
 }
 
-/// `outcome` without the position that a refusal states.
 fn without_position(outcome: &str) -> &str {
     let Some(at) = outcome.rfind(" at line ") else {
         return outcome;
@@ -185,9 +181,6 @@ fn without_position(outcome: &str) -> &str {
     }
 }
 
-/// Requires the two readers to agree on each input: read directly, read from
-/// a `Value`, and read as a field. With `positions` the refusals agree to the
-/// position; without it they agree on the message.
 fn agree<S, T>(inputs: &[&str], positions: bool)
 where
     S: DeserializeOwned + Debug,
@@ -409,7 +402,6 @@ fn an_extra_sequence_element_refuses_in_serde_json_words() {
     );
 }
 
-/// `levels` steps nested in each other around one empty step.
 fn nested_steps(levels: usize) -> String {
     let mut text = String::new();
     for _ in 0..levels {
@@ -422,7 +414,6 @@ fn nested_steps(levels: usize) -> String {
     text
 }
 
-/// `levels` folders nested in each other around one number.
 fn nested_folders(levels: usize) -> String {
     let mut text = String::new();
     for _ in 0..levels {

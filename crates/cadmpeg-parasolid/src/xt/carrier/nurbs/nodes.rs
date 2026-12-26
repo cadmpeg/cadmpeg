@@ -14,10 +14,6 @@ use crate::xmt::NonNullXmt;
 use crate::xt::lane::{finite_f64_bytes, ArrayValues, Payload};
 use std::collections::BTreeMap;
 
-/// The lanes of every B-spline node family, keyed as the decoders join them:
-/// knot arrays and descriptors by their own index, control points by the
-/// `data` index of the `B_SURFACE` or `B_CURVE` that names them, or by the
-/// `bspline_vertices` index when that `data` is null.
 pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<'a> {
     let mut by_index = BTreeMap::<(u16, u32), Option<Node<'_>>>::new();
     for node in primary.nodes() {
@@ -27,8 +23,6 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
             .or_insert(Some(node));
     }
     let node = |kind: u16, index: u32| by_index.get(&(kind, index)).copied().flatten();
-    // The typed accessors admit a field only when its effective schema
-    // declares a transmitted variable field of the lane's type.
     let reals = |node: &Node<'_>, name: &str| {
         let raw = bytes.get(node.numeric_lane_range(name, DataType::Real)?)?;
         finite_f64_bytes(raw)?;
@@ -95,7 +89,6 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
     }
 }
 
-/// Whether every B-spline node carries each field that the lanes read.
 pub(super) fn has_lane_fields(primary: &PrimaryRecords<'_>) -> bool {
     primary.nodes().all(|node| {
         lane_fields(node.kind())

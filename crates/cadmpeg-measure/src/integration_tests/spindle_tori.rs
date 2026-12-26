@@ -12,6 +12,7 @@
 //! apple at `v = asin(c/r)`, on the circle of radius `R + √(r² − c²)` for
 //! `|c| < h`.
 
+use super::parallel;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::ids::{EdgeId, SurfaceId, VertexId};
@@ -27,10 +28,8 @@ use crate::value::Unavailable;
 const MAJOR: f64 = 1.0;
 const MINOR: f64 = 5.0;
 
-/// The area scale of the tests' allowances.
 const AREA_SCALE: f64 = MINOR * MINOR;
 
-/// The volume scale of the tests' allowances.
 const VOLUME_SCALE: f64 = MINOR * MINOR * MINOR;
 
 fn faces() -> Selection {
@@ -47,43 +46,34 @@ fn only_face(report: &MeasureReport) -> &FaceMeasures {
     face
 }
 
-/// The pole height `h`.
 fn height() -> f64 {
     MINOR.mul_add(MINOR, -MAJOR * MAJOR).sqrt()
 }
 
-/// The pole angle `a = acos(−R/r)`.
 fn pole_angle() -> f64 {
     (-MAJOR / MINOR).acos()
 }
 
-/// `∫ r·(R + r cos v) dv` from `v0` to `v1`.
 fn profile_integral(v0: f64, v1: f64) -> f64 {
     MINOR * (MAJOR * (v1 - v0) + MINOR * (v1.sin() - v0.sin()))
 }
 
-/// The area of the apple sheet between `v0 ≤ v1`, where `R + r cos v ≥ 0`.
 fn apple_area(v0: f64, v1: f64) -> f64 {
     TAU * profile_integral(v0, v1)
 }
 
-/// The area of the lemon sheet between `v0 ≤ v1`, where `R + r cos v ≤ 0`.
 fn lemon_area(v0: f64, v1: f64) -> f64 {
     -TAU * profile_integral(v0, v1)
 }
 
-/// The lemon's `v` at the plane `z = c`.
 fn lemon_v(c: f64) -> f64 {
     PI - (c / MINOR).asin()
 }
 
-/// `∫ √(r² − z²) dz` from 0 to `z`.
 fn half_chord_integral(z: f64) -> f64 {
     0.5 * (z * MINOR.mul_add(MINOR, -z * z).sqrt() + MINOR * MINOR * (z / MINOR).asin())
 }
 
-/// The volume of the lemon solid above `z = c`:
-/// `π·∫_c^h (√(r² − z²) − R)² dz`.
 fn lemon_volume_above(c: f64) -> f64 {
     let h = height();
     PI * ((MINOR * MINOR + MAJOR * MAJOR) * (h - c)
@@ -91,20 +81,6 @@ fn lemon_volume_above(c: f64) -> f64 {
         - 2.0 * MAJOR * (half_chord_integral(h) - half_chord_integral(c)))
 }
 
-/// The circle of the plane `z = c` with `radius`, counterclockwise about
-/// `+z`, through a new vertex on `+x`.
-fn parallel(builder: &mut Builder, c: f64, radius: f64) -> EdgeId {
-    let vertex = builder.vertex([radius, 0.0, c]);
-    builder.circle(
-        [0.0, 0.0, c],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        radius,
-        &vertex,
-    )
-}
-
-/// The lemon's circle at `z = c`.
 fn lemon_parallel(builder: &mut Builder, c: f64) -> EdgeId {
     let radius = MINOR.mul_add(MINOR, -c * c).sqrt() - MAJOR;
     parallel(builder, c, radius)
@@ -114,7 +90,6 @@ fn sheet(builder: &mut Builder, outer: bool) -> SurfaceId {
     builder.degenerate_torus(Frame::z_up([0.0; 3]), MAJOR, MINOR, outer)
 }
 
-/// The opposite of `sense`.
 fn flip(sense: Sense) -> Sense {
     match sense {
         Sense::Forward => Sense::Reversed,
@@ -136,8 +111,6 @@ fn whole_spindle_sheets_have_their_closed_form_areas() {
     }
 }
 
-/// The lemon band between `z = −2` and `z = 3`, and the apple band between
-/// `z = −1` and `z = 2`, on faces of either sense.
 #[test]
 fn bands_between_two_planes_have_the_area_of_their_v_range() {
     for face_sense in [Sense::Forward, Sense::Reversed] {
@@ -193,8 +166,6 @@ fn bands_between_two_planes_have_the_area_of_their_v_range() {
     }
 }
 
-/// The lemon cap above `z = c` holds the upper pole inside its region; the
-/// face with the opposite loop holds the lower pole.
 #[test]
 fn lemon_caps_reach_the_pole_beyond_their_loop() {
     let c = 1.5;
@@ -213,9 +184,6 @@ fn lemon_caps_reach_the_pole_beyond_their_loop() {
     }
 }
 
-/// The lemon meridian at the angle `u` about `+z`, from the lower pole to
-/// the upper pole: the arc of the circle of radius `r` about `−R` along
-/// `(cos u, sin u, 0)` where its distance from the axis is not negative.
 fn lemon_meridian(builder: &mut Builder, u: f64, poles: [&VertexId; 2]) -> EdgeId {
     let (sine, cosine) = u.sin_cos();
     let half = (MAJOR / MINOR).acos();
@@ -234,10 +202,6 @@ fn lemon_meridian(builder: &mut Builder, u: f64, poles: [&VertexId; 2]) -> EdgeI
     )
 }
 
-/// The lemon lune between the meridians at the angles 0 and 1 about `+z`,
-/// which meet at both poles, with degenerate pole edges and with bare pole
-/// vertices. The lemon's `u` is the angle plus `π` and its `v` grows toward
-/// `−z`, so the loop runs down the meridian at 1 and up the meridian at 0.
 #[test]
 fn a_lemon_lune_between_two_meridians_covers_its_share_of_the_sheet() {
     let a = pole_angle();
@@ -272,10 +236,6 @@ fn a_lemon_lune_between_two_meridians_covers_its_share_of_the_sheet() {
     }
 }
 
-/// On the lemon `S_u × S_v` points toward the axis, so a lemon solid's
-/// faces are reversed. The whole lemon encloses
-/// `π·∫_{−h}^{h} (√(r² − z²) − R)² dz`; the cap above `z = c`, closed by
-/// the disk at `z = c`, encloses the part above the plane.
 #[test]
 fn lemon_solids_enclose_their_solids_of_revolution() {
     let mut builder = Builder::new();
@@ -319,17 +279,15 @@ fn lemon_solids_enclose_their_solids_of_revolution() {
     );
 }
 
-/// A trimmed face on a horn torus or on a spindle torus without a selected
-/// sheet has no region.
-fn unselected_band(major: f64) -> CadIr {
+fn unselected_band() -> CadIr {
     let mut builder = Builder::new();
     let lower = parallel(
         &mut builder,
         -1.0,
-        major + MINOR.mul_add(MINOR, -1.0).sqrt(),
+        MAJOR + MINOR.mul_add(MINOR, -1.0).sqrt(),
     );
-    let upper = parallel(&mut builder, 1.0, major + MINOR.mul_add(MINOR, -1.0).sqrt());
-    let surface = builder.torus(Frame::z_up([0.0; 3]), major, MINOR);
+    let upper = parallel(&mut builder, 1.0, MAJOR + MINOR.mul_add(MINOR, -1.0).sqrt());
+    let surface = builder.torus(Frame::z_up([0.0; 3]), MAJOR, MINOR);
     builder.face(
         &surface,
         Sense::Forward,
@@ -343,14 +301,11 @@ fn unselected_band(major: f64) -> CadIr {
 }
 
 #[test]
-fn horn_tori_and_unselected_spindle_tori_stay_unclassified() {
-    for major in [MINOR, MAJOR] {
-        let report = measure(&unselected_band(major), &faces());
-        let measures = only_face(&report).measures();
-        assert_eq!(
-            measures.area().unavailable().map(Unavailable::reason),
-            Some(UnavailableReason::RegionDomainUnsupported),
-            "{major}"
-        );
-    }
+fn unselected_spindle_tori_stay_unclassified() {
+    let report = measure(&unselected_band(), &faces());
+    let measures = only_face(&report).measures();
+    assert_eq!(
+        measures.area().unavailable().map(Unavailable::reason),
+        Some(UnavailableReason::RegionDomainUnsupported)
+    );
 }

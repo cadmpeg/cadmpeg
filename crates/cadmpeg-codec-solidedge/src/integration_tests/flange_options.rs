@@ -9,7 +9,7 @@ use cadmpeg_ir::design::options::NativeOption;
 
 const EPS_VALUE: f64 = 1e-9;
 fn decode(specs: &[FlangeSpec]) -> DecodeResult {
-    super::decode(crate::test_support::flange_document(specs, &[]))
+    crate::test_support::decode(crate::test_support::flange_document(specs, &[]))
 }
 fn codes(result: &DecodeResult) -> Vec<String> {
     result

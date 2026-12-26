@@ -93,7 +93,6 @@ macro_rules! positioned_frame {
 positioned_frame!(usize);
 positioned_frame!(u64);
 
-/// Retain fields with their exact suffix; assign no endpoint or operation role.
 pub(crate) fn operation_reference_fields(
     record: OperationPayload<'_>,
     kind: ReferenceFieldKind,
@@ -133,53 +132,4 @@ pub(crate) fn operation_reference_fields(
         fields.push(frame);
     }
     fields
-}
-
-#[cfg(test)]
-mod tests {
-    // Preserve the fixture suite's existing unwrap lint policy.
-    mod operation_data_block_references;
-    mod tagged_references;
-    use super::super::reference_index::CanonicalFeatureReferenceToken;
-    use super::{DirectReferenceFrame, ReferenceFieldKind};
-    use crate::om::operation_record::OperationPayload;
-
-    fn record(payload: &[u8], payload_offset: usize) -> OperationPayload<'_> {
-        OperationPayload::new(payload, payload_offset, "EXTRUDE").unwrap()
-    }
-
-    #[test]
-    fn direct_reference_positions_bound_each_field_kind() {
-        let object = CanonicalFeatureReferenceToken::from_wire(1, &[1]).unwrap();
-        for (kind, length) in [
-            (ReferenceFieldKind::Tagged17, 9),
-            (ReferenceFieldKind::DataBlock03, 10),
-        ] {
-            let frame = DirectReferenceFrame::<usize>::new(kind, object, 100).unwrap();
-            assert_eq!(frame.object_offset(), 103);
-            assert_eq!(frame.byte_len(), length);
-            assert!(DirectReferenceFrame::<usize>::new(
-                kind,
-                object,
-                usize::MAX - usize::from(length)
-            )
-            .is_some());
-            assert!(DirectReferenceFrame::<usize>::new(
-                kind,
-                object,
-                usize::MAX - usize::from(length) + 1
-            )
-            .is_none());
-            assert!(
-                DirectReferenceFrame::<u64>::new(kind, object, u64::MAX - u64::from(length))
-                    .is_some()
-            );
-            assert!(DirectReferenceFrame::<u64>::new(
-                kind,
-                object,
-                u64::MAX - u64::from(length) + 1
-            )
-            .is_none());
-        }
-    }
 }

@@ -49,17 +49,14 @@ use crate::report::{NormalReading, RegionRule, Witness, WitnessKind};
 use crate::tolerance::TANGENT_WITNESS_ANGLE;
 use crate::MIN_PARALLEL_ITEMS;
 
-/// What the witness passes read.
 pub(crate) struct WitnessInput<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) pass: &'a PassAllowance,
     pub(crate) eval: Eval<'a, 'ir>,
-    /// The placement of each body.
     pub(crate) placements: &'a FastMap<&'ir str, Outcome<Placement>>,
 }
 
-/// The sign of an oriented normal reading.
 fn sign(reading: NormalReading) -> f64 {
     match reading {
         NormalReading::Reversed => -1.0,
@@ -67,8 +64,7 @@ fn sign(reading: NormalReading) -> f64 {
     }
 }
 
-/// Whether a face's reading is established.
-fn established(result: &FaceResult<'_>) -> bool {
+pub(crate) fn established(result: &FaceResult<'_>) -> bool {
     match result.verdict {
         Verdict::Confirmed => true,
         Verdict::Settled => {
@@ -79,25 +75,23 @@ fn established(result: &FaceResult<'_>) -> bool {
     }
 }
 
-/// One edge's vote on a face's declared reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Vote {
     Agree,
     Disagree,
 }
 
-/// The votes the witness passes computed, by edge and by the two faces in
-/// the order the vote reads them, with the work each charged.
-type Votes<'ir> = FastMap<VoteKey<'ir>, (Option<Vote>, usize)>;
+type Votes<'ir> = FastMap<VoteKey<'ir>, KnownVote>;
 
-/// An edge and the two faces it votes on, in the order the vote reads them.
+struct KnownVote {
+    vote: Option<Vote>,
+    due: usize,
+}
+
 type VoteKey<'ir> = (&'ir str, &'ir str, &'ir str);
 
-/// One face side of a vote: its chart, allowance and declared normal sign.
 type Side<'ir> = (Chart<'ir>, f64, f64);
 
-/// The unit oriented normal of a face at a model point, or `None` at a
-/// singular point or where the point does not invert onto the chart.
 fn normal(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -108,8 +102,7 @@ fn normal(
     if chart.singular_at(point, alpha) {
         return Ok(None);
     }
-    let Some(([u, v], partials)) = chart.invert_with_partials_charged(eval, point, None, alpha)?
-    else {
+    let Some(([u, v], partials)) = chart.invert_with_partials(eval, point, None, alpha)? else {
         return Ok(None);
     };
     let partials = match partials {
@@ -125,8 +118,6 @@ fn normal(
 }
 
 impl<'ir> WitnessInput<'_, 'ir> {
-    /// Settle every unconfirmed face that a tangent edge or its shell's
-    /// sign decides.
     pub(crate) fn run(
         &self,
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
@@ -157,21 +148,12 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(())
     }
 
-    /// Keep the votes that `tangent` asks of `pending` faces against their
-    /// neighbours established now, computed on worker threads while the pass
-    /// can fund a full face slice. Each vote runs under a full face slice
-    /// from the context's current state; a vote whose slice or session
-    /// refused nothing is kept, and `vote_of` repays its work exactly where
-    /// computing it again would charge it.
     fn prefill_tangent_votes(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
         pending: &[&'ir str],
         votes: &mut Votes<'ir>,
     ) {
-        // A pass short of a full face slice repays only the prefilled votes
-        // that fit what it has left, and a spent pass none; every vote it
-        // cannot repay is computed again.
         if self.pass.remaining() < self.pass.face_limit() {
             return;
         }
@@ -198,20 +180,22 @@ impl<'ir> WitnessInput<'_, 'ir> {
                     index,
                     work: &slice,
                 };
-                let (vote, units) = slice.charged(ctx, || settle(edge_vote(&eval, edge, sides)));
+                let vote = settle(edge_vote(&eval, edge, sides));
                 Some(
                     vote.ok()
-                        .zip(units)
-                        .map(|(vote, units)| (*key, vote, units)),
+                        .filter(|_| slice.refused_nothing(ctx))
+                        .map(|vote| {
+                            let known = KnownVote {
+                                vote: vote.unwrap_or_default(),
+                                due: slice.slice().consumed(),
+                            };
+                            (*key, known)
+                        }),
                 )
             });
-        for (key, vote, units) in computed.into_iter().flatten() {
-            votes.insert(key, (vote.unwrap_or_default(), units));
-        }
+        votes.extend(computed.into_iter().flatten());
     }
 
-    /// The votes `face_id` asks: one per edge it shares with an established
-    /// face, in the order of its boundary coedges, with the two faces' sides.
     fn asked_votes<'s>(
         &'s self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -261,22 +245,15 @@ impl<'ir> WitnessInput<'_, 'ir> {
         asked
     }
 
-    /// The tangent-edge verdict of one unconfirmed face, if its edges vote.
     fn tangent(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
         face_id: &'ir str,
         votes: &mut Votes<'ir>,
     ) -> Result<Option<(Verdict, Witness)>, ResourceLimit> {
-        let asked = self.asked_votes(faces, face_id);
-        let slice = self.pass.face_slice();
-        let eval = Eval {
-            work: &slice,
-            ..self.eval
-        };
         let mut cast: Vec<(&'ir str, Vote)> = Vec::new();
-        for (key, edge, sides) in asked {
-            if let Some(vote) = vote_of(votes, &eval, key, edge, &sides)? {
+        for (key, edge, sides) in self.asked_votes(faces, face_id) {
+            if let Some(vote) = self.vote_of(votes, key, edge, &sides)? {
                 cast.push((key.0, vote));
             }
         }
@@ -302,8 +279,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         }))
     }
 
-    /// Settle the unconfirmed faces of one sphere that their shared edges
-    /// link. Returns whether any face settled.
     fn shared_spheres(
         &self,
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
@@ -388,8 +363,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         Ok(settled)
     }
 
-    /// The other face of a non-seam edge that exactly two coedges with
-    /// opposite senses use.
     fn opposite_face(
         &self,
         face_id: &str,
@@ -409,7 +382,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         (other_face != face_id).then_some(other_face)
     }
 
-    /// The vote of an edge on two faces under their declared normals.
     fn linked_vote(
         &self,
         votes: &mut Votes<'ir>,
@@ -424,11 +396,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         ) else {
             return Ok(None);
         };
-        let slice = self.pass.face_slice();
-        let eval = Eval {
-            work: &slice,
-            ..self.eval
-        };
         let sides = [
             (
                 chart,
@@ -441,11 +408,36 @@ impl<'ir> WitnessInput<'_, 'ir> {
                 sign(second.row.orientation.declared_normal),
             ),
         ];
-        vote_of(votes, &eval, key, edge, &sides)
+        self.vote_of(votes, key, edge, &sides)
     }
 
-    /// Settle the one unconfirmed face of each closed shell whose other
-    /// faces are established, by the sign of the shell's volume.
+    fn vote_of(
+        &self,
+        votes: &mut Votes<'ir>,
+        key: VoteKey<'ir>,
+        edge: &EdgeGeometry<'_>,
+        sides: &[Side<'_>; 2],
+    ) -> Result<Option<Vote>, ResourceLimit> {
+        if let Some(known) = votes.get_mut(&key) {
+            if known.due <= self.pass.remaining() && self.pass.charge_committed(known.due) {
+                known.due = 0;
+            }
+            if known.due == 0 {
+                return Ok(known.vote);
+            }
+        }
+        let slice = self.pass.face_slice();
+        let eval = Eval {
+            work: &slice,
+            ..self.eval
+        };
+        let vote = settle(edge_vote(&eval, edge, sides))?.unwrap_or_default();
+        if slice.refused_nothing(eval.ctx) {
+            votes.insert(key, KnownVote { vote, due: 0 });
+        }
+        Ok(vote)
+    }
+
     fn shell_signs(&self, faces: &mut FastMap<&'ir str, FaceResult<'ir>>) {
         let mut shells: BTreeSet<&'ir str> = BTreeSet::new();
         for (id, result) in faces.iter() {
@@ -496,7 +488,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
         }
     }
 
-    /// The shell-sign verdict of a shell's one unconfirmed face.
     fn shell_sign(
         &self,
         faces: &FastMap<&'ir str, FaceResult<'ir>>,
@@ -553,7 +544,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
     }
 }
 
-/// The representative of a face's linked group.
 fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir str {
     let mut current = face;
     while let Some(parent) = groups.get(current).filter(|parent| **parent != current) {
@@ -562,7 +552,6 @@ fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir 
     current
 }
 
-/// Whether two faces rest on one sphere within their boundary allowances.
 fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
     let (Some(Chart::Sphere(a)), Some(Chart::Sphere(b))) = (&first.chart, &second.chart) else {
         return false;
@@ -571,7 +560,6 @@ fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
     a.center.distance(b.center) <= allowance && (a.radius.abs() - b.radius.abs()).abs() <= allowance
 }
 
-/// The reading the total area of linked faces of one sphere leaves.
 fn shared_sphere_verdict(
     faces: &FastMap<&str, FaceResult<'_>>,
     members: &[&str],
@@ -603,33 +591,6 @@ fn shared_sphere_verdict(
     }
 }
 
-/// The vote of `key`'s edge, reused from `votes` when the slice can pay the
-/// work it charged, else computed and kept.
-fn vote_of<'ir>(
-    votes: &mut Votes<'ir>,
-    eval: &Eval<'_, '_>,
-    key: (&'ir str, &'ir str, &'ir str),
-    edge: &EdgeGeometry<'_>,
-    sides: &[Side<'_>; 2],
-) -> Result<Option<Vote>, ResourceLimit> {
-    if let Some(&(vote, units)) = votes.get(&key) {
-        if eval.work.repay(eval.ctx, units) {
-            return Ok(vote);
-        }
-    }
-    let (vote, units) = eval
-        .work
-        .charged(eval.ctx, || settle(edge_vote(eval, edge, sides)));
-    let vote = vote?.unwrap_or_default();
-    if let Some(units) = units {
-        votes.insert(key, (vote, units));
-    }
-    Ok(vote)
-}
-
-/// The vote of one edge: its two vertices and its midpoint, each with both
-/// faces' oriented normals. A singular point is skipped except the
-/// midpoint, which every vote needs.
 fn edge_vote(
     eval: &Eval<'_, '_>,
     edge: &EdgeGeometry<'_>,
@@ -664,4 +625,84 @@ fn edge_vote(
     } else {
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::topology::{BodyKind, Sense};
+
+    use super::{KnownVote, Vote, WitnessInput};
+    use crate::budget::PassAllowance;
+    use crate::canonical::placement::Placement;
+    use crate::canonical::Carrier;
+    use crate::context::{Eval, Work};
+    use crate::edges::measure_edge;
+    use crate::fast_map;
+    use crate::owners::Owners;
+    use crate::test_support::builders::{service_context, Builder};
+
+    #[test]
+    fn a_vote_charges_its_work_at_its_first_ask_whichever_thread_did_it() {
+        let mut builder = Builder::new();
+        let start = builder.vertex([0.25, 0.5, 0.0]);
+        let end = builder.vertex([0.75, 0.5, 0.0]);
+        let line = builder.line(&start, &end);
+        let knots = || (1, vec![0.0, 0.0, 1.0, 1.0]);
+        let rows = [0.0, 1.0].map(|x| [0.0, 1.0].map(|y| ([x, y, 0.0], 1.0)).to_vec());
+        let patch = builder.nurbs(knots(), knots(), &rows);
+        builder.face(
+            &patch,
+            Sense::Forward,
+            &[vec![(line, Sense::Forward)]],
+            false,
+        );
+        let ir = builder.finish(BodyKind::Sheet);
+        let owners = Owners::new(&ir);
+        let ctx = service_context();
+        let edges_pass = PassAllowance::new(1 << 30);
+        let edges_slice = edges_pass.edge_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &edges_slice,
+        };
+        let record = &ir.geometry.edges[0];
+        let identity = Placement::identity();
+        let edge = measure_edge(&eval, &owners, record, &Ok(identity), Work::Row).unwrap();
+        let surface = owners.surface(patch.as_str()).unwrap();
+        let carrier = Carrier::resolve_in(&owners, surface, identity).unwrap();
+        let chart = carrier.chart().unwrap();
+        let sides = [1.0e-6; 2].map(|alpha| (chart.clone(), alpha, 1.0));
+        let key = (record.id.as_str(), "first", "second");
+        let (edges, placements) = (fast_map(), fast_map());
+        let ask_twice = |allowance: usize, known: Option<KnownVote>| {
+            let mut votes = fast_map();
+            votes.extend(known.map(|known| (key, known)));
+            [(); 2].map(|()| {
+                let pass = PassAllowance::new(allowance);
+                let input = WitnessInput {
+                    owners: &owners,
+                    edges: &edges,
+                    pass: &pass,
+                    eval,
+                    placements: &placements,
+                };
+                let vote = input.vote_of(&mut votes, key, &edge, &sides).unwrap();
+                (vote, pass.used(), pass.exhausted())
+            })
+        };
+
+        let [(vote, work, exhausted), again] = ask_twice(1 << 30, None);
+        assert_eq!((vote, exhausted), (Some(Vote::Agree), false));
+        assert!(work > 0);
+        assert_eq!(again, (vote, 0, false));
+        for allowance in [0, 1, work - 1, work, 1 << 30] {
+            let ahead = KnownVote { vote, due: work };
+            assert_eq!(
+                ask_twice(allowance, Some(ahead)),
+                ask_twice(allowance, None),
+                "{allowance}"
+            );
+        }
+    }
 }

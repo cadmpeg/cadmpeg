@@ -29,7 +29,6 @@ impl SabBuilder {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         let mut out = Self { bytes };
-        // 0: asmheader
         out.ident(0x0d, "asmheader");
         out.ref_(-1);
         out.long(-1);
@@ -89,69 +88,48 @@ impl SabBuilder {
         self.bytes.push(0x11);
     }
 
-    fn body(&mut self, lump: i32) {
-        self.ident(0x0d, "body");
+    fn topology(&mut self, name: &str, refs: &[i32]) {
+        self.ident(0x0d, name);
         self.ref_(-1);
         self.long(-1);
-        for v in [-1, lump, -1, -1] {
-            self.ref_(v);
+        for value in refs {
+            self.ref_(*value);
         }
+    }
+
+    fn body(&mut self, lump: i32) {
+        self.topology("body", &[-1, lump, -1, -1]);
         self.end();
     }
 
     fn lump(&mut self, shell: i32, body: i32) {
-        self.ident(0x0d, "lump");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, -1, shell, body] {
-            self.ref_(v);
-        }
+        self.topology("lump", &[-1, -1, shell, body]);
         self.end();
     }
 
     fn shell(&mut self, first_face: i32, lump: i32) {
-        self.ident(0x0d, "shell");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, -1, -1, first_face, -1, lump] {
-            self.ref_(v);
-        }
+        self.topology("shell", &[-1, -1, -1, first_face, -1, lump]);
         self.end();
     }
 
     fn face(&mut self, next: i32, first_loop: i32, shell: i32, surface: i32) {
-        self.ident(0x0d, "face");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, next, first_loop, shell, -1, surface] {
-            self.ref_(v);
-        }
-        self.flag(false); // forward
-        self.flag(false); // single
+        self.topology("face", &[-1, next, first_loop, shell, -1, surface]);
+        self.flag(false);
+        self.flag(false);
         self.end();
     }
 
     fn loop_(&mut self, next: i32, first_coedge: i32, face: i32) {
-        self.ident(0x0d, "loop");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, next, first_coedge, face] {
-            self.ref_(v);
-        }
+        self.topology("loop", &[-1, next, first_coedge, face]);
         self.end();
     }
 
     fn coedge(&mut self, self_idx: i32, edge: i32, owner_loop: i32) {
-        self.ident(0x0d, "coedge");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, self_idx, self_idx, self_idx, edge] {
-            self.ref_(v);
-        }
-        self.flag(false); // forward
+        self.topology("coedge", &[-1, self_idx, self_idx, self_idx, edge]);
+        self.flag(false);
         self.ref_(owner_loop);
-        self.long(-1); // reserved
-        self.ref_(-1); // pcurve
+        self.long(-1);
+        self.ref_(-1);
         self.end();
     }
 
@@ -165,8 +143,8 @@ impl SabBuilder {
         self.ref_(vertex);
         self.double(0.0);
         self.ref_(coedge);
-        self.ref_(-1); // curve
-        self.flag(false); // forward
+        self.ref_(-1);
+        self.flag(false);
         self.str("@");
         self.end();
     }
@@ -213,16 +191,12 @@ impl SabBuilder {
     }
 }
 
-/// Build a synthetic Inventor part holding one torus (major radius `major_cm`,
-/// minor radius `minor_cm`, unit = cm) and one face per point in `points_cm`.
-/// Each face is bounded by a collapsed vertex loop at its point.
 fn decode_torus(
     major_cm: f64,
     minor_cm: f64,
     points_cm: &[[f64; 3]],
 ) -> cadmpeg_ir::codec::DecodeResult {
     let mut sab = SabBuilder::new(21_800);
-    // 1: body, 2: lump, 3: shell, 4: torus-surface
     sab.body(2);
     sab.lump(3, 1);
     sab.shell(5, 2);
@@ -234,7 +208,6 @@ fn decode_torus(
         } else {
             base + 6
         };
-        // base+0: face, base+1: loop, base+2: coedge, base+3: edge, base+4: vertex, base+5: point
         sab.face(next, base + 1, 3, 4);
         sab.loop_(-1, base + 2, base);
         sab.coedge(base + 2, base + 3, base + 1);
@@ -357,4 +330,39 @@ fn ordinary_ring_torus_stays_plain_without_sheet_losses() {
         &decoded,
         InventorLossCode::SurfaceTorusSheetAssumed
     ));
+}
+
+#[test]
+fn history_states_share_the_sheet_construction_and_repeat_no_loss() {
+    use crate::feature::history_bodies::StateRecords;
+
+    let mut ir = decode_torus(0.3, 0.5, &[[0.8, 0.0, 0.0], [0.2, 0.0, 0.0]])
+        .ir()
+        .clone();
+    let unresolved = ir.geometry.clone();
+    ir.geometry.faces.truncate(1);
+    let state = |geometry: &cadmpeg_ir::document::Topology| StateRecords {
+        geometry: geometry.clone(),
+        ..Default::default()
+    };
+    let mut states = std::collections::BTreeMap::from([
+        (1, state(&ir.geometry)),
+        (2, state(&unresolved)),
+        (3, state(&unresolved)),
+    ]);
+    let mut losses = Vec::new();
+    crate::test_support::test_fixtures::parse(&[], |ctx, _| {
+        crate::decode::state_sheets(ctx, &mut ir, &mut states, &mut losses)
+    })
+    .expect("state the sheets");
+
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert_eq!(ir.geometry.procedural_surfaces.len(), 1);
+    assert_eq!(states[&1].geometry, ir.geometry);
+    assert_eq!(states[&2].geometry, unresolved);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::SurfaceTorusSheetUnresolved.note("").code
+    );
 }

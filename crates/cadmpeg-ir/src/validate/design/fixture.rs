@@ -2,6 +2,12 @@
 //! A design document that breaks no part 10 rule, and helpers that build
 //! and check variations of it.
 
+use crate::design::ops::sketch::PlanarCurve;
+use crate::design::selection::{OccurrencePath, PathStep, StepRef};
+use crate::math::Point2;
+use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
+use crate::units::FinitePoint2;
 use cadmpeg_core::decode::{ContentScope, DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -13,9 +19,9 @@ use crate::design::container::{Container, OrderedKind, Rollback};
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::FeatureId;
-use crate::design::parameter::{DesignParameter, ParameterDefinition};
+use crate::design::parameter::DesignParameter;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
@@ -43,22 +49,7 @@ pub(in crate::validate) fn after(key: &str) -> Position {
 }
 
 pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(family),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(feature(key), FeatureOperation::unresolved(family))
 }
 
 pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> DesignConfiguration {
@@ -129,31 +120,33 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     }
 }
 
-pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
-    DesignParameter {
-        id: id("parameter", key),
-        scope: id("definition", "part"),
-        owner: None,
-        position: None,
-        name: Some(NonBlankString::new(key).unwrap()),
-        kind: Some(kind),
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+pub(in crate::validate) fn occurrence_path(keys: &[&str]) -> OccurrencePath {
+    let steps = keys.iter().map(|key| PathStep {
+        occurrence: StepRef::Occurrence(id("occurrence", key)),
+        configuration: None,
+    });
+    OccurrencePath(steps.collect())
+}
+
+pub(in crate::validate) fn point2(u: f64, v: f64) -> FinitePoint2 {
+    FinitePoint2::new(Point2 { u, v }).unwrap()
+}
+
+pub(in crate::validate) fn line(start: [f64; 2], end: [f64; 2]) -> PlanarCurve {
+    PlanarCurve::Line {
+        start: point2(start[0], start[1]),
+        end: point2(end[0], end[1]),
     }
 }
 
-/// A unit cube whose part has one scope: a timeline of an extrude and a
-/// fillet, rolled to its end; two configurations; the current state after the
-/// fillet holding the cube; and an evaluation of the base configuration after
-/// the extrude, stored against the current state.
+pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
+    DesignParameter {
+        name: Some(NonBlankString::new(key).unwrap()),
+        kind: Some(kind),
+        ..driven_parameter(id("parameter", key), id("definition", "part"))
+    }
+}
+
 pub(crate) fn document() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
     ir.model.product_definitions.clear();
@@ -166,11 +159,8 @@ pub(crate) fn document() -> CadIr {
     });
     let design = &mut ir.design;
     design.scopes.push(DesignScope {
-        definition: id("definition", "part"),
         roots: vec![id("container", "timeline")],
         active_configuration: Some(id("configuration", "base")),
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
         current: vec![CurrentState {
             at: after("fillet"),
             bodies: vec![body],
@@ -178,8 +168,7 @@ pub(crate) fn document() -> CadIr {
             status: EvaluationStatus::Current,
             native_ref: None,
         }],
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(id("definition", "part"))
     });
     design.containers.push(Container::Ordered {
         name: None,
@@ -219,7 +208,6 @@ pub(crate) fn document() -> CadIr {
     ir
 }
 
-/// The findings of one family of checks, run as `validate_neutral` runs it.
 pub(in crate::validate) fn family_findings(
     ir: &CadIr,
     family: Check,
@@ -259,20 +247,36 @@ pub(in crate::validate) fn assert_no_design_finding(ir: &CadIr) {
 }
 
 #[track_caller]
-pub(in crate::validate) fn assert_finding(ir: &CadIr, fragment: &str) {
+pub(in crate::validate) fn assert_finding(ir: &CadIr, rule: &str) {
     let findings = design_findings(ir);
     assert!(
-        findings.iter().any(
-            |finding| finding.severity == Severity::Error && finding.message.contains(fragment)
-        ),
-        "no design error containing {fragment:?} in {findings:#?}"
+        findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Error && finding.rule.as_str() == rule),
+        "no design error with rule {rule:?} in {findings:#?}"
     );
 }
 
-/// Runs `work` on a 1 MiB stack, the smallest default stack of a supported
-/// target (a Windows main thread). The design walk and the canonical writer
-/// recurse once per JSON level, and a Windows debug frame is larger than a
-/// Linux one.
+#[track_caller]
+pub(in crate::validate) fn assert_warning(ir: &CadIr, rule: &str) {
+    let findings = design_findings(ir);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule),
+        "no design warning with rule {rule:?} in {findings:#?}"
+    );
+}
+
+#[track_caller]
+pub(in crate::validate) fn assert_no_finding(ir: &CadIr, rule: &str) {
+    let findings = design_findings(ir);
+    assert!(
+        !findings.iter().any(|finding| finding.rule.as_str() == rule),
+        "a design finding with rule {rule:?} in {findings:#?}"
+    );
+}
+
 pub(in crate::validate) fn on_the_smallest_default_stack<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> T {
@@ -281,5 +285,14 @@ pub(in crate::validate) fn on_the_smallest_default_stack<T: Send + 'static>(
         .spawn(work)
         .unwrap()
         .join()
+        .unwrap()
+}
+
+pub(in crate::validate) fn apart(ir: &CadIr) -> usize {
+    let ends: BTreeSet<_> = ir.geometry.edges[0].vertices().collect();
+    ir.geometry
+        .edges
+        .iter()
+        .position(|edge| edge.vertices().all(|end| !ends.contains(end)))
         .unwrap()
 }

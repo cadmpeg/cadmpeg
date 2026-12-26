@@ -20,9 +20,9 @@ use crate::design::constraints::scalar_close;
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition as Kind, SketchEntity as Stored,
 };
-use crate::design::unique;
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 
 pub(super) struct Layouts<'a> {
     records: HashMap<&'a SketchEntityId, Option<&'a SketchConstraint>>,
@@ -31,17 +31,14 @@ pub(super) struct Layouts<'a> {
 
 impl<'a> Layouts<'a> {
     pub(super) fn new(held: &PlanarRecords<'a>) -> Self {
-        let records =
-            unique(
-                held.constraints
-                    .iter()
-                    .filter_map(|constraint| match &constraint.definition {
-                        Kind::TextFrame { text, .. } | Kind::TextPath { text, .. } => {
-                            Some((text, *constraint))
-                        }
-                        _ => None,
-                    }),
-            );
+        let records = unique_index(held.constraints.iter().filter_map(|constraint| {
+            match &constraint.definition {
+                Kind::TextFrame { text, .. } | Kind::TextPath { text, .. } => {
+                    Some((text, *constraint))
+                }
+                _ => None,
+            }
+        }));
         Self {
             records,
             consumed: HashSet::new(),
@@ -176,7 +173,7 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
             first_reference: Some(index),
             ..
         } => {
-            let parameter = crate::ids::neutral_parameter_id_of(&stored.id, index);
+            let parameter = cadmpeg_f3d_native::ids::neutral_parameter_id_of(&stored.id, index);
             let value = scope.records.stored_value(&parameter, Quantity::LENGTH);
             if !value.is_some_and(|v| scalar_close(v.get(), stored.height.get()))
                 || !scope.parameters.iter().any(|p| {

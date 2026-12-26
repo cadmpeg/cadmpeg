@@ -1,21 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic `.pvs` structure members built from the specification grammar.
 
-use super::gzip;
+use cadmpeg_test_support::bytes::uleb;
 
-/// ULEB128 bytes of `value` (§2.2).
-pub(crate) fn uleb(mut value: u64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    loop {
-        let group = u8::try_from(value & 0x7f).expect("seven bits fit a byte");
-        value >>= 7;
-        if value == 0 {
-            bytes.push(group);
-            return bytes;
-        }
-        bytes.push(group | 0x80);
-    }
-}
+use super::gzip;
 
 /// An inline string atom (§2.3).
 pub(crate) fn inline_atom(text: &str) -> Vec<u8> {
@@ -49,33 +37,27 @@ pub(crate) struct Node {
 }
 
 impl Node {
-    /// A childless element with a one-byte or two-byte length.
     pub(crate) fn leaf(family: u8, payload: Vec<u8>) -> Self {
         let descriptor = if payload.len() > 0xff { 0x04 } else { 0x02 };
         Self::raw(family, descriptor, None, payload, None)
     }
 
-    /// A childless element with a one-byte type.
     pub(crate) fn typed(family: u8, kind: u8, payload: Vec<u8>) -> Self {
         Self::raw(family, 0x12, Some(u16::from(kind)), payload, None)
     }
 
-    /// A childless element with a two-byte type.
     pub(crate) fn wide(family: u8, kind: u16, payload: Vec<u8>) -> Self {
         Self::raw(family, 0x22, Some(kind), payload, None)
     }
 
-    /// An element with no payload and a child list.
     pub(crate) fn list(family: u8, children: Vec<Node>) -> Self {
         Self::raw(family, 0x80, None, Vec::new(), Some(children))
     }
 
-    /// An element with a payload and a child list.
     pub(crate) fn parent(family: u8, payload: Vec<u8>, children: Vec<Node>) -> Self {
         Self::raw(family, 0x82, None, payload, Some(children))
     }
 
-    /// An element with a one-byte type, a payload, and a child list.
     pub(crate) fn typed_parent(
         family: u8,
         kind: u8,
@@ -101,7 +83,6 @@ impl Node {
         }
     }
 
-    /// The element bytes.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = vec![self.family, self.descriptor];
         match self.descriptor & 0x0f {
@@ -170,9 +151,7 @@ pub(crate) fn definition(name: &str, children: Vec<Node>) -> Node {
 /// A geometry element naming `member`, with bounds (§3.8).
 pub(crate) fn geometry(member: &str, bounds: [f32; 6]) -> Node {
     let mut payload = inline_atom(member);
-    for value in bounds {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
+    payload.extend(bounds.iter().flat_map(|value| value.to_le_bytes()));
     Node::typed(0x23, 0x01, payload)
 }
 

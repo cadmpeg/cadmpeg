@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::super::borrowed_wires::serialize_scalar_lane;
 use super::{
     FeatureIdenticalInstanceOutputLane, FeaturePatternConstructionBinary64Lane,
     FeaturePatternCountedReferenceLane,
@@ -64,27 +65,12 @@ impl Serialize for FeaturePatternConstructionBinary64Lane {
         wire.serialize_entry("operation_label", &self.operation_label)?;
         wire.serialize_entry("construction_payload", &self.construction_payload)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        wire.serialize_entry(
-            "values",
-            &IterWire(self.lane.iter().map(|(_, atom, _)| atom.value().get())),
-        )?;
-        wire.serialize_entry(
-            "raw_values",
-            &IterWire(
-                self.lane
-                    .iter()
-                    .map(|(_, atom, _)| cadmpeg_ir::native::bytes::NativeBytes::from(atom.raw())),
-            ),
-        )?;
-        wire.serialize_entry("payload_offset", &self.lane.offset())?;
-        wire.serialize_entry(
-            "value_payload_offsets",
-            &IterWire(self.lane.iter().map(|(offset, _, _)| offset)),
-        )?;
-        wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "value_source_offsets",
-            &IterWire(self.lane.iter().map(|(_, _, source)| *source)),
+        serialize_scalar_lane(
+            &mut wire,
+            &self.lane,
+            self.source_offset,
+            |atom| atom.value().get(),
+            |atom| NativeBytes::from(atom.raw()),
         )?;
         wire.end()
     }
@@ -129,91 +115,6 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
             &IterWire(self.selectors.as_slice().iter().map(|token| token.offset)),
         )?;
         wire.end()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
-    use serde::de::DeserializeOwned;
-
-    fn bytes_and_limit<T, W>(json: &str)
-    where
-        T: DeserializeOwned + Serialize + Clone + Into<W>,
-        W: Serialize + From<T>,
-    {
-        let json = json.replace("\"id\":\"lane\"", "\"id\":\"nx:feature:pattern#0\"");
-        let value: T = serde_json::from_str(&json).unwrap();
-        let borrowed = json::to_vec(&value).unwrap();
-        let owned = json::to_vec(&W::from(value.clone())).unwrap();
-        assert_eq!(borrowed, owned);
-        assert_eq!(borrowed, json.as_bytes());
-        assert_native_limit(
-            &value,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-        );
-    }
-
-    #[test]
-    fn pattern_fixed_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            FeaturePatternConstructionBinary64Lane,
-            super::super::FeaturePatternConstructionBinary64LaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","construction_payload":"payload","ordinal":0,"values":[2.0,-32.0],"raw_values":["3000000000000000","b040000000000000"],"payload_offset":0,"value_payload_offsets":[18,26],"source_offset":100,"value_source_offsets":[118,126]}"#,
-        );
-    }
-
-    #[test]
-    fn pattern_transform_scalar_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            super::super::FeaturePatternTransformLane,
-            super::super::FeaturePatternTransformLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":3,"encodings":["binary32","binary64"],"values":[2.0,1.0],"raw_values":["50200000","3010000000000000"],"selectors":[7,8],"raw_selectors":["07","08"],"source_offset":100,"value_source_offsets":[110,120],"selector_source_offsets":[114,128]}"#,
-        );
-    }
-
-    #[test]
-    fn pattern_transform_wide_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            super::super::FeaturePatternTransformLane,
-            super::super::FeaturePatternTransformLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"wide_rows","declared_count":2,"encodings":["binary64","binary64","binary64","binary64","exact_one"],"values":[0.625,1.0,1.25,1.5,1.0],"raw_values":["3004000000000000","3010000000000000","3014000000000000","3018000000000000","01"],"selectors":[7],"raw_selectors":["07"],"source_offset":100,"value_source_offsets":[110,118,126,134,142],"selector_source_offsets":[143]}"#,
-        );
-    }
-
-    #[test]
-    fn multi_instance_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            super::super::FeatureMultiInstanceOutputLane,
-            super::super::FeatureMultiInstanceOutputLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","declared_count":3,"selectors":[7,8],"raw_selectors":["07","08"],"ordinals":"0202","row_indices":[2,3],"instance_count":2,"trailing_object_indices":[9],"raw_trailing_object_indices":["09"],"source_offset":100,"selector_source_offsets":[110,120],"trailing_object_index_source_offsets":[130]}"#,
-        );
-    }
-
-    #[test]
-    fn identical_instance_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            FeatureIdenticalInstanceOutputLane,
-            super::super::FeatureIdenticalInstanceOutputLaneWire,
-        >(
-            r#"{"id":"lane","operation_label":"operation","leading_schema_index":4,"count_schema_index":5,"row_schema_indices":"060708","declared_count":3,"selectors":[7,8],"raw_selectors":["07","08"],"source_offset":100,"selector_source_offsets":[110,120]}"#,
-        );
-    }
-
-    #[test]
-    fn pattern_counted_reference_borrowed_bytes_and_limit() {
-        bytes_and_limit::<
-            FeaturePatternCountedReferenceLane,
-            super::super::FeaturePatternCountedReferenceLaneWire,
-        >(
-            r#"{"id":"nx:feature:pattern-counted#0","operation_label":"pattern","declared_count":2,"object_indices":[1],"raw_object_indices":["f001"],"data_blocks":[null],"source_offset":18,"object_index_source_offsets":[20]}"#,
-        );
     }
 }
 

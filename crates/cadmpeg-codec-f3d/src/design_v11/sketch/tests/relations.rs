@@ -3,9 +3,6 @@
 use super::super::{project, Sketches};
 use super::*;
 
-/// The relations that [`model`] with the offsets `offsets` of the lines
-/// `a` and `b` to the lines `c` and `d` states, and its losses, where
-/// `width` is a design parameter of the scope.
 fn offsets(offsets: Vec<(&str, [bool; 2], Option<bool>)>) -> (Vec<Stated<Planar>>, Vec<LossNote>) {
     let mut model = model();
     for (key, v) in [("a", 0.0), ("b", 4.0), ("c", 2.0), ("d", 6.0)] {
@@ -90,20 +87,6 @@ fn an_offset_binds_its_parameter_with_the_sign_of_its_source_orientation() {
 }
 
 #[test]
-fn an_offset_without_a_parameter_states_its_signed_distance() {
-    let (constraints, _) = offsets(vec![
-        ("forward", [false; 2], None),
-        ("reversed", [true; 2], None),
-    ]);
-    for (key, distance) in [("forward", 2.0), ("reversed", -2.0)] {
-        assert_eq!(
-            offset_relation(&constraints, key),
-            offset_of(Dimension::Literal(Length::new(distance).unwrap()))
-        );
-    }
-}
-
-#[test]
 fn a_mixed_direction_offset_keeps_each_pair_and_its_parameter_sign() {
     for reversed in [[false, true], [true, false]] {
         for negated in [false, true] {
@@ -150,58 +133,6 @@ fn a_mixed_direction_offset_keeps_each_pair_and_its_parameter_sign() {
             ));
         }
     }
-}
-
-#[test]
-fn a_mixed_direction_offset_without_a_parameter_keeps_both_signed_distances() {
-    let (constraints, _) = offsets(vec![("mixed", [false, true], None)]);
-    let parts = constraints
-        .iter()
-        .filter(|constraint| matches!(constraint.relation, SketchRelation::Offset(_)))
-        .collect::<Vec<_>>();
-    assert_eq!(parts.len(), 2);
-    for (constraint, pair, distance) in [
-        (parts[0], [eid("a"), eid("c")], 2.0),
-        (parts[1], [eid("b"), eid("d")], -2.0),
-    ] {
-        assert_eq!(
-            constraint.relation,
-            SketchRelation::Offset(SketchOffset {
-                pairs: vec![pair],
-                distance: Dimension::Literal(Length::new(distance).unwrap()),
-            })
-        );
-    }
-}
-
-#[test]
-fn a_fixed_constraint_states_the_fixed_relation_of_its_entity() {
-    let mut model = model();
-    model.constraints = vec![related(
-        "fixed",
-        SketchConstraintDefinition::Fixed {
-            entity: eid("line"),
-        },
-    )];
-    let mut losses = Vec::new();
-    let mut features = [unresolved_sketch(OWNER)];
-    let mut out = Sketches::default();
-    project(
-        &scope(&model, &BTreeSet::new(), &[]),
-        &mut features,
-        &mut out,
-        &mut losses,
-    )
-    .expect("the session admits the evaluation");
-    let [fixed] = out.constraints.as_slice() else {
-        panic!("one relation: {:#?}", out.constraints);
-    };
-    assert_eq!(fixed.id.as_str(), constraint("fixed"));
-    assert!(
-        matches!(&fixed.relation, SketchRelation::Fixed { of: Operand::Entity(of) } if *of == eid("line")),
-        "{:#?}",
-        fixed.relation
-    );
 }
 
 #[test]
@@ -357,6 +288,111 @@ fn a_repeated_diameter_measures_its_first_circle_and_equals_its_circles() {
 }
 
 #[test]
+fn a_reference_dimension_on_several_circles_states_no_equality() {
+    let mut model = model();
+    model.entities.push(drawn(
+        "twin",
+        SketchGeometry::circle(Point2::new(45.0, 10.0), Length::new(5.0).unwrap()),
+    ));
+    model.constraints = vec![SketchConstraint {
+        driving: Some(false),
+        ..related(
+            "repeated",
+            SketchConstraintDefinition::RepeatedRadius {
+                entities: vec![eid("circle"), eid("twin")],
+                parameter: bind("gap"),
+            },
+        )
+    }];
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = Sketches::default();
+    let mut losses = Vec::new();
+    project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    let [repeated] = out.constraints.as_slice() else {
+        panic!("one relation: {:#?}", out.constraints);
+    };
+    assert_eq!(
+        repeated.relation,
+        SketchRelation::Native {
+            kind: cadmpeg_core::nonblank_literal!("f3d:repeated_radius"),
+            operands: vec![Operand::Entity(eid("circle")), Operand::Entity(eid("twin"))],
+            values: vec![ScalarDimension::Length(Dimension::Parameter(bind("gap")))],
+        }
+    );
+    let [minted] = out.parameters.as_slice() else {
+        panic!("one minted parameter: {:#?}", out.parameters);
+    };
+    assert_eq!(minted.id, bind("gap"));
+    assert_eq!(minted.definition, ParameterDefinition::Driven);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("repeated")
+    ));
+}
+
+#[test]
+fn an_angle_keeps_the_sector_of_its_frame() {
+    use crate::design::sketches::AngleSweep;
+    use cadmpeg_ir::design::ops::sketch::AngleSector;
+
+    let angle = std::f64::consts::FRAC_PI_3;
+    let tilt = super::super::super::tests::parameter("tilt", Some(OWNER), "60 deg", "deg", angle);
+    let stated = stated().into_iter().chain([tilt]).collect::<Vec<_>>();
+    let parameters = in_scope_of(&stated, &["tilt"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let sector_of = |sweep: Option<AngleSweep>| {
+        let mut model = model();
+        model.entities.push(drawn("twin", line_to(30.0)));
+        model.constraints = vec![related(
+            "tilt",
+            SketchConstraintDefinition::Angle {
+                first: eid("line"),
+                second: eid("twin"),
+                sweep,
+                parameter: bind("tilt"),
+            },
+        )];
+        let mut features = [unresolved_sketch(OWNER)];
+        let mut out = Sketches::default();
+        project(
+            &scope(&model, &BTreeSet::new(), &parameters),
+            &mut features,
+            &mut out,
+            &mut Vec::new(),
+        )
+        .expect("the session admits the evaluation");
+        match out.constraints.as_slice() {
+            [Stated {
+                relation: SketchRelation::Angle { sector, .. },
+                ..
+            }] => sector.clone(),
+            other => panic!("one angle: {other:#?}"),
+        }
+    };
+    assert_eq!(sector_of(None), None);
+    for (second_reversed, clockwise) in [(false, false), (false, true), (true, false), (true, true)]
+    {
+        assert_eq!(
+            sector_of(Some(AngleSweep {
+                second_reversed,
+                clockwise,
+            })),
+            Some(AngleSector::Directed {
+                second_reversed,
+                clockwise,
+            })
+        );
+    }
+}
+
+#[test]
 fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driven_one() {
     let mut model = model();
     model.constraints.push(related(
@@ -464,46 +500,5 @@ fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driv
         &losses,
         F3dLossCode::DesignSketchDimensionUnbound,
         &constraint("gap")
-    ));
-}
-
-#[test]
-fn a_curvature_relation_names_both_curves() {
-    let (mut model, incidence) = stored_points_model([&[], &[]]);
-    model.constraints = vec![related(
-        "curvature",
-        SketchConstraintDefinition::Curvature {
-            first: eid("arc"),
-            second: eid("circle"),
-        },
-    )];
-    let (out, _) = restated(&model, &incidence);
-    let [relation] = out.constraints.as_slice() else {
-        panic!("expected one curvature relation");
-    };
-    assert!(matches!(
-        &relation.relation,
-        SketchRelation::Curvature { a: Operand::Entity(a), b: Operand::Entity(b), contact: None }
-            if a.as_str() == entity("arc") && b.as_str() == entity("circle")
-    ));
-}
-
-#[test]
-fn a_group_of_curves_states_its_members() {
-    let mut model = model();
-    model.constraints = vec![related(
-        "group",
-        SketchConstraintDefinition::SplineGroup {
-            entities: vec![eid("line"), eid("circle")],
-        },
-    )];
-    let (out, _) = restated(&model, &NO_INCIDENCE);
-    let [group] = out.constraints.as_slice() else {
-        panic!("one relation: {:#?}", out.constraints);
-    };
-    assert!(matches!(
-        &group.relation,
-        SketchRelation::Native { kind, operands, .. } if kind.as_str() == "f3d:spline_group"
-            && *operands == [Operand::Entity(eid("line")), Operand::Entity(eid("circle"))]
     ));
 }

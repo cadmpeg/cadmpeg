@@ -5,21 +5,21 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::{with_expr, without_assumed_joints};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityRole, Operand,
     PlanarCurve, RadialMeasure, SketchLoop, SketchRelation,
 };
 use cadmpeg_ir::design::options::LoopNesting;
-use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, Picked, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::design::push_defining_point;
+use cadmpeg_test_support::solidcraft::feature;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-/// Cubic millimetres. A live solid agrees with its section formula within this.
 const VOLUME_AGREEMENT_MM3: f64 = 0.05;
-/// Radians. An emitted line angle agrees with the axis formula within this.
 const LINE_ANGLE_RESIDUAL_RAD: f64 = 1.0e-9;
-/// Millimetres. A snapped carrier point lies on the circle within this residual.
 const SNAPPED_RADIUS_RESIDUAL_MM: f64 = 1.0e-9;
 
 fn mm(value: f64) -> Dimension<Length> {
@@ -49,17 +49,9 @@ fn volume(report: &Value) -> f64 {
 fn written(ir: &CadIr) -> Value {
     let (output, _, imported, _, losses) = document(ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     output
-}
-
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["name"] == name)
-        .unwrap()
 }
 
 fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
@@ -69,18 +61,6 @@ fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
         .iter()
         .find(|item| item["type"] == kind)
         .unwrap()
-}
-
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
 }
 
 fn expect_solved(name: &str, document: &Value) {
@@ -96,21 +76,6 @@ fn expect_volume(name: &str, document: &Value, expected: f64) {
 
 fn entity(key: &str) -> Operand<cadmpeg_ir::design::ops::sketch::Planar> {
     Operand::Entity(design::entity_id(key))
-}
-
-fn corner(ir: &mut CadIr, sketch: &str, key: &str, at: [f64; 2], roles: &[(&str, DefiningRole)]) {
-    let mut point = design::entity(
-        &design::sketch_id(sketch),
-        key,
-        PlanarCurve::Point(design::point(at[0], at[1])),
-    );
-    for (curve, role) in roles {
-        point.roles.push(EntityRole {
-            of: design::entity_id(curve),
-            role: role.clone(),
-        });
-    }
-    ir.design.sketch_entities.push(point);
 }
 
 fn coincident_origin(ir: &mut CadIr, sketch: &str, point: &str) {
@@ -220,18 +185,7 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
 }
 
 fn set_profile(ir: &mut CadIr, feature_name: &str, targets: Vec<PickTarget>) {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect::<Vec<_>>();
+    let picks = targets.into_iter().map(Picked::new).collect::<Vec<_>>();
     design::extrude(ir, feature_name).profile.picks = Picks::Named(Members::new(picks).unwrap());
 }
 
@@ -652,7 +606,7 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
         design::frame(UnitVector3::Z_AXIS),
         design::polygon(&[[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]]),
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "origin",
@@ -662,7 +616,7 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
             ("Sketch-3", DefiningRole::End),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "far",
@@ -672,7 +626,7 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
             ("Sketch-1", DefiningRole::Start),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "high",
@@ -680,6 +634,16 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
         &[
             ("Sketch-2", DefiningRole::End),
             ("Sketch-3", DefiningRole::Start),
+        ],
+    );
+    push_defining_point(
+        &mut ir,
+        "Sketch",
+        "corner",
+        [width, height],
+        &[
+            ("Sketch-1", DefiningRole::End),
+            ("Sketch-2", DefiningRole::Start),
         ],
     );
     coincident_origin(&mut ir, "Sketch", "origin");
@@ -822,7 +786,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             value: mm(radius),
         },
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "left",
@@ -832,7 +796,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             ("Sketch-4", DefiningRole::End),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "right",
@@ -842,7 +806,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             ("Sketch-2", DefiningRole::Start),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "high",
@@ -1008,7 +972,7 @@ fn diagonal(relation: SketchRelation<cadmpeg_ir::design::ops::sketch::Planar>) -
             design::line([2.0, 0.0], [0.0, 0.0]),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "origin",
@@ -1018,7 +982,7 @@ fn diagonal(relation: SketchRelation<cadmpeg_ir::design::ops::sketch::Planar>) -
             ("Sketch-2", DefiningRole::End),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "top",
@@ -1028,7 +992,7 @@ fn diagonal(relation: SketchRelation<cadmpeg_ir::design::ops::sketch::Planar>) -
             ("Sketch-1", DefiningRole::Start),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "right",
@@ -1154,14 +1118,14 @@ fn a_tangent_contact_is_lowered_onto_both_curves() {
             design::line([0.0, 0.0], [-6.0, 0.0]),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "arc-end",
         [0.0, 0.0],
         &[("Sketch-0", DefiningRole::Start)],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "line-end",
@@ -1202,7 +1166,7 @@ fn push_angle_param(
     use cadmpeg_ir::design::parameter::{
         DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
     };
-    use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
     let id: cadmpeg_ir::design::ids::ParameterId = format!("test:angle:parameter#{key}")
@@ -1211,10 +1175,7 @@ fn push_angle_param(
         .unwrap();
     let mag = Node::Number {
         value: NonNegativeReal::new(rad.abs()).unwrap(),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Rad,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: Unit::from(UnitSymbol::Rad),
     };
     let node = if rad < 0.0 {
         Node::Unary {
@@ -1291,7 +1252,6 @@ fn parameterized_non_identity_axis_angle_is_refused() {
 
 #[test]
 fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
-    // Point at half-radius: center distance == inside edge gap (5.0 == 10.0 - 5.0).
     let mut half_radius = design::cube();
     design::push_sketch(
         &mut half_radius,
@@ -1321,7 +1281,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Tangent point on circle: gap == 0 flips inside/outside on float noise.
     let mut tangent = design::cube();
     design::push_sketch(
         &mut tangent,
@@ -1351,7 +1310,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Self-circle distance (a == b).
     let mut self_circle = design::cube();
     design::push_sketch(
         &mut self_circle,

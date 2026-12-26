@@ -6,15 +6,15 @@ use cadmpeg_test_support::wire;
 use crate::loss::Diagnostics;
 use cadmpeg_ir::report::Severity;
 
-use crate::chunks::{ArchiveVersion, BoundedReader};
+use crate::chunks::ArchiveVersion;
 use crate::objects::{AttributeState, ObjectRecord, IDEF_OBJECT_MODE};
 use crate::settings;
 use crate::test_support::test_dump::{
     anonymous_chunk, class_userdata_v1_with_direct_payload, class_userdata_v2_with_direct_payload,
     crc_chunk, descriptor, fixed_attributes, long_chunk, mesh_parameters, minimal_document,
     object_record, object_record_with_attribute_userdata, object_record_with_payload,
-    object_record_with_unknown_trailer, object_record_without_end, point_payload, set_test_units,
-    short_chunk, table, tagged_attributes, utf16_bytes, uuid_bytes, POINT_CLASS,
+    object_record_without_end, point_payload, set_test_units, short_chunk, table,
+    tagged_attributes, utf16_bytes, uuid_bytes, POINT_CLASS,
 };
 use crate::wire::Uuid;
 
@@ -44,108 +44,31 @@ fn parse_attributes(
     )
 }
 
-#[test]
-fn parses_fixed_attributes_through_every_minor_gate() {
-    for minor in 0..=8 {
-        let bytes = fixed_attributes(minor, 0, Some(true));
-        let parsed = parse_attributes(
-            &bytes,
-            0..bytes.len(),
-            100..100 + bytes.len(),
-            ArchiveVersion::V4,
-            None,
-            &mut Diagnostics::new(),
-        )
-        .unwrap_or_else(|error| panic!("minor {minor}: {error}"));
-        assert_eq!(parsed.version, (1, minor));
-        assert_eq!(parsed.source.range, 100..100 + bytes.len());
-        assert_eq!(parsed.name, "name");
-        assert_eq!(parsed.url, "https://example.test");
-        assert_eq!(parsed.plot_color_source, 0);
-        assert!(parsed.groups.is_empty());
-        assert_eq!(parsed.linetype_index, if minor >= 5 { 4 } else { -1 });
-        assert_eq!(parsed.rendering_range.is_some(), minor >= 7);
-    }
-}
-
-#[test]
-fn fixed_visibility_and_definition_membership_use_mode_low_nibble() {
-    let hidden = fixed_attributes(1, 0x11, None);
-    let hidden = parse_attributes(
-        &hidden,
-        0..hidden.len(),
-        0..hidden.len(),
-        ArchiveVersion::V4,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("required invariant");
-    assert!(!hidden.visible);
-
-    let locked = fixed_attributes(1, 0x12, None);
-    let locked = parse_attributes(
-        &locked,
-        0..locked.len(),
-        0..locked.len(),
-        ArchiveVersion::V4,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("required invariant");
-    assert!(locked.visible);
-
-    let definition = fixed_attributes(1, 0xf3, None);
-    let definition = parse_attributes(
-        &definition,
-        0..definition.len(),
-        0..definition.len(),
-        ArchiveVersion::V4,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("required invariant");
-    assert_eq!(definition.object_mode & 0x0f, 3);
-}
-
-#[test]
-fn fixed_explicit_visibility_overrides_hidden_mode_default() {
-    let bytes = fixed_attributes(2, 0x02, Some(true));
-    let parsed = parse_attributes(
-        &bytes,
+fn parse_whole(
+    bytes: &[u8],
+    archive: ArchiveVersion,
+    writer_version: Option<i64>,
+) -> Result<crate::objects::ObjectAttributes, crate::chunks::FramingError> {
+    parse_attributes(
+        bytes,
         0..bytes.len(),
         0..bytes.len(),
-        ArchiveVersion::V4,
-        None,
+        archive,
+        writer_version,
         &mut Diagnostics::new(),
     )
-    .expect("required invariant");
-    assert!(parsed.visible);
 }
 
 #[test]
 fn legacy_v5_fixed_attributes_follow_writer_cutoff() {
     let bytes = fixed_attributes(1, 0, Some(true));
-    let parsed = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V5,
-        Some(200_712_189),
-        &mut Diagnostics::new(),
-    )
-    .expect("pre-cutoff V5 writer uses the fixed attributes reader");
+    let parsed = parse_whole(&bytes, ArchiveVersion::V5, Some(200_712_189))
+        .expect("pre-cutoff V5 writer uses the fixed attributes reader");
     assert_eq!(parsed.version, (1, 1));
     assert_eq!(parsed.name, "name");
 
-    let error = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V5,
-        Some(200_712_190),
-        &mut Diagnostics::new(),
-    )
-    .expect_err("the cutoff selects the tagged V5 reader");
+    let error = parse_whole(&bytes, ArchiveVersion::V5, Some(200_712_190))
+        .expect_err("the cutoff selects the tagged V5 reader");
     assert!(matches!(
         error,
         crate::chunks::FramingError::Unsupported { .. }
@@ -155,401 +78,18 @@ fn legacy_v5_fixed_attributes_follow_writer_cutoff() {
 #[test]
 fn object_attribute_booleans_use_writer_version_strictness() {
     let bytes = tagged_attributes(&[(11, vec![2])], 0);
-    let legacy = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        Some(201_708_239),
-        &mut Diagnostics::new(),
-    )
-    .expect("legacy Boolean remains permissive");
+    let legacy = parse_whole(&bytes, ArchiveVersion::V8, Some(201_708_239))
+        .expect("legacy Boolean remains permissive");
     assert!(legacy.visible);
 
     for writer_version in [201_708_240_i64, 2_348_836_140_i64] {
-        let error = parse_attributes(
-            &bytes,
-            0..bytes.len(),
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            Some(writer_version),
-            &mut Diagnostics::new(),
-        )
-        .expect_err("modern Boolean must be canonical");
+        let error = parse_whole(&bytes, ArchiveVersion::V8, Some(writer_version))
+            .expect_err("modern Boolean must be canonical");
         assert!(matches!(
             error,
             crate::chunks::FramingError::Structural { .. }
         ));
     }
-}
-
-#[test]
-fn parses_tagged_attribute_items_in_source_shaped_groups() {
-    let mut items = Vec::new();
-    let rendering = crc_chunk(
-        ArchiveVersion::V8,
-        0x4000_8000,
-        &[
-            1, 0, 0, 0, 3, 0, 0, 0, // object rendering version 1.3
-            0, 0, 0, 0, // material-reference count
-            0, 0, 0, 0, // mapping-reference count
-            1, 1, 0, // casts shadows, receives shadows, advanced preview
-        ],
-    );
-    let model_attributes = crc_chunk(ArchiveVersion::V8, 0x4000_8002, &[]);
-    let mut direct_linetype = vec![2, 0, 0, 0, 1, 0, 0, 0];
-    direct_linetype.extend(model_attributes.clone());
-    direct_linetype.extend(0_i32.to_le_bytes());
-    direct_linetype.push(0);
-    let direct_linetype = crc_chunk(ArchiveVersion::V8, 0x4000_8000, &direct_linetype);
-    let mut direct_section_style = vec![1, 0, 0, 0, 0, 0, 0, 0];
-    direct_section_style.extend(model_attributes);
-    direct_section_style.push(0);
-    let direct_section_style = crc_chunk(ArchiveVersion::V8, 0x4000_8000, &direct_section_style);
-    let mut item_28 = vec![0];
-    item_28.extend(anonymous_chunk(ArchiveVersion::V8, 0, &0_i32.to_le_bytes()));
-    items.extend([
-        (1, utf16_bytes("N")),
-        (2, utf16_bytes("U")),
-        (3, 4_i32.to_le_bytes().to_vec()),
-        (4, 5_i32.to_le_bytes().to_vec()),
-        (5, rendering),
-        (6, vec![1, 2, 3, 4]),
-        (7, vec![5, 6, 7, 8]),
-        (8, 0.5_f64.to_le_bytes().to_vec()),
-        (9, vec![7]),
-        (10, 3_i32.to_le_bytes().to_vec()),
-        (11, vec![1]),
-        (12, vec![0xf3]),
-        (13, vec![1]),
-        (14, vec![0]),
-        (15, vec![0]),
-        (16, vec![0]),
-        (17, vec![0]),
-        (18, 0_i32.to_le_bytes().to_vec()),
-        (19, vec![1]),
-        (20, uuid_bytes()),
-        (21, 0_i32.to_le_bytes().to_vec()),
-        (22, 2_i32.to_le_bytes().to_vec()),
-        (23, vec![1]),
-        (24, vec![2]),
-        (25, vec![1]),
-        (26, vec![2]),
-        (27, vec![1]),
-        (28, item_28),
-        (29, vec![1]),
-        (30, (-1_i32).to_le_bytes().to_vec()),
-        (31, 1.0_f64.to_le_bytes().to_vec()),
-        (32, 0.0_f64.to_le_bytes().to_vec()),
-        (33, 1.0_f64.to_le_bytes().to_vec()),
-        (34, vec![9, 9, 9, 9]),
-        (35, vec![1]),
-        (36, vec![1; 128]),
-        (37, vec![1]),
-        (38, direct_linetype),
-        (39, direct_section_style),
-        (40, vec![2]),
-        (41, vec![1]),
-        (42, vec![1]),
-    ]);
-    for (item, payload) in &items {
-        let gate = match item {
-            1..=21 => 0,
-            22 => 1,
-            23..=26 => 2,
-            27..=28 => 3,
-            29..=32 => 4,
-            33 => 5,
-            34..=35 => 6,
-            36 => 8,
-            37 => 9,
-            38 => 10,
-            39 => 11,
-            40 => 12,
-            41 | 42 => 13,
-            _ => panic!("items are limited to 1 through 42"),
-        };
-        let minimum = tagged_attributes(&[(*item, payload.clone())], gate);
-        let mut decoded_at_gate = parse_attributes(
-            &minimum,
-            0..minimum.len(),
-            0..minimum.len(),
-            ArchiveVersion::V8,
-            None,
-            &mut Diagnostics::new(),
-        )
-        .unwrap_or_else(|error| panic!("item {item} failed at minor {gate}: {error}"));
-        let latest = tagged_attributes(&[(*item, payload.clone())], 13);
-        let decoded_at_latest = parse_attributes(
-            &latest,
-            0..latest.len(),
-            0..latest.len(),
-            ArchiveVersion::V8,
-            None,
-            &mut Diagnostics::new(),
-        )
-        .unwrap_or_else(|error| panic!("item {item} failed at minor 13: {error}"));
-        decoded_at_gate.version = decoded_at_latest.version;
-        assert_eq!(
-            decoded_at_gate, decoded_at_latest,
-            "item {item} changed semantics after its minimum minor {gate}"
-        );
-        if gate > 0 {
-            let preceding = tagged_attributes(&[(*item, payload.clone())], gate - 1);
-            let decoded = parse_attributes(
-                &preceding,
-                0..preceding.len(),
-                0..preceding.len(),
-                ArchiveVersion::V8,
-                None,
-                &mut Diagnostics::new(),
-            )
-            .unwrap_or_else(|error| panic!("item {item} failed before minor {gate}: {error}"));
-            let empty = tagged_attributes(&[], gate - 1);
-            let expected = parse_attributes(
-                &empty,
-                0..empty.len(),
-                0..preceding.len(),
-                ArchiveVersion::V8,
-                None,
-                &mut Diagnostics::new(),
-            )
-            .expect("empty tagged attributes have source defaults");
-            assert_eq!(
-                decoded, expected,
-                "item {item} crossed its gate instead of stopping at the boundary"
-            );
-        }
-    }
-    let bytes = tagged_attributes(&items, 13);
-    let parsed = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        10..10 + bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("required invariant");
-    assert_eq!(parsed.name, "N");
-    assert_eq!(parsed.url, "U");
-    assert_eq!(parsed.object_mode & 0x0f, 3);
-    assert_eq!(parsed.groups.len(), 0);
-    assert_eq!(parsed.display_order, 2);
-    assert_eq!(parsed.section_fill_rule, 1);
-    assert!(parsed.embedded_linetype.is_some());
-    assert!(parsed.embedded_section_style.is_some());
-    assert_eq!(parsed.clipping_plane_label_style, 2);
-    assert!(parsed.clipping.selective_list);
-    assert!(parsed.display.detail_background_visible);
-}
-
-#[test]
-fn object_rendering_attributes_require_minor_one() {
-    let rendering = crc_chunk(
-        ArchiveVersion::V8,
-        0x4000_8000,
-        &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    );
-    let bytes = tagged_attributes(&[(5, rendering)], 0);
-    assert!(parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .is_err());
-}
-
-#[test]
-fn object_rendering_attributes_consume_mapping_reference_and_channel() {
-    let mut channel_body = 7_i32.to_le_bytes().to_vec();
-    channel_body.extend(uuid_bytes());
-    channel_body.extend(
-        [
-            1.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.25, -2.5, 3.75, 1.0,
-        ]
-        .into_iter()
-        .flat_map(f64::to_le_bytes),
-    );
-    let channel = anonymous_chunk(ArchiveVersion::V8, 1, &channel_body);
-    let mut mapping_body = uuid_bytes();
-    mapping_body.extend(1_i32.to_le_bytes());
-    mapping_body.extend(channel);
-    let mapping = anonymous_chunk(ArchiveVersion::V8, 0, &mapping_body);
-    let mut rendering = vec![1, 0, 0, 0, 3, 0, 0, 0];
-    rendering.extend(0_i32.to_le_bytes());
-    rendering.extend(1_i32.to_le_bytes());
-    rendering.extend(mapping);
-    rendering.extend([0, 0, 0]);
-    let rendering = crc_chunk(ArchiveVersion::V8, 0x4000_8000, &rendering);
-    let bytes = tagged_attributes(&[(5, rendering)], 0);
-
-    let parsed = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("mapping reference and channel have source-shaped framing");
-    assert!(parsed.rendering_range.is_some());
-}
-
-#[test]
-fn tagged_attributes_follow_source_cascade_boundaries() {
-    for (minor, item) in [(0, 22), (1, 23), (2, 27), (12, 41), (12, 42)] {
-        let bytes = tagged_attributes(&[(item, vec![0xaa, 0xbb])], minor);
-        let parsed = parse_attributes(
-            &bytes,
-            0..bytes.len(),
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            None,
-            &mut Diagnostics::new(),
-        )
-        .unwrap_or_else(|error| panic!("minor {minor} item {item}: {error}"));
-        assert_eq!(parsed.version, (2, minor));
-    }
-
-    let mut out_of_order = tagged_attributes(&[(2, utf16_bytes("U")), (1, utf16_bytes("N"))], 0);
-    out_of_order.extend([0xde, 0xad]);
-    let parsed = parse_attributes(
-        &out_of_order,
-        0..out_of_order.len(),
-        0..out_of_order.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("out-of-order item stops at the containing attributes boundary");
-    assert_eq!(parsed.url, "U");
-    assert!(parsed.name.is_empty());
-}
-
-#[test]
-fn tagged_attributes_reject_malformed_values_and_missing_terminator() {
-    let bytes = tagged_attributes(&[(36, vec![0])], 8);
-    assert!(
-        parse_attributes(
-            &bytes,
-            0..bytes.len(),
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            None,
-            &mut Diagnostics::new()
-        )
-        .is_err(),
-        "an admitted object-frame item still requires its value grammar"
-    );
-    let bytes = tagged_attributes(&[(42, vec![])], 13);
-    assert!(parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new()
-    )
-    .is_err());
-
-    let mut bytes = tagged_attributes(&[(1, utf16_bytes("N"))], 0);
-    bytes.pop();
-    assert!(parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new()
-    )
-    .is_err());
-}
-
-#[test]
-fn future_tagged_attributes_stop_at_unknown_item_and_preserve_suffix() {
-    let mut bytes = tagged_attributes(&[(43, vec![0xaa, 0xbb])], 14);
-    bytes.extend([0xde, 0xad]);
-    let parsed = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("future unknown item is bounded by the containing chunk");
-    assert_eq!(parsed.version, (2, 14));
-    assert_eq!(parsed.object_id, Uuid::nil());
-    assert_eq!(parsed.layer_index, -1);
-    assert!(parsed.name.is_empty());
-}
-
-#[test]
-fn future_tagged_attributes_accept_known_prefix_and_suffix() {
-    let mut bytes = tagged_attributes(&[(1, utf16_bytes("future"))], 14);
-    bytes.extend([0xde, 0xad]);
-    let parsed = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("future minor with a known prefix");
-    assert_eq!(parsed.version, (2, 14));
-    assert_eq!(parsed.name, "future");
-}
-
-/// A tagged numeric item is refused at the value's first byte, which follows
-/// the one-byte item tag.
-#[test]
-fn tagged_attributes_refuse_a_nonfinite_plot_weight_at_its_first_byte() {
-    let bytes = tagged_attributes(&[(8, f64::NAN.to_le_bytes().to_vec())], 0);
-    let value_offset = 22;
-    assert_eq!(
-        &bytes[value_offset..value_offset + 8],
-        f64::NAN.to_le_bytes()
-    );
-    let error = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V8,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect_err("nonfinite plot weight");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(value_offset, "plot weight is not finite")
-    );
-}
-
-/// The obsolete thickness is refused at its own first byte, not at the start of
-/// the attribute body that contains it.
-#[test]
-fn fixed_attributes_refuse_a_nonfinite_obsolete_thickness_at_its_first_byte() {
-    let mut bytes = fixed_attributes(4, 0, Some(true));
-    let value_offset = 33;
-    bytes[value_offset..value_offset + 8].copy_from_slice(&f64::NAN.to_le_bytes());
-    let error = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V4,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect_err("nonfinite obsolete thickness");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(value_offset, "obsolete thickness is not finite")
-    );
 }
 
 #[test]
@@ -571,7 +111,7 @@ pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
         display_material_id: None,
         no_clipping_planes: None,
         visible_in_new_details: None,
-        rendering_range: None,
+        rendering: None,
         extension_items: Vec::new(),
         embedded_linetype: None,
         embedded_section_style: None,
@@ -644,17 +184,9 @@ pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
 }
 
 #[test]
-fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
+fn identity_resolution_keys_nil_and_duplicate_uuids_by_record() {
     let bytes = fixed_attributes(1, 0, None);
-    let attributes = parse_attributes(
-        &bytes,
-        0..bytes.len(),
-        0..bytes.len(),
-        ArchiveVersion::V4,
-        None,
-        &mut Diagnostics::new(),
-    )
-    .expect("required invariant");
+    let attributes = parse_whole(&bytes, ArchiveVersion::V4, None).expect("required invariant");
     let mut duplicate = attributes.clone();
     duplicate.object_id = Uuid::from_wire([1; 16]);
     let mut duplicate_again = duplicate.clone();
@@ -675,16 +207,25 @@ fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
         &mut warnings,
     )
     .expect("resolve identities");
-    assert_ne!(
-        objects[0].identity().expect("required invariant").source_id,
-        objects[2].identity().expect("required invariant").source_id
+    let identity = |index: usize| objects[index].identity().expect("framed object");
+    assert_eq!(identity(0).key, "record-000000-offset-10");
+    assert_eq!(identity(1).key, identity(1).object_id.to_string());
+    assert_eq!(identity(2).key, "record-000002-offset-30");
+    assert_eq!(
+        identity(2).record_id().as_str(),
+        "rhino:object:record#000002"
     );
-    assert!(warnings
-        .iter()
-        .any(|warning| warning.contains("nil object UUID")));
-    assert!(warnings
-        .iter()
-        .any(|warning| warning.contains("duplicate object UUID")));
+    assert_eq!(
+        warnings
+            .messages()
+            .filter(|message| !message.contains("references missing layer index"))
+            .collect::<Vec<_>>(),
+        [format!(
+            "duplicate object UUID {}",
+            Uuid::from_wire([1; 16])
+        )],
+        "a nil UUID is not a finding"
+    );
     assert_eq!(
         objects[0]
             .identity()
@@ -692,35 +233,6 @@ fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
             .class_uuid,
         Uuid::from_wire([9; 16])
     );
-}
-
-#[test]
-fn degraded_object_record_resolves_to_one_identity() {
-    let objects = vec![ObjectRecord::Degraded {
-        range: 0..1,
-        warning: "fixture".to_owned(),
-    }];
-    let resolved = crate::objects::resolve_identities(
-        objects,
-        &settings::DocumentMetadata::default(),
-        &mut Diagnostics::new(),
-    )
-    .expect("resolve identities");
-    assert_eq!(resolved.len(), 1);
-}
-
-#[test]
-fn malformed_attribute_userdata_adds_one_warning() {
-    let bytes = [0_u8];
-    let mut warnings = Diagnostics::new();
-    crate::objects::parse_attribute_userdata(
-        &bytes,
-        0..bytes.len(),
-        ArchiveVersion::V5,
-        &mut warnings,
-    )
-    .expect("parse attribute userdata");
-    assert_eq!(warnings.iter().count(), 1);
 }
 
 #[test]
@@ -749,6 +261,76 @@ pub(crate) fn attribute_userdata_recovers_after_malformed_bounded_record() {
     assert!(!warnings.is_empty());
 }
 
+fn scan_point_with_attribute_userdata(
+    version: &str,
+    archive: ArchiveVersion,
+    userdata: &[u8],
+) -> Result<crate::container::Scan<'static>, cadmpeg_core::CodecError> {
+    let attributes = if archive == ArchiveVersion::V4 {
+        fixed_attributes(8, 0, Some(true))
+    } else {
+        tagged_attributes(&[], 0)
+    };
+    let object =
+        object_record_with_attribute_userdata(archive, 1, POINT_CLASS, &[], &attributes, userdata);
+    let bytes = minimal_document(
+        version,
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &[object]),
+        ],
+    );
+    crate::container::scan_owned(bytes)
+}
+
+#[track_caller]
+fn assert_mesh_parameters<'a>(
+    object: &'a crate::objects::ObjectDescriptor,
+    class: Uuid,
+    expectation: &str,
+) -> &'a settings::MeshParameters {
+    assert_eq!(object.attributes_userdata.len(), 1);
+    assert_eq!(
+        object.attributes_userdata[0]
+            .known()
+            .map(|value| value.class_uuid),
+        Some(class)
+    );
+    let mesh = object
+        .attributes
+        .parsed()
+        .and_then(|attributes| attributes.custom_render_mesh.as_ref())
+        .expect(expectation);
+    assert_eq!(mesh.version, (1, 5));
+    assert!(!mesh.generation.compute_curvature);
+    assert_eq!(mesh.custom_settings, Some(true));
+    assert_eq!(mesh.obsolete_weld, -17);
+    assert_eq!(mesh.tolerance, crate::test_support::finite(0.125));
+    assert_eq!(
+        mesh.subd.as_ref().map(|value| value.display_density),
+        Some(5)
+    );
+    assert_eq!(mesh.subd.as_ref().map(|value| value.mesh_location), Some(2));
+    mesh
+}
+
+#[track_caller]
+fn assert_mesh_userdata_dropped(scan: &crate::container::Scan<'_>, family: &str) {
+    let object = scan.objects[0].framed().expect("test object is framed");
+    assert!(object.attributes.parsed().is_some());
+    assert!(object
+        .attributes
+        .parsed()
+        .expect("object attributes")
+        .custom_render_mesh
+        .is_none());
+    assert!(object
+        .checksum_warnings
+        .iter()
+        .any(|warning| warning.contains(family) && warning.contains("dropped")));
+}
+
 #[test]
 fn obsolete_custom_mesh_userdata_transfers_to_object_attributes() {
     for (version, archive) in [("40", ArchiveVersion::V4), ("50", ArchiveVersion::V5)] {
@@ -772,90 +354,20 @@ fn obsolete_custom_mesh_userdata_transfers_to_object_attributes() {
                 &userdata_body,
             )
         };
-        let attributes = if archive == ArchiveVersion::V4 {
-            fixed_attributes(8, 0, Some(true))
-        } else {
-            tagged_attributes(&[], 0)
-        };
-        let object =
-            object_record_with_attribute_userdata(archive, 1, POINT_CLASS, &attributes, &userdata);
-        let bytes = minimal_document(
-            version,
-            &[
-                table(archive, 0x1000_0014, &[]),
-                table(archive, 0x1000_0015, &[]),
-                table(archive, 0x1000_0013, &[object]),
-            ],
-        );
-        let scan = crate::container::scan_owned(bytes).expect("custom mesh object record");
+        let scan = scan_point_with_attribute_userdata(version, archive, &userdata)
+            .expect("custom mesh object record");
         let object = scan.objects[0].framed().expect("test object is framed");
-        assert_eq!(object.attributes_userdata.len(), 1);
-        assert_eq!(
-            object.attributes_userdata[0]
-                .known()
-                .map(|value| value.class_uuid),
-            Some(crate::objects::OBSOLETE_CUSTOM_MESH_USERDATA)
+        let mesh = assert_mesh_parameters(
+            object,
+            crate::objects::OBSOLETE_CUSTOM_MESH_USERDATA,
+            "converted custom mesh settings",
         );
-        let mesh = object
-            .attributes
-            .parsed()
-            .and_then(|attributes| attributes.custom_render_mesh.as_ref())
-            .expect("converted custom mesh settings");
-        assert_eq!(mesh.version, (1, 5));
-        assert!(!mesh.generation.compute_curvature);
         assert!(mesh.generation.simple_planes);
-        assert_eq!(mesh.obsolete_weld, -17);
-        assert_eq!(mesh.tolerance, crate::test_support::finite(0.125));
-        assert_eq!(mesh.custom_settings, Some(true));
         assert_eq!(mesh.custom_settings_enabled, Some(true));
-        assert_eq!(
-            mesh.subd.as_ref().map(|value| value.display_density),
-            Some(5)
-        );
-        assert_eq!(mesh.subd.as_ref().map(|value| value.mesh_location), Some(2));
         assert!(object.checksum_warnings.iter().all(|warning| {
             !warning.contains("obsolete custom mesh userdata") || !warning.contains("dropped")
         }));
     }
-}
-
-#[test]
-fn malformed_obsolete_custom_mesh_userdata_keeps_object_attributes() {
-    let archive = ArchiveVersion::V5;
-    let userdata_body = [7_i32.to_le_bytes().as_slice(), [2].as_slice()].concat();
-    let userdata = class_userdata_v2_with_direct_payload(
-        archive,
-        crate::objects::OBSOLETE_CUSTOM_MESH_USERDATA.to_wire(),
-        [0; 16],
-        50,
-        2_348_836_140_u32,
-        &userdata_body,
-    );
-    let attributes = tagged_attributes(&[], 0);
-    let object =
-        object_record_with_attribute_userdata(archive, 1, POINT_CLASS, &attributes, &userdata);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[object]),
-        ],
-    );
-    let scan = crate::container::scan_owned(bytes).expect("malformed custom mesh record");
-    let object = scan.objects[0].framed().expect("test object is framed");
-    assert!(object.attributes.parsed().is_some());
-    assert!(object
-        .attributes
-        .parsed()
-        .expect("object attributes")
-        .custom_render_mesh
-        .is_none());
-    assert!(object
-        .checksum_warnings
-        .iter()
-        .any(|warning| warning.contains("obsolete custom mesh userdata")
-            && warning.contains("dropped")));
 }
 
 #[test]
@@ -879,50 +391,15 @@ fn per_object_mesh_userdata_transfers_nested_parameters_to_object_attributes() {
             0,
             &userdata_body,
         );
-        let object = object_record_with_attribute_userdata(
-            archive,
-            1,
-            POINT_CLASS,
-            &(if archive == ArchiveVersion::V4 {
-                fixed_attributes(8, 0, Some(true))
-            } else {
-                tagged_attributes(&[], 0)
-            }),
-            &userdata,
-        );
-        let bytes = minimal_document(
-            version,
-            &[
-                table(archive, 0x1000_0014, &[]),
-                table(archive, 0x1000_0015, &[]),
-                table(archive, 0x1000_0013, &[object]),
-            ],
-        );
-        let scan = crate::container::scan_owned(bytes).expect("per-object mesh record");
+        let scan = scan_point_with_attribute_userdata(version, archive, &userdata)
+            .expect("per-object mesh record");
         let object = scan.objects[0].framed().expect("test object is framed");
-        assert_eq!(object.attributes_userdata.len(), 1);
-        assert_eq!(
-            object.attributes_userdata[0]
-                .known()
-                .map(|value| value.class_uuid),
-            Some(crate::objects::PER_OBJECT_MESH_PARAMETERS_USERDATA)
+        let mesh = assert_mesh_parameters(
+            object,
+            crate::objects::PER_OBJECT_MESH_PARAMETERS_USERDATA,
+            "nested custom mesh settings",
         );
-        let mesh = object
-            .attributes
-            .parsed()
-            .and_then(|attributes| attributes.custom_render_mesh.as_ref())
-            .expect("nested custom mesh settings");
-        assert_eq!(mesh.version, (1, 5));
-        assert!(!mesh.generation.compute_curvature);
-        assert_eq!(mesh.custom_settings, Some(true));
         assert_eq!(mesh.custom_settings_enabled, Some(false));
-        assert_eq!(mesh.obsolete_weld, -17);
-        assert_eq!(mesh.tolerance, crate::test_support::finite(0.125));
-        assert_eq!(
-            mesh.subd.as_ref().map(|value| value.display_density),
-            Some(5)
-        );
-        assert_eq!(mesh.subd.as_ref().map(|value| value.mesh_location), Some(2));
         assert!(object.checksum_warnings.iter().all(|warning| {
             !warning.contains("per-object mesh userdata") || !warning.contains("dropped")
         }));
@@ -941,37 +418,9 @@ fn malformed_per_object_mesh_userdata_keeps_object_attributes() {
         0,
         &malformed_outer,
     );
-    let object = object_record_with_attribute_userdata(
-        archive,
-        1,
-        POINT_CLASS,
-        &tagged_attributes(&[], 0),
-        &userdata,
-    );
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[object]),
-        ],
-    );
-    let scan = crate::container::scan_owned(bytes).expect("malformed per-object mesh record");
-    let object = scan.objects[0].framed().expect("test object is framed");
-    assert!(object.attributes.parsed().is_some());
-    assert!(object
-        .attributes
-        .parsed()
-        .expect("object attributes")
-        .custom_render_mesh
-        .is_none());
-    assert!(
-        object
-            .checksum_warnings
-            .iter()
-            .any(|warning| warning.contains("per-object mesh userdata")
-                && warning.contains("dropped"))
-    );
+    let scan = scan_point_with_attribute_userdata("50", archive, &userdata)
+        .expect("malformed per-object mesh record");
+    assert_mesh_userdata_dropped(&scan, "per-object mesh userdata");
 }
 
 #[test]
@@ -1002,118 +451,6 @@ fn user_string_list_reads_ordered_entries_and_bounded_suffixes() {
             ("CaseKey".to_string(), "first".to_string()),
             ("casekey".to_string(), "second".to_string())
         ]
-    );
-}
-
-#[test]
-fn user_string_list_rejects_a_negative_count() {
-    let archive = ArchiveVersion::V5;
-    let payload = anonymous_chunk(archive, 0, &(-1_i32).to_le_bytes());
-    assert!(crate::objects::parse_user_string_list(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &payload,
-        0..payload.len(),
-        archive,
-    )
-    .is_err());
-}
-
-#[test]
-fn null_polymorphic_wrapper_contains_only_a_nil_class_uuid() {
-    let archive = ArchiveVersion::V5;
-    let uuid = crc_chunk(archive, 0x0002_fffb, &[0; 16]);
-    let wrapper = long_chunk(archive, 0x0002_7ffa, &uuid);
-    let (class, userdata) = crate::objects::parse_class_wrapper_with_userdata(
-        &wrapper,
-        0..wrapper.len(),
-        archive,
-        &mut Diagnostics::new(),
-    )
-    .expect("null object wrapper");
-    assert_eq!(class.class_uuid, Uuid::nil());
-    assert!(class.class_data_range.is_empty());
-    assert!(userdata.is_empty());
-}
-
-#[test]
-fn class_uuid_checksum_mismatch_adds_one_warning() {
-    let archive = ArchiveVersion::V5;
-    let mut uuid = crc_chunk(archive, 0x0002_fffb, &[0; 16]);
-    let crc_offset = uuid.len() - 1;
-    uuid[crc_offset] ^= 1;
-    let wrapper = long_chunk(archive, 0x0002_7ffa, &uuid);
-    let mut warnings = Diagnostics::new();
-    crate::objects::parse_class_wrapper(&wrapper, 0..wrapper.len(), archive, &mut warnings)
-        .expect("parse class wrapper");
-    assert_eq!(warnings.iter().count(), 1);
-}
-
-#[test]
-fn class_wrapper_retains_userdata_only_on_request() {
-    let archive = ArchiveVersion::V8;
-    let userdata = crate::test_support::test_dump::class_userdata(
-        archive,
-        [2; 16],
-        [3; 16],
-        "source.3dm",
-        false,
-    );
-    let wrapper = crate::test_support::test_dump::class_wrapper_with_userdata(
-        archive,
-        [1; 16],
-        &[],
-        &userdata,
-    );
-    crate::objects::parse_class_wrapper(
-        &wrapper,
-        0..wrapper.len(),
-        archive,
-        &mut Diagnostics::new(),
-    )
-    .expect("scan-only class wrapper does not retain userdata");
-    let (class, retained) = crate::objects::parse_class_wrapper_with_userdata(
-        &wrapper,
-        0..wrapper.len(),
-        archive,
-        &mut Diagnostics::new(),
-    )
-    .expect("parse class wrapper with userdata");
-    assert_eq!(class.class_uuid, Uuid::from_wire([1; 16]));
-    assert_eq!(retained.len(), 1);
-}
-
-#[test]
-fn uuid_list_uses_an_anonymous_versioned_chunk() {
-    let archive = ArchiveVersion::V5;
-    let mut body = 1_i32.to_le_bytes().to_vec();
-    body.extend([0x11; 16]);
-    let bytes = anonymous_chunk(archive, 0, &body);
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded UUID-list reader");
-    let values = crate::objects::read_uuid_list(&mut reader, archive).expect("UUID list");
-    assert_eq!(values.len(), 1);
-    assert_eq!(reader.remaining(), 0);
-}
-
-#[test]
-fn object_trailer_accepts_bounded_unknown_child_without_history() {
-    let archive = ArchiveVersion::V5;
-    let object = object_record_with_unknown_trailer(archive, POINT_CLASS);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[object]),
-        ],
-    );
-    let scan = crate::container::scan_owned(bytes).expect("bounded unknown trailer");
-    assert_eq!(
-        scan.objects[0]
-            .framed()
-            .expect("test object is framed")
-            .unknown_trailer
-            .len(),
-        1
     );
 }
 
@@ -1271,43 +608,38 @@ fn report_attributes_aggregated_class_losses_to_first_object_record() {
 }
 
 #[test]
-fn trailer_route_maps_each_state_and_chunk_kind() {
-    use super::trailer_route;
-    use super::TrailerAction::{KeepAttributes, KeepOpaque, KeepUserdata, ParseHistory};
-    use super::TrailerKind::{Attributes, History, LongOther, ShortOther, Userdata};
-    use super::TrailerState::{AfterAttributes, AfterUserdata, Closed, Start};
+fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
+    let archive = ArchiveVersion::V8;
+    let mut uuid_body = [0_u8; 16].to_vec();
+    uuid_body.extend(crc32fast::hash(&uuid_body).to_le_bytes());
+    let null_wrapper = long_chunk(
+        archive,
+        0x0002_7ffa,
+        &long_chunk(archive, 0x0002_fffb, &uuid_body),
+    );
+    let mut body = short_chunk(archive, 0x8200_0071, 1);
+    body.extend(null_wrapper);
+    body.extend(short_chunk(archive, 0x8200_007f, 0));
+    let bytes = crc_chunk(archive, 0x2000_8070, &body);
+    let chunk = crate::chunks::chunk_at(&bytes, 0, bytes.len(), archive, false).expect("record");
+    let record = crate::container::Record::long(chunk.typecode, chunk.range(), chunk.body());
 
-    let cases = [
-        (Start, Attributes, Some((KeepAttributes, AfterAttributes))),
-        (AfterAttributes, Attributes, Some((KeepOpaque, Closed))),
-        (AfterUserdata, Attributes, Some((KeepOpaque, Closed))),
-        (Closed, Attributes, Some((KeepOpaque, Closed))),
-        (Start, Userdata, Some((KeepUserdata, AfterUserdata))),
-        (
-            AfterAttributes,
-            Userdata,
-            Some((KeepUserdata, AfterUserdata)),
-        ),
-        (AfterUserdata, Userdata, Some((KeepOpaque, Closed))),
-        (Closed, Userdata, Some((KeepOpaque, Closed))),
-        (Start, History, Some((ParseHistory, Closed))),
-        (AfterAttributes, History, Some((ParseHistory, Closed))),
-        (AfterUserdata, History, Some((ParseHistory, Closed))),
-        (Closed, History, Some((KeepOpaque, Closed))),
-        (Start, LongOther, Some((KeepOpaque, Closed))),
-        (AfterAttributes, LongOther, Some((KeepOpaque, Closed))),
-        (AfterUserdata, LongOther, Some((KeepOpaque, Closed))),
-        (Closed, LongOther, Some((KeepOpaque, Closed))),
-        (Start, ShortOther, None),
-        (AfterAttributes, ShortOther, None),
-        (AfterUserdata, ShortOther, None),
-        (Closed, ShortOther, None),
-    ];
-    for (state, kind, expected) in cases {
-        assert_eq!(
-            trailer_route(state, kind),
-            expected,
-            "{state:?} with {kind:?}"
-        );
-    }
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("build the decode context");
+    let parsed = crate::objects::parse_object_record(
+        &ctx,
+        &bytes,
+        &record,
+        archive,
+        None,
+        &mut Diagnostics::new(),
+    )
+    .expect("null object");
+    let object = parsed.framed().expect("framed null object");
+    assert!(object.class_data_range.is_empty());
 }

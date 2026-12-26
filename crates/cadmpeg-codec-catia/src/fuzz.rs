@@ -8,7 +8,8 @@
 
 /// Exercise `V5_CFV2` container stream-directory parsing.
 pub fn container_directory(data: &[u8]) {
-    let _probe = crate::container::parse_stream_directory(data);
+    let outer = crate::container::parse_outer_stream_directory(data);
+    let _probe = crate::container::nested_store::select(data, outer.as_ref());
 }
 
 /// Exercise `b5 03` object-stream graph parsing.
@@ -56,18 +57,27 @@ pub fn geometry_a8_surfaces(data: &[u8]) {
         crate::families::a5a8::records::a8_surfaces(data, &mut crate::nurbs::LaneRefusals::new());
 }
 
-/// Exercise standard-nested and FBB topology parsing.
+/// Exercise the face boundaries of a standard or FBB-only spine, with every edge
+/// row on the first face.
 pub fn standard_topology(data: &[u8]) {
+    use crate::families::standard::decode::stored_boundaries::StoredBoundaries;
+    use crate::families::standard::fbb;
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::desktop();
     let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
     else {
         return;
     };
-    if let Ok(Some(topology)) = crate::families::standard::fbb::parse_standard(&ctx, data) {
-        let _probe = topology.edge_vertices(&ctx);
-    }
-    let _probe = crate::families::standard::topology::parse_fbb(&ctx, data);
+    let Some(edges) = fbb::standard_edge_count(&ctx, data)
+        .ok()
+        .flatten()
+        .or_else(|| fbb::fbb_only_edge_count(data))
+    else {
+        return;
+    };
+    let tables = crate::visualization_table::VisualizationTables::read(data);
+    let owners = (0..edges).map(|_| [0, 0]).collect::<Vec<_>>();
+    let _probe = StoredBoundaries::read(&ctx, &tables, data, &owners);
 }
 
 /// Exercise `7C0B` value-block parsing.
@@ -96,4 +106,34 @@ pub fn catalog(data: &[u8]) {
 /// Exercise zero-entity record inventory parsing.
 pub fn zero_entity(data: &[u8]) {
     let _probe = crate::families::zero_entity::records::zero_entity_record_inventory(data);
+}
+
+/// Exercise naming-report parsing.
+pub fn naming_report(data: &[u8]) {
+    let segments = crate::container::finjpl_segments(&crate::container::BodyExtent::whole(data));
+    let _probe = crate::naming_report::read(data, &segments);
+}
+
+/// Exercise legacy object runs, their design records, and the restatement of
+/// the records.
+pub fn legacy_run(data: &[u8]) {
+    use crate::legacy_entity::{restatement::DesignSource, RunStreams};
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::desktop();
+    let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
+    else {
+        return;
+    };
+    let streams = RunStreams::of(data);
+    let runs = streams.runs();
+    for run in &runs {
+        let _probe = run.at_file_offsets();
+    }
+    let _probe = DesignSource::new(&ctx, data, &runs, None).map(|source| source.bytes().len());
+}
+
+/// Exercise visualization-point tables and compact face meshes.
+pub fn display_tables(data: &[u8]) {
+    let _probe = crate::visualization_table::VisualizationTables::read(data);
+    let _probe = crate::compact_mesh::stored_positions(data);
 }

@@ -4,15 +4,18 @@
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{model_curve_point_by_id, model_surface_point_by_id};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{FaceLoops, Sense};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::push_vertex;
 
+use super::face_records::{push_face, push_loop, push_side, push_surface};
 use crate::{DerivedPcurve, Options, Tessellator};
 
-/// Points checked on each span of a derived pcurve.
 const SPAN_CHECKS: u32 = 32;
 
 /// The point at `s` of the clamped B-spline of degree
@@ -41,21 +44,12 @@ fn spline_point(curve: &DerivedPcurve, s: f64) -> [f64; 2] {
     points[degree]
 }
 
-/// What [`derived_gap`] finds on the derived pcurves of one face.
 struct Derived {
-    /// The largest distance between a derived pcurve mapped onto the
-    /// surface and its edge curve.
     gap: f64,
-    /// The largest control point count of one derived pcurve.
     most: usize,
-    /// The number of derived pcurves.
     count: usize,
 }
 
-/// The largest distance, over `SPAN_CHECKS` points of each knot span of
-/// each derived pcurve of `face`, between the pcurve mapped onto the
-/// surface and the edge curve at the edge parameter in the same proportion
-/// of the coedge's directed range.
 fn derived_gap(ir: &CadIr, face: &FaceId, tolerance: f64) -> Derived {
     let options = Options {
         pcurve_tolerance: Some(tolerance),
@@ -108,114 +102,44 @@ fn derived_gap(ir: &CadIr, face: &FaceId, tolerance: f64) -> Derived {
 }
 
 const CAP_RADIUS: f64 = 3.0;
-/// Angle between the axis of the cap and `z`.
 const CAP_TILT: f64 = std::f64::consts::FRAC_PI_4;
-/// Angle between the axis of the cap and its rim, seen from the center.
 const CAP_HALF_ANGLE: f64 = 0.5;
-/// Angle between the rim of a cap near the pole and the pole.
 const POLE_CLEARANCE: f64 = 0.05;
 
-/// The cap of the sphere of radius `CAP_RADIUS` about the origin bounded by
-/// the circle of half angle `CAP_HALF_ANGLE` about an axis tilted by `tilt`
-/// from `z`. The rim crosses no pole, and its parameter trace is no line of
-/// constant parameter.
 fn tilted_sphere_cap(tilt: f64) -> (CadIr, FaceId) {
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{
-        CoedgeId, CurveId, EdgeId, LoopId, PointId, ShellId, SurfaceId, VertexId,
-    };
-    use cadmpeg_ir::topology::{
-        Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Vertex,
-    };
-
     let r = CAP_RADIUS;
     let axis = Vector3::new(tilt.sin(), 0.0, tilt.cos());
     let across = Vector3::new(0.0, 1.0, 0.0);
     let center = Point3::new(0.0, 0.0, 0.0).translated(axis, r * CAP_HALF_ANGLE.cos());
     let rim = r * CAP_HALF_ANGLE.sin();
     let mut ir = CadIr::empty();
-    let surface = SurfaceId::mint("test:model:surface#sphere").unwrap();
-    let face = FaceId::mint("test:model:face#cap").unwrap();
-    let loop_id = LoopId::mint("test:model:loop#cap").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            SphereSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r,
-            )
-            .unwrap(),
-        )),
-    });
-    let point = PointId::mint("test:model:point#rim").unwrap();
-    let vertex = VertexId::mint("test:model:vertex#rim").unwrap();
-    ir.geometry.points.push(Point::new(
-        point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(center.translated(across, rim)).unwrap(),
-        None,
-    ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
-    let curve = CurveId::mint("test:model:curve#rim").unwrap();
-    let edge = EdgeId::mint("test:model:edge#rim").unwrap();
-    let coedge = CoedgeId::mint("test:model:coedge#rim").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(center, axis, across, rim).unwrap(),
-        )),
-    });
-    ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::new(Some(curve), Some([0.0, std::f64::consts::TAU])).unwrap(),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
-    });
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: loop_id.clone(),
-        edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
-    ir.geometry.loops.push(Loop {
-        id: loop_id.clone(),
-        face: face.clone(),
-        boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-    });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint("test:model:shell#cap").unwrap(),
-        surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(loop_id, Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    let sphere = SphereSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        r,
+    )
+    .unwrap();
+    push_surface(&mut ir, "sphere", SolvedSurfaceGeometry::Sphere(sphere));
+    push_vertex(&mut ir, "rim", center.translated(across, rim));
+    let coedge = push_side(
+        &mut ir,
+        "rim",
+        "cap",
+        SolvedCurveGeometry::Circle(CircleCurve::try_new(center, axis, across, rim).unwrap()),
+        [0.0, std::f64::consts::TAU],
+        ["rim", "rim"],
+        Sense::Forward,
+    );
+    let loop_id = push_loop(&mut ir, "cap", "cap", vec![coedge]);
+    let loops = FaceLoops::classified(loop_id, Vec::new());
+    let face = push_face(&mut ir, "cap", "sphere", Sense::Forward, loops);
     (ir, face)
 }
 
-/// A quadrilateral with no side along a parameter line, on the plane `z = 0`
-/// as a NURBS patch of degree two in `u` whose interior pole row is off the
-/// middle, so that `u` is not proportional to `x` and each side's parameter
-/// trace bends.
 fn skewed_quad_on_graded_patch() -> (CadIr, FaceId) {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::geometry::SurfaceGeometry;
 
     let corner = |x: f64, y: f64| Point3::new(x, y, 0.0);
     let (mut ir, face) = super::quad_on_patch(
@@ -249,12 +173,6 @@ fn skewed_quad_on_graded_patch() -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The derived pcurves of a cap rim, of a rim that passes close to a pole,
-/// of meridians that run into the poles of a sphere, and of lines on a
-/// patch whose parameters are graded follow their edges within the pcurve
-/// tolerance at every checked point of every span, not only at the points
-/// the derivation checked. The meridians are lines of constant parameter,
-/// so their traces need no derived pcurve.
 #[test]
 fn derived_pcurves_follow_their_edges_within_the_pcurve_tolerance() {
     let near_pole = std::f64::consts::FRAC_PI_2 - CAP_HALF_ANGLE - POLE_CLEARANCE;
@@ -274,12 +192,6 @@ fn derived_pcurves_follow_their_edges_within_the_pcurve_tolerance() {
     }
 }
 
-/// A cubic Hermite span between two points of a circle of radius `r` that
-/// subtend the angle `h` deviates by about `r h^4 / 384`; at the tolerance
-/// `ε`, the rim of the cap takes about `2π (384 ε / r)^(-1/4)` spans of two
-/// or three control points each. A chain of straight spans deviates by
-/// `r h^2 / 8` and takes about `2π (8 ε / r)^(-1/2)`, which is over one
-/// thousand points at the tolerance of this test.
 #[test]
 fn a_derived_rim_takes_far_fewer_control_points_than_a_polyline() {
     let tolerance = 1e-7;
@@ -293,9 +205,6 @@ fn a_derived_rim_takes_far_fewer_control_points_than_a_polyline() {
     assert!(most * 10.0 < straight_spans, "{most} control points");
 }
 
-/// A trace whose chords follow its edge within the tolerance is its own
-/// pcurve: a loop of lines on a bilinear patch, whose parameters are
-/// proportional to its coordinates, derives none.
 #[test]
 fn chords_within_the_tolerance_derive_no_pcurve() {
     let (ir, face) = super::square_on_patch(Sense::Forward);

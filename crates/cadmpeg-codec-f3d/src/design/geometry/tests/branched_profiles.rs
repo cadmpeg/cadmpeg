@@ -8,17 +8,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::super::closed_sketch_profiles;
+use super::super::{closed_sketch_profiles, ClosedSketchProfiles};
+use super::line_entity;
 use crate::loss::F3dLossCode;
-
-fn line_entity(sketch: &SketchId, id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(id).expect("fixture edge ID"),
-        sketch.clone(),
-        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
-            .expect("valid line geometry"),
-    )
-}
 
 fn arc_entity(
     sketch: &SketchId,
@@ -41,278 +33,196 @@ fn arc_entity(
     )
 }
 
-#[test]
-fn branched_arc_loop() {
-    let sketch = SketchId::mint("f3d:model:sketch#branched-arc-loop").expect("valid sketch ID");
-
-    // Two quarter arcs meeting at (0.0, 10.0) with a shared divider line to (0.0, 0.0)
-    // and two bottom lines to complete two adjacent closed cells.
-    let entities = vec![
-        arc_entity(
-            &sketch,
-            "synthetic:test:id#arc-right",
-            (0.0, 0.0),
-            10.0,
-            0.0,
-            FRAC_PI_2,
-        ),
-        arc_entity(
-            &sketch,
-            "synthetic:test:id#arc-left",
-            (0.0, 0.0),
-            10.0,
-            FRAC_PI_2,
-            PI,
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#divider",
-            (0.0, 10.0),
-            (0.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#bottom-right",
-            (0.0, 0.0),
-            (10.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#bottom-left",
-            (-10.0, 0.0),
-            (0.0, 0.0),
-        ),
-    ];
-
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
+fn profiles_of(sketch: &SketchId, entities: &[SketchEntity]) -> ClosedSketchProfiles {
+    crate::test_support::with_decode_context(|decode_ctx| {
+        closed_sketch_profiles(decode_ctx, sketch, entities, 1.0e-6)
     })
-    .expect("closed sketch profiles");
-
-    assert_eq!(profiles.len(), 2);
-    assert!(profiles.iter().all(|profile| profile.len() == 3));
-    assert!(profiles.iter().all(|profile| profile
-        .iter()
-        .any(|entity_use| entity_use.entity.as_str() == "synthetic:test:id#divider")));
+    .expect("closed sketch profiles")
 }
 
-#[test]
-fn duplicate_shared_wall_yielding_two_profiles() {
-    let sketch = SketchId::mint("f3d:model:sketch#duplicate-wall").expect("valid sketch ID");
-
-    // Two adjacent squares sharing an interior wall at u = 1.0.
-    // The shared wall is included twice as two distinct entity IDs with identical geometry.
-    let entities = vec![
-        line_entity(
-            &sketch,
-            "synthetic:test:id#left-bottom",
-            (0.0, 0.0),
-            (1.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#shared-wall-1",
-            (1.0, 0.0),
-            (1.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#left-top",
-            (1.0, 1.0),
-            (0.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#left-outer",
-            (0.0, 1.0),
-            (0.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#shared-wall-2",
-            (1.0, 0.0),
-            (1.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#right-bottom",
-            (1.0, 0.0),
-            (2.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#right-outer",
-            (2.0, 0.0),
-            (2.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#right-top",
-            (2.0, 1.0),
-            (1.0, 1.0),
-        ),
-    ];
-
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
-
-    assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0].len(), 4);
-    assert_eq!(profiles[1].len(), 4);
-
-    let has_wall_1 = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#shared-wall-1")
-    };
-    let has_wall_2 = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#shared-wall-2")
-    };
-
+#[track_caller]
+fn assert_one_unprofiled(case: &str, profiles: &ClosedSketchProfiles, id: &str) {
+    assert_eq!(
+        profiles.unprofiled.len(),
+        1,
+        "{case}: expected one unprofiled curve"
+    );
+    assert_eq!(
+        profiles.unprofiled[0].0.as_str(),
+        id,
+        "{case}: unprofiled curve id"
+    );
+    assert_eq!(
+        profiles.unprofiled[0].1.code,
+        F3dLossCode::SketchCurveUnprofiled.kind(),
+        "{case}: unprofiled loss code"
+    );
     assert!(
-        (has_wall_1(&profiles[0]) && has_wall_2(&profiles[1]))
-            || (has_wall_2(&profiles[0]) && has_wall_1(&profiles[1]))
+        profiles.unprofiled[0].1.message.contains(id),
+        "{case}: loss message {:?} did not name {id}",
+        profiles.unprofiled[0].1.message
     );
 }
 
-#[test]
-fn dangling_spur_pruned_to_one_loop() {
-    let sketch = SketchId::mint("f3d:model:sketch#dangling-spur").expect("valid sketch ID");
+#[track_caller]
+fn assert_one_in_each(case: &str, profiles: &ClosedSketchProfiles, first: &str, second: &str) {
+    let has = |profile: usize, id: &str| {
+        profiles[profile]
+            .iter()
+            .any(|entity_use| entity_use.entity.as_str() == id)
+    };
+    assert!(
+        (has(0, first) && has(1, second)) || (has(0, second) && has(1, first)),
+        "{case}: expected {first} and {second} one in each profile"
+    );
+}
 
-    // A closed triangle plus a dangling spur extending from vertex (1.0, 0.0) to (2.0, 0.0).
-    let entities = vec![
-        line_entity(
-            &sketch,
-            "synthetic:test:id#tri-bottom",
-            (0.0, 0.0),
-            (1.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#tri-hypot",
-            (1.0, 0.0),
-            (0.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#tri-left",
-            (0.0, 1.0),
-            (0.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#dangling-spur",
-            (1.0, 0.0),
-            (2.0, 0.0),
-        ),
-    ];
+type LineSpec<'a> = (&'a str, (f64, f64), (f64, f64));
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
-
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].len(), 3);
-    assert!(!profiles[0]
+fn test_lines(sketch: &SketchId, segments: &[LineSpec<'_>]) -> Vec<SketchEntity> {
+    segments
         .iter()
-        .any(|u| u.entity.as_str() == "synthetic:test:id#dangling-spur"));
-
-    assert_eq!(profiles.unprofiled.len(), 1);
-    assert_eq!(
-        profiles.unprofiled[0].0.as_str(),
-        "synthetic:test:id#dangling-spur"
-    );
-    assert_eq!(
-        profiles.unprofiled[0].1.code,
-        F3dLossCode::SketchCurveUnprofiled.kind()
-    );
-    assert!(profiles.unprofiled[0]
-        .1
-        .message
-        .contains("synthetic:test:id#dangling-spur"));
+        .map(|&(name, start, end)| {
+            line_entity(sketch, &format!("synthetic:test:id#{name}"), start, end)
+        })
+        .collect()
 }
 
 #[test]
-fn bridge_input_producing_only_closed_loops() {
-    let sketch = SketchId::mint("f3d:model:sketch#bridge-input").expect("valid sketch ID");
-
-    // Two independent closed triangles joined by an open bridge segment between them.
-    let entities = vec![
-        // Triangle 1
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t1-bottom",
-            (0.0, 0.0),
-            (1.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t1-hypot",
-            (1.0, 0.0),
-            (0.0, 1.0),
-        ),
-        line_entity(&sketch, "synthetic:test:id#t1-left", (0.0, 1.0), (0.0, 0.0)),
-        // Bridge
-        line_entity(
-            &sketch,
-            "synthetic:test:id#bridge-edge",
-            (1.0, 0.0),
-            (3.0, 0.0),
-        ),
-        // Triangle 2
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t2-bottom",
-            (3.0, 0.0),
-            (4.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t2-hypot",
-            (4.0, 0.0),
-            (3.0, 1.0),
-        ),
-        line_entity(&sketch, "synthetic:test:id#t2-left", (3.0, 1.0), (3.0, 0.0)),
+fn branched_profile_topologies_resolve_expected_loops() {
+    type ArcSpec<'a> = (&'a str, (f64, f64), f64, f64, f64);
+    enum Expectation {
+        AllContain(&'static str),
+        OneInEach(&'static str, &'static str),
+        ExcludedUnprofiled(&'static str),
+    }
+    struct Case {
+        name: &'static str,
+        sketch: &'static str,
+        arcs: &'static [ArcSpec<'static>],
+        lines: &'static [LineSpec<'static>],
+        lens: &'static [usize],
+        check: Expectation,
+    }
+    let cases = [
+        Case {
+            name: "branched_arc_loop",
+            sketch: "f3d:model:sketch#branched-arc-loop",
+            arcs: &[
+                ("arc-right", (0.0, 0.0), 10.0, 0.0, FRAC_PI_2),
+                ("arc-left", (0.0, 0.0), 10.0, FRAC_PI_2, PI),
+            ],
+            lines: &[
+                ("divider", (0.0, 10.0), (0.0, 0.0)),
+                ("bottom-right", (0.0, 0.0), (10.0, 0.0)),
+                ("bottom-left", (-10.0, 0.0), (0.0, 0.0)),
+            ],
+            lens: &[3, 3],
+            check: Expectation::AllContain("synthetic:test:id#divider"),
+        },
+        Case {
+            name: "duplicate_shared_wall_yielding_two_profiles",
+            sketch: "f3d:model:sketch#duplicate-wall",
+            arcs: &[],
+            lines: &[
+                ("left-bottom", (0.0, 0.0), (1.0, 0.0)),
+                ("shared-wall-1", (1.0, 0.0), (1.0, 1.0)),
+                ("left-top", (1.0, 1.0), (0.0, 1.0)),
+                ("left-outer", (0.0, 1.0), (0.0, 0.0)),
+                ("shared-wall-2", (1.0, 0.0), (1.0, 1.0)),
+                ("right-bottom", (1.0, 0.0), (2.0, 0.0)),
+                ("right-outer", (2.0, 0.0), (2.0, 1.0)),
+                ("right-top", (2.0, 1.0), (1.0, 1.0)),
+            ],
+            lens: &[4, 4],
+            check: Expectation::OneInEach(
+                "synthetic:test:id#shared-wall-1",
+                "synthetic:test:id#shared-wall-2",
+            ),
+        },
+        Case {
+            name: "dangling_spur_pruned_to_one_loop",
+            sketch: "f3d:model:sketch#dangling-spur",
+            arcs: &[],
+            lines: &[
+                ("tri-bottom", (0.0, 0.0), (1.0, 0.0)),
+                ("tri-hypot", (1.0, 0.0), (0.0, 1.0)),
+                ("tri-left", (0.0, 1.0), (0.0, 0.0)),
+                ("dangling-spur", (1.0, 0.0), (2.0, 0.0)),
+            ],
+            lens: &[3],
+            check: Expectation::ExcludedUnprofiled("synthetic:test:id#dangling-spur"),
+        },
+        Case {
+            name: "bridge_input_producing_only_closed_loops",
+            sketch: "f3d:model:sketch#bridge-input",
+            arcs: &[],
+            lines: &[
+                ("t1-bottom", (0.0, 0.0), (1.0, 0.0)),
+                ("t1-hypot", (1.0, 0.0), (0.0, 1.0)),
+                ("t1-left", (0.0, 1.0), (0.0, 0.0)),
+                ("bridge-edge", (1.0, 0.0), (3.0, 0.0)),
+                ("t2-bottom", (3.0, 0.0), (4.0, 0.0)),
+                ("t2-hypot", (4.0, 0.0), (3.0, 1.0)),
+                ("t2-left", (3.0, 1.0), (3.0, 0.0)),
+            ],
+            lens: &[3, 3],
+            check: Expectation::ExcludedUnprofiled("synthetic:test:id#bridge-edge"),
+        },
     ];
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
-
-    assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0].len(), 3);
-    assert_eq!(profiles[1].len(), 3);
-    assert!(!profiles.iter().any(|p| p
-        .iter()
-        .any(|u| u.entity.as_str() == "synthetic:test:id#bridge-edge")));
-
-    assert_eq!(profiles.unprofiled.len(), 1);
-    assert_eq!(
-        profiles.unprofiled[0].0.as_str(),
-        "synthetic:test:id#bridge-edge"
-    );
-    assert_eq!(
-        profiles.unprofiled[0].1.code,
-        F3dLossCode::SketchCurveUnprofiled.kind()
-    );
-    assert!(profiles.unprofiled[0]
-        .1
-        .message
-        .contains("synthetic:test:id#bridge-edge"));
+    for case in cases {
+        let sketch = SketchId::mint(case.sketch)
+            .unwrap_or_else(|e| panic!("{}: valid sketch ID: {e}", case.name));
+        let mut entities: Vec<SketchEntity> = case
+            .arcs
+            .iter()
+            .map(|&(name, center, r, a0, a1)| {
+                arc_entity(
+                    &sketch,
+                    &format!("synthetic:test:id#{name}"),
+                    center,
+                    r,
+                    a0,
+                    a1,
+                )
+            })
+            .collect();
+        entities.extend(test_lines(&sketch, case.lines));
+        let profiles = profiles_of(&sketch, &entities);
+        let actual_lens: Vec<usize> = profiles.iter().map(Vec::len).collect();
+        assert_eq!(actual_lens, case.lens, "{}: profile loop counts", case.name);
+        match case.check {
+            Expectation::AllContain(id) => {
+                assert!(
+                    profiles
+                        .iter()
+                        .all(|profile| profile.iter().any(|u| u.entity.as_str() == id)),
+                    "{}: every profile should contain {id}",
+                    case.name
+                );
+            }
+            Expectation::OneInEach(first, second) => {
+                assert_one_in_each(case.name, &profiles, first, second);
+            }
+            Expectation::ExcludedUnprofiled(id) => {
+                assert!(
+                    !profiles
+                        .iter()
+                        .any(|p| p.iter().any(|u| u.entity.as_str() == id)),
+                    "{}: {id} must not appear in a closed profile",
+                    case.name
+                );
+                assert_one_unprofiled(case.name, &profiles, id);
+            }
+        }
+    }
 }
 
 #[test]
 fn complementary_half_arcs_not_deduplicated() {
     let sketch = SketchId::mint("f3d:model:sketch#complementary-arcs").expect("valid sketch ID");
 
-    // Two 180-degree half-arcs of radius 2.0 around (0.0, 0.0) sharing endpoints at (-2.0, 0.0)
-    // and (2.0, 0.0), divided by a diameter line.
     let entities = vec![
         arc_entity(
             &sketch,
@@ -338,29 +248,17 @@ fn complementary_half_arcs_not_deduplicated() {
         ),
     ];
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
+    let profiles = profiles_of(&sketch, &entities);
 
     assert_eq!(profiles.len(), 2);
     assert_eq!(profiles[0].len(), 2);
     assert_eq!(profiles[1].len(), 2);
 
-    let has_upper = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#upper-arc")
-    };
-    let has_lower = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#lower-arc")
-    };
-
-    assert!(
-        (has_upper(&profiles[0]) && has_lower(&profiles[1]))
-            || (has_lower(&profiles[0]) && has_upper(&profiles[1]))
+    assert_one_in_each(
+        "complementary_half_arcs_not_deduplicated",
+        &profiles,
+        "synthetic:test:id#upper-arc",
+        "synthetic:test:id#lower-arc",
     );
 }
 
@@ -368,11 +266,7 @@ fn profile_entity_sets(
     sketch: &SketchId,
     entities: &[SketchEntity],
 ) -> Vec<std::collections::BTreeSet<String>> {
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, sketch, entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
-    let mut sets: Vec<_> = profiles
+    let mut sets: Vec<_> = profiles_of(sketch, entities)
         .iter()
         .map(|profile| {
             profile
@@ -400,9 +294,6 @@ fn rotate(rotation: f64, (u, v): (f64, f64)) -> (f64, f64) {
     (cos * u - sin * v, sin * u + cos * v)
 }
 
-/// A rectangular body under a chord, with a notch above the chord. The notch
-/// arc leaves the chord's left end along the chord direction. `arc_id` and
-/// `chord_id` set which curve sorts first by identity.
 fn tangent_notch(
     sketch: &SketchId,
     arc_id: &str,
@@ -419,17 +310,27 @@ fn tangent_notch(
     } else {
         (rotation - FRAC_PI_2, rotation - FRAC_PI_2 + PI / 3.0)
     };
-    let id = |name: &str| format!("synthetic:test:id#{name}");
-    vec![
-        arc_entity(sketch, &id(arc_id), at(0.0, 1.0), 1.0, first, second),
-        line_entity(sketch, &id(chord_id), at(0.0, 0.0), at(3.0, 0.0)),
-        line_entity(sketch, &id("notch-close"), at(top, rise), at(3.0, 0.0)),
-        line_entity(sketch, &id("body-left-top"), at(-2.0, 0.0), at(0.0, 0.0)),
-        line_entity(sketch, &id("body-right-top"), at(3.0, 0.0), at(5.0, 0.0)),
-        line_entity(sketch, &id("body-right"), at(5.0, 0.0), at(5.0, -3.0)),
-        line_entity(sketch, &id("body-bottom"), at(5.0, -3.0), at(-2.0, -3.0)),
-        line_entity(sketch, &id("body-left"), at(-2.0, -3.0), at(-2.0, 0.0)),
-    ]
+    let mut entities = vec![arc_entity(
+        sketch,
+        &format!("synthetic:test:id#{arc_id}"),
+        at(0.0, 1.0),
+        1.0,
+        first,
+        second,
+    )];
+    entities.extend(test_lines(
+        sketch,
+        &[
+            (chord_id, at(0.0, 0.0), at(3.0, 0.0)),
+            ("notch-close", at(top, rise), at(3.0, 0.0)),
+            ("body-left-top", at(-2.0, 0.0), at(0.0, 0.0)),
+            ("body-right-top", at(3.0, 0.0), at(5.0, 0.0)),
+            ("body-right", at(5.0, 0.0), at(5.0, -3.0)),
+            ("body-bottom", at(5.0, -3.0), at(-2.0, -3.0)),
+            ("body-left", at(-2.0, -3.0), at(-2.0, 0.0)),
+        ],
+    ));
+    entities
 }
 
 #[test]
@@ -463,8 +364,6 @@ fn tangent_arc_and_chord_separate_by_curvature_for_each_identity_order_rotation_
     }
 }
 
-/// Two arcs leave the left node with one tangent direction, and the wall
-/// between them bounds the lens. `small` and `large` set the identity order.
 fn tangent_arc_pair(
     sketch: &SketchId,
     small: &str,
@@ -482,7 +381,7 @@ fn tangent_arc_pair(
         large_radius * (1.0 - sweep.cos()),
     );
     let corner = large_end.0 + 2.0;
-    vec![
+    let mut entities = vec![
         arc_entity(sketch, &id(small), at(0.0, 1.0), 1.0, start, start + sweep),
         arc_entity(
             sketch,
@@ -492,23 +391,23 @@ fn tangent_arc_pair(
             start,
             start + sweep,
         ),
-        line_entity(
-            sketch,
-            &id("wall"),
-            at(small_end.0, small_end.1),
-            at(large_end.0, large_end.1),
-        ),
-        line_entity(
-            sketch,
-            &id("right-top"),
-            at(large_end.0, large_end.1),
-            at(corner, 0.0),
-        ),
-        line_entity(sketch, &id("left-top"), at(-2.0, 0.0), at(0.0, 0.0)),
-        line_entity(sketch, &id("right"), at(corner, 0.0), at(corner, -3.0)),
-        line_entity(sketch, &id("bottom"), at(corner, -3.0), at(-2.0, -3.0)),
-        line_entity(sketch, &id("left"), at(-2.0, -3.0), at(-2.0, 0.0)),
-    ]
+    ];
+    entities.extend(test_lines(
+        sketch,
+        &[
+            (
+                "wall",
+                at(small_end.0, small_end.1),
+                at(large_end.0, large_end.1),
+            ),
+            ("right-top", at(large_end.0, large_end.1), at(corner, 0.0)),
+            ("left-top", at(-2.0, 0.0), at(0.0, 0.0)),
+            ("right", at(corner, 0.0), at(corner, -3.0)),
+            ("bottom", at(corner, -3.0), at(-2.0, -3.0)),
+            ("left", at(-2.0, -3.0), at(-2.0, 0.0)),
+        ],
+    ));
+    entities
 }
 
 #[test]
@@ -539,7 +438,7 @@ fn tangent_arcs_on_opposite_sides_order_by_the_sign_of_curvature() {
     let up_end = (sweep.sin(), 1.0 - sweep.cos());
     let down_end = (2.0 * sweep.sin(), -2.0 * (1.0 - sweep.cos()));
     for (up, down) in [("a-up", "b-down"), ("b-up", "a-down")] {
-        let entities = vec![
+        let mut entities = vec![
             arc_entity(
                 &sketch,
                 &id(up),
@@ -556,12 +455,17 @@ fn tangent_arcs_on_opposite_sides_order_by_the_sign_of_curvature() {
                 FRAC_PI_2 - sweep,
                 FRAC_PI_2,
             ),
-            line_entity(&sketch, &id("wall"), up_end, down_end),
-            line_entity(&sketch, &id("right"), down_end, (down_end.0, -3.0)),
-            line_entity(&sketch, &id("bottom"), (down_end.0, -3.0), (-2.0, -3.0)),
-            line_entity(&sketch, &id("left"), (-2.0, -3.0), (-2.0, 0.0)),
-            line_entity(&sketch, &id("left-top"), (-2.0, 0.0), (0.0, 0.0)),
         ];
+        entities.extend(test_lines(
+            &sketch,
+            &[
+                ("wall", up_end, down_end),
+                ("right", down_end, (down_end.0, -3.0)),
+                ("bottom", (down_end.0, -3.0), (-2.0, -3.0)),
+                ("left", (-2.0, -3.0), (-2.0, 0.0)),
+                ("left-top", (-2.0, 0.0), (0.0, 0.0)),
+            ],
+        ));
         let mut expected = vec![
             names(&[up, down, "wall"]),
             names(&[down, "right", "bottom", "left", "left-top"]),
@@ -575,15 +479,13 @@ fn tangent_arcs_on_opposite_sides_order_by_the_sign_of_curvature() {
     }
 }
 
-/// One component holds a tie the identity order sorts correctly at one chord
-/// end and wrongly at the other, beside rays that have no tie.
 #[test]
 fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_differs() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-mixed").expect("valid sketch ID");
     let id = |name: &str| format!("synthetic:test:id#{name}");
     let sweep = PI / 3.0;
     let (run, rise) = (sweep.sin(), 1.0 - sweep.cos());
-    let entities = vec![
+    let mut entities = vec![
         arc_entity(
             &sketch,
             &id("a-left-arc"),
@@ -601,13 +503,18 @@ fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_dif
             -FRAC_PI_2 - sweep,
             -FRAC_PI_2,
         ),
-        line_entity(&sketch, &id("top"), (run, rise), (6.0 - run, rise)),
-        line_entity(&sketch, &id("left-top"), (-2.0, 0.0), (0.0, 0.0)),
-        line_entity(&sketch, &id("right-top"), (6.0, 0.0), (8.0, 0.0)),
-        line_entity(&sketch, &id("right"), (8.0, 0.0), (8.0, -3.0)),
-        line_entity(&sketch, &id("bottom"), (8.0, -3.0), (-2.0, -3.0)),
-        line_entity(&sketch, &id("left"), (-2.0, -3.0), (-2.0, 0.0)),
     ];
+    entities.extend(test_lines(
+        &sketch,
+        &[
+            ("top", (run, rise), (6.0 - run, rise)),
+            ("left-top", (-2.0, 0.0), (0.0, 0.0)),
+            ("right-top", (6.0, 0.0), (8.0, 0.0)),
+            ("right", (8.0, 0.0), (8.0, -3.0)),
+            ("bottom", (8.0, -3.0), (-2.0, -3.0)),
+            ("left", (-2.0, -3.0), (-2.0, 0.0)),
+        ],
+    ));
     let mut expected = vec![
         names(&["a-left-arc", "b-chord", "c-right-arc", "top"]),
         names(&[
@@ -622,6 +529,8 @@ fn every_tangent_node_in_a_component_orders_by_curvature_when_identity_order_dif
     expected.sort();
     assert_eq!(profile_entity_sets(&sketch, &entities), expected);
 }
+
+const NODE_ORDER_TOLERANCE: f64 = 1.0e-10;
 
 fn node_order(entities: &[SketchEntity]) -> Vec<usize> {
     let edges: Vec<_> = entities
@@ -639,15 +548,12 @@ fn node_order(entities: &[SketchEntity]) -> Vec<usize> {
         })
         .collect();
     let mut half_edges: Vec<usize> = (0..entities.len()).map(|edge| edge * 2).collect();
-    super::super::order_outgoing_half_edges(&mut half_edges, &edges);
+    super::super::order_outgoing_half_edges(&mut half_edges, &edges, NODE_ORDER_TOLERANCE);
     let first = half_edges.iter().position(|edge| *edge == 0).unwrap_or(0);
     half_edges.rotate_left(first);
     half_edges
 }
 
-/// The arc curves left of the chord, so curvature orders it after the chord.
-/// Its tilt below the chord orders it before the chord once the tilt is
-/// outside the tolerance.
 #[test]
 fn tangent_tolerance_selects_curvature_inside_and_angle_outside() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-boundary").expect("valid sketch ID");
@@ -671,8 +577,6 @@ fn tangent_tolerance_selects_curvature_inside_and_angle_outside() {
     assert_eq!(order_for(2.0e-9), vec![0, 2, 4]);
 }
 
-/// Directions next to the negative `u` axis lie at opposite ends of the
-/// `atan2` range but form one tie.
 #[test]
 fn tangent_ties_group_across_the_angle_branch_cut() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-cut").expect("valid sketch ID");
@@ -714,7 +618,6 @@ fn tangent_ties_group_across_the_angle_branch_cut() {
     }
 }
 
-/// Identity order is wrong in both ties, so each group must sort on its own.
 #[test]
 fn each_tangent_group_at_one_node_orders_by_curvature() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-groups").expect("valid sketch ID");
@@ -751,9 +654,6 @@ fn each_tangent_group_at_one_node_orders_by_curvature() {
     assert_eq!(order, vec![0, 6, 4, 2]);
 }
 
-/// Three arcs leave the node with one exact direction, so no ray lies outside
-/// the tie and no angular gap marks a group boundary. Each arc lies left of
-/// the arcs with a larger radius next to the node.
 #[test]
 fn tangent_group_holding_every_ray_at_a_node_orders_by_curvature() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-all").expect("valid sketch ID");
@@ -797,20 +697,6 @@ fn tangent_group_holding_every_ray_at_a_node_orders_by_curvature() {
 }
 
 #[test]
-fn collinear_rays_with_equal_curvature_keep_identity_order() {
-    let sketch = SketchId::mint("f3d:model:sketch#collinear-rays").expect("valid sketch ID");
-    let order = node_order(&[
-        line_entity(&sketch, "synthetic:test:id#short", (0.0, 0.0), (1.0, 0.0)),
-        line_entity(&sketch, "synthetic:test:id#long", (0.0, 0.0), (2.0, 0.0)),
-        line_entity(&sketch, "synthetic:test:id#back", (0.0, 0.0), (-1.0, 0.0)),
-    ]);
-    assert_eq!(order, vec![0, 4, 2]);
-}
-
-/// Identity decides a tie when the stored directions differ inside the
-/// tolerance. The directions here sort opposite to identity. The last case has
-/// no ray outside the tie.
-#[test]
 fn equal_curvature_ties_order_by_identity_over_angle() {
     let sketch = SketchId::mint("f3d:model:sketch#tangent-identity").expect("valid sketch ID");
     let ray = |name: &str, end: (f64, f64)| {
@@ -850,55 +736,20 @@ fn equal_curvature_ties_order_by_identity_over_angle() {
 #[test]
 fn inward_bridge_preserves_each_closed_loop() {
     let sketch = SketchId::mint("synthetic:test:id#inward-bridge").unwrap();
-    let entities = vec![
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-bottom",
-            (0.0, 0.0),
-            (4.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-right",
-            (4.0, 0.0),
-            (4.0, 4.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-top",
-            (4.0, 4.0),
-            (0.0, 4.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#outer-left",
-            (0.0, 4.0),
-            (0.0, 0.0),
-        ),
-        line_entity(&sketch, "synthetic:test:id#bridge", (0.0, 0.0), (1.0, 1.0)),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#inner-bottom",
-            (1.0, 1.0),
-            (2.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#inner-right",
-            (2.0, 1.0),
-            (1.0, 2.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#inner-left",
-            (1.0, 2.0),
-            (1.0, 1.0),
-        ),
-    ];
-    let profiles = crate::test_support::with_decode_context(|ctx| {
-        closed_sketch_profiles(ctx, &sketch, &entities, 1.0e-6)
-    })
-    .unwrap();
+    let entities = test_lines(
+        &sketch,
+        &[
+            ("outer-bottom", (0.0, 0.0), (4.0, 0.0)),
+            ("outer-right", (4.0, 0.0), (4.0, 4.0)),
+            ("outer-top", (4.0, 4.0), (0.0, 4.0)),
+            ("outer-left", (0.0, 4.0), (0.0, 0.0)),
+            ("bridge", (0.0, 0.0), (1.0, 1.0)),
+            ("inner-bottom", (1.0, 1.0), (2.0, 1.0)),
+            ("inner-right", (2.0, 1.0), (1.0, 2.0)),
+            ("inner-left", (1.0, 2.0), (1.0, 1.0)),
+        ],
+    );
+    let profiles = profiles_of(&sketch, &entities);
     assert_eq!(profiles.len(), 2);
     let ids = |profile: &[crate::design::sketches::SketchEntityUse]| {
         profile

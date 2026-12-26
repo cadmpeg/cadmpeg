@@ -18,7 +18,6 @@ use crate::native::{ProductNode, ProductNodeRecord, PropertyRecord};
 // resource-cap: MAX_MESH_PLACEMENT_WORK = 4
 const MAX_MESH_PLACEMENT_WORK: usize = 65_536;
 
-/// `parents` names the container occurrence each occurrence sits in.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -105,6 +104,11 @@ pub(crate) fn project(
         .filter(|property| property.name == "Placement")
         .map(|property| (property.owner.as_str(), property))
         .collect::<HashMap<_, _>>();
+    let shape_owners = properties
+        .iter()
+        .filter(|property| property.name == "Shape")
+        .map(|property| property.owner.as_str())
+        .collect::<HashSet<_>>();
     let allowance = records
         .len()
         .checked_add(ir.model.occurrences.len())
@@ -138,11 +142,20 @@ pub(crate) fn project(
             output.push(mesh.clone());
             continue;
         };
-        // `FreeCAD` applies a mesh object's `Placement` to its kernel.
         let own_placement = match placements.get(property.owner.as_str()).copied() {
             None => Some(Transform::identity()),
-            Some(placement) => crate::placement::placement_matrix_unreported(placement)
-                .map(crate::native::frame::FiniteFrame::transform),
+            Some(placement) => crate::placement::own_placement_matrix(placement)
+                .ok()
+                .and_then(|frame| match frame {
+                    Some(frame) => Some(frame.transform()),
+                    None if !shape_owners.contains(property.owner.as_str()) => {
+                        Some(Transform::identity())
+                    }
+                    None => scene
+                        .own_occurrences
+                        .get(property.owner.as_str())
+                        .and_then(|occurrence| occurrence.transform),
+                }),
         };
         let transform = match scene.own_occurrences.get(property.owner.as_str()).copied() {
             Some(occurrence) => world_transform(
@@ -155,8 +168,6 @@ pub(crate) fn project(
             )?,
             None => own_placement,
         };
-        // A mesh whose model-space placement is unknown is stated at its own
-        // placement, or at its stored coordinates where that is unknown too.
         if transform.is_none() {
             unplaced_loss(ctx, losses, mesh.id.as_str())?;
         }
@@ -173,11 +184,19 @@ pub(crate) fn project(
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|object| scene.records.get(object))
-            .filter(|record| matches!(record.node, ProductNode::Occurrence(_)))
+            .filter(|record| {
+                matches!(
+                    record.node,
+                    ProductNode::Occurrence(_) | ProductNode::Array(_)
+                )
+            })
         else {
             continue;
         };
-        let Some(prototype) = scene.prototype(occurrence) else {
+        let Some(prototype) = scene
+            .prototype(occurrence)
+            .filter(|prototype| *prototype != record.object)
+        else {
             continue;
         };
         if !scene.reachable.contains(prototype) {
@@ -250,13 +269,7 @@ impl Sink<'_> {
             "mesh use {} through {object} has unsupported prototype or subelement placement",
             self.path.join("/")
         );
-        ctx.retain_bytes(
-            u64_from_index(message.len()),
-            "retain FCStd mesh placement loss",
-        )?;
-        self.losses
-            .push(FreecadLossCode::MeshPlacementNotTransferred.note(message));
-        Ok(())
+        push_loss(ctx, self.losses, message)
     }
 }
 
@@ -306,7 +319,7 @@ impl Scene<'_, '_> {
         };
         if !matches!(
             record.node,
-            ProductNode::Part(_) | ProductNode::LinkGroup { .. }
+            ProductNode::Part(_) | ProductNode::LinkGroup { .. } | ProductNode::Array(_)
         ) {
             sink.loss(self.ctx, object)?;
             return Ok(());
@@ -362,8 +375,6 @@ impl Scene<'_, '_> {
     }
 }
 
-/// Reports that the mesh or mesh use `subject` has no model-space placement
-/// because a placement on its path is stored in a form the decoder cannot read.
 fn unplaced_loss(
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
@@ -374,6 +385,14 @@ fn unplaced_loss(
          and an own mesh is stated at its own Placement, or at its stored coordinates \
          where that Placement is unreadable"
     );
+    push_loss(ctx, losses, message)
+}
+
+fn push_loss(
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+    message: String,
+) -> Result<(), CodecError> {
     ctx.retain_bytes(
         u64_from_index(message.len()),
         "retain FCStd mesh placement loss",
@@ -382,8 +401,6 @@ fn unplaced_loss(
     Ok(())
 }
 
-/// The model-space transform of `occurrence`: `None` where an occurrence on
-/// its path states no transform.
 fn world_transform(
     ctx: &DecodeContext<'_>,
     occurrence: &Occurrence,
@@ -426,19 +443,9 @@ fn placed_mesh(
     transform: Transform,
     path: Option<&[String]>,
 ) -> Result<Tessellation, CodecError> {
-    let mut output = mesh.clone();
-    output
-        .edit_vertices(|point| {
-            *point = transform
-                .apply_point(*point)
-                .ok_or_else(|| {
-                    cadmpeg_ir::tessellation::TessellationError::EditRefused(
-                        "mesh placement produces a non-finite coordinate".to_owned(),
-                    )
-                })?
-                .get();
-            Ok(())
-        })
+    let mut output = mesh
+        .clone()
+        .placed(transform)
         .map_err(CodecError::malformed)?;
     if let Some(path) = path {
         output.id = TessellationId::mint(crate::native::model_id(

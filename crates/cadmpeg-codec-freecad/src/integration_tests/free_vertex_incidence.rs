@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::DecodeResult;
 
 use crate::brep::{Tables, TextShapeKind};
 use crate::loss::FreecadLossCode;
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
-use crate::FcstdCodec;
+use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
 const SHAPE: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 2
@@ -40,9 +37,7 @@ fn decode(shape: &str) -> DecodeResult {
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1">
 <Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let bytes = archive_entries(&[("Document.xml", document), ("Shape.brp", shape.as_bytes())]);
-    FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    decode_entries(&[("Document.xml", document), ("Shape.brp", shape.as_bytes())])
         .expect("synthetic compound decodes")
 }
 

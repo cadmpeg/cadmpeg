@@ -61,12 +61,8 @@ pub(crate) struct Operands<'a> {
     pub(crate) size: ChamferSize,
     pub(crate) flip_direction: bool,
     pub(crate) direct: bool,
-    /// The slot-2 and slot-3 distances of a two-distance chamfer, in slot order.
     pub(crate) distances: Option<[PositiveLength; 2]>,
-    /// The slot-2 distance and slot-10 angle of a distance-angle chamfer.
     pub(crate) distance_angle: Option<(PositiveLength, InteriorAngle)>,
-    /// The face selector `source_index` of a support collection that holds one
-    /// face item with one index reference.
     pub(crate) support: Option<u32>,
 }
 

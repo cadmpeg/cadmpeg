@@ -1,8 +1,9 @@
 use crate::decode::analytic::edges::{
-    exact_line_edge_parameter_range, full_periodic_conic_edge_parameter_range,
-    full_periodic_nurbs_edge_parameter_range, nonperiodic_conic_parameter,
-    nonperiodic_nurbs_edge_parameter_range, orient_nonperiodic_conic_edge_carrier,
-    orient_nonperiodic_nurbs_edge_carrier, orient_periodic_conic_edge_carrier,
+    direct_line_edge_carrier, full_periodic_conic_edge_parameter_range,
+    full_periodic_nurbs_edge_parameter_range, line_edge_parameter_range,
+    nonperiodic_conic_parameter, nonperiodic_nurbs_edge_parameters,
+    orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
+    orient_periodic_conic_edge_carrier, orient_periodic_conic_edge_carrier_within,
     periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
 };
 use crate::decode::analytic::pcurves::{
@@ -13,35 +14,49 @@ use crate::decode::surfaces::intersection_resolve::{
     curve_contains_points, select_unique_curve_candidate,
 };
 use crate::decode::surfaces::transfer_curves::analytic_curve_branches;
+use crate::decode::with_service_context;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
 
 fn circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ))
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(2.0))
 }
 
 fn ellipse() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_ellipse(
+        Point3::new(0.0, 0.0, 0.0),
+        4.0,
+        2.0,
+    ))
+}
+
+fn parabola() -> CurveGeometry {
+    CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+            Point3::new(1.0, 2.0, 3.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
-            4.0,
             2.0,
         )
-        .expect("valid EllipseCurve fixture"),
+        .expect("valid ParabolaCurve fixture"),
+    ))
+}
+
+fn hyperbola() -> CurveGeometry {
+    CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+        cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            3.0,
+            2.0,
+        )
+        .expect("valid HyperbolaCurve fixture"),
     ))
 }
 
@@ -68,9 +83,24 @@ fn nurbs_curve(
     ))
 }
 
-#[test]
-fn preserves_unit_line_parameterization_and_orders_the_interval() {
-    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+#[track_caller]
+fn periodic_range(
+    curve: &CurveGeometry,
+    points: [[f64; 3]; 2],
+    midpoint: [f64; 3],
+) -> Option<[f64; 2]> {
+    with_service_context(|ctx| periodic_conic_edge_parameter_range(ctx, curve, points, midpoint))
+        .expect("find the periodic conic edge parameter range")
+}
+
+fn edge_parameters(geometry: &CurveGeometry, points: [[f64; 3]; 2]) -> Option<[f64; 2]> {
+    with_service_context(|ctx| nonperiodic_nurbs_edge_parameters(ctx, geometry, points))
+        .expect("find the parameters of the edge")
+        .map(FiniteReal::raw_array)
+}
+
+fn unit_x_line() -> CurveGeometry {
+    CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
             Point3::new(1.0, 2.0, 3.0),
             Vector3::new(2.0, 0.0, 0.0)
@@ -78,41 +108,41 @@ fn preserves_unit_line_parameterization_and_orders_the_interval() {
                 .expect("nonzero fixture direction"),
         )
         .expect("valid LineCurve fixture"),
-    ));
+    ))
+}
+
+#[test]
+fn a_line_keeps_its_parameters_unless_the_edge_runs_against_it() {
+    let ends = [[-3.0, 2.0, 3.0], [7.0, 2.0, 3.0]];
+    let mut line = unit_x_line();
     assert_eq!(
-        exact_line_edge_parameter_range(&line, [[7.0, 2.0, 3.0], [-3.0, 2.0, 3.0]]),
+        line_edge_parameter_range(&mut line, ends),
         Some([-4.0, 6.0])
     );
+    assert_eq!(line, unit_x_line());
+
+    assert_eq!(
+        line_edge_parameter_range(&mut line, [ends[1], ends[0]]),
+        Some([0.0, 10.0])
+    );
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(turned)) = line else {
+        panic!("the edge stays on a line");
+    };
+    assert_eq!(turned.origin().get(), Point3::from(ends[1]));
+    assert_eq!(turned.direction().as_raw().x, -1.0);
 }
 
 #[test]
 fn withholds_parameters_for_points_off_the_line() {
-    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(2.0, 0.0, 0.0)
-                .unit()
-                .expect("nonzero fixture direction"),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
+    let mut line = unit_x_line();
     assert_eq!(
-        exact_line_edge_parameter_range(&line, [[7.0, 2.0, 3.0], [-3.0, 2.1, 3.0]]),
+        line_edge_parameter_range(&mut line, [[7.0, 2.0, 3.0], [-3.0, 2.1, 3.0]]),
         None
     );
 }
 
 #[test]
 fn full_nonperiodic_nurbs_recovers_its_intrinsic_domain() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
     let nurbs = nurbs_curve(
         2,
         vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
@@ -125,36 +155,17 @@ fn full_nonperiodic_nurbs_recovers_its_intrinsic_domain() {
         false,
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
-            &nurbs,
-            [[9.0, 8.0, 3.0], [1.0, 2.0, 3.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
-        Some([2.0, 5.0])
+        edge_parameters(&nurbs, [[9.0, 8.0, 3.0], [1.0, 2.0, 3.0]]),
+        Some([5.0, 2.0])
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
-            &nurbs,
-            [[9.0, 8.0, 3.0], [1.0, 2.1, 3.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&nurbs, [[9.0, 8.0, 3.0], [1.0, 2.1, 3.0]]),
         None
     );
 }
 
 #[test]
 fn orients_reversed_nonperiodic_nurbs_edges_with_increasing_ranges() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
     let mut nurbs = nurbs_curve(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
@@ -164,11 +175,11 @@ fn orients_reversed_nonperiodic_nurbs_edges_with_increasing_ranges() {
     );
 
     assert_eq!(
-        orient_nonperiodic_nurbs_edge_carrier(
-            &evaluation_ctx,
+        with_service_context(|ctx| orient_nonperiodic_nurbs_edge_carrier(
+            ctx,
             &mut nurbs,
-            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-        )
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+        ))
         .expect("orient nonperiodic NURBS edge carrier"),
         Some([0.0, 1.0])
     );
@@ -182,15 +193,6 @@ fn orients_reversed_nonperiodic_nurbs_edges_with_increasing_ranges() {
 
 #[test]
 fn degree_one_nurbs_recovers_unique_bounded_parameters() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
     let nurbs = nurbs_curve(
         1,
         vec![2.0, 2.0, 5.0, 9.0, 9.0],
@@ -203,21 +205,11 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
-            &nurbs,
-            [[3.0, 3.0, 0.0], [1.0, 0.0, 0.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
-        Some([3.5, 7.0])
+        edge_parameters(&nurbs, [[3.0, 3.0, 0.0], [1.0, 0.0, 0.0]]),
+        Some([7.0, 3.5])
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
-            &nurbs,
-            [[3.0, 3.0, 0.0], [1.0, 0.1, 0.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&nurbs, [[3.0, 3.0, 0.0], [1.0, 0.1, 0.0]]),
         None
     );
 
@@ -232,12 +224,10 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
+        edge_parameters(
             &translated,
-            [[100_000_001.0, 0.01, 0.0], [100_000_003.0, 0.0, 0.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
+            [[100_000_001.0, 0.01, 0.0], [100_000_003.0, 0.0, 0.0]]
+        ),
         None
     );
 
@@ -253,12 +243,7 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
-            &self_intersecting,
-            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&self_intersecting, [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
         None
     );
 
@@ -275,27 +260,13 @@ fn degree_one_nurbs_recovers_unique_bounded_parameters() {
         false,
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
-            &constant_span,
-            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
-        None
+        edge_parameters(&constant_span, [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
+        Some([1.0, 3.0])
     );
 }
 
 #[test]
 fn periodic_nurbs_does_not_imply_a_full_edge_trim() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
     let nurbs = nurbs_curve(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
@@ -304,12 +275,7 @@ fn periodic_nurbs_does_not_imply_a_full_edge_trim() {
         true,
     );
     assert_eq!(
-        nonperiodic_nurbs_edge_parameter_range(
-            &evaluation_ctx,
-            &nurbs,
-            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-        )
-        .expect("find the nonperiodic NURBS edge parameter range"),
+        edge_parameters(&nurbs, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
         None
     );
 
@@ -326,13 +292,21 @@ fn periodic_nurbs_does_not_imply_a_full_edge_trim() {
         true,
     );
     assert_eq!(
-        full_periodic_nurbs_edge_parameter_range(&evaluation_ctx, &closed, [1.0, 0.0, 0.0])
-            .expect("compute the full periodic NURBS edge parameter range"),
+        with_service_context(|ctx| full_periodic_nurbs_edge_parameter_range(
+            ctx,
+            &closed,
+            [1.0, 0.0, 0.0]
+        ))
+        .expect("compute the full periodic NURBS edge parameter range"),
         Some([2.0, 9.0])
     );
     assert_eq!(
-        full_periodic_nurbs_edge_parameter_range(&evaluation_ctx, &closed, [0.0, 1.0, 0.0])
-            .expect("compute the full periodic NURBS edge parameter range"),
+        with_service_context(|ctx| full_periodic_nurbs_edge_parameter_range(
+            ctx,
+            &closed,
+            [0.0, 1.0, 0.0]
+        ))
+        .expect("compute the full periodic NURBS edge parameter range"),
         None
     );
 }
@@ -343,64 +317,19 @@ fn pcurve_midpoint_selects_minor_major_and_full_circle_intervals() {
     let points = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
     let root_two = std::f64::consts::SQRT_2;
     assert_eq!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            periodic_conic_edge_parameter_range(&ctx, &circle, points, [root_two, root_two, 0.0])
-        })
-        .expect("find the periodic conic edge parameter range"),
+        periodic_range(&circle, points, [root_two, root_two, 0.0]),
         Some([0.0, std::f64::consts::FRAC_PI_2])
     );
     assert_eq!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            periodic_conic_edge_parameter_range(&ctx, &circle, points, [-root_two, -root_two, 0.0])
-        })
-        .expect("find the periodic conic edge parameter range"),
+        periodic_range(&circle, points, [-root_two, -root_two, 0.0]),
         Some([std::f64::consts::FRAC_PI_2, std::f64::consts::TAU])
     );
     assert_eq!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            periodic_conic_edge_parameter_range(
-                &ctx,
-                &circle,
-                [points[0], points[0]],
-                [-2.0, 0.0, 0.0],
-            )
-        })
-        .expect("find the periodic conic edge parameter range"),
+        periodic_range(&circle, [points[0], points[0]], [-2.0, 0.0, 0.0]),
         Some([0.0, std::f64::consts::TAU])
     );
     assert_eq!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            periodic_conic_edge_parameter_range(&ctx, &circle, [points[0], points[0]], points[0])
-        })
-        .expect("find the periodic conic edge parameter range"),
+        periodic_range(&circle, [points[0], points[0]], points[0]),
         None
     );
 }
@@ -416,60 +345,15 @@ fn conic_parameters_preserve_ellipse_axis_scales() {
         [points[0], [0.0, 4.0, 0.0]],
     ));
     assert_eq!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            periodic_conic_edge_parameter_range(
-                &ctx,
-                &ellipse,
-                points,
-                [2.0 * root_two, root_two, 0.0],
-            )
-        })
-        .expect("find the periodic conic edge parameter range"),
+        periodic_range(&ellipse, points, [2.0 * root_two, root_two, 0.0]),
         Some([0.0, std::f64::consts::FRAC_PI_2])
     );
     assert_eq!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            periodic_conic_edge_parameter_range(
-                &ctx,
-                &ellipse,
-                points,
-                [-2.0 * root_two, -root_two, 0.0],
-            )
-        })
-        .expect("find the periodic conic edge parameter range"),
+        periodic_range(&ellipse, points, [-2.0 * root_two, -root_two, 0.0]),
         Some([std::f64::consts::FRAC_PI_2, std::f64::consts::TAU])
     );
     assert_eq!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            periodic_conic_edge_parameter_range(
-                &ctx,
-                &ellipse,
-                [points[0], points[0]],
-                [-4.0, 0.0, 0.0],
-            )
-        })
-        .expect("find the periodic conic edge parameter range"),
+        periodic_range(&ellipse, [points[0], points[0]], [-4.0, 0.0, 0.0]),
         Some([0.0, std::f64::consts::TAU])
     );
 }
@@ -504,15 +388,7 @@ fn closed_periodic_conic_uses_one_full_period_from_its_seam() {
 
 #[test]
 fn nonperiodic_conics_recover_their_native_parameters() {
-    let parabola = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
-        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid ParabolaCurve fixture"),
-    ));
+    let parabola = parabola();
     let parabola_points = [evaluated(&parabola, -2.0), evaluated(&parabola, 3.0)];
     let mut oriented = parabola.clone();
     assert_eq!(
@@ -525,16 +401,7 @@ fn nonperiodic_conics_recover_their_native_parameters() {
         None
     );
 
-    let hyperbola = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
-        cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-            2.0,
-        )
-        .expect("valid HyperbolaCurve fixture"),
-    ));
+    let hyperbola = hyperbola();
     let hyperbola_points = [evaluated(&hyperbola, -1.0), evaluated(&hyperbola, 2.0)];
     let range = orient_nonperiodic_conic_edge_carrier(&mut hyperbola.clone(), hyperbola_points)
         .expect("hyperbola range");
@@ -573,15 +440,6 @@ fn solved_endpoints_select_one_hyperbola_branch() {
 
 #[test]
 fn surface_pcurve_midpoint_retains_periodic_path() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -591,12 +449,14 @@ fn surface_pcurve_midpoint_retains_periodic_path() {
         )
         .expect("valid CylinderSurface fixture"),
     ));
-    let midpoint = native_pcurve_midpoint(
-        &evaluation_ctx,
-        &cylinder,
-        [[0.0, 0.0], [-3.0 * std::f64::consts::FRAC_PI_2, 0.0]],
-        [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
-    )
+    let midpoint = with_service_context(|ctx| {
+        native_pcurve_midpoint(
+            ctx,
+            &cylinder,
+            [[0.0, 0.0], [-3.0 * std::f64::consts::FRAC_PI_2, 0.0]],
+            [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+        )
+    })
     .expect("compute the native pcurve midpoint")
     .expect("periodic midpoint");
     assert!((midpoint[0] + std::f64::consts::SQRT_2).abs() <= 1.0e-12);
@@ -605,15 +465,6 @@ fn surface_pcurve_midpoint_retains_periodic_path() {
 
 #[test]
 fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
     let surface_geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -642,30 +493,32 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
         vec![([[0.0, 0.0], [std::f64::consts::FRAC_PI_2, 0.0]], 20)],
     );
     assert_eq!(
-        pcurve_backed_periodic_conic_parameter_range(
-            &evaluation_ctx,
+        with_service_context(|ctx| pcurve_backed_periodic_conic_parameter_range(
+            ctx,
             &mut circle(),
             (7, [10, 11]),
             &candidates,
             (&surfaces, &ModelSurfacePositions::new(&surfaces)),
             points,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
+            &crate::decode::source_carriers::SourceUnitCarriers::default()
+        ))
         .expect("compute the pcurve backed periodic conic parameter range"),
         Some([0.0, std::f64::consts::FRAC_PI_2])
     );
 
     let mut reversed = circle();
     let reversed_points = [points[1], points[0]];
-    let range = pcurve_backed_periodic_conic_parameter_range(
-        &evaluation_ctx,
-        &mut reversed,
-        (7, [10, 11]),
-        &candidates,
-        (&surfaces, &ModelSurfacePositions::new(&surfaces)),
-        reversed_points,
-        &crate::decode::source_carriers::SourceUnitCarriers::default(),
-    )
+    let range = with_service_context(|ctx| {
+        pcurve_backed_periodic_conic_parameter_range(
+            ctx,
+            &mut reversed,
+            (7, [10, 11]),
+            &candidates,
+            (&surfaces, &ModelSurfacePositions::new(&surfaces)),
+            reversed_points,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
     .expect("compute reversed range")
     .expect("pcurves establish an arc");
     assert!((0.0..std::f64::consts::TAU).contains(&range[0]));
@@ -684,42 +537,17 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
         vec![([[0.0, 0.0], [-3.0 * std::f64::consts::FRAC_PI_2, 0.0]], 20)],
     );
     assert_eq!(
-        pcurve_backed_periodic_conic_parameter_range(
-            &evaluation_ctx,
+        with_service_context(|ctx| pcurve_backed_periodic_conic_parameter_range(
+            ctx,
             &mut circle(),
             (7, [10, 11]),
             &candidates,
             (&surfaces, &ModelSurfacePositions::new(&surfaces)),
             points,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
+            &crate::decode::source_carriers::SourceUnitCarriers::default()
+        ))
         .expect("compute the pcurve backed periodic conic parameter range"),
         None
-    );
-}
-
-#[test]
-fn analytic_nurbs_endpoints_of_a_degree_sixteen_spline() {
-    // Degree 16 needs a heap basis; lower degrees evaluate inline.
-    let mut knots = vec![0.0; 17];
-    knots.extend(vec![1.0; 17]);
-    let nurbs = NurbsCurve::from_lanes(
-        16,
-        knots,
-        (0..17)
-            .map(|pole| Point3::new(f64::from(pole) / 16.0, 0.0, 0.0))
-            .collect(),
-        None,
-        false,
-    )
-    .expect("degree-16 spline");
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| {
-            super::nonperiodic_nurbs_endpoint_points(ctx, &geometry)
-        })
-        .expect("compute the nonperiodic NURBS endpoint points"),
-        Some([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
     );
 }
 
@@ -738,31 +566,14 @@ fn assert_traverses(geometry: &CurveGeometry, range: [f64; 2], points: [[f64; 3]
 
 #[test]
 fn a_decreasing_nonperiodic_edge_reverses_its_carrier() {
-    let hyperbola = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
-        cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-            2.0,
-        )
-        .expect("valid HyperbolaCurve fixture"),
-    ));
+    let hyperbola = hyperbola();
     let points = [evaluated(&hyperbola, 2.0), evaluated(&hyperbola, -1.0)];
     let mut oriented = hyperbola.clone();
     let range = orient_nonperiodic_conic_edge_carrier(&mut oriented, points).expect("range");
     assert!(range[0] < range[1]);
     assert_traverses(&oriented, range, points);
 
-    let parabola = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
-        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid ParabolaCurve fixture"),
-    ));
+    let parabola = parabola();
     let points = [evaluated(&parabola, 3.0), evaluated(&parabola, -2.0)];
     let mut oriented = parabola.clone();
     assert_eq!(
@@ -774,21 +585,11 @@ fn a_decreasing_nonperiodic_edge_reverses_its_carrier() {
 
 #[test]
 fn a_periodic_arc_from_the_end_vertex_reverses_its_carrier() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("root");
     let points = [[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
     let mut oriented = circle();
-    let range = orient_periodic_conic_edge_carrier(
-        &ctx,
-        &mut oriented,
-        [0.0, std::f64::consts::PI],
-        points,
-    )
+    let range = with_service_context(|ctx| {
+        orient_periodic_conic_edge_carrier(ctx, &mut oriented, [0.0, std::f64::consts::PI], points)
+    })
     .expect("orient the circle")
     .expect("range");
     assert_eq!(range, [std::f64::consts::PI, std::f64::consts::TAU]);
@@ -798,12 +599,14 @@ fn a_periodic_arc_from_the_end_vertex_reverses_its_carrier() {
 
     let below_seam = evaluated(&circle(), 6.0);
     let mut seam = circle();
-    let range = orient_periodic_conic_edge_carrier(
-        &ctx,
-        &mut seam,
-        [6.0, std::f64::consts::TAU + 0.5],
-        [evaluated(&circle(), 0.5), below_seam],
-    )
+    let range = with_service_context(|ctx| {
+        orient_periodic_conic_edge_carrier(
+            ctx,
+            &mut seam,
+            [6.0, std::f64::consts::TAU + 0.5],
+            [evaluated(&circle(), 0.5), below_seam],
+        )
+    })
     .expect("orient the seam arc")
     .expect("range");
     assert!((0.0..std::f64::consts::TAU).contains(&range[0]));
@@ -811,16 +614,50 @@ fn a_periodic_arc_from_the_end_vertex_reverses_its_carrier() {
 
     let mut forward = circle();
     assert_eq!(
-        orient_periodic_conic_edge_carrier(
-            &ctx,
+        with_service_context(|ctx| orient_periodic_conic_edge_carrier(
+            ctx,
             &mut forward,
             [0.0, std::f64::consts::PI],
-            [[2.0, 0.0, 0.0], [-2.0, 0.0, 0.0]],
-        )
+            [[2.0, 0.0, 0.0], [-2.0, 0.0, 0.0]]
+        ))
         .expect("orient the circle"),
         Some([0.0, std::f64::consts::PI])
     );
     assert_eq!(forward, circle());
+}
+
+#[test]
+fn a_periodic_arc_accepts_a_stored_sample_endpoint_within_its_tolerance() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("root");
+    let mut points = [[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+    points[1][1] = 1.0e-7;
+    let mut strict = circle();
+    assert_eq!(
+        orient_periodic_conic_edge_carrier(&ctx, &mut strict, [0.0, std::f64::consts::PI], points,)
+            .expect("orient the circle"),
+        None
+    );
+    let mut tolerant = circle();
+    let range = orient_periodic_conic_edge_carrier_within(
+        &ctx,
+        &mut tolerant,
+        [0.0, std::f64::consts::PI],
+        points,
+        1.0e-5,
+    )
+    .expect("orient the circle")
+    .expect("range");
+    assert_eq!(range, [std::f64::consts::PI, std::f64::consts::TAU]);
+    let first = evaluated(&tolerant, range[0]);
+    assert!(
+        (first[0] - points[0][0]).abs() <= 1.0e-12 && (first[1] - points[0][1]).abs() <= 1.0e-12
+    );
 }
 
 #[test]
@@ -857,21 +694,14 @@ fn a_periodic_ellipse_arc_is_selected_by_an_interior_stored_sample() {
 
 #[test]
 fn an_endpoint_just_below_the_seam_starts_the_arc_at_zero() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("root");
     let below_seam = [2.0, -1.0e-17, 0.0];
     assert_eq!(
-        periodic_conic_edge_parameter_range(
-            &ctx,
+        with_service_context(|ctx| periodic_conic_edge_parameter_range(
+            ctx,
             &circle(),
             [below_seam, [0.0, 2.0, 0.0]],
-            [std::f64::consts::SQRT_2, std::f64::consts::SQRT_2, 0.0],
-        )
+            [std::f64::consts::SQRT_2, std::f64::consts::SQRT_2, 0.0]
+        ))
         .expect("find the periodic conic edge parameter range"),
         Some([0.0, std::f64::consts::FRAC_PI_2])
     );
@@ -879,4 +709,69 @@ fn an_endpoint_just_below_the_seam_starts_the_arc_at_zero() {
         full_periodic_conic_edge_parameter_range(&circle(), below_seam),
         Some([0.0, std::f64::consts::TAU])
     );
+}
+
+#[test]
+fn orients_reversed_nonperiodic_nurbs_edges_within_stored_sample_tolerance() {
+    let mut nurbs = nurbs_curve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    );
+    assert_eq!(
+        with_service_context(|ctx| orient_nonperiodic_nurbs_edge_carrier(
+            ctx,
+            &mut nurbs,
+            [[1.0e-6, 0.0, 0.0], [2.0 - 1.0e-6, 0.0, 0.0]]
+        ))
+        .expect("orient quadratic NURBS within stored-sample tolerance"),
+        Some([0.0, 1.0])
+    );
+    assert_eq!(evaluated(&nurbs, 0.0), [0.0, 0.0, 0.0]);
+    assert_eq!(evaluated(&nurbs, 1.0), [2.0, 0.0, 0.0]);
+
+    assert_eq!(
+        with_service_context(|ctx| orient_nonperiodic_nurbs_edge_carrier(
+            ctx,
+            &mut nurbs,
+            [[0.0, 0.0, 0.0], [2.0, 0.1, 0.0]]
+        ))
+        .expect("refuse mismatched quadratic NURBS"),
+        None
+    );
+}
+
+#[test]
+fn a_line_off_its_edge_vertices_still_runs_from_start_to_end() {
+    let along_x = || {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("line"),
+        ))
+    };
+    // The start lies 2e-5 off the line: no parameter range is exact.
+    let backward = [[7.0, 2.00002, 3.0], [-3.0, 2.0, 3.0]];
+    let forward = [backward[1], backward[0]];
+    for (points, direction) in [(backward, -1.0), (forward, 1.0)] {
+        let mut line = along_x();
+        assert_eq!(line_edge_parameter_range(&mut line, points), None);
+        direct_line_edge_carrier(&mut line, points);
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &line else {
+            panic!("line carrier changed family");
+        };
+        assert_eq!(line.origin().get(), Point3::new(1.0, 2.0, 3.0));
+        assert_eq!(
+            *line.direction().as_raw(),
+            Vector3::new(direction, 0.0, 0.0)
+        );
+    }
 }

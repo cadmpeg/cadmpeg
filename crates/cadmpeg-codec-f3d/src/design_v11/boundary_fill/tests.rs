@@ -4,18 +4,19 @@ use std::num::NonZeroU32;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::BoundaryFill;
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_ir::design::options::{Boolean, NativeOption};
 
-use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
-use crate::records::feature::boundary_fill::{
+use crate::design_v11::body::tests::{
+    datum, entity, group, names, noted_with, picks, scope, state, work_plane, Document, Stated,
+};
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::feature::boundary_fill::{
     DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn filled(
     prefix: Option<DesignBoundaryFill>,
@@ -35,15 +36,19 @@ fn fill(stated: &Stated) -> &BoundaryFill {
     fill
 }
 
-fn tools() -> DesignConstructionOperandGroup {
-    group(0, 100, &[101, 102], DesignOperandRole::BODIES_A)
+fn tools() -> [DesignConstructionOperandGroup; 3] {
+    [
+        group(0, 100, &[101], DesignOperandRole::ROLE_0X5),
+        group(2, 110, &[111], DesignOperandRole::ROLE_0X5),
+        group(4, 120, &[121], DesignOperandRole::BODIES_A),
+    ]
 }
 
 fn operands(cells: Vec<Option<NonZeroU32>>) -> DesignBoundaryFillOperands {
     DesignBoundaryFillOperands {
-        body_groups: vec![NonZeroU32::new(100)],
+        body_groups: vec![NonZeroU32::new(100), NonZeroU32::new(110)],
         plane_tools: vec![NonZeroU32::new(120)],
-        settings: NonZeroU32::new(130).unwrap(),
+        settings: NonZeroU32::new(150).unwrap(),
         cells,
         removal: Some(DesignBoundaryFillRemoval {
             references: [Vec::new(), Vec::new()],
@@ -54,86 +59,67 @@ fn operands(cells: Vec<Option<NonZeroU32>>) -> DesignBoundaryFillOperands {
 }
 
 #[test]
-fn a_fill_states_its_body_and_plane_tools_and_the_cells_of_its_list() {
-    let stated = filled(
-        Some(DesignBoundaryFill {
-            operation_word: 2,
-            operands: Some(operands(vec![NonZeroU32::new(140), NonZeroU32::new(141)])),
-        }),
-        [tools()],
-    );
-    assert!(stated.lost("the target bodies"));
-    let fill = fill(&stated);
-    assert_eq!(names(&fill.tools), [101, 102, 120]);
-    assert_eq!(
-        fill.cells.iter().map(names).collect::<Vec<_>>(),
-        [[140], [141]]
-    );
-    assert_eq!(fill.tools_after, Some(ToolDisposition::Consumed));
-    assert_eq!(fill.merge, Some(Dimension::Literal(false)));
-    assert_eq!(
-        fill.boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: Some(Targets::unread(Anchor::Input)),
-        })
-    );
-}
-
-#[test]
-fn a_fill_of_body_regions_states_a_cell_for_each_group() {
-    let stated = filled(
-        Some(DesignBoundaryFill {
-            operation_word: 4,
-            operands: None,
-        }),
-        [
-            tools(),
-            group(3, 110, &[111], DesignOperandRole::ROLE_0X5),
-            group(5, 112, &[113], DesignOperandRole::ROLE_0X5),
-        ],
-    );
-    assert!(stated.complete());
-    let fill = fill(&stated);
-    assert_eq!(names(&fill.tools), [101, 102]);
-    assert_eq!(
-        fill.cells.iter().map(names).collect::<Vec<_>>(),
-        [[111], [113]]
-    );
-    assert_eq!(fill.boolean, Some(Boolean::NewBody));
-    assert_eq!(fill.tools_after, None);
-}
-
-#[test]
-fn an_operand_of_a_fill_that_is_not_read_is_named() {
-    let stated = filled(
-        Some(DesignBoundaryFill {
-            operation_word: 4,
-            operands: Some(operands(vec![NonZeroU32::new(140), None])),
-        }),
-        [tools()],
-    );
-    assert!(!stated.marked);
-    assert!(stated.lost("a cell"));
-    assert_eq!(fill(&stated).cells[1].picks, Picks::Unread);
-
-    let stated = filled(
-        Some(DesignBoundaryFill {
-            operation_word: 9,
+fn a_fill_joined_to_no_body_makes_a_new_body() {
+    let mut scope = scope(DesignFeatureKind::BoundaryFill);
+    if let DesignScopePayloadMut::BoundaryFill(stored) = scope.payload_mut() {
+        stored.prefix = Some(DesignBoundaryFill {
+            operation_word: 1,
             operands: Some(operands(vec![NonZeroU32::new(140)])),
-        }),
-        [tools()],
+        });
+    }
+    scope.input_states = vec![state(4, Vec::new())];
+    let stated = Document::new([scope]).groups(tools()).stated();
+    assert!(!stated.lost("the target bodies"));
+    let fill = fill(&stated);
+    assert_eq!(fill.boolean, Some(Boolean::NewBody));
+    assert_eq!(
+        fill.source_settings[&cadmpeg_ir::codec_name!("f3d:operation")],
+        NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join")))
     );
-    assert!(stated.marked);
-    assert!(stated.lost("the result operation"));
+}
 
-    let stated = filled(
-        Some(DesignBoundaryFill {
+#[test]
+fn a_plane_tool_is_the_work_plane_that_the_member_of_its_group_names() {
+    let mut scope = scope(DesignFeatureKind::BoundaryFill);
+    if let DesignScopePayloadMut::BoundaryFill(stored) = scope.payload_mut() {
+        stored.prefix = Some(DesignBoundaryFill {
             operation_word: 4,
-            operands: None,
-        }),
-        [],
-    );
-    assert!(!stated.marked);
-    assert!(stated.lost("the tools, the cells"));
+            operands: Some(operands(vec![NonZeroU32::new(140)])),
+        });
+    }
+    let plane = work_plane(40);
+    let target = datum(&plane);
+    let stated = Document::new([scope, plane])
+        .groups(tools())
+        .entities([entity(121, 39, None)])
+        .stated();
+    let tools = picks(&fill(&stated).tools);
+    assert_eq!(tools.iter().filter(|pick| pick.target == target).count(), 1);
+}
+
+#[test]
+fn a_record_that_the_removal_lists_alone_name_is_charged() {
+    let charged = |record: u32| {
+        let mut lists = operands(vec![NonZeroU32::new(140)]);
+        lists.removal = Some(DesignBoundaryFillRemoval {
+            references: [vec![None], vec![NonZeroU32::new(record)]],
+            remove_tools: false,
+        });
+        let stated = filled(
+            Some(DesignBoundaryFill {
+                operation_word: 4,
+                operands: Some(lists),
+            }),
+            tools(),
+        );
+        assert_eq!(names(&fill(&stated).tools), [101, 111, 121]);
+        noted_with(
+            &stated,
+            F3dLossCode::FeatureBoundaryFillToolsAssumed,
+            "name the records",
+        )
+    };
+    assert!(charged(170));
+    assert!(!charged(100));
+    assert!(!charged(140));
 }

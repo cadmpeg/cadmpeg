@@ -1,19 +1,16 @@
 use super::{markers_by_owner, only_enclosed, NodePositions};
 use crate::design_read::nodes::{Node, Role};
 use crate::records::{SketchInputEntity, SketchInputKind};
+use crate::test_support::records::feature_node;
 use cadmpeg_ir::design::ids::FeatureId;
 
 fn feature(position: usize, native_ref: Option<String>) -> Node {
-    Node {
-        id: FeatureId::mint(format!("synthetic:test:id#feature-{position}"))
-            .expect("identity grammar"),
-        name: None,
-        suppressed: false,
-        native_ref: native_ref.unwrap_or_default(),
-        role: Role::Sketch(None),
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(
+        FeatureId::mint(format!("synthetic:test:id#feature-{position}")).expect("identity grammar"),
+        None,
+        &native_ref.unwrap_or_default(),
+        Role::Sketch(None),
+    )
 }
 
 #[test]

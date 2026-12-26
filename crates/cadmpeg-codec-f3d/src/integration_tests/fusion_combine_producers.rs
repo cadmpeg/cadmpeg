@@ -7,14 +7,8 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Picks, Selection};
 use cadmpeg_ir::DecodeResult;
 
-use crate::records::feature::combine::DesignCombineBodyNode;
-
-fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
-    assert!(validation.is_ok(), "{validation:#?}");
-    result
-}
+use crate::test_support::native_fixture::decode_full_valid;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
 
 fn selected_record<O: MemberOrder>(selection: &Selection<O>) -> i64 {
     let Picks::Named(picks) = &selection.picks else {
@@ -33,8 +27,9 @@ fn selected_record<O: MemberOrder>(selection: &Selection<O>) -> i64 {
     *record
 }
 
-/// Check the target and tool selectors and the scopes that created them.
-fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineBodyNode) {
+fn producers(
+    result: &DecodeResult,
+) -> (cadmpeg_f3d_native::native::F3dNative, DesignCombineBodyNode) {
     let ir = result.ir();
     let native = crate::test_support::native_fixture::f3d_native(ir);
     let mut scopes = native
@@ -75,8 +70,8 @@ fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineB
             .iter()
             .find(|candidate| {
                 candidate.record_index == node.creating_scope_record_index
-                    && crate::ids::native_stream(&candidate.id)
-                        == crate::ids::native_stream(&scope.id)
+                    && cadmpeg_f3d_native::ids::native_stream(&candidate.id)
+                        == cadmpeg_f3d_native::ids::native_stream(&scope.id)
             })
             .expect("producer scope");
         let feature = ir
@@ -92,7 +87,7 @@ fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineB
 
 #[test]
 fn a_join_target_that_a_later_fillet_updates_is_generated_by_its_extrude() {
-    let result = decoded(include_bytes!(
+    let result = decode_full_valid(include_bytes!(
         "../../../../corpus/f3d/combine_join_then_fillet.f3d"
     ));
     let _ = producers(&result);
@@ -100,7 +95,7 @@ fn a_join_target_that_a_later_fillet_updates_is_generated_by_its_extrude() {
 
 #[test]
 fn a_join_target_that_no_later_feature_updates_selects_its_model_body() {
-    let result = decoded(include_bytes!(
+    let result = decode_full_valid(include_bytes!(
         "../../../../corpus/f3d/combine_join_control.f3d"
     ));
     let (native, target) = producers(&result);

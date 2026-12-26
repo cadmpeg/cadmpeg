@@ -2,9 +2,6 @@
 //! Trim curves derived from the edges of a face whose coedges state no
 //! pcurve.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -23,11 +20,10 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
+use cadmpeg_ir::CadIr;
 
-use crate::UsdCodec;
+use crate::test_support::round_trip;
 
-/// Points checked on each knot span of a read trim curve.
 const SPAN_CHECKS: u32 = 32;
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
@@ -38,12 +34,6 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
 /// the patch, counterclockwise about `+z`.
 const CORNERS: [[f64; 2]; 4] = [[3.0, 2.0], [17.0, 6.0], [15.0, 18.0], [4.0, 13.0]];
 
-/// A sheet with one face on a NURBS patch of degree two in `u` over the
-/// square `[0, 20]²` at `z = 0`, whose interior pole row sits off the middle
-/// so that `u` is not proportional to `x`. The face is the part of the
-/// patch inside the quadrilateral `CORNERS`. Its sides are straight lines
-/// with no pcurve, so each trim curve is derived, and none is a line in the
-/// patch parameters.
 pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
     let mut ir = CadIr::empty();
     let pole = |x: f64, y: f64| Point3::new(x, y, 0.0);
@@ -156,20 +146,6 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
     (ir, corners)
 }
 
-/// `ir` written to USD under `target` and read back.
-fn round_trip(ir: &CadIr, target: &str) -> CadIr {
-    let plan = UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(target)))
-        .unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    UsdCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
-}
-
 /// The point at `s` of a clamped B-spline of `degree`, by de Boor's
 /// algorithm.
 fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 2]], s: f64) -> [f64; 2] {
@@ -192,7 +168,6 @@ fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 2]], s: f64) -> [f64; 2
     local[degree]
 }
 
-/// The distance from `point` to the segment from `a` to `b`.
 fn segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
     let along = Vector3::new(b.x - a.x, b.y - a.y, b.z - a.z);
     let from = Vector3::new(point.x - a.x, point.y - a.y, point.z - a.z);
@@ -200,9 +175,6 @@ fn segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
     point.distance(a.translated(along, t))
 }
 
-/// Read back from USDA and USDC, each side of the face carries a cubic trim
-/// curve that, mapped onto the read surface, lies within half the model
-/// tolerance of the side at every checked point of every span.
 #[test]
 fn derived_trims_are_cubic_and_follow_their_edges_after_a_round_trip() {
     let (ir, corners) = graded_sheet();

@@ -3,15 +3,16 @@
 
 use std::num::NonZeroU32;
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
-use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
+use cadmpeg_container::{ArchiveSnapshot, EntryRecord, MemberPath};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, ByteRange, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 
-use crate::container::streams::Streams;
+use crate::container::streams::stream_part;
 use crate::layout::protein_header;
 
 #[derive(Debug)]
@@ -44,15 +45,19 @@ pub(crate) struct ProteinInstanceRecords {
 pub(crate) fn parse<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
-    streams: &mut Streams<'a>,
+    streams: &mut StreamLedger<'a>,
 ) -> Result<ProteinState<'a>, CodecError> {
     let Some(stream) = snapshot.stream("Protein") else {
         return Ok(ProteinState::Absent);
     };
     Ok(
-        match streams.read(ctx, snapshot, stream, "protein-stream", |source| {
-            parse_stream(ctx, source)
-        }) {
+        match streams.read(
+            ctx,
+            snapshot,
+            stream,
+            stream_part(stream, "protein-stream"),
+            |source| parse_stream(ctx, source),
+        )? {
             Ok(ParsedProtein::Empty) => ProteinState::Empty {
                 stream: stream.id(),
             },
@@ -227,25 +232,22 @@ fn read_member<'a, T>(
     entry: &EntryRecord,
     read: impl FnOnce() -> Result<Option<T>, CodecError>,
 ) -> Result<(PartOutcome<'a>, Option<T>), CodecError> {
-    let framing = archive.validate_member(&entry.name);
-    let namespace = validate_entry_name(&entry.name);
-    let part = member_part(
-        payload,
-        ordinal,
-        entry,
-        framing.is_ok() && namespace.is_ok(),
-    )?;
-    let (outcome, value) = if let Err(error) = framing {
-        (PartOutcome::damaged(part, &error), None)
-    } else {
-        match ctx.run_part(|| {
-            namespace?;
-            read()
-        })? {
-            Ok(Some(value)) => (PartOutcome::admitted(part), Some(value)),
-            Ok(None) => (PartOutcome::inventory(part), None),
-            Err(error) => (PartOutcome::refused(part, Cause::Unreadable, &error), None),
+    let part = member_part(payload, ordinal, entry)?;
+    if let Err(error) = archive.validate_member(&entry.name) {
+        return Ok((PartOutcome::damaged(part, &error), None));
+    }
+    let (outcome, value) = match ctx.run_part(|| {
+        if MemberPath::of(&entry.name) == MemberPath::Unsafe {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor Protein package has unsafe entry name {:?}",
+                entry.name
+            )));
         }
+        read()
+    })? {
+        Ok(Some(value)) => (PartOutcome::admitted(part), Some(value)),
+        Ok(None) => (PartOutcome::inventory(part), None),
+        Err(error) => (PartOutcome::refused(part, Cause::Unreadable, &error), None),
     };
     Ok((outcome, value))
 }
@@ -254,18 +256,14 @@ fn member_part<'a>(
     payload: View<'a>,
     ordinal: usize,
     entry: &EntryRecord,
-    use_payload: bool,
 ) -> Result<Part<'a>, CodecError> {
-    let declaration = entry.declaration_range();
-    let stored = if use_payload {
-        entry.stored_range().ok()
-    } else {
-        None
-    };
-    let (offset, bytes) = stored
-        .and_then(|span| member_bytes(payload, span))
-        .or_else(|| member_bytes(payload, declaration))
-        .unwrap_or((declaration.start, &[]));
+    let (offset, bytes) =
+        entry
+            .evidence(payload)
+            .map_or((entry.declaration_range().start, &[][..]), |stored| {
+                let offset = u64_from_index(stored.start() - payload.start());
+                (offset, stored.window())
+            });
     Ok(Part::at(
         "inventor",
         "protein-member",
@@ -285,100 +283,16 @@ fn member_bytes(payload: View<'_>, span: ByteRange) -> Option<(u64, &[u8])> {
     Some((span.start, payload.window().get(start..end)?))
 }
 
-fn validate_entry_name(name: &str) -> Result<(), CodecError> {
-    if name.is_empty()
-        || name.starts_with('/')
-        || name.contains('\\')
-        || name.contains('\0')
-        || name
-            .split('/')
-            .any(|component| matches!(component, "" | "." | ".."))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor Protein package has unsafe entry name {name:?}"
-        )));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_fixtures::{paged_instance, push_lp};
-    use cadmpeg_container::compound::CompoundSnapshot;
+    use crate::test_support::test_fixtures::paged_instance;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_lp;
     use cadmpeg_test_support::zip_fixture;
 
-    use super::{decode_instances_from, parse_stream, validate_entry_name, ParsedProtein};
+    use super::{decode_instances_from, parse_stream, ParsedProtein, ProteinInstances};
     use cadmpeg_core::decode::DecodeContext;
-
-    #[test]
-    fn unsafe_protein_entry_name_is_rejected() {
-        let error = validate_entry_name("../escape").expect_err("unsafe path rejected");
-        assert!(error.to_string().contains("../escape"));
-    }
-
-    #[test]
-    fn malformed_protein_remains_an_inventory_state() {
-        let mut bytes = crate::test_support::test_fixtures::fixture_with_ufrx(&[0; 4]);
-        let entry_start = 512 + 3 * 128;
-        let name = "Protein";
-        bytes[entry_start..entry_start + 64].fill(0);
-        for (index, unit) in name.encode_utf16().enumerate() {
-            let offset = entry_start + index * 2;
-            bytes[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
-        }
-        let name_len =
-            u16::try_from((name.encode_utf16().count() + 1) * 2).expect("fixture value fits u16");
-        bytes[entry_start + 64..entry_start + 66].copy_from_slice(&name_len.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (setup, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("compound input fits service policy");
-        let snapshot = CompoundSnapshot::new(&setup, root).expect("synthetic compound parses");
-        assert!(matches!(
-            super::parse(&setup, &snapshot, &mut super::Streams::default())
-                .expect("malformed Protein remains an inventory state"),
-            super::ProteinState::Malformed { .. }
-        ));
-    }
-
-    #[test]
-    fn protein_distinguishes_empty_and_exact_package() {
-        let empty = 0_u32.to_le_bytes();
-        assert_eq!(empty.len(), 4);
-        with_stream(&empty, |ctx, root| {
-            assert_eq!(root.window().len(), 4);
-            assert_eq!(
-                u32::from_le_bytes(root.window().try_into().expect("empty payload length")),
-                0
-            );
-            assert!(matches!(parse_stream(ctx, root), Ok(ParsedProtein::Empty)));
-        });
-        let zip = zip_entries(&[("Schemas/ExampleSchema.xml", b"synthetic")]);
-        let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        bytes.extend_from_slice(&zip);
-        assert_eq!(
-            u32::from_le_bytes(bytes[..4].try_into().expect("planted payload length")),
-            u32::try_from(zip.len()).expect("fixture value fits u32")
-        );
-        with_stream(&bytes, |ctx, root| {
-            let ParsedProtein::Package {
-                declared_len,
-                archive,
-                ..
-            } = parse_stream(ctx, root).expect("synthetic Protein package parses")
-            else {
-                panic!("package state")
-            };
-            assert_eq!(
-                declared_len.get(),
-                u32::try_from(zip.len()).expect("fixture value fits u32")
-            );
-            assert_eq!(archive.entries().len(), 1);
-        });
-    }
+    use cadmpeg_core::decode::View;
 
     #[test]
     fn protein_rejects_length_mismatch_before_indexing() {
@@ -389,70 +303,52 @@ mod tests {
         });
     }
 
-    #[test]
-    fn inventor_package_uses_shared_schema_instance_decoder() {
-        let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
+    const SIMPLE_SCHEMA: &[u8] =
+        br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
+
+    fn simple_instance() -> Vec<u8> {
         let mut record = Vec::new();
         for value in ["SimpleSchema", "asset-guid", "Simple", ""] {
             push_lp(&mut record, value);
         }
-        push_lp(&mut record, &"x".repeat(160));
-        let instance = paged_instance(&record);
-        let zip = zip_entries(&[
-            ("Schemas/SimpleSchema.xml", schema),
-            ("AssetData/InstanceProperties.bin", &instance),
-        ]);
+        push_lp(&mut record, "x".repeat(160));
+        paged_instance(&record)
+    }
+
+    fn package_stream(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        length_prefixed(&zip_fixture::stored_archive(entries))
+    }
+
+    fn length_prefixed(zip: &[u8]) -> Vec<u8> {
         let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
             .to_le_bytes()
             .to_vec();
-        bytes.extend_from_slice(&zip);
-        with_stream(&bytes, |ctx, root| {
-            let ParsedProtein::Package {
-                declared_len,
-                archive,
-                payload,
-            } = parse_stream(ctx, root).expect("synthetic Protein package parses")
-            else {
-                panic!("package state")
-            };
-            assert_eq!(
-                cadmpeg_core::decode::index_from_u32(declared_len.get()),
-                payload.window().len()
-            );
-            let instances = decode_instances_from(ctx, &archive, payload)
-                .expect("instances decode")
-                .members;
-            assert_eq!(instances.len(), 1);
-            assert_eq!(instances[0].records.len(), 1);
-            assert_eq!(instances[0].records[0].schema, "SimpleSchema");
-            assert_eq!(instances[0].records[0].guid, "asset-guid");
-            assert!(instances[0].rejected.is_empty());
-        });
+        bytes.extend_from_slice(zip);
+        bytes
+    }
+
+    fn package_instances<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> ProteinInstances<'a> {
+        let ParsedProtein::Package {
+            archive, payload, ..
+        } = parse_stream(ctx, root).expect("synthetic Protein package parses")
+        else {
+            panic!("package state")
+        };
+        decode_instances_from(ctx, &archive, payload).expect("instances decode")
     }
 
     #[test]
     fn protein_semantic_issue_is_retained() {
         let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
-        let zip = zip_entries(&[
+        let bytes = package_stream(&[
             ("Schemas/SimpleSchema.xml", schema),
             ("AssetData/InstanceProperties.bin", b"bad"),
         ]);
-        let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        bytes.extend_from_slice(&zip);
         let arena = DecodeArena::new();
         let (setup, root) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                 .expect("package context");
-        let ParsedProtein::Package {
-            archive, payload, ..
-        } = parse_stream(&setup, root).expect("ZIP package parses")
-        else {
-            panic!("package state");
-        };
-        let result = decode_instances_from(&setup, &archive, payload)
-            .expect("a failed ZIP member leaves the package readable");
+        let result = package_instances(&setup, root);
         assert!(result.members.is_empty());
         let parts = result.give_ups(&setup).expect("member reports");
         let [issue] = parts.as_slice() else {
@@ -467,9 +363,6 @@ mod tests {
     #[test]
     fn protein_instance_past_the_zstd_window_allowance_is_an_issue_without_a_refusal() {
         let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
-        // The instance stream is a streamed frame as a level-22 encoder writes it: a
-        // 128 MiB window and no content size. Laid out by `zip_fixture`: `zip` is built
-        // without its `zstd` feature.
         let zip = zip_fixture::archive(&[
             zip_fixture::RawEntry::stored("Schemas/SimpleSchema.xml", schema),
             zip_fixture::RawEntry::compressed(
@@ -479,22 +372,12 @@ mod tests {
                 b"instance",
             ),
         ]);
-        let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        bytes.extend_from_slice(&zip);
+        let bytes = length_prefixed(&zip);
         let arena = DecodeArena::new();
         let (setup, root) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                 .expect("package context");
-        let ParsedProtein::Package {
-            archive, payload, ..
-        } = parse_stream(&setup, root).expect("ZIP package parses")
-        else {
-            panic!("package state");
-        };
-        let result = decode_instances_from(&setup, &archive, payload)
-            .expect("a failed ZIP member leaves the package readable");
+        let result = package_instances(&setup, root);
         assert!(result.members.is_empty());
         let parts = result.give_ups(&setup).expect("member reports");
         let [issue] = parts.as_slice() else {
@@ -514,68 +397,16 @@ mod tests {
     }
 
     #[test]
-    fn inventor_reuses_one_schema_catalog_across_instance_streams() {
-        let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
-        let mut record = Vec::new();
-        for value in ["SimpleSchema", "asset-guid", "Simple", ""] {
-            push_lp(&mut record, value);
-        }
-        push_lp(&mut record, &"x".repeat(160));
-        let instance = paged_instance(&record);
-        let zip = zip_entries(&[
-            ("Schemas/SimpleSchema.xml", schema),
-            ("First/InstanceProperties.bin", &instance),
-            ("Second/InstanceProperties.bin", &instance),
-        ]);
-        let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        bytes.extend_from_slice(&zip);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("package fits the service input limit");
-        let ParsedProtein::Package {
-            archive, payload, ..
-        } = parse_stream(&ctx, root).expect("package parses")
-        else {
-            panic!("package state")
-        };
-        let instances = decode_instances_from(&ctx, &archive, payload)
-            .expect("one schema catalog decodes both streams")
-            .members;
-        assert_eq!(instances.len(), 2);
-        assert!(instances.iter().all(|instance| instance.records.len() == 1));
-    }
-
-    #[test]
     fn inventor_package_retains_rejected_instance_positions() {
-        let schema = br#"<Schema><UID val="SimpleSchema"/><String id="comment"/></Schema>"#;
-        let mut valid = Vec::new();
-        for value in ["SimpleSchema", "asset-guid", "Simple", ""] {
-            push_lp(&mut valid, value);
-        }
-        push_lp(&mut valid, &"x".repeat(160));
-        let mut instance = paged_instance(&valid);
+        let mut instance = simple_instance();
         let malformed = paged_instance(&[0xff; 160]);
         instance.extend_from_slice(&malformed[16..]);
-        let zip = zip_entries(&[
-            ("Schemas/SimpleSchema.xml", schema),
+        let bytes = package_stream(&[
+            ("Schemas/SimpleSchema.xml", SIMPLE_SCHEMA),
             ("AssetData/InstanceProperties.bin", &instance),
         ]);
-        let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        bytes.extend_from_slice(&zip);
         with_stream(&bytes, |ctx, root| {
-            let ParsedProtein::Package {
-                archive, payload, ..
-            } = parse_stream(ctx, root).expect("synthetic Protein package parses")
-            else {
-                panic!("package state")
-            };
-            let instances = decode_instances_from(ctx, &archive, payload)
-                .expect("instances decode")
-                .members;
+            let instances = package_instances(ctx, root).members;
             assert_eq!(instances[0].records.len(), 1);
             assert_eq!(instances[0].rejected.len(), 1);
             assert_eq!(instances[0].rejected[0].ordinal, 1);
@@ -584,20 +415,11 @@ mod tests {
 
     fn with_stream(
         bytes: &[u8],
-        test: impl FnOnce(&DecodeContext<'_>, cadmpeg_core::decode::View<'_>),
+        test: impl for<'a> FnOnce(&DecodeContext<'a>, cadmpeg_core::decode::View<'a>),
     ) {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic Protein stream fits policy");
         test(&ctx, root);
-    }
-
-    fn zip_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        zip_fixture::archive(
-            &entries
-                .iter()
-                .map(|(name, bytes)| zip_fixture::RawEntry::stored(name, bytes))
-                .collect::<Vec<_>>(),
-        )
     }
 }

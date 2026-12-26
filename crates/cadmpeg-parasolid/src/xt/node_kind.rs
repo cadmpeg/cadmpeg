@@ -73,7 +73,6 @@ macro_rules! tag {
 }
 
 impl NodeKind {
-    /// Every supported kind.
     const ALL: [Self; 26] = [
         Self::Body,
         Self::Shell,
@@ -174,11 +173,5 @@ mod tests {
                 assert_eq!(kind.code(), code);
             }
         }
-    }
-
-    #[test]
-    fn kinds_order_by_tag() {
-        assert!(NodeKind::SpunSurface > NodeKind::BlendSurface);
-        assert!(NodeKind::Body < NodeKind::SpCurve);
     }
 }

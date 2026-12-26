@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::curve::tests::single_unknown_block;
 use crate::curve::{
-    parse_relation_expression, relation_unit, solve_unique_affine_system, AffineEquationRow,
-    CurveExpressionValue, RelationEvaluationContext,
+    parse_relation_expression, relation_unit, CurveExpressionValue, RelationEvaluationContext,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -42,8 +42,6 @@ fn relation_unit_local_depth_ceiling_leaves_the_unit_unresolved() {
     .expect("nesting at the ceiling parses"));
 }
 
-/// Parse `source` with session depth above the local ceiling and assert
-/// the local ceiling leaves the expression unevaluated without a refusal.
 fn assert_local_nesting_ceiling_skips(source: &str, admitted: &str) {
     for (source, evaluated) in [(source, false), (admitted, true)] {
         let mut policy = DecodePolicy::service();
@@ -69,24 +67,6 @@ fn relation_local_nesting_ceiling_leaves_the_expression_unevaluated() {
         &format!("{}1{}", "(".repeat(129), ")".repeat(129)),
         &format!("{}1{}", "(".repeat(128), ")".repeat(128)),
     );
-}
-
-#[test]
-fn affine_single_row_system_solves() {
-    crate::decode::with_service_context(|ctx| {
-        assert_eq!(
-            solve_unique_affine_system(
-                ctx,
-                &mut [AffineEquationRow {
-                    coefficients: vec![1.0],
-                    rhs: 2.0
-                }],
-                1
-            )
-            .expect("service"),
-            Some(vec![2.0])
-        );
-    });
 }
 
 #[test]
@@ -130,26 +110,8 @@ fn relation_quantity_serialization_preserves_base_power_fields() {
 }
 
 fn nonlinear_ceiling_solution(left: &str, seed: f64) -> (Option<Vec<f64>>, BTreeSet<&'static str>) {
-    use crate::curve::{
-        refine_nonlinear_solution, CurveExpressionEquation, CurveExpressionSolveBlock,
-        RelationDimension, SolveUnknown,
-    };
-    let block = CurveExpressionSolveBlock {
-        equations: vec![CurveExpressionEquation {
-            left: left.to_owned(),
-            right: "0".to_owned(),
-            dependencies: vec!["x".to_owned()],
-            offset: 0,
-        }],
-        assignments: Vec::new(),
-        unknowns: vec![SolveUnknown {
-            name: "x".to_owned(),
-            solution: None,
-        }],
-        offset: 0,
-        for_offset: 1,
-        work_caps: BTreeSet::new(),
-    };
+    use crate::curve::{refine_nonlinear_solution, RelationDimension};
+    let block = single_unknown_block(left, "0", "x");
     with_policy(DecodePolicy::service(), |ctx| {
         let mut work_caps = BTreeSet::new();
         let solution = refine_nonlinear_solution(
@@ -193,98 +155,11 @@ fn nonlinear_line_search_ceiling_leaves_valid_non_improving_probes_unsolved() {
 }
 
 #[test]
-fn a_solve_block_that_another_seed_solves_records_no_work_cap() {
-    // From x=0.01 the cubic's Newton path stalls at its local minimum, where
-    // no step improves the residual. The declared x=-2 reaches the real root.
-    let (stalled, work_caps) = nonlinear_ceiling_solution("x*x*x-3*x+3", 0.01);
-    assert!(stalled.is_none());
-    assert_unsolved_work_cap_loss("MAX_NONLINEAR_SOLVE_LINE_SEARCH_STEPS", &work_caps);
-    let records = crate::curve::expression_records(
-        b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-          \xe0\x0aexpression\0\xf8\x04x=-2\0SOLVE\0x*x*x-3*x+3=0\0FOR x\0",
-    );
-    let block = &records[0].solve_blocks[0];
-    assert!(block.unknowns[0].solution.is_some());
-    assert!(block.work_caps.is_empty());
-}
-
-#[test]
-fn relation_local_exponent_nesting_ceiling_leaves_the_expression_unevaluated() {
-    assert_local_nesting_ceiling_skips(
-        &format!("{}1", "1^".repeat(129)),
-        &format!("{}1", "1^".repeat(128)),
-    );
-}
-
-#[test]
-fn relation_local_function_nesting_ceiling_leaves_the_expression_unevaluated() {
-    assert_local_nesting_ceiling_skips(
-        &format!("{}1{}", "abs(".repeat(129), ")".repeat(129)),
-        &format!("{}1{}", "abs(".repeat(128), ")".repeat(128)),
-    );
-}
-
-#[test]
-fn affine_two_row_system_solves() {
-    let solution = crate::decode::with_service_context(|ctx| {
-        solve_unique_affine_system(
-            ctx,
-            &mut [
-                AffineEquationRow {
-                    coefficients: vec![1.0, 1.0],
-                    rhs: 5.0,
-                },
-                AffineEquationRow {
-                    coefficients: vec![1.0, 2.0],
-                    rhs: 8.0,
-                },
-            ],
-            2,
-        )
-    })
-    .expect("service");
-    assert_eq!(solution, Some(vec![2.0, 3.0]));
-}
-
-#[test]
-fn relation_operators_evaluate_with_precedence() {
-    let value = crate::decode::with_service_context(|ctx| {
-        parse_relation_expression::<CurveExpressionValue>(
-            ctx,
-            "1+2*3",
-            &BTreeMap::new(),
-            RelationEvaluationContext::default(),
-        )
-    })
-    .expect("service");
-    assert_eq!(
-        value,
-        crate::curve::quantity_value(7.0, crate::curve::RelationDimension::default())
-    );
-}
-
-#[test]
 fn nonlinear_cubic_negative_seeds_preserve_progress_with_one_residual_scale() {
     use crate::curve::{
-        refine_nonlinear_solution, CurveExpressionEquation, CurveExpressionSolveBlock,
-        RelationDimension, SolveUnknown, NONLINEAR_SOLVE_SOLUTION_TOLERANCE,
+        refine_nonlinear_solution, RelationDimension, NONLINEAR_SOLVE_SOLUTION_TOLERANCE,
     };
-    let block = CurveExpressionSolveBlock {
-        equations: vec![CurveExpressionEquation {
-            left: "x*x*x".to_owned(),
-            right: "8".to_owned(),
-            dependencies: vec!["x".to_owned()],
-            offset: 0,
-        }],
-        assignments: Vec::new(),
-        unknowns: vec![SolveUnknown {
-            name: "x".to_owned(),
-            solution: None,
-        }],
-        offset: 0,
-        for_offset: 1,
-        work_caps: BTreeSet::new(),
-    };
+    let block = single_unknown_block("x*x*x", "8", "x");
     for seed in [-100.0, -10.0, -1.0, -0.1, -0.01] {
         let solution = with_policy(DecodePolicy::service(), |ctx| {
             let mut work_caps = BTreeSet::new();

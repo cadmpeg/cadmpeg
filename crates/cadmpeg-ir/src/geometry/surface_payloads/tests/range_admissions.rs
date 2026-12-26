@@ -25,8 +25,6 @@ fn the_blend_admissions_hold_ordered_ranges_and_refuse_non_finite_scalars() {
     use crate::ids::{CurveId, SurfaceId};
     use crate::math::Point3;
 
-    // One value per float field family the two admissions reach and the
-    // predecessor left unrefused.
     #[derive(Clone, Copy)]
     struct Fields {
         side_surface_range: [[Option<f64>; 2]; 2],
@@ -247,9 +245,6 @@ fn the_blend_admissions_hold_ordered_ranges_and_refuse_non_finite_scalars() {
     assert!(blend_with_native_ranges([Some(2.0), Some(1.0)], [None, None]).is_err());
     assert!(blend_with_native_ranges([None, None], [Some(2.0), Some(1.0)]).is_err());
 
-    // JSON itself states no infinity or NaN, so the wire cannot spell a
-    // refused value; `TryFrom<…Wire>` is the conversion the deserializer
-    // runs, and it is exercised directly here.
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for fields in [
             Fields {

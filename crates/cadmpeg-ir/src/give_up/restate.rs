@@ -23,23 +23,18 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{CurveGeometry, SurfaceGeometry};
 
-/// The CADIR schema, read to type each value of a record.
 pub(crate) struct Schema(Value);
 
 impl Schema {
-    /// The schema of a record of the arena `field` of `home`.
     fn record(&self, home: &str, field: &str) -> Option<&Value> {
         let (home, _) = self.resolve(self.0.get("properties")?.get(home)?);
         home.get("properties")?.get(field)?.get("items")
     }
 
-    /// Whether the schema holds the arena `field` of `home`.
     pub(crate) fn holds(&self, home: &str, field: &str) -> bool {
         self.record(home, field).is_some()
     }
 
-    /// The committed CADIR schema, read once, or `None` where it does not
-    /// parse.
     pub(crate) fn cadir() -> Option<&'static Self> {
         static SCHEMA: std::sync::OnceLock<Option<Schema>> = std::sync::OnceLock::new();
         SCHEMA
@@ -51,9 +46,6 @@ impl Schema {
             .as_ref()
     }
 
-    /// The alternatives of `branches` that `value` may be: the one whose
-    /// `kind` is the value's, else each alternative of the value's JSON
-    /// type.
     fn alternatives<'s>(&'s self, branches: &'s [Value], value: &Value) -> Vec<&'s Value> {
         if let Some(kind) = value.get("kind").and_then(Value::as_str) {
             let tagged = branches.iter().find(|branch| {
@@ -88,9 +80,6 @@ impl Schema {
             .collect()
     }
 
-    /// Whether a record of the arena `field` of `home` can hold a value of a
-    /// definition of the family `definition`, or `None` where the schema
-    /// holds no record of the arena.
     pub(crate) fn reaches(&self, home: &str, field: &str, definition: &str) -> Option<bool> {
         let defs = self.0.get("$defs").and_then(Value::as_object);
         let mut seen = BTreeSet::new();
@@ -140,9 +129,6 @@ impl Schema {
         names
     }
 
-    /// Adds to `names` each name of an id of `lookup` in `value`, typed by
-    /// `schema`, at `path`. The record's own `id`, at the empty path, names
-    /// nothing. `path` is extended for each member and restored after it.
     fn name<'k>(
         &self,
         schema: &Value,
@@ -228,9 +214,6 @@ impl Schema {
         }
     }
 
-    /// `node` with its `$ref` links followed, and the name of the last
-    /// definition reached. A chain of more links than there are definitions
-    /// is a cycle, and stops at the definition it reached.
     fn resolve<'s>(&'s self, mut node: &'s Value) -> (&'s Value, Option<&'s str>) {
         let Some(defs) = self.0.get("$defs").and_then(Value::as_object) else {
             return (node, None);
@@ -254,19 +237,13 @@ impl Schema {
     }
 }
 
-/// The schema definition of an id.
 const IDENTITY: &str = "Identity";
 
-/// The schema definition of the mark of a record that does not state each of
-/// its members, and the property that holds it.
 const UNSTATED: &str = "Unstated";
 const MARK: &str = "unstated";
 
-/// The schema definition family of a topology, whose ids are local to it.
 pub(super) const TOPOLOGY: &str = "Topology";
 
-/// The schema definition families the rewrite gives a partial form or a
-/// collection rule, and the one definition it sorts again.
 pub(super) const PICKED: &str = "Picked";
 pub(super) const EXPRESSION: &str = "Expression";
 pub(super) const PROCEDURAL_CURVE: &str = "ProceduralCurveDefinition";
@@ -279,25 +256,17 @@ pub(super) const ORDERED_MEMBERS: &str = "OrderedMembers";
 pub(super) const NAME_TABLE: &str = "NameTable";
 pub(super) const UNORDERED_PICKS: &str = "UnorderedMembers_Picked";
 
-/// The family of a schema definition: its name without the type argument
-/// after `_`.
 pub(super) fn family(name: &str) -> &str {
     name.split('_').next().unwrap_or(name)
 }
 
-/// What a rewrite left of a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fate {
-    /// The value names no lost id and is unchanged.
     Clean,
-    /// The value names no lost id and changed.
     Kept,
-    /// The value names a lost id and has no form without it.
     Lost,
 }
 
-/// `value` read as `T`, changed by `release`, and written back, or `None`
-/// where it does not read or write as `T`.
 fn released<T: serde::Serialize + serde::de::DeserializeOwned>(
     value: &Value,
     release: impl FnOnce(&mut T),
@@ -310,7 +279,6 @@ fn released<T: serde::Serialize + serde::de::DeserializeOwned>(
     .ok()
 }
 
-/// Whether `value` holds a string of `gone`, as a value or as a key.
 pub(super) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
     match value {
         Value::String(text) => gone.contains(text.as_str()),
@@ -322,8 +290,6 @@ pub(super) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
     }
 }
 
-/// Whether `expression`, the JSON of an expression, reads back: a neutral
-/// tree reads where its text parses within the bound of an expression.
 fn reads(expression: &Value) -> bool {
     if expression.get("kind").and_then(Value::as_str) != Some("neutral") {
         return true;
@@ -333,25 +299,18 @@ fn reads(expression: &Value) -> bool {
     })
 }
 
-/// The rewrite of the records that name an id of `gone`.
 pub(crate) struct Restate<'a> {
     schema: &'a Schema,
     gone: &'a BTreeSet<String>,
     /// Whether an expression whose tree passes its bound (§2.5) is lost.
     past_the_bound: bool,
-    /// The dialect of an expression restated from a neutral tree.
     dialect: Option<Value>,
-    /// The target of a pick restated `Native`.
     native: Value,
-    /// Whether the mark of the record being rewritten covers the value, and
-    /// whether the rewrite removed a member or a value of the record.
     marks: Cell<bool>,
     removed: Cell<bool>,
 }
 
 impl<'a> Restate<'a> {
-    /// The rewrite of the records of the codec that minted `holder`, a record
-    /// of the `process` home where `process`.
     pub(crate) fn new(
         schema: &'a Schema,
         gone: &'a BTreeSet<String>,
@@ -385,8 +344,6 @@ impl<'a> Restate<'a> {
         self
     }
 
-    /// Rewrites `record`, a record of the arena `field` of `home`, into the
-    /// form that names no lost id, and returns whether it has one.
     pub(crate) fn record(&self, home: &str, field: &str, record: &mut Value) -> bool {
         let Some(schema) = self.schema.record(home, field) else {
             return false;
@@ -439,8 +396,6 @@ impl<'a> Restate<'a> {
         }
     }
 
-    /// A value whose type the schema does not tell: it is lost where it
-    /// names a lost id.
     fn opaque(&self, value: &Value) -> Fate {
         if names(value, self.gone) {
             Fate::Lost
@@ -449,18 +404,12 @@ impl<'a> Restate<'a> {
         }
     }
 
-    /// The alternative of `branches` that `value` is: the one whose `kind`
-    /// is the value's, else the one alternative of the value's JSON type.
     fn branch<'s>(&'s self, branches: &'s [Value], value: &Value) -> Option<&'s Value> {
         let mut candidates = self.schema.alternatives(branches, value).into_iter();
         let first = candidates.next()?;
         candidates.next().is_none().then_some(first)
     }
 
-    /// An object whose keys are the ids of a map loses the entry whose key
-    /// is a lost id: the map is keyed by its members' own ids. In a record
-    /// that holds the mark, an object also loses each value that names one
-    /// and that its type does not require.
     fn object(&self, node: &Value, map: &mut Map<String, Value>) -> Fate {
         let properties = node.get("properties").and_then(Value::as_object);
         let patterned = node
@@ -517,12 +466,6 @@ impl<'a> Restate<'a> {
         fate
     }
 
-    /// An array loses a member that names a lost id where its order carries
-    /// no meaning: an `Unordered` member list, or a set. A pair of a map
-    /// stated as pairs is removed where its key is lost, and a name table
-    /// also releases a key whose entry is lost. In a record that holds the
-    /// mark, every array loses a member that names a lost id. An array left
-    /// with fewer members than its type takes is lost.
     fn array(&self, node: &Value, name: Option<&str>, items: &mut Vec<Value>) -> Fate {
         let family = name.map(family);
         let positions = node.get("prefixItems").and_then(Value::as_array);
@@ -578,8 +521,6 @@ impl<'a> Restate<'a> {
         Fate::Kept
     }
 
-    /// Restates `items`, the picks of an `Unordered` member list, in the
-    /// order of their identity keys, and returns whether no two share one.
     fn sort_picks(items: &mut Vec<Value>) -> bool {
         let Ok(picks) = cadmpeg_core::serde_erase::from_json_value::<Vec<Picked>>(&Value::Array(
             std::mem::take(items),
@@ -663,8 +604,6 @@ impl<'a> Restate<'a> {
         }
     }
 
-    /// A procedural carrier that names a lost id is `Unknown`, with its
-    /// solved cache where the cache names none and `Unknown` holds it.
     fn carrier(&self, carrier: &str, value: &mut Value) -> Fate {
         if !names(value, self.gone) {
             return Fate::Clean;
@@ -689,9 +628,6 @@ impl<'a> Restate<'a> {
         Fate::Kept
     }
 
-    /// A curve or surface carrier that names a lost id is stated in the form
-    /// that holds only what was read, by the carrier's own rule
-    /// (`CurveGeometry::release`, `SurfaceGeometry::release`).
     fn carrier_geometry(&self, carrier: &str, value: &mut Value) -> Fate {
         if !names(value, self.gone) {
             return Fate::Clean;

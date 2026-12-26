@@ -100,8 +100,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                12.0
+                12.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:8%3A2%3A1"
             }
@@ -116,8 +116,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                7.0
+                7.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:7%3A2%3A1"
             }
@@ -164,8 +164,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                7.0
+                7.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:3%3A3%3A1"
             }
@@ -180,8 +180,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                18.0
+                18.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:15%3A2%3A1"
             }
@@ -228,8 +228,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                12.0
+                12.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:5%3A3%3A1"
             }
@@ -244,8 +244,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                18.0
+                18.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:19%3A3%3A1"
             }
@@ -300,8 +300,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                18.0
+                18.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:27%3A2%3A1"
             }
@@ -316,8 +316,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                7.0
+                7.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:28%3A3%3A1"
             }
@@ -364,8 +364,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                18.0
+                18.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:12%3A3%3A1"
             }
@@ -380,8 +380,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                12.0
+                12.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:31%3A3%3A1"
             }
@@ -428,8 +428,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                7.0
+                7.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:14%3A2%3A1"
             }
@@ -444,8 +444,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                12.0
+                12.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:20%3A2%3A1"
             }
@@ -492,8 +492,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                6.283185307179586
+                6.283185307179586,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:37%3A2%3A1"
             }
@@ -540,8 +540,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                12.0
+                12.0,
+                0.0
               ],
               "pcurve": "fcstd:model:pcurve#ColoredModel:Shape:ColoredModel.Shape.brp:38%3A2%3A2"
             }
@@ -2978,6 +2978,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:1",
           "name": "ColoredModel face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -2997,6 +2998,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:2",
           "name": "ColoredModel face 2 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3016,6 +3018,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:3",
           "name": "ColoredModel face 3 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3035,6 +3038,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:4",
           "name": "ColoredModel face 4 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3054,6 +3058,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:5",
           "name": "ColoredModel face 5 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3073,6 +3078,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:6",
           "name": "ColoredModel face 6 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3092,6 +3098,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:7",
           "name": "ColoredModel face 7 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,
@@ -3111,6 +3118,7 @@
           },
           "id": "fcstd:appearance:shape-material#ColoredModel:8",
           "name": "ColoredModel face 8 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655935.0,
             "emissive_packed": 255.0,

@@ -30,13 +30,10 @@ enum Body {
 
 enum Fields {
     Unit,
-    /// Each field's name, `None` where serde skips it.
     Named(Vec<Option<String>>),
-    /// Whether serde writes each position.
     Tuple(Vec<bool>),
 }
 
-/// The generated order of the type in `input`, or why the derive refuses it.
 pub(super) fn derive(input: TokenStream) -> Result<String, String> {
     parse(input, TRAIT, false).map(|item| expand(&item))
 }
@@ -185,13 +182,10 @@ fn parse(input: TokenStream, trait_name: &str, include_skipped: bool) -> Result<
     })
 }
 
-/// `tokens` without the `;` that ends a unit or tuple struct.
 fn before_semicolon(tokens: &[TokenTree]) -> &[TokenTree] {
     tokens.split_last().map_or(tokens, |(_, head)| head)
 }
 
-/// The text of a where clause, without its keyword and with a trailing comma,
-/// or the empty string.
 fn clause(tokens: &[TokenTree]) -> String {
     match tokens.split_first() {
         Some((TokenTree::Ident(keyword), predicates)) if keyword.to_string() == "where" => {
@@ -211,8 +205,6 @@ fn clause(tokens: &[TokenTree]) -> String {
     }
 }
 
-/// The impl's parameter list, each type parameter bounded by the trait, and
-/// the type's argument list.
 fn generics(
     owner: &str,
     tokens: &[TokenTree],
@@ -291,7 +283,6 @@ fn skip_attributes(tokens: &[TokenTree], at: &mut usize) -> Result<bool, String>
     Ok(skipped)
 }
 
-/// Advances `at` past a visibility.
 fn skip_visibility(tokens: &[TokenTree], at: &mut usize) {
     if matches!(tokens.get(*at).map(unwrapped), Some(TokenTree::Ident(ident)) if ident.to_string() == "pub")
     {
@@ -365,8 +356,6 @@ fn variants(
     Ok(found)
 }
 
-/// The comparison of the bindings `left` and `right` of each compared field,
-/// in order.
 fn chain(pairs: &[(String, String)]) -> String {
     let links: Vec<String> = pairs
         .iter()
@@ -375,8 +364,6 @@ fn chain(pairs: &[(String, String)]) -> String {
     format!("::core::cmp::Ordering::Equal{}", links.concat())
 }
 
-/// A pattern for `path` that binds each compared field with `prefix`, and
-/// the binding names.
 fn pattern(path: &str, fields: &Fields, prefix: &str) -> (String, Vec<String>) {
     match fields {
         Fields::Unit => (path.to_owned(), Vec::new()),

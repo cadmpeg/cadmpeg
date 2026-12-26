@@ -599,7 +599,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "4 FIN pcurve(s) whose ends miss the vertices of their curved edge are not attached to their coedges",
+        "message": "4 FIN pcurve(s) evaluate to ends that miss the vertices of their curved edge; the pcurve uses are not attached",
         "severity": "warning"
       },
       {
@@ -808,17 +808,17 @@
           "tag": "00_12"
         },
         "sldprt:file:block#12": {
-          "offset": 12,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
         "sldprt:file:block#647": {
-          "offset": 647,
+          "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:block#772": {
-          "offset": 772,
+          "offset": 0,
           "stream": "Contents/Features",
           "tag": "unknown"
         },

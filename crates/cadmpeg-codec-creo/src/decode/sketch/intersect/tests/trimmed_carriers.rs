@@ -90,14 +90,8 @@ fn trimmed_line_reconciles_carrier_and_solver_orientation() {
         outlines: Vec::new(),
         variables: None,
         segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![anchor, segment.clone()])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
             offset: 20,
+            ..crate::test_support::segment_table(vec![anchor, segment.clone()])
         }),
         trim_entities: Some(crate::feature::definitions::FeatureTrimEntityTable {
             declared_count: None,
@@ -257,16 +251,13 @@ fn arc_carriers_use_trim_vertices() {
         }),
         trim_vertices: None,
         order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 8,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 42,
                 internal_id: 3,
                 bitmask: 0,
                 offset: 10,
-            }],
-            offset: 8,
+            }])
         }),
         section_3d: None,
         dimensions: None,
@@ -305,17 +296,7 @@ fn arc_carriers_use_trim_vertices() {
 
     for radius in [SMALL_RADIUS, 1.0, 1e100] {
         let mut scaled = definition.clone();
-        scaled.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::segment_rows::SegmentRow::Ordinary(
-                segment.clone(),
-            )]
-            .into_iter()
-            .collect(),
-            offset: 0,
-        });
+        scaled.segments = Some(crate::test_support::segment_table(vec![segment.clone()]));
         for factor in [1.0, 5.0, f64::INFINITY, f64::NAN] {
             let endpoints = [[-radius * factor, 0.0], [0.0, -radius * factor]];
             let saved = scaled.saved_section.as_mut().expect("saved arc fixture");
@@ -377,14 +358,8 @@ fn arc_carriers_use_trim_vertices() {
         ],
     ));
     var_arc.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![var_segment.clone()])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
         offset: 6,
+        ..crate::test_support::segment_table(vec![var_segment.clone()])
     });
     var_arc.order_table = None;
     var_arc.saved_section = None;

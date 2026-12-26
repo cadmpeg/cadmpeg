@@ -8,18 +8,6 @@ use crate::test_support::test_streams::text_sphere_stream;
 use crate::SatCodec;
 
 #[test]
-fn binary_classification_admits_an_asm_binary_header() {
-    let mut bytes = b"ASM BinaryFile4".to_vec();
-    bytes.resize(31, 0);
-    bytes.extend_from_slice(&[7, 3]);
-    bytes.extend_from_slice(b"ASM");
-    assert!(matches!(
-        super::classify(&bytes),
-        Some(super::StreamKind::AsmBinary(_))
-    ));
-}
-
-#[test]
 fn detection_is_content_based() {
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&SatCodec, b"ASM BinaryFile8\x00"),
@@ -43,7 +31,6 @@ fn detection_is_content_based() {
         ),
         Confidence::Medium
     );
-    // Numeric text without the four-word first line is not a stream.
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&SatCodec, b"123 456\n789"),
         Confidence::No

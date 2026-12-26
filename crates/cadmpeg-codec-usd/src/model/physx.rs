@@ -16,25 +16,19 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::schema::physx::{Dim, Freedom, Holder, Read};
 use crate::stage::Prim;
 
-/// Settings read during the traversal.
 #[derive(Debug)]
 pub(super) struct PendingSettings {
     path: String,
     solver: &'static str,
     schema: String,
-    /// `None` where the settings' holder is a joint with no design joint
-    /// feature.
     target: Option<SolverTarget>,
     values: Vec<(String, Read)>,
 }
 
-/// Whether a prim type is the physics scene type.
 pub(super) fn is_scene_type(type_name: Option<&str>) -> bool {
     type_name == Some("PhysicsScene")
 }
 
-/// The joint freedom of a `UsdPhysics` joint type, for solver attributes
-/// whose unit depends on it.
 pub(super) fn joint_freedom(kind: crate::schema::physics::JointType) -> Freedom {
     use crate::schema::physics::JointType;
     match kind {
@@ -49,9 +43,6 @@ pub(super) fn joint_freedom(kind: crate::schema::physics::JointType) -> Freedom 
 }
 
 impl super::Builder<'_, '_, '_, '_> {
-    /// Reads the carried solver schemas of `prim` for holders `holders` as
-    /// settings of `target`. With no target, the values are reported as not
-    /// transferred.
     pub(super) fn physx(
         &mut self,
         prim: &Prim<'_>,
@@ -69,8 +60,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 continue;
             };
             let values = crate::schema::physx::read(prim, schema, freedom, &mut self.issues);
-            // A built-in schema with no authored property states nothing of
-            // its own.
             if values.is_empty() && !authored.contains(schema) {
                 continue;
             }
@@ -89,7 +78,6 @@ impl super::Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// Adds the physics scene of `prim` and its solver settings.
     pub(super) fn scene(&mut self, prim: &Prim<'_>) -> Result<(), cadmpeg_core::CodecError> {
         let data = crate::schema::physics::scene(prim, &mut self.issues);
         let id = crate::ids::physics_scene(&prim.path);
@@ -117,7 +105,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// The factor from scene units to IR units of a unit.
     fn physx_factor(&self, dim: Dim) -> f64 {
         let radians = if dim.degrees {
             std::f64::consts::PI / 180.0
@@ -128,8 +115,6 @@ impl super::Builder<'_, '_, '_, '_> {
             .factor(self.scale, self.kilograms_per_unit, radians, 1.0)
     }
 
-    /// The record that a relationship target names: for a joint, its design
-    /// joint feature.
     fn physx_target(
         &self,
         path: &str,
@@ -154,7 +139,6 @@ impl super::Builder<'_, '_, '_, '_> {
             .then_some(SolverTarget::Occurrence { occurrence })
     }
 
-    /// Adds the settings read during the traversal.
     pub(super) fn finish_physx(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         let occurrences = self
             .ir
@@ -165,8 +149,6 @@ impl super::Builder<'_, '_, '_, '_> {
             .collect();
         for pending in std::mem::take(&mut self.pending_physx) {
             let Some(target) = pending.target else {
-                // A schema applied with no authored property is lost as the
-                // schema itself.
                 let names = if pending.values.is_empty() {
                     vec![pending.schema]
                 } else {

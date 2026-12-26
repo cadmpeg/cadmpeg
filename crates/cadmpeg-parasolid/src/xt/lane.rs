@@ -15,7 +15,6 @@ use cadmpeg_core::decode::View;
 use crate::pointer;
 use crate::xmt::NonNullXmt;
 
-/// The raw values of a counted array record.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ArrayValues<'a> {
     /// Type-127 values, two bytes each.
@@ -74,40 +73,31 @@ impl ArrayValues<'_> {
     }
 }
 
-/// One complete counted array record.
 #[derive(Debug, Clone)]
 pub(crate) struct ArrayRecord<'a> {
-    /// Stream-local identity of the array.
     pub(crate) reference: u32,
-    /// The array values.
     pub(crate) values: ArrayValues<'a>,
-    /// The record from its type to its last value.
     pub(crate) extent: Range<usize>,
 }
 
-/// One complete control-value payload of a counted lane.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Payload<'a> {
-    /// The retained control values, eight bytes each.
     pub(crate) raw: &'a [u8],
     /// The identity of the type-45 node that holds the values.
     pub(crate) vertices: u32,
 }
 
 impl Payload<'_> {
-    /// The number of control values.
     #[must_use]
     pub(crate) fn value_count(self) -> usize {
         self.raw.len() / 8
     }
 
-    /// The control value at `index`.
     #[must_use]
     pub(crate) fn value_at(self, index: usize) -> Option<f64> {
         View::f64_be_at(self.raw, index.checked_mul(8)?)
     }
 
-    /// Every control value.
     #[must_use]
     pub(crate) fn values(self) -> Option<Vec<f64>> {
         (0..self.value_count())
@@ -132,7 +122,6 @@ pub(crate) fn counted_lane_extents(bytes: &[u8]) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// The counted array record that starts at `pos`, when one does.
 #[must_use]
 pub(crate) fn array_record_at(bytes: &[u8], pos: usize) -> Option<ArrayRecord<'_>> {
     let tag = *bytes.get(pos + 1)?;
@@ -169,13 +158,7 @@ pub(crate) fn surface_payload_at(
     bytes: &[u8],
     pos: usize,
 ) -> Option<(u32, Payload<'_>, Range<usize>)> {
-    (bytes.get(pos..pos + 2) == Some(&[0, 125])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let (xmt, xmt_len) = xmt_at(bytes, pos + 2 + escape)?;
-    NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape + xmt_len - 2;
-    let count_escape = usize::from(bytes.get(pos + 91 + shift) == Some(&0xff));
-    let count_at = pos + 91 + shift + count_escape;
+    let (xmt, count_at) = counted_header(bytes, pos, 125, 91)?;
     let nested_same_record = (pos + 2..count_at).any(|candidate| {
         if bytes.get(candidate..candidate + 2) != Some(&[0, 125]) {
             return false;
@@ -184,14 +167,7 @@ pub(crate) fn surface_payload_at(
         xmt_at(bytes, candidate + 2 + escape).is_some_and(|(candidate_xmt, _)| candidate_xmt == xmt)
     });
     (!nested_same_record).then_some(())?;
-    let count = usize::try_from(View::u32_be_at(bytes, count_at)?).ok()?;
-    (count > 0).then_some(())?;
-    let (vertices, first_len) = xmt_at(bytes, count_at + 4)?;
-    let data = count_at + 4 + first_len;
-    let end = data.checked_add(count.checked_mul(8)?)?;
-    let raw = bytes.get(data..end)?;
-    finite_f64_bytes(raw)?;
-    Some((xmt, Payload { raw, vertices }, count_at..end))
+    counted_payload(bytes, xmt, count_at)
 }
 
 /// A `BSPLINE_VERTICES` node written directly after its surface descriptor:
@@ -222,24 +198,35 @@ pub(crate) fn curve_payload_at(
     bytes: &[u8],
     pos: usize,
 ) -> Option<(u32, Payload<'_>, Range<usize>)> {
-    (bytes.get(pos..pos + 2) == Some(&[0, 135])).then_some(())?;
+    let (xmt, count_at) = counted_header(bytes, pos, 135, 9)?;
+    counted_payload(bytes, xmt, count_at)
+}
+
+fn counted_header(bytes: &[u8], pos: usize, tag: u8, count_offset: usize) -> Option<(u32, usize)> {
+    (bytes.get(pos..pos + 2) == Some(&[0, tag])).then_some(())?;
     let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
     let (xmt, xmt_len) = xmt_at(bytes, pos + 2 + escape)?;
     NonNullXmt::try_from(xmt).ok()?;
     let shift = escape + xmt_len - 2;
-    let count_escape = usize::from(bytes.get(pos + 9 + shift) == Some(&0xff));
-    let count_at = pos + 9 + shift + count_escape;
+    let count_escape = usize::from(bytes.get(pos + count_offset + shift) == Some(&0xff));
+    Some((xmt, pos + count_offset + shift + count_escape))
+}
+
+fn counted_payload(
+    bytes: &[u8],
+    xmt: u32,
+    count_at: usize,
+) -> Option<(u32, Payload<'_>, Range<usize>)> {
     let count = usize::try_from(View::u32_be_at(bytes, count_at)?).ok()?;
     (count > 0).then_some(())?;
-    let (vertices, control_ref_len) = xmt_at(bytes, count_at + 4)?;
-    let data = count_at + 4 + control_ref_len;
+    let (vertices, len) = xmt_at(bytes, count_at + 4)?;
+    let data = count_at + 4 + len;
     let end = data.checked_add(count.checked_mul(8)?)?;
     let raw = bytes.get(data..end)?;
     finite_f64_bytes(raw)?;
     Some((xmt, Payload { raw, vertices }, count_at..end))
 }
 
-/// Read the encoded XMT at `at` and its full width: `2` or `4` bytes.
 fn xmt_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let mut end = at;
     let value = pointer::read_at(bytes, &mut end)?;

@@ -2,26 +2,17 @@
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::records::{Feature, FeatureInputName, FeatureSource, ObjectId};
-use std::collections::BTreeMap;
+use crate::test_support::history::bare_feature;
 
 fn feature(ordinal: u32, source: Option<u32>, input_class: Option<String>) -> Feature {
     Feature {
-        id: format!("synthetic:feature#{ordinal}"),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: source
             .map(|source| FeatureSource::Id(FeatureSourceId::try_from(source).unwrap())),
         ordinal,
         name: format!("Feature{ordinal}"),
         kind: "Extrude".into(),
         input_class,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(&format!("synthetic:feature#{ordinal}"))
     }
 }
 

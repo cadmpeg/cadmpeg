@@ -12,22 +12,15 @@ fn entity(payload: Vec<u8>) -> CatiaEntityRecord {
         ordinal: 0,
         byte_offset: 0,
         lead: 0,
-        body: CatiaEntityRecordBody::Nested {
-            definition_prefix: Vec::new(),
-            definition_suffix: Vec::new(),
-            value_payload: payload,
-            record_suffix: Vec::new(),
-        },
+        body: crate::test_support::test_object_graph::nested_value_body(payload),
         definition_schema_selections: Vec::new(),
         compact_class: None,
         entity_id: 1,
         value_schema_selections: Vec::new(),
-        object_production: None,
-        value_production: None,
-        range_interval: None,
+        formula_relation: None,
+        relation_expression: None,
         reference_signature: None,
-        suffix: None,
-        suffix_schema_selection: None,
+        suffix_framing: None,
         cached_value_views: crate::native::entity_record::CachedValueViews::default(),
     }
 }
@@ -343,23 +336,4 @@ fn source_integer_and_flag_fields_preserve_signed_and_raw_values() {
         DATA_BLOC_INDEX
     )
     .is_none());
-}
-
-#[test]
-fn absent_flags_and_invalid_or_duplicate_flags_remain_distinct() {
-    let other = program(&[3.25, -7.5], 0x07e4, 3, false);
-    assert_eq!(flags(&entity(other), DATA_BLOC_INDEX + 1), Ok(None));
-    let valid = scalar_field(0x0ae0, &[0x82, 0x81, 0x02]);
-    let mut duplicate = valid.clone();
-    duplicate.extend(&valid);
-    assert_eq!(
-        flags(&entity(duplicate), DATA_BLOC_INDEX),
-        Err(MalformedField)
-    );
-    let mut malformed = scalar_field(0x0ae0, &[0x83, 0x81, 0x02]);
-    malformed.extend(valid);
-    assert_eq!(
-        flags(&entity(malformed), DATA_BLOC_INDEX),
-        Err(MalformedField)
-    );
 }

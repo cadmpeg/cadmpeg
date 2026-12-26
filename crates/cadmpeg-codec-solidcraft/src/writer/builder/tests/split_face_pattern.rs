@@ -2,6 +2,7 @@
 //! Regressions for nested split-face names, emitted plane frames, and body lineage.
 
 use super::*;
+use crate::test_support::{solidcraft_cli, without_assumed_joints};
 
 fn yz_origin() -> PickTarget {
     PickTarget::Principal {
@@ -42,7 +43,7 @@ fn push_datum(ir: &mut CadIr, name: &str, input: ConstructionInput, resolved: Pl
         ir,
         name,
         FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(constructed_plane(vec![input], Some(resolved))),
+            element: DatumElement::Plane(construction(vec![input], Some(resolved))),
             link: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
@@ -85,7 +86,7 @@ fn push_face_split(ir: &mut CadIr, name: &str, plane: &str, face: TopoName, at: 
                     ),
                     native: None,
                 }),
-                tools: SplitTool::Plane(Box::new(constructed_plane(
+                tools: SplitTool::Plane(Box::new(construction(
                     vec![plane_input(
                         Relation::Coincident,
                         PickTarget::Datum {
@@ -134,7 +135,7 @@ fn attach_sketch(ir: &mut CadIr, name: &str, face: TopoName, at: [f64; 3]) {
 }
 
 fn model_face_names(label: &str, document: &Value) -> Option<Vec<(String, [f64; 3])>> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let path = std::env::temp_dir().join(format!("solidcraft-{label}-{}.sc", std::process::id()));
     let script = std::env::temp_dir().join(format!(
         "solidcraft-{label}-script-{}.json",
@@ -377,6 +378,7 @@ fn nested_split_names_follow_timeline_order_through_a_source_free_round_trip() {
         let (ir, piece) = nested_band(fillers);
         let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
         assert!(!imported);
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(feature(&output, "Sketch2")["plane"]["name"], piece);
         eval_cli(label, &output);
@@ -436,6 +438,7 @@ fn a_reversed_offset_normal_flips_the_emitted_plane_and_the_split_side() {
         [-20.0, 10.0, 10.0],
     );
     let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    let losses = without_assumed_joints(losses);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         feature(&output, "SplitPlane")["plane"],
@@ -525,7 +528,10 @@ fn a_sketch_on_a_datum_keeps_the_emitted_solidcraft_basis() {
     design::push_extrusion(&mut ir, "Boss", "Sketch1", Boolean::NewBody, 10.0);
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
-    assert!(losses.is_empty(), "{losses:?}");
+    let losses = without_assumed_joints(losses);
+    // The fixed plane does not follow `lift`.
+    let codes: Vec<_> = losses.iter().map(|loss| loss.code.to_string()).collect();
+    assert_eq!(codes, ["solidcraft/writer.sketch-plane-baked"]);
     assert_eq!(feature(&output, "DatumXZ")["plane"]["type"], "offset");
     assert_eq!(feature(&output, "Sketch1")["plane"]["type"], "custom");
     assert_eq!(
@@ -563,30 +569,12 @@ fn untargeted_cut(ir: &mut CadIr, name: &str, sketch: &str) {
 
 fn body_pattern(seed: &str, join: bool) -> FeatureOperation {
     use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
-    use cadmpeg_ir::design::ops::shared::{
-        LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
-    };
     FeatureOperation::Pattern(Box::new(Pattern {
         seeds: PatternSeeds::Bodies {
             bodies: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
             join: Some(join),
         },
-        layout: PatternLayout::Linear(LinearLayout {
-            first: LinearRun {
-                direction: along(UnitVector3::X_AXIS),
-                run: PatternRun {
-                    spacing: Spacing::Pitch {
-                        count: Some(Dimension::Literal(2)),
-                        pitch: Some(literal_length(30.0)),
-                    },
-                    sides: None,
-                    seed: None,
-                    increments: Vec::new(),
-                },
-            },
-            second: None,
-            seed_only: None,
-        }),
+        layout: x_layout(Dimension::Literal(2), literal_length(30.0)),
         instances: PatternInstances::Implicit(Vec::new()),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

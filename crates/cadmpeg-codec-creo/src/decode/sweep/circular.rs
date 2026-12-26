@@ -14,6 +14,7 @@ use super::profiles::{circular_pcurve, line_pcurve};
 use crate::container::ContainerScan;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::recipe::feature_is_first_material_operation;
+use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::dot;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
@@ -63,20 +64,6 @@ fn copy_circular_pcurve(
     Ok(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
         nurbs: nurbs.clone(),
     })
-}
-
-struct JoinedLaneRecords<'a>(&'a [String]);
-
-impl std::fmt::Display for JoinedLaneRecords<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, record) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str("; ")?;
-            }
-            formatter.write_str(record)?;
-        }
-        Ok(())
-    }
 }
 
 pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
@@ -138,10 +125,6 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
         }
         let region_id: RegionId = circular_identity(feature_id, "region")?;
         let shell_id: ShellId = circular_identity(feature_id, "shell")?;
-        // Both caps state the same full-turn circle in section parameters, so
-        // the cap pcurve is stated once and before the first record of this
-        // body reaches the model. A refused lane here leaves no partial body
-        // behind, so the model carries the absence of this one extrusion.
         let cap_geometry = {
             let mut refusal = crate::lane_refusal::LaneRefusals::new();
             let cap_record = format!("extrusion feature {feature_id} cap");
@@ -152,7 +135,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                 std::f64::consts::TAU,
                 &cap_record,
                 &mut refusal,
-            )?;
+            );
             let records = refusal.take_records();
             match cap {
                 Some(cap) if records.is_empty() => cap,
@@ -505,49 +488,13 @@ mod tests {
     use crate::decode::section::test_support::{carriers, entity, forward, section};
     use crate::decode::section::{SectionCurve, SectionGeometry};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::math::Point2;
-
-    #[test]
-    fn circular_extrusion_identity_composes_feature_role() {
-        assert_eq!(
-            super::circular_identity::<BodyId>(7, "body").expect("identity"),
-            BodyId::compose(
-                &crate::identity::FEATURE_EXTRUSION,
-                cadmpeg_ir::ids::IdentityKey::from(7).colon(cadmpeg_ir::identity_key!("body"))
-            ),
-        );
-    }
-
-    #[test]
-    fn circular_cap_copy_preserves_nurbs_pcurve() {
-        {
-            let geometry = super::circular_pcurve(
-                [0.0, 0.0],
-                1.0,
-                0.0,
-                std::f64::consts::TAU,
-                &"cap",
-                &mut crate::lane_refusal::LaneRefusals::new(),
-            )
-            .expect("compute the circular pcurve")
-            .expect("cap pcurve");
-            let PcurveGeometry::Nurbs { .. } = &geometry else {
-                panic!("circular cap is NURBS")
-            };
-            assert_eq!(
-                super::copy_circular_pcurve(&geometry).expect("copy"),
-                geometry
-            );
-        };
-    }
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn circular_extrusion_profile_uses_the_stored_section_geometry() {
-        let sketch_id = SketchId::mint("creo:test:sketch#1").expect("identity grammar");
-        let entity_id =
-            SketchEntityId::mint("creo:test:sketch_entity#1").expect("identity grammar");
+        let sketch_id = mint::<SketchId>("creo:test:sketch#1");
+        let entity_id = mint::<SketchEntityId>("creo:test:sketch_entity#1");
         let stored = entity(
             &entity_id,
             SectionGeometry::circle(

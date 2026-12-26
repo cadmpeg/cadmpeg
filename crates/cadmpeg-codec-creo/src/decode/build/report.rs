@@ -33,16 +33,16 @@ pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section
         || !geometry.regions.is_empty()
         || !geometry.bodies.is_empty()
         || geometry.surfaces.iter().any(|surface| {
-            !matches!(
-                surface.geometry.solved(),
-                Some(SolvedSurfaceGeometry::Unknown { .. })
-            )
+            surface
+                .geometry
+                .solved()
+                .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
         })
         || geometry.curves.iter().any(|curve| {
-            !matches!(
-                curve.geometry.solved(),
-                Some(SolvedCurveGeometry::Unknown { .. })
-            )
+            curve
+                .geometry
+                .solved()
+                .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
         })
         || !geometry.subds.is_empty()
         || !geometry.pcurves.is_empty()
@@ -65,7 +65,6 @@ pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section
         || !ir.model.tessellations.is_empty()
 }
 
-/// Build the decode body from the entry point's one dialect classification.
 pub(in super::super) fn build_report(
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
@@ -105,14 +104,9 @@ pub(in super::super) fn build_report(
     }
     losses.extend(crate::decode::analytic::pcurves::unresolved_pcurve_chart_losses(scan));
 
-    // The admission charge, first: it describes how the whole document was
-    // read, not what any one record cost. Identity itself is authored once, in
-    // `ir.source`; the report body carries only the charge.
     if let Some(loss) = classification.loss() {
         losses.push(loss);
     }
-
-    // The namespace census: what is byte-backed and readable.
 
     let srf = OptionalCount(scan.framing.census.srf_array_count);
     let crv = OptionalCount(scan.framing.census.crv_array_count);

@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Field-deserializer helpers that forward to another helper of their file.
 
-/// The helper `function` forwards to, when its body is one call of a helper
-/// named without a path on its one parameter, followed by nothing but `.map`
-/// calls.
-///
-/// Such a function refuses whatever its callee refuses: the callee returns a
-/// `Result`, and `Result::map` rewrites only `Ok`, so an error the callee
-/// raises for `null` is the function's own error.
 pub(super) fn forwarded_shim(function: &syn::ItemFn) -> Option<String> {
     let mut parameters = function.sig.inputs.iter();
     let (Some(syn::FnArg::Typed(parameter)), None) = (parameters.next(), parameters.next()) else {

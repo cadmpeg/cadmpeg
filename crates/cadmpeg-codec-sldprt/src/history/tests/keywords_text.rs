@@ -53,13 +53,20 @@ fn decode_under(
     })
 }
 
-/// The one give-up of an unread member: no note stands beside it.
 fn unread(decoded: &Decoded) -> LossNote {
     assert!(codes(&decoded.losses).is_empty());
     let [part] = decoded.given_up.as_slice() else {
         panic!("one give-up: {:?}", decoded.given_up);
     };
     part.loss()
+}
+
+#[track_caller]
+fn unread_history(decoded: &Decoded, kind: &cadmpeg_ir::report::loss::LossKind) -> LossNote {
+    assert!(decoded.histories.is_empty());
+    let loss = unread(decoded);
+    assert_eq!(loss.code, *kind);
+    loss
 }
 
 fn codes(losses: &[LossNote]) -> Vec<SldprtLossCode> {
@@ -84,12 +91,7 @@ fn history_that_does_not_parse_is_unread_with_the_parser_message() {
         br#"<Keywords Name="Part"><Feature id="1" Name="Sketch1"/><Feature id="2" Name="Boss"><Dimension Name="D1">5"#,
     ] {
         let decoded = decode("swXmlContents/KeyWords", text);
-        assert!(decoded.histories.is_empty());
-        let loss = unread(&decoded);
-        assert_eq!(
-            loss.code,
-            cadmpeg_ir::unknown::part::record_unreadable_kind()
-        );
+        let loss = unread_history(&decoded, &cadmpeg_ir::unknown::part::record_unreadable_kind());
         let message = &loss.message;
         assert!(message.contains("its XML does not parse: "), "{message}");
         assert!(message.contains("swXmlContents/KeyWords"), "{message}");
@@ -191,9 +193,6 @@ fn application_element_is_not_a_feature_and_is_named() {
     );
 }
 
-/// A Keywords text whose `Application` element holds a chain of `Group`
-/// elements `levels` deep, the `Application` element being level 1 and the
-/// deepest element holding text.
 fn nested_application(levels: usize) -> String {
     let mut text = String::from(r#"<Keywords Name="Part"><Application Name="Simulation">"#);
     text.push_str(&"<Group>".repeat(levels - 1));
@@ -205,7 +204,6 @@ fn nested_application(levels: usize) -> String {
     text
 }
 
-/// Element levels of a stored element, the element itself being level 1.
 fn levels(element: &HistoryElement) -> usize {
     1 + element
         .content
@@ -311,20 +309,14 @@ fn history_member_with_another_root_is_unread() {
         "swXmlContents/KeyWords",
         br#"<Other Name="Part"><Feature id="1" Name="Boss"/></Other>"#,
     );
-    assert!(decoded.histories.is_empty());
-    let loss = unread(&decoded);
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    let loss = unread_history(
+        &decoded,
+        &cadmpeg_ir::unknown::part::record_undecoded_kind(),
     );
     let message = &loss.message;
     assert!(message.contains(r#"its root element "Other""#), "{message}");
 }
 
-/// The parse of one tag with 2^13 added attributes compares more than
-/// 2^25 - 2^12 attribute pairs, one expanded byte each: a 16 MiB ceiling on
-/// the bytes expanded in all refuses the decode, and the service ceiling
-/// reads the history.
 #[test]
 fn history_whose_xml_passes_the_expanded_bytes_ceiling_refuses_the_decode() {
     let attributes = (0..1 << 13).fold(String::new(), |mut text, index| {
@@ -355,11 +347,9 @@ fn history_whose_xml_passes_the_expanded_bytes_ceiling_refuses_the_decode() {
 #[test]
 fn history_member_that_is_not_text_is_unread() {
     let decoded = decode("swXmlContents/KeyWords", &[0x84, b'<', 0xff, b'>']);
-    assert!(decoded.histories.is_empty());
-    let charge = unread(&decoded);
-    assert_eq!(
-        charge.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    let charge = unread_history(
+        &decoded,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind(),
     );
     assert!(
         charge

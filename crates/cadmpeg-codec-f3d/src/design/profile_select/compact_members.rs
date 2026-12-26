@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certify a compact group's initial boundary across sketch subdivisions.
 
+use super::region_outline::{boundaries_agree, rings_are_boundaries};
 use super::{
     cap_regions, profile_curve_selection_curves, stored_loop_rings, EntitySelectionPathResolution,
     ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::profiles::PlanarProfileRef;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 pub(super) fn resolve(
     group: &DesignConstructionOperandGroup,
@@ -18,11 +20,11 @@ pub(super) fn resolve(
     states: (i64, i64),
     sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let Some(stream) = crate::ids::native_stream(&group.id) else {
+    let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&group.id) else {
         return Ok(None);
     };
     let mut selections = resolution.profile_curves.iter().filter(|selection| {
-        crate::ids::native_stream(&selection.id) == Some(stream)
+        cadmpeg_f3d_native::ids::native_stream(&selection.id) == Some(stream)
             && selection.scope_record_index == group.scope_record_index
             && selection.group_record_index == group.record_index
     });
@@ -86,44 +88,11 @@ pub(super) fn resolve(
     else {
         return Ok(None);
     };
-    if initial.crossing_runs_assumed()
-        || initial.assumptions.coincident
-        || initial.assumptions.island_absence
-        || initial.regions.len() != 1
+    if initial.assumptions != RingAssumptions::NONE
         || work.assumed_flags().into_iter().any(|assumed| assumed)
+        || !rings_are_boundaries(&stored.region, &rings, &initial.regions)
     {
         return Ok(None);
-    }
-    let SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    } = &initial.regions[0]
-    else {
-        return Ok(None);
-    };
-    for (ring, members) in stored.region.iter().zip(&rings) {
-        let candidates: Vec<_> = if ring.outer {
-            vec![outer_boundary]
-        } else {
-            hole_boundaries.iter().collect()
-        };
-        if candidates
-            .iter()
-            .filter(|boundary| {
-                boundary.len() == members.len()
-                    && members.iter().all(|member| {
-                        boundary
-                            .iter()
-                            .filter(|use_| use_.entity == member.entity)
-                            .count()
-                            == 1
-                    })
-            })
-            .count()
-            != 1
-        {
-            return Ok(None);
-        }
     }
     let candidate = match sweep.operation {
         DesignExtrudeOperation::Cut => {
@@ -139,93 +108,3 @@ pub(super) fn resolve(
     };
     Ok(boundaries_agree(&initial.regions, regions).then_some(candidate))
 }
-
-pub(super) fn boundaries_agree(
-    initial: &[SketchProfileRegion],
-    selected: &[SketchProfileRegion],
-) -> bool {
-    match (outline(initial), outline(selected)) {
-        (Some(initial), Some(selected)) => initial == selected,
-        _ => false,
-    }
-}
-
-fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryUse>> {
-    let mut counts = std::collections::HashMap::<_, [usize; 2]>::new();
-    for region in regions {
-        let SketchProfileRegion::Trimmed {
-            outer_boundary,
-            hole_boundaries,
-        } = region
-        else {
-            return None;
-        };
-        for use_ in outer_boundary
-            .iter()
-            .chain(hole_boundaries.iter().flatten())
-        {
-            let [start, end] = use_.parameter_range.endpoints();
-            if start >= end {
-                return None;
-            }
-            let counts = counts
-                .entry((&use_.entity, [start.to_bits(), end.to_bits()]))
-                .or_default();
-            let count = &mut counts[usize::from(use_.reversed)];
-            *count = count.checked_add(1)?;
-            if *count > 1 {
-                return None;
-            }
-        }
-    }
-    let mut uses = Vec::new();
-    for ((entity, range), counts) in counts {
-        let reversed = match counts {
-            [1, 0] => false,
-            [0, 1] => true,
-            [1, 1] => continue,
-            _ => return None,
-        };
-        uses.push(SketchProfileBoundaryUse {
-            entity: entity.clone(),
-            parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                range.map(f64::from_bits),
-            )
-            .ok()?,
-            reversed,
-        });
-    }
-    uses.sort_by(|a, b| {
-        a.entity
-            .as_str()
-            .cmp(b.entity.as_str())
-            .then(a.reversed.cmp(&b.reversed))
-            .then(a.parameter_range.endpoints()[0].total_cmp(&b.parameter_range.endpoints()[0]))
-    });
-    let mut merged: Vec<SketchProfileBoundaryUse> = Vec::new();
-    for use_ in uses {
-        if let Some(last) = merged
-            .last_mut()
-            .filter(|last| last.entity == use_.entity && last.reversed == use_.reversed)
-        {
-            let [start, end] = last.parameter_range.endpoints();
-            let [next, far] = use_.parameter_range.endpoints();
-            if next < end {
-                return None;
-            }
-            if next == end {
-                last.parameter_range =
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-                        start, far,
-                    ])
-                    .ok()?;
-                continue;
-            }
-        }
-        merged.push(use_);
-    }
-    Some(merged)
-}
-
-#[cfg(test)]
-mod tests;

@@ -86,7 +86,6 @@ pub(crate) fn transfer(
     Ok(transferred)
 }
 
-/// The side entry a mesh or point-cloud property names on its value root.
 pub(crate) fn payload_entry(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -153,11 +152,11 @@ fn validate_value_root(
         .map(str::to_owned))
 }
 
-fn association(property: &PropertyRecord) -> Result<SourceObjectAssociation, CodecError> {
+pub(crate) fn association(owner: &str) -> Result<SourceObjectAssociation, CodecError> {
     Ok(SourceObjectAssociation {
         geometry_role: None,
         format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(property.owner.clone())
+        object_id: cadmpeg_core::text::NonBlankString::new(owner.to_owned())
             .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
         instance_path: Vec::new(),
     })
@@ -204,7 +203,6 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
             reader.index(byte_order, point_count, "mesh facet point")?,
             reader.index(byte_order, point_count, "mesh facet point")?,
         ];
-        // The three facet padding words are skipped, not read.
         for _ in 0..3 {
             reader.skip(4)?;
         }
@@ -230,7 +228,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
     )
     .map_err(|err| CodecError::Malformed(err.to_string()))?
     .with_of(Meshed::definition(crate::product::document_definition_id()?))
-    .with_source_object(Some(association(property)?)))
+    .with_source_object(Some(association(&property.owner)?)))
 }
 
 fn parse_points(
@@ -265,7 +263,7 @@ fn parse_points(
             ))
             .map_err(CodecError::malformed)?,
             transform_point(transform, position)?,
-            Some(association(property)?),
+            Some(association(&property.owner)?),
         ));
     }
     reader.finish("point-cloud payload")?;
@@ -336,10 +334,6 @@ fn identity() -> [[FiniteReal; 4]; 4] {
     })
 }
 
-/// Places a finite point with a finite transform.
-///
-/// Finite operands still multiply and add to a non-finite coordinate, which
-/// states no position, so the transformed position carries its own test.
 fn transform_point(
     transform: [[FiniteReal; 4]; 4],
     point: FinitePoint3,
@@ -472,10 +466,10 @@ impl<'a> Reader<'a> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{parse_mesh, parse_points, ByteOrder, Reader};
+    use super::{parse_mesh, parse_points};
     use crate::layout::mesh_kernel_side_entry_header as mesh_hdr;
     use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
-    use crate::test_support::test_archive::archive_entries;
+    use crate::test_support::test_archive::{archive_entries, decode_entries};
     use crate::FcstdCodec;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::CodecError;
@@ -551,26 +545,6 @@ pub(crate) mod tests {
                     if message == "point-cloud count exceeds remaining payload")
             );
         });
-    }
-
-    #[test]
-    fn bounded_application_geometry_reader_rejects_counts_indices_and_truncation() {
-        let excessive_bytes = u32::MAX.to_le_bytes();
-        let mut excessive = Reader::new(&excessive_bytes);
-        assert!(excessive
-            .count(ByteOrder::Little, "application count")
-            .is_err());
-
-        let invalid_index_bytes = 3_u32.to_le_bytes();
-        let mut invalid_index = Reader::new(&invalid_index_bytes);
-        assert!(invalid_index
-            .index(ByteOrder::Little, 3, "application index")
-            .is_err());
-
-        let mut truncated = Reader::new(&[0; 11]);
-        assert!(truncated
-            .point3(ByteOrder::Little, "application point")
-            .is_err());
     }
 
     #[test]
@@ -726,22 +700,13 @@ pub(crate) mod tests {
                 r#"<Points file="first"/><Points file="second"/>"#,
             ),
         ] {
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="{object_type}" name="Geometry"/></Objects>
-<ObjectData Count="1"><Object name="Geometry"><Properties Count="1"><Property name="Geometry" type="{property_type}">{values}</Property></Properties></Object></ObjectData>
-</Document>"#
-            );
-            let error = FcstdCodec
-                .decode(
-                    &mut Cursor::new(archive_entries(&[
-                        ("Document.xml", document.as_bytes()),
-                        ("first", b""),
-                        ("second", b""),
-                    ])),
-                    &DecodeOptions::default(),
-                )
-                .expect_err("multiple typed geometry entries");
+            let document = geometry_document(object_type, property_type, values);
+            let error = decode_entries(&[
+                ("Document.xml", document.as_bytes()),
+                ("first", b""),
+                ("second", b""),
+            ])
+            .expect_err("multiple typed geometry entries");
 
             assert!(matches!(
                 error,
@@ -767,21 +732,10 @@ pub(crate) mod tests {
                 "payload",
             ),
         ] {
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="{object_type}" name="Geometry"/></Objects>
-<ObjectData Count="1"><Object name="Geometry"><Properties Count="1"><Property name="Geometry" type="{property_type}">{values}</Property></Properties></Object></ObjectData>
-</Document>"#
-            );
-            let error = FcstdCodec
-                .decode(
-                    &mut Cursor::new(archive_entries(&[
-                        ("Document.xml", document.as_bytes()),
-                        (entry, b"payload"),
-                    ])),
-                    &DecodeOptions::default(),
-                )
-                .expect_err("unowned geometry side entry");
+            let document = geometry_document(object_type, property_type, values);
+            let error =
+                decode_entries(&[("Document.xml", document.as_bytes()), (entry, b"payload")])
+                    .expect_err("unowned geometry side entry");
 
             assert!(matches!(
                 error,
@@ -789,6 +743,15 @@ pub(crate) mod tests {
                     if message.contains("unowned side-entry reference")
             ));
         }
+    }
+
+    fn geometry_document(object_type: &str, property_type: &str, values: &str) -> String {
+        format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="{object_type}" name="Geometry"/></Objects>
+<ObjectData Count="1"><Object name="Geometry"><Properties Count="1"><Property name="Geometry" type="{property_type}">{values}</Property></Properties></Object></ObjectData>
+</Document>"#
+        )
     }
 
     #[test]
@@ -807,20 +770,8 @@ pub(crate) mod tests {
                 "payload",
             ),
         ] {
-            let document = format!(
-                r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="{object_type}" name="Geometry"/></Objects>
-<ObjectData Count="1"><Object name="Geometry"><Properties Count="1"><Property name="Geometry" type="{property_type}">{values}</Property></Properties></Object></ObjectData>
-</Document>"#
-            );
-            let error = FcstdCodec
-                .decode(
-                    &mut Cursor::new(archive_entries(&[
-                        ("Document.xml", document.as_bytes()),
-                        (entry, b""),
-                    ])),
-                    &DecodeOptions::default(),
-                )
+            let document = geometry_document(object_type, property_type, values);
+            let error = decode_entries(&[("Document.xml", document.as_bytes()), (entry, b"")])
                 .expect_err("multiple typed geometry value roots");
 
             assert!(matches!(

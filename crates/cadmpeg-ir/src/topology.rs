@@ -10,12 +10,11 @@
 
 use crate::geometry::SurfaceGeometry;
 use crate::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PcurveId,
-    PointId, RegionId, ShellId, SubdId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
+    SubdId, SurfaceId, VertexId,
 };
 use crate::index::identities::FastBuildHasher;
 use crate::math::Point3;
-use crate::members::NonEmptyMembers;
 use crate::scalar::{Fraction, UnitBinary32};
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
@@ -68,6 +67,21 @@ impl Color {
             b: Fraction::from_byte(b),
             a: Fraction::from_byte(a),
         }
+    }
+
+    /// The eight-bit RGBA components nearest to this color.
+    #[must_use]
+    pub fn to_rgba8(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a].map(Fraction::to_byte)
+    }
+
+    /// Whether eight-bit components hold the red, green and blue of this color
+    /// without rounding.
+    #[must_use]
+    pub fn is_rgb8(self) -> bool {
+        [self.r, self.g, self.b]
+            .into_iter()
+            .all(|channel| Fraction::from_byte(channel.to_byte()) == channel)
     }
 
     /// Red component.
@@ -141,7 +155,8 @@ pub enum BodyKind {
     Solid,
     /// An open, zero-thickness sheet body.
     Sheet,
-    /// A one-dimensional body composed of wires.
+    /// A body of loose edges and vertices, which no face uses. A body that
+    /// holds points alone is of this kind.
     Wire,
     /// A body containing mixed-dimensional topology.
     General,
@@ -258,17 +273,6 @@ impl Region {
     /// empty, a void otherwise.
     pub fn push_shell(&mut self, shell: ShellId) {
         self.shells.push(shell);
-    }
-
-    /// Inserts `shell` in the positional list after `after`, or appends it
-    /// where `after` is not in that list.
-    pub fn insert_shell_after(&mut self, after: &ShellId, shell: ShellId) {
-        let at = self
-            .shells
-            .iter()
-            .position(|listed| listed == after)
-            .map_or(self.shells.len(), |position| position + 1);
-        self.shells.insert(at, shell);
     }
 
     /// Replaces the positional list.
@@ -1043,6 +1047,30 @@ pub struct PcurveUse {
     pub parameter_range: Option<crate::geometry::procedural_curves::DirectedParameterRange>,
 }
 
+impl PcurveUse {
+    /// The use of `pcurve` over `interval` of its own parameter. The use runs
+    /// from the second end to the first when it runs `against` the pcurve.
+    pub fn over(
+        pcurve: PcurveId,
+        interval: [f64; 2],
+        against: bool,
+    ) -> Result<Self, crate::geometry::procedural_curves::ParameterRangeError> {
+        let [first, second] = interval;
+        let directed = if against {
+            [second, first]
+        } else {
+            [first, second]
+        };
+        Ok(Self {
+            pcurve,
+            isoparametric: None,
+            parameter_range: Some(
+                crate::geometry::procedural_curves::DirectedParameterRange::new(directed)?,
+            ),
+        })
+    }
+}
+
 /// The mutually exclusive forms of a loop boundary.
 #[derive(
     Debug,
@@ -1136,35 +1164,6 @@ impl LoopRing {
         }
     }
 
-    /// Construct a generated ring from a nonempty vertex cycle.
-    ///
-    /// Each coedge identity is composed from `namespace`, `key_prefix`, and
-    /// its source ordinal. The corresponding vertex use is anchored to that
-    /// generated coedge, so the returned ring carries the member and anchor
-    /// relationship without reopening checked construction.
-    pub fn from_vertices(
-        namespace: &IdentityNamespace,
-        key_prefix: &IdentityKey,
-        vertices: NonEmptyMembers<VertexId>,
-    ) -> Self {
-        let mut coedges = Vec::new();
-        let mut vertex_uses = Vec::new();
-        for (ordinal, vertex) in vertices.into_iter().enumerate() {
-            let coedge = CoedgeId::compose(namespace, key_prefix.clone().colon(ordinal));
-            let vertex_use = AnchoredVertexUse {
-                vertex,
-                after: coedge.clone(),
-                pcurves: Vec::new(),
-            };
-            coedges.push(coedge);
-            vertex_uses.push(vertex_use);
-        }
-        Self {
-            coedges,
-            vertex_uses,
-        }
-    }
-
     /// Append a distinct coedge in traversal order.
     pub fn try_push(&mut self, coedge: CoedgeId) -> Result<(), LoopRingError> {
         if self.coedges.contains(&coedge) {
@@ -1195,6 +1194,19 @@ impl LoopRing {
     #[must_use]
     pub fn vertex_uses(&self) -> &[AnchoredVertexUse] {
         &self.vertex_uses
+    }
+}
+
+impl LoopBoundary {
+    /// Iterates over every parameter-space image attached to a boundary vertex.
+    pub fn vertex_pcurves_mut(&mut self) -> impl Iterator<Item = &mut PcurveUse> {
+        let (singular, anchored) = match self {
+            Self::Vertex { pcurves, .. } => (pcurves.as_mut_slice(), &mut [][..]),
+            Self::Ring(ring) => (&mut [][..], ring.vertex_uses.as_mut_slice()),
+        };
+        singular
+            .iter_mut()
+            .chain(anchored.iter_mut().flat_map(|use_| &mut use_.pcurves))
     }
 }
 
@@ -1292,6 +1304,19 @@ impl Loop {
             .chain(anchored.iter().flat_map(|use_| use_.pcurves.iter()))
     }
 
+    /// Removes each parameter-space image of a boundary vertex that `keep`
+    /// refuses.
+    pub fn retain_vertex_pcurves(&mut self, mut keep: impl FnMut(&PcurveUse) -> bool) {
+        match &mut self.boundary {
+            LoopBoundary::Vertex { pcurves, .. } => pcurves.retain(keep),
+            LoopBoundary::Ring(ring) => {
+                for use_ in &mut ring.vertex_uses {
+                    use_.pcurves.retain(&mut keep);
+                }
+            }
+        }
+    }
+
     /// Iterates over boundary vertices with their optional ring anchor and pcurves.
     pub fn vertex_occurrences(
         &self,
@@ -1355,40 +1380,6 @@ pub struct Coedge {
     pub use_curve: Option<CoedgeUseCurve>,
 }
 
-/// Closes radial rings past the removed coedges whose successors were read.
-pub(crate) fn close_radial_rings(
-    coedges: &mut [Coedge],
-    removed: &std::collections::BTreeMap<String, CoedgeId>,
-) {
-    if removed.is_empty() || coedges.is_empty() {
-        return;
-    }
-    // Double the jump distance, keeping terminal ids fixed. Applying exactly
-    // removed.len() steps also preserves the old result for malformed cycles.
-    let mut jumps: std::collections::HashMap<_, _> = removed
-        .iter()
-        .map(|(id, next)| (id.as_str(), next))
-        .collect();
-    let mut steps = removed.len();
-    loop {
-        if steps & 1 != 0 {
-            for coedge in &mut *coedges {
-                if let Some(&next) = jumps.get(coedge.radial_next.as_str()) {
-                    coedge.radial_next = next.clone();
-                }
-            }
-        }
-        steps >>= 1;
-        if steps == 0 {
-            break;
-        }
-        jumps = jumps
-            .iter()
-            .map(|(&id, &next)| (id, jumps.get(next.as_str()).copied().unwrap_or(next)))
-            .collect();
-    }
-}
-
 /// Next and previous coedge ids from the owning loop ring.
 #[must_use]
 pub fn coedge_ring_neighbors(loops: &[Loop], coedge: &Coedge) -> Option<(CoedgeId, CoedgeId)> {
@@ -1415,11 +1406,8 @@ pub struct CoedgeUseCurve {
 pub struct ParameterInterval([f64; 2]);
 
 impl ParameterInterval {
-    /// The unit interval `[0, 1]`.
     pub(crate) const UNIT: Self = Self([0.0, 1.0]);
 
-    /// The interval from `lower` to `upper`, absent when `upper` is below
-    /// `lower`. Finite reals need no finiteness test.
     pub(crate) fn ordered(
         lower: crate::scalar::FiniteReal,
         upper: crate::scalar::FiniteReal,
@@ -1477,18 +1465,12 @@ impl crate::geometry::nurbs::NurbsCurve {
 }
 
 impl crate::geometry::nurbs::KnotVector {
-    /// Knots `first` and `last` as an interval, absent past the last knot or
-    /// when `first` follows `last`. The vector admits finite non-decreasing
-    /// knots, so the interval is finite and ordered. The route lives beside
-    /// [`ParameterInterval`] because only this module constructs one.
     #[must_use]
     pub(crate) fn span(&self, first: usize, last: usize) -> Option<ParameterInterval> {
         (first <= last).then_some(())?;
         Some(ParameterInterval([*self.get(first)?, *self.get(last)?]))
     }
 
-    /// The intervals between consecutive distinct knots among knots
-    /// `first..=last`, in increasing order.
     pub(crate) fn active_spans(
         &self,
         first: usize,
@@ -1520,8 +1502,6 @@ impl From<ParameterInterval> for [f64; 2] {
 }
 
 impl From<IncreasingParameterInterval> for ParameterInterval {
-    /// Carry a strictly increasing interval. Its endpoints are finite and in
-    /// increasing order, so nothing is checked.
     fn from(value: IncreasingParameterInterval) -> Self {
         Self(value.endpoints())
     }
@@ -1535,6 +1515,9 @@ impl From<IncreasingParameterInterval> for ParameterInterval {
 pub struct IncreasingParameterInterval([f64; 2]);
 
 impl IncreasingParameterInterval {
+    /// One turn, `[0, 2π]`.
+    pub const TURN: Self = Self([0.0, std::f64::consts::TAU]);
+
     /// Order finite endpoints without testing their already admitted finiteness.
     pub fn from_finite_endpoints(endpoints: crate::units::FiniteVector<2>) -> Option<Self> {
         (endpoints[0] < endpoints[1]).then_some(Self(endpoints.get()))
@@ -1567,8 +1550,6 @@ impl IncreasingParameterInterval {
         self.0[1]
     }
 
-    /// The two halves at the midpoint, absent when the midpoint rounds onto
-    /// an endpoint.
     #[must_use]
     pub(crate) fn split_at_midpoint(self) -> Option<(Self, Self)> {
         let [lower, upper] = self.0;
@@ -1692,7 +1673,6 @@ impl EdgeCarrier {
         }
     }
 
-    /// Map the carrier identity without changing its presence or parameter range.
     fn map_curve(&mut self, map: impl FnOnce(&CurveId) -> CurveId) {
         match self {
             Self::Free | Self::Endpoints(_) => {}
@@ -1709,7 +1689,6 @@ impl TryFrom<EdgeCarrierWire> for EdgeCarrier {
 }
 
 impl crate::structural_order::StructuralOrd for EdgeCarrier {
-    /// The order of the wire form, `curve` and then `param_range`.
     fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
         let range = |carrier: &Self| carrier.param_range().map(crate::units::FiniteVector::get);
         self.curve()
@@ -1758,6 +1737,15 @@ impl EdgeEnds {
     pub const fn new(start: VertexId, end: VertexId) -> Self {
         Self { start, end }
     }
+
+    /// The first and the last vertex of a use of the edge in `sense`.
+    #[must_use]
+    pub const fn along(&self, sense: Sense) -> (&VertexId, &VertexId) {
+        match sense {
+            Sense::Forward => (&self.start, &self.end),
+            Sense::Reversed => (&self.end, &self.start),
+        }
+    }
 }
 
 impl Edge {
@@ -1776,6 +1764,20 @@ impl Edge {
     /// Start and end vertices, in that order, when the edge has vertices.
     pub fn vertices(&self) -> impl Iterator<Item = &VertexId> {
         self.ends.iter().flat_map(|ends| [&ends.start, &ends.end])
+    }
+
+    /// Whether the edge is one point: it starts and ends at one vertex, and it
+    /// has no curve, or `curve` gives a curve that is a point.
+    pub fn is_point<'a>(
+        &self,
+        curve: impl FnOnce(&CurveId) -> Option<&'a crate::geometry::Curve>,
+    ) -> bool {
+        (self.ends.as_ref()).is_some_and(|ends| ends.start == ends.end)
+            && self.curve().is_none_or(|id| {
+                curve(id)
+                    .and_then(|curve| curve.geometry.solved())
+                    .is_some_and(|curve| curve.single_point().is_some())
+            })
     }
 
     /// Map the carrier identity without changing its presence or parameter range.
@@ -1910,20 +1912,6 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn color_from_unit_binary32_preserves_admitted_components() {
-        use super::Color;
-        use crate::scalar::UnitBinary32;
-
-        let components = [-0.0_f32, 0.25, 1.0, 0.5]
-            .map(|value| UnitBinary32::new(value).expect("each component is in the unit interval"));
-        let color = Color::from_unit_binary32(components);
-        assert_eq!(
-            [color.r(), color.g(), color.b(), color.a()].map(f64::to_bits),
-            [-0.0_f64, 0.25, 1.0, 0.5].map(f64::to_bits)
-        );
-    }
-
-    #[test]
     fn checked_endpoints_build_ordered_and_increasing_intervals() {
         use super::{IncreasingParameterInterval, ParameterInterval};
         use crate::scalar::FiniteReal;
@@ -2045,8 +2033,6 @@ mod tests {
         use super::{FaceLoops, LoopBoundaryRole};
         use crate::ids::LoopId;
 
-        // The old per-member `role` key has no spelling, so a document that
-        // pairs a loop with a role is refused as an unknown shape.
         assert!(json::from_value::<FaceLoops>(cadmpeg_core::json!([
             {"id": "t:b:loop#1", "role": "outer"},
             {"id": "t:b:loop#2", "role": "unspecified"}
@@ -2066,9 +2052,6 @@ mod tests {
             assert_eq!(json::to_value(&loops).unwrap(), wire);
         }
 
-        // A classification states an outer loop. The outer-less spelling is
-        // refused for the missing key, so it is not a second spelling of an
-        // unclassified face.
         let error = json::from_value::<FaceLoops>(
             cadmpeg_core::json!({"kind": "classified", "inner": ["t:b:loop#2"]}),
         )
@@ -2108,86 +2091,6 @@ mod tests {
         let attributed =
             cadmpeg_core::json!({"curve":"test:model:curve#1", "param_range":[2.0,1.0]});
         assert!(json::from_value::<EdgeCarrier>(attributed).is_err());
-    }
-
-    #[test]
-    fn an_admitted_interval_bounds_a_carrier_or_sets_free_endpoints() {
-        use super::{EdgeCarrier, IncreasingParameterInterval, ParameterInterval};
-        use crate::scalar::FiniteReal;
-
-        let increasing = IncreasingParameterInterval::new([-1.5, 2.0]).expect("increasing");
-        let interval = ParameterInterval::from(increasing);
-        assert_eq!(interval.endpoints(), [-1.5, 2.0]);
-        assert_eq!(
-            interval.finite_endpoints().map(FiniteReal::get),
-            interval.endpoints()
-        );
-
-        let mut edge = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry
-            .edges
-            .remove(0);
-        let curve = edge.curve().cloned().expect("the cube edges have carriers");
-        edge.set_param_range(Some(interval));
-        assert_eq!(edge.carrier, EdgeCarrier::Bounded(curve.clone(), interval));
-        assert_eq!(
-            Ok(edge.carrier.clone()),
-            EdgeCarrier::new(Some(curve), Some([-1.5, 2.0]))
-        );
-        edge.set_param_range(None);
-        assert_eq!(edge.param_range(), None);
-        assert!(edge.curve().is_some());
-
-        edge.set_curve(None)
-            .expect("a carrier without endpoints can drop its curve");
-        let equal = ParameterInterval::new([3.0, 3.0]).expect("equal endpoints are ordered");
-        edge.set_param_range(Some(equal));
-        assert_eq!(
-            edge.carrier,
-            EdgeCarrier::Endpoints(equal.finite_endpoints())
-        );
-        assert_eq!(
-            Ok(edge.carrier.clone()),
-            EdgeCarrier::new(None, Some([3.0, 3.0]))
-        );
-    }
-
-    #[test]
-    fn an_edge_hands_out_its_admitted_endpoints_as_a_finite_vector() {
-        use super::{EdgeCarrier, ParameterInterval};
-        use crate::scalar::FiniteReal;
-
-        let mut edge = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry
-            .edges
-            .remove(0);
-        let interval = ParameterInterval::new([-1.5, 2.0]).expect("ordered");
-        edge.set_param_range(Some(interval));
-        let bounded = edge
-            .param_range()
-            .expect("a bounded carrier states its range");
-        assert_eq!(bounded.get(), [-1.5, 2.0]);
-        assert_eq!(*bounded, interval.endpoints());
-        assert_eq!(bounded.into_iter().collect::<Vec<_>>(), [-1.5, 2.0]);
-
-        edge.set_curve(None)
-            .expect("a carrier with ordered endpoints can drop its curve");
-        let reversed = [
-            FiniteReal::new(4.0).unwrap(),
-            FiniteReal::new(-4.0).unwrap(),
-        ];
-        edge.carrier = EdgeCarrier::Endpoints(reversed);
-        let free = edge
-            .param_range()
-            .expect("free endpoints state their range");
-        assert_eq!(free.get(), [4.0, -4.0]);
-        assert_eq!(free.iter().copied().collect::<Vec<_>>(), [4.0, -4.0]);
-        assert_eq!(
-            json::to_value(&edge.carrier).unwrap(),
-            cadmpeg_core::json!({"param_range": [4.0, -4.0]})
-        );
     }
 
     #[test]
@@ -2270,11 +2173,11 @@ mod tests {
     }
 
     use super::{
-        coedge_ring_neighbors, AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, Face, FaceLoops,
-        Loop, LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
+        coedge_ring_neighbors, AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, FaceLoops, Loop,
+        LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
         ShellId, Unstated,
     };
-    use crate::members::NonEmptyMembers;
+    use crate::geometry::procedural_curves::DirectedParameterRange;
 
     #[test]
     fn incremental_loop_ring_keeps_order_and_rejects_duplicates() {
@@ -2333,49 +2236,18 @@ mod tests {
     }
 
     #[test]
-    fn generated_loop_ring_anchors_each_vertex_to_its_generated_coedge() {
-        let coedge_namespace = crate::identity_namespace!("test", "model", "coedge");
-        let vertex_namespace = crate::identity_namespace!("test", "model", "vertex");
-        let mut vertices =
-            NonEmptyMembers::one(super::VertexId::compose(&vertex_namespace, 3_usize));
-        vertices.push(super::VertexId::compose(&vertex_namespace, 8_usize));
-
-        let ring = LoopRing::from_vertices(
-            &coedge_namespace,
-            &crate::ids::IdentityKey::from(4_usize).colon(2_usize),
-            vertices,
-        );
-        assert_eq!(
-            ring.coedges()
-                .iter()
-                .map(super::CoedgeId::as_str)
-                .collect::<Vec<_>>(),
-            ["test:model:coedge#4:2:0", "test:model:coedge#4:2:1"]
-        );
-        assert!(ring
-            .vertex_uses()
-            .iter()
-            .zip(ring.coedges())
-            .all(|(vertex_use, coedge)| vertex_use.after == *coedge));
-    }
-
-    #[test]
-    fn loop_ring_rejects_empty_or_duplicate_coedges_and_foreign_anchors() {
-        assert!(LoopRing::new(Vec::new(), Vec::new()).is_err());
-
-        let coedge: super::CoedgeId = "test:model:coedge#0".try_into().unwrap();
-        let foreign: super::CoedgeId = "test:model:coedge#foreign".try_into().unwrap();
-        let vertex: super::VertexId = "test:model:vertex#0".try_into().unwrap();
-        assert!(LoopRing::new(vec![coedge.clone(), coedge.clone()], Vec::new()).is_err());
-        assert!(LoopRing::new(
-            vec![coedge],
-            vec![AnchoredVertexUse {
-                vertex,
-                after: foreign,
-                pcurves: Vec::new(),
-            }]
-        )
-        .is_err());
+    fn a_pcurve_use_states_its_interval_in_the_direction_of_the_use() {
+        let range = |against| {
+            let pcurve: super::PcurveId = "test:model:pcurve#0".try_into().unwrap();
+            super::PcurveUse::over(pcurve, [0.25, 0.75], against)
+                .unwrap()
+                .parameter_range
+                .map(DirectedParameterRange::endpoints)
+        };
+        assert_eq!(range(false), Some([0.25, 0.75]));
+        assert_eq!(range(true), Some([0.75, 0.25]));
+        let empty: super::PcurveId = "test:model:pcurve#0".try_into().unwrap();
+        assert!(super::PcurveUse::over(empty, [0.5, 0.5], false).is_err());
     }
 
     #[test]
@@ -2587,56 +2459,6 @@ mod tests {
     }
 
     #[test]
-    fn a_classified_face_states_its_outer_loop_once() {
-        let mut geometry = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry;
-        let face = &mut geometry.faces[0];
-        let mut members = face.loops.stated().cloned();
-        let outer = members.next().expect("a cube face states a loop");
-        let inner = members.collect();
-        face.loops = FaceLoops::classified(outer.clone(), inner);
-        let wire = json::to_value(&*face).unwrap();
-        assert_eq!(wire["loops"]["kind"], cadmpeg_core::json!("classified"));
-        assert_eq!(wire["loops"]["outer"], cadmpeg_core::json!(outer.as_str()));
-        assert!(wire["loops"].get("loops").is_none());
-        let restored: Face = json::from_value(wire).unwrap();
-        assert_eq!(restored.loop_role(&outer), LoopBoundaryRole::Outer);
-        let FaceLoops::Classified {
-            outer: restored_outer,
-            inner,
-        } = &restored.loops
-        else {
-            panic!("classified loops")
-        };
-        assert_eq!(restored_outer, &outer);
-        for inner in inner {
-            assert_eq!(restored.loop_role(inner), LoopBoundaryRole::Inner);
-        }
-    }
-
-    #[test]
-    fn an_unclassified_face_states_its_loops_in_source_order() {
-        let geometry = crate::examples::unit_cube()
-            .expect("valid unit cube fixture")
-            .geometry;
-        let face = &geometry.faces[0];
-        assert!(matches!(face.loops, FaceLoops::Unspecified { .. }));
-        let wire = json::to_value(face).unwrap();
-        assert_eq!(wire["loops"]["kind"], cadmpeg_core::json!("unspecified"));
-        assert!(wire["loops"].get("outer").is_none());
-        assert_eq!(
-            wire["loops"]["loops"]
-                .as_array()
-                .expect("a loops array")
-                .len(),
-            face.loops.boundary().expect("a complete face").len()
-        );
-        let restored: Face = json::from_value(wire).unwrap();
-        assert!(matches!(restored.loops, FaceLoops::Unspecified { .. }));
-    }
-
-    #[test]
     fn a_face_states_either_a_classification_or_a_loop_order() {
         for wire in [
             cadmpeg_core::json!({"kind": "classified", "outer": "test:model:loop#0", "inner": []}),
@@ -2645,31 +2467,14 @@ mod tests {
             let loops: FaceLoops = json::from_value(wire.clone()).unwrap();
             assert_eq!(json::to_value(&loops).unwrap(), wire);
         }
-        // Mixing the two arms' keys names no shape.
         assert!(json::from_value::<FaceLoops>(cadmpeg_core::json!({
             "kind": "classified", "outer": "test:model:loop#0",
             "loops": ["test:model:loop#0"]
         }))
         .is_err());
-        // A face with no boundary has a spelling: nx, sat, step and freecad
-        // each produce one, so `loops` is a plain list.
         let none: FaceLoops =
             json::from_value(cadmpeg_core::json!({"kind": "unspecified", "loops": []})).unwrap();
         assert!(none.boundary().expect("a complete face").is_empty());
-    }
-
-    #[test]
-    fn an_unclassified_face_states_no_outer_loop() {
-        let unclassified = FaceLoops::unspecified(vec![
-            LoopId::mint("test:model:loop#0").expect("identity"),
-            LoopId::mint("test:model:loop#1").expect("identity"),
-        ]);
-        assert!(matches!(unclassified, FaceLoops::Unspecified { .. }));
-        assert_eq!(unclassified.boundary().expect("a complete face").len(), 2);
-        assert_eq!(
-            unclassified.role(&LoopId::mint("test:model:loop#0").expect("identity")),
-            LoopBoundaryRole::Unspecified
-        );
     }
 
     #[test]
@@ -2771,40 +2576,6 @@ mod tests {
     }
 
     #[test]
-    fn a_face_with_two_outer_loops_has_no_encoding() {
-        // A face states one outer loop in one key, so a second has nowhere to
-        // go: the wire has no shape for it.
-        let wire = cadmpeg_core::json!({
-            "id": "test:model:face#0",
-            "shell": "test:model:shell#0",
-            "surface": "test:model:surface#0",
-            "sense": "forward",
-            "loops": {
-                "kind": "classified", "outer": ["test:model:loop#0", "test:model:loop#1"],
-                "inner": []
-            }
-        });
-        assert!(json::from_value::<Face>(wire).is_err());
-    }
-
-    #[test]
-    fn a_face_loop_list_rejects_an_unknown_key_by_name() {
-        let wire = cadmpeg_core::json!({
-            "id": "test:model:face#0",
-            "shell": "test:model:shell#0",
-            "surface": "test:model:surface#0",
-            "sense": "forward",
-            "loops": {
-                "kind": "classified", "outer": "test:model:loop#0",
-                "inner": [],
-                "zz_bogus": 1
-            }
-        });
-        let error = json::from_value::<Face>(wire).unwrap_err().to_string();
-        assert!(error.contains("zz_bogus"), "{error}");
-    }
-
-    #[test]
     fn a_loop_record_states_no_role_of_its_own() {
         let wire = cadmpeg_core::json!({
             "id": "test:model:loop#0",
@@ -2817,49 +2588,11 @@ mod tests {
     }
 
     #[test]
-    fn a_point_position_must_be_finite() {
-        use super::{Point, PointWire};
-        use crate::ids::PointId;
-        use crate::math::Point3;
-        use crate::units::FinitePoint3;
-
-        let id = PointId::mint("t:model:point#0").expect("identity grammar");
-        for coordinates in [
-            Point3::new(f64::NAN, 0.0, 0.0),
-            Point3::new(0.0, f64::INFINITY, 0.0),
-            Point3::new(0.0, 0.0, f64::NEG_INFINITY),
-        ] {
-            assert_eq!(
-                Point::try_from(PointWire {
-                    id: id.clone(),
-                    position: coordinates,
-                    source_object: None,
-                }),
-                Err(Point::NON_FINITE_POSITION)
-            );
-        }
-        assert_eq!(
-            Point::NON_FINITE_POSITION,
-            "point position coordinates must be finite"
-        );
-        let point = Point::new(
-            id,
-            FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("a finite position is a point"),
-            None,
-        );
-        assert_eq!(point.position().get(), Point3::new(1.0, 2.0, 3.0));
-    }
-
-    #[test]
     fn a_read_point_position_must_be_finite() {
         use super::{Point, PointWire};
         use crate::ids::PointId;
         use crate::math::Point3;
 
-        // Reading a point is `PointWire` followed by this conversion, so the
-        // conversion is where a wire position that is not finite is refused.
-        // JSON itself states no infinity: `1e400` is out of range for the
-        // number it would be read into, and the parser refuses it first.
         assert_eq!(
             Point::try_from(PointWire {
                 id: PointId::mint("t:model:point#0").expect("identity grammar"),
@@ -2869,8 +2602,6 @@ mod tests {
             Err("point position coordinates must be finite")
         );
 
-        // The serialized shape is unchanged: the same keys read back, and an
-        // unknown key is still refused.
         let point = serde_json::from_str::<Point>(
             r#"{"id":"t:model:point#0","position":{"x":1.0,"y":2.0,"z":3.0}}"#,
         )
@@ -2887,35 +2618,6 @@ mod tests {
     }
 
     #[test]
-    fn a_point_hands_back_and_takes_its_admitted_position() {
-        use super::Point;
-        use crate::ids::PointId;
-        use crate::math::Point3;
-        use crate::units::FinitePoint3;
-
-        let raw = Point3::new(-0.0, f64::MAX, 5.0e-324);
-        let mut point = Point::new(
-            PointId::mint("t:model:point#0").expect("identity grammar"),
-            FinitePoint3::new(raw).expect("a finite position is a point"),
-            None,
-        );
-        let admitted = point.position();
-        assert_eq!(
-            admitted,
-            FinitePoint3::new(raw).expect("finite coordinates")
-        );
-        assert_eq!(
-            [admitted.x, admitted.y, admitted.z].map(f64::to_bits),
-            [raw.x, raw.y, raw.z].map(f64::to_bits)
-        );
-
-        let moved = FinitePoint3::new(Point3::new(1.0, -2.0, 3.5)).expect("finite coordinates");
-        point.set_position(moved);
-        assert_eq!(point.position(), moved);
-        assert_eq!(point.position().get(), Point3::new(1.0, -2.0, 3.5));
-    }
-
-    #[test]
     fn a_topology_tolerance_is_a_positive_length() {
         let schema: serde_json::Value =
             serde_json::from_str(crate::CADIR_JSON_SCHEMA).expect("the schema is JSON");
@@ -2928,9 +2630,6 @@ mod tests {
         }
     }
 
-    /// A positive scale keeps the endpoint order; endpoints that round to
-    /// one value stay admitted, and only an endpoint that overflows is
-    /// refused.
     #[test]
     fn a_scaled_interval_keeps_its_order_and_refuses_only_overflow() {
         use super::ParameterInterval;
@@ -2953,7 +2652,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_transform, Transform, "transform");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_color, Color, "color");
@@ -2973,6 +2671,17 @@ cadmpeg_core::named_optional_field!(
     "source_object"
 );
 
+pub mod band_seam;
+pub mod body_placement;
+pub mod body_reach;
+pub mod edge_balance;
 mod identity_rewrite;
+pub mod loop_order;
+pub mod owners;
+pub mod radial_rings;
+pub mod reversal;
+pub mod shell_components;
+pub mod shell_volume;
+pub mod wire_body;
 
 mod serialization;

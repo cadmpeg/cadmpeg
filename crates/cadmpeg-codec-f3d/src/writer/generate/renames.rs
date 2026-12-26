@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 
 use crate::design::parameters::lex::{lex, Kind};
-use crate::ids::native_stream;
-use crate::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::parameters::DesignParameter;
 
 #[derive(Default)]
 pub(super) struct Renames<'a> {
@@ -50,8 +50,6 @@ impl<'a> Renames<'a> {
         self.written.is_empty()
     }
 
-    /// Change only name tokens. A name swap must resolve both operands
-    /// against the source, including records absent from the neutral design.
     pub(super) fn rewrite(
         &self,
         owner: Option<&DesignParameter>,
@@ -85,7 +83,6 @@ impl<'a> Renames<'a> {
             return Ok(None);
         }
         output.push_str(&text[start..]);
-        // An adjacent number can consume a new name as its exponent.
         {
             let mut tokens = lex(&output);
             for (at, name) in replacements {

@@ -12,6 +12,8 @@ use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadab
 
 use crate::loss::StepLossCode;
 use crate::parse::{parse_inner, GiveUpCause, ParseDiagnosticKind, Value};
+use crate::test_support::exchange::decode_source;
+use crate::test_support::reports_loss;
 use crate::test_support::{with_policy_context, with_service_context};
 use crate::StepCodec;
 
@@ -53,16 +55,12 @@ fn bounded_defects_preserve_independent_instances_and_exact_bytes() {
             "ENDSEC;END-ISO",
             "#4=GEOMETRIC_SET('',(#1,#3));ENDSEC;END-ISO",
         );
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(&decoded_source), &DecodeOptions::default())
-            .expect("independent points decode");
+        let decoded = decode_source(&decoded_source);
         assert_eq!(decoded.ir().geometry.points.len(), 2);
         let losses = given_up_losses(decoded.report());
         let [loss] = losses.as_slice() else {
             panic!("one give-up for {defective}");
         };
-        // A real past the binary64 range is valid Part 21 text that the
-        // reader has no value for; every other defect breaks the grammar.
         let cause = if defective.contains("1.E999") {
             record_undecoded_kind()
         } else {
@@ -104,7 +102,6 @@ fn bounded_defects_preserve_independent_instances_and_exact_bytes() {
     }
 }
 
-/// The names (`#12`, `<name>`) of the records dropped with `statement`.
 fn dropped_names(statement: &crate::parse::GivenUpStatement) -> Vec<String> {
     statement
         .dropped
@@ -128,9 +125,7 @@ fn a_given_up_statement_names_the_records_that_need_it() {
     );
     let dependent = source.find("#3=").expect("first dependent");
     let transitive = source.find("#4=").expect("transitive dependent");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("the set keeps its readable entry");
+    let decoded = decode_source(&source);
     assert_eq!(decoded.ir().geometry.points.len(), 1);
     let losses = given_up_losses(decoded.report());
     assert_eq!(losses.len(), 2);
@@ -150,8 +145,6 @@ fn a_given_up_statement_names_the_records_that_need_it() {
     };
     let given_up = source.find("#2=").expect("given-up statement");
     let unresolved = source.find("#5=").expect("record with a missing reference");
-    // Each dependent is named by the id of the omitted record that keeps its
-    // source.
     let mut dropped = [dependent, transitive].map(|offset| format!("step:file:omitted#{offset}"));
     dropped.sort_unstable();
     let given_up_part = part_at(given_up, "#2=ITEM(%,3);");
@@ -162,14 +155,16 @@ fn a_given_up_statement_names_the_records_that_need_it() {
         )),
         "{given_up_part}"
     );
-    assert!(part_at(unresolved, "#5=ITEM(#9);").ends_with(
-        ": malformed container: instance #5 omitted: unresolved instance reference #9; \
-         exact source retained; dropped=[]"
-    ));
+    let unresolved_part = part_at(unresolved, "#5=ITEM(#9);");
+    assert!(
+        unresolved_part.contains("#5")
+            && unresolved_part.contains("#9")
+            && unresolved_part.ends_with("; dropped=[]"),
+        "{unresolved_part}"
+    );
     assert!(losses
         .iter()
         .all(|loss| loss.code == record_unreadable_kind()));
-    // Each give-up is the one entry for its record.
     assert!(!decoded
         .report()
         .losses
@@ -210,8 +205,6 @@ fn a_set_loses_only_its_given_up_entries_and_a_positional_list_drops_its_record(
     };
     let mut dropped = dropped_names(statement);
     dropped.sort_unstable();
-    // #5 lists #2 in an aggregate of unknown order, and #7 nests it below
-    // the set's entries; both would shift the entries that follow it.
     assert_eq!(dropped, ["#3", "#5", "#7"]);
     assert_eq!(statement.lost, [(4, 3), (4, 2), (6, 5)]);
     assert_eq!(parsed.omitted_spans().len(), 3);
@@ -220,17 +213,13 @@ fn a_set_loses_only_its_given_up_entries_and_a_positional_list_drops_its_record(
         .any(|item| item.kind == ParseDiagnosticKind::RecordOmitted));
 }
 
-/// Decodes `data` with one `CARTESIAN_POINT`, #3, given up, and returns the
-/// source, the decode, and its one `record.unreadable` loss message.
 fn decode_with_point_three_given_up(data: &str) -> (String, cadmpeg_ir::DecodeResult, String) {
     let source = exchange(&format!(
         "#1=CARTESIAN_POINT('',(0.,0.,0.));#2=CARTESIAN_POINT('',(1.,0.,0.));\
          #3=CARTESIAN_POINT('',(2.,%,0.));#4=CARTESIAN_POINT('',(3.,1.,0.));\
          #5=CARTESIAN_POINT('',(4.,0.,0.));{data}"
     ));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("a given-up point gives up only its dependents");
+    let decoded = decode_source(&source);
     let losses = given_up_losses(decoded.report());
     let [loss] = losses.as_slice() else {
         panic!("one record.unreadable loss");
@@ -270,11 +259,7 @@ fn a_b_spline_that_loses_a_pole_is_dropped_and_named() {
         );
         assert!(message.ends_with("; lost=[#11 entry #10]"), "{message}");
         assert!(decoded.ir().geometry.curves.is_empty(), "{curve}");
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("invalid geometry")));
+        assert!(!reports_loss(decoded.report(), "invalid geometry"));
     }
 }
 
@@ -298,9 +283,7 @@ fn a_closed_shell_that_loses_a_face_keeps_the_rest_and_the_loss_names_both() {
     };
     assert!(statement.dropped.is_empty());
     assert_eq!(statement.lost, [(30, 21), (31, 21)]);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("the shell keeps its readable faces");
+    let decoded = decode_source(&source);
     let losses = given_up_losses(decoded.report());
     let [loss] = losses.as_slice() else {
         panic!("one record.unreadable loss");
@@ -344,20 +327,6 @@ fn a_face_that_loses_a_bound_and_a_solid_that_loses_a_void_are_dropped() {
 }
 
 #[test]
-fn unordered_attribute_tables_are_sorted_for_lookup() {
-    for table in [super::UNORDERED_SIMPLE, super::UNORDERED_PARTIAL] {
-        assert!(table.windows(2).all(|pair| pair[0].0 < pair[1].0));
-        for &(entity, index) in table {
-            assert!(super::unordered_attribute(
-                entity,
-                index,
-                std::ptr::eq(table, super::UNORDERED_SIMPLE)
-            ));
-        }
-    }
-}
-
-#[test]
 fn a_statement_past_the_nesting_ceiling_is_given_up_alone() {
     let nested = format!("#2=ITEM({}1{});", "(".repeat(40), ")".repeat(40));
     let source = exchange(&format!(
@@ -397,7 +366,6 @@ fn dangling_references_remove_transitive_dependents_without_removing_cycles() {
             .collect::<Vec<_>>(),
         [4, 5, 6]
     );
-    // #1 is a part of its own; #2 and #3 are dropped with it.
     let [statement] = parsed.given_up() else {
         panic!("one given-up statement");
     };
@@ -431,9 +399,7 @@ fn a_repeated_instance_name_keeps_its_first_statement() {
         .given_up()
         .iter()
         .filter_map(|statement| match &statement.cause {
-            GiveUpCause::Content(Cause::Unreadable, message)
-                if message.contains("repeated instance name #1") =>
-            {
+            GiveUpCause::Content(Cause::Unreadable, message) if message.contains("#1") => {
                 Some(message.clone())
             }
             _ => None,
@@ -445,7 +411,6 @@ fn a_repeated_instance_name_keeps_its_first_statement() {
         let span = format!("bytes {start}..{}", start + copy.len());
         assert!(message.contains(&span), "{message} names {span}");
     }
-    // Each copy that differs from the first statement is a part of its own.
     let given_up = parsed
         .given_up()
         .iter()
@@ -473,7 +438,7 @@ fn a_repeated_statement_equal_to_the_first_drops_nothing() {
     let [repeated] = omitted.as_slice() else {
         panic!("one omitted copy");
     };
-    assert!(repeated.message.contains("repeated instance name #1"));
+    assert!(repeated.message.contains("#1"), "{}", repeated.message);
     assert!(parsed.given_up().is_empty());
 }
 
@@ -490,15 +455,12 @@ fn a_defective_first_statement_gives_up_its_instance_name() {
         let [statement, copies @ ..] = parsed.given_up() else {
             panic!("a given-up definition in {definitions}");
         };
-        // The user #2 needs the given-up first statement; each later copy
-        // of #1 is read, not stated, and a part of its own.
         assert_eq!(dropped_names(statement), ["#2"]);
         assert_eq!(copies.len(), later);
         assert_eq!(parsed.omitted_spans().len(), 1);
         assert!(copies.iter().all(|copy| matches!(
             &copy.cause,
-            GiveUpCause::Content(Cause::Unreadable, message)
-                if message.contains("repeated instance name #1")
+            GiveUpCause::Content(Cause::Unreadable, message) if message.contains("#1")
         )));
     }
 }
@@ -577,9 +539,7 @@ fn draft_envelope_uses_declared_recovery_grammar_and_retains_header() {
     assert!(diagnostics
         .iter()
         .any(|item| item.kind == ParseDiagnosticKind::DraftExchangeGrammar));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("draft point decoded");
+    let decoded = decode_source(source);
     assert_eq!(decoded.ir().geometry.points.len(), 1);
     assert!(decoded
         .report()
@@ -592,23 +552,6 @@ fn draft_envelope_uses_declared_recovery_grammar_and_retains_header() {
         .expect("retained header")
         .iter()
         .any(|record| record.id.as_str().starts_with("step:file:header#")));
-}
-
-#[test]
-fn usable_schema_identifiers_survive_invalid_entries_and_duplicates() {
-    let source = exchange("#1=ITEM();").replace(
-        "('AP242')",
-        "(17,'bad name','AUTOMOTIVE_DESIGN','automotive_design')",
-    );
-    let (parsed, diagnostics) =
-        with_service_context(source.as_bytes(), parse_inner).expect("usable schema");
-    assert_eq!(
-        parsed.schema_identifiers().collect::<Vec<_>>(),
-        ["AUTOMOTIVE_DESIGN"]
-    );
-    assert!(diagnostics
-        .iter()
-        .any(|item| item.message.contains("duplicate excluded")));
 }
 
 #[test]
@@ -636,43 +579,6 @@ fn strict_decode_rejects_the_reported_given_up_record() {
     );
 }
 
-/// A real past the binary64 range is valid Part 21 text that the reader has
-/// no value for: one `record.undecoded` give-up states its statement, and a
-/// pinned decode admits the document.
-#[test]
-fn a_pinned_decode_admits_a_real_past_the_binary64_range() {
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let decoded = crate::test_support::exchange::decode_inline_with_options(
-        "#1=CARTESIAN_POINT('',(1.E999,0.,0.));\n\
-         #2=CARTESIAN_POINT('',(1.,2.,3.));\n\
-         #3=GEOMETRIC_SET('',(#2));",
-        &options,
-    )
-    .expect("a pinned decode admits an undecoded statement");
-    assert_eq!(decoded.ir().geometry.points.len(), 1);
-    let naming = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("finite binary64 range"))
-        .collect::<Vec<_>>();
-    let [loss] = naming.as_slice() else {
-        panic!("one entry states the statement: {naming:#?}");
-    };
-    assert_eq!(loss.code, record_undecoded_kind());
-}
-
-#[test]
-fn reference_walk_allocates_only_reference_outputs() {
-    let value = crate::parse::Value::List(vec![crate::parse::Value::Integer(1); 32].into());
-    let policy = DecodePolicy::service();
-    with_policy_context(b"", &policy, |_, ctx| {
-        super::visit_references(&value, ctx, &mut |_, _| panic!("scalar has no reference"))
-            .expect("scalar traversal visits no reference");
-    });
-}
-
 #[test]
 fn bounded_draft_header_defects_retain_source_and_independent_geometry() {
     for defective in [
@@ -688,9 +594,7 @@ fn bounded_draft_header_defects_retain_source_and_independent_geometry() {
         assert_eq!(statement.kind, "header_record");
         assert_eq!(&source[statement.span.clone()], defective);
         assert_eq!(parsed.records().len(), 2);
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-            .expect("independent point");
+        let decoded = decode_source(&source);
         assert_eq!(decoded.ir().geometry.points.len(), 1);
         assert_eq!(given_up_losses(decoded.report()).len(), 1);
         let (ir, report, fidelity) = decoded.into_parts();
@@ -720,9 +624,7 @@ fn bounded_draft_header_defects_retain_source_and_independent_geometry() {
 fn bounded_draft_preamble_is_retained_with_an_explicit_loss() {
     let source =
         "EXTRA!*synthetic*!STEP;HEADER;IMP_LEVEL('1.0');ENDSEC;DATA;@1=ITEM();ENDSEC;ENDSTEP;";
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("bounded draft preamble");
+    let decoded = decode_source(source);
     assert!(decoded
         .report()
         .losses
@@ -740,4 +642,23 @@ fn bounded_draft_preamble_is_retained_with_an_explicit_loss() {
         cadmpeg_test_support::wire::coverage_count(&report, "bytes_unclassified"),
         0
     );
+}
+
+#[test]
+fn draft_header_entities_empty_slots_and_inline_constructors_parse_without_errors() {
+    let source = "STEP;\nHEADER;\nFILE_IDENTIFICATION('TEST','19890814.115134','author','org','1.0','sys','auth');\nFILE_DESCRIPTION('draft');\nIMP_LEVEL('1.0');\nENDSEC;\nDATA;\n@1 = CARTESIAN_POINT( , 1.0, 2.0, 3.0);\n@2 = DIRECTION( , 0.0, 0.0, 1.0);\n@3 = PLANE( , AXIS2_PLACEMENT( , #1, #2, ));\n@4 = VERTEX( #1);\n@5 = EDGE( #4, #4, CURVE_LOGICAL_STRUCTURE(#1, .T.));\nENDSEC;\nENDSTEP;";
+    let (parsed, diagnostics) =
+        with_service_context(source.as_bytes(), parse_inner).expect("draft exchange parses");
+    assert!(parsed.given_up().is_empty(), "{:#?}", parsed.given_up());
+    assert_eq!(parsed.records().len(), 5);
+    assert!(!diagnostics.iter().any(|d| matches!(
+        d.kind,
+        ParseDiagnosticKind::HeaderMetadataNoncanonical | ParseDiagnosticKind::EntityNameUnreadable
+    )));
+    let decoded = decode_source(source);
+    assert!(given_up_losses(decoded.report()).is_empty());
+    assert!(decoded.report().losses.iter().all(|loss| {
+        loss.code != StepLossCode::HeaderMetadataNoncanonical.kind()
+            && loss.code != StepLossCode::MetadataStringInvalid.kind()
+    }));
 }

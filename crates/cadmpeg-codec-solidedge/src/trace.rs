@@ -9,103 +9,60 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chart::Chart;
 use crate::geometry::{self, Nodes};
 
-/// Alternating projections applied to one point before the point counts as
-/// off the intersection.
 // resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
 
-/// Points one refined chart may hold, counting the points of the segments not
-/// yet refined. A chart that reaches the limit keeps the segments it has, and
-/// the stated departure covers the rest. A chart that holds the limit before
-/// refinement is not subdivided.
 // resource-cap: MAX_TRACE_POINTS = 4
 const MAX_TRACE_POINTS: usize = 16_384;
 
-/// Midpoint bisections applied to one chart segment.
 // resource-cap: MAX_TRACE_DEPTH = 4
 const MAX_TRACE_DEPTH: u32 = 16;
 
-/// Largest distance, millimetres, from a point on one support to the other
-/// support at which the point counts as on the intersection.
 const EPS_SNAP_MM: f64 = 1.0e-8;
 
-/// Multiple of a chart's stated fit bound that a refined point may move.
 const REACH_PER_FIT: f64 = 4.0;
 
-/// Distance, millimetres, a refined point may move when the chart states no
-/// fit bound.
 const REACH_UNSTATED_MM: f64 = 1.0;
 
-/// A chart curve moved onto its supports.
 pub(crate) struct Traced {
     pub(crate) curve: NurbsCurve,
-    /// Largest distance, millimetres, from a vertex or segment midpoint of the
-    /// curve to either support.
     pub(crate) departure: f64,
-    /// Parameter interval of the curve.
     pub(crate) range: [f64; 2],
 }
 
-/// The point of `surface` that `point` projects to. Absent when the surface
-/// carrier is not one the evaluators project onto or the projection is not
-/// finite.
 fn project(
     ctx: &DecodeContext<'_>,
     surface: &SolvedSurfaceGeometry,
     point: Point3,
     seed: &mut Option<Point2>,
 ) -> Result<Option<Point3>, CodecError> {
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let normal = *plane.frame().axis().as_raw();
-            let height = point.vector_from(plane.origin().get()).dot(normal);
-            Ok(Some(point.translated(normal, -height)))
-        }
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let Some(uv) =
-                cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, *seed)?
-            else {
-                return Ok(None);
-            };
-            let uv = uv.get();
-            *seed = Some(uv);
-            Ok(
-                cadmpeg_ir::eval::finite_or_refusal(
-                    cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, nurbs, uv.u, uv.v),
-                )?
-                .map(cadmpeg_ir::units::FinitePoint3::get),
-            )
-        }
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_) => {
-            let Some(uv) = cadmpeg_ir::eval::analytic_surface_parameters_solved(surface, point)
-            else {
-                return Ok(None);
-            };
-            let uv = uv.get();
-            Ok(cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, uv.u, uv.v),
-            )?
-            .map(cadmpeg_ir::units::FinitePoint3::get))
-        }
-        _ => Ok(None),
-    }
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = surface else {
+        return Ok(surface.nearest_point(point).map(FinitePoint3::get));
+    };
+    let Some(uv) = cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, *seed)?
+    else {
+        return Ok(None);
+    };
+    let uv = uv.get();
+    *seed = Some(uv);
+    Ok(
+        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
+            ctx, nurbs, uv.u, uv.v,
+        ))?
+        .map(FinitePoint3::get),
+    )
 }
 
-/// Seeds of the two projections.
 type Seeds = [Option<Point2>; 2];
 
-/// The point on both supports that alternating projection reaches from
-/// `point`, when it does so within `reach` of `point`.
 fn snap(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],
@@ -114,6 +71,7 @@ fn snap(
     seeds: &mut Seeds,
 ) -> Result<Option<Point3>, CodecError> {
     let mut current = point;
+    let mut previous: Option<(Point3, f64)> = None;
     for _ in 0..MAX_SNAP_ITERATIONS {
         let Some(first) = project(ctx, supports[0], current, &mut seeds[0])? else {
             return Ok(None);
@@ -121,18 +79,25 @@ fn snap(
         let Some(second) = project(ctx, supports[1], first, &mut seeds[1])? else {
             return Ok(None);
         };
-        current = second;
-        if first.distance(second) <= EPS_SNAP_MM {
-            return Ok((current.distance(point) <= reach).then_some(current));
+        let gap = first.distance(second);
+        if gap <= EPS_SNAP_MM {
+            return Ok((second.distance(point) <= reach).then_some(second));
         }
-        if current.distance(point) > reach {
+        if second.distance(point) > reach {
             return Ok(None);
         }
+        current = previous
+            .filter(|(_, wider)| gap < *wider)
+            .map(|(before, wider)| {
+                second.translated(second.vector_from(before), gap / (wider - gap))
+            })
+            .filter(|crossing| crossing.distance(point) <= reach)
+            .unwrap_or(second);
+        previous = Some((second, gap));
     }
     Ok(None)
 }
 
-/// The curve's points and the parameters its knots state for them.
 fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> {
     if curve.degree() != 1 || curve.weights().is_some() {
         return None;
@@ -149,26 +114,11 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
 }
 
 fn rebuild(curve: &NurbsCurve, points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
-    let first = *parameters.first()?;
-    let last = *parameters.last()?;
-    let mut knots = Vec::with_capacity(parameters.len() + 2);
-    knots.push(first);
-    knots.extend_from_slice(parameters);
-    knots.push(last);
+    let knots = linear_knots(parameters.iter().copied());
     let closed = curve.periodic() && points.first() == points.last();
     NurbsCurve::from_lanes(1, knots, points, None, closed).ok()
 }
 
-/// Moves the points of the degree-one `chart` onto both `supports` and
-/// bisects each segment until its chord midpoint lies within `target`
-/// millimetres of the supports. Every point stays within `reach` of its chart
-/// position; parameters of chart points are kept, and a new point takes the
-/// mean parameter of its segment. A chart that stops short of an edge vertex
-/// in `ends` continues along the supports to that vertex at the chart's
-/// parameter gauge. The end points of the result are the chart's own end
-/// points, or the vertex positions where the chart continues. Absent when the
-/// chart is not a polyline, a point does not reach both supports, or a new
-/// point leaves its segment.
 pub(crate) fn refine(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],
@@ -211,7 +161,6 @@ pub(crate) fn refine(
             if snapped.iter().any(|point| point.distance(moved) <= target) {
                 continue;
             }
-            // The chord whose interior holds the vertex, nearest first.
             let mut best: Option<(usize, f64, f64)> = None;
             for index in 0..count - 1 {
                 let span = snapped[index + 1].vector_from(snapped[index]);
@@ -234,7 +183,6 @@ pub(crate) fn refine(
                 vertex_gap = vertex_gap.max(vertex.distance(moved));
                 continue;
             }
-            // A vertex beyond a chart end continues the chart to it.
             let beyond = |end: usize, inner: usize| {
                 moved
                     .vector_from(snapped[end])
@@ -301,8 +249,6 @@ pub(crate) fn refine(
             refined_parameters.push(end);
         }
     }
-    // The end points stay at positions the document states; the measured
-    // departure covers their distance to the supports.
     let range = [
         refined_parameters[0],
         refined_parameters[refined_parameters.len() - 1],
@@ -323,12 +269,6 @@ pub(crate) fn refine(
     }))
 }
 
-/// Moves `chart` onto its support surfaces to within half of
-/// `document_linear` and returns the departure, millimetres, of the carrier it
-/// now holds from those surfaces. A chart that cannot move keeps its points
-/// and returns the measured departure, or its stated fit bound when a support
-/// cannot be measured. Absent when neither is available. The flag states that
-/// the chart moved; it then reaches the edge vertices in `ends` exactly.
 pub(crate) fn conform(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -369,9 +309,6 @@ pub(crate) fn conform(
         .map(|measured| (measured, false)))
 }
 
-/// Largest distance, millimetres, from the vertices and segment midpoints of
-/// the degree-one `curve` to either support. Absent when a support does not
-/// project or the curve is not a polyline.
 pub(crate) fn departure(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],

@@ -1,0 +1,149 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "7654",
+        "crc32": "d5c78501",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 28191,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 2359
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7712",
+        "crc32": "b4f9da76",
+        "data_offset": "2444",
+        "header_offset": "2401"
+      },
+      "expanded": 8939,
+      "kind": "deflate",
+      "name": "Box.Shape.brp",
+      "role": "brep",
+      "stored": 755
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7771",
+        "crc32": "ccaee2a8",
+        "data_offset": "3245",
+        "header_offset": "3199"
+      },
+      "expanded": 8939,
+      "kind": "deflate",
+      "name": "Second.Shape.brp",
+      "role": "brep",
+      "stored": 731
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7833",
+        "crc32": "a1515e39",
+        "data_offset": "4021",
+        "header_offset": "3976"
+      },
+      "expanded": 8941,
+      "kind": "deflate",
+      "name": "Clone.Shape.brp",
+      "role": "brep",
+      "stored": 739
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7894",
+        "crc32": "535dde3f",
+        "data_offset": "4809",
+        "header_offset": "4760"
+      },
+      "expanded": 265,
+      "kind": "deflate",
+      "name": "Clone.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 138
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7959",
+        "crc32": "973cb35d",
+        "data_offset": "4995",
+        "header_offset": "4947"
+      },
+      "expanded": 13630,
+      "kind": "deflate",
+      "name": "Clone001.Shape.brp",
+      "role": "brep",
+      "stored": 946
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8023",
+        "crc32": "69e54fb7",
+        "data_offset": "5993",
+        "header_offset": "5941"
+      },
+      "expanded": 265,
+      "kind": "deflate",
+      "name": "Clone001.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 138
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8091",
+        "crc32": "e9bcfab6",
+        "data_offset": "6179",
+        "header_offset": "6131"
+      },
+      "expanded": 18481,
+      "kind": "deflate",
+      "name": "Clone002.Shape.brp",
+      "role": "brep",
+      "stored": 1259
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8155",
+        "crc32": "83216799",
+        "data_offset": "7490",
+        "header_offset": "7438"
+      },
+      "expanded": 363,
+      "kind": "deflate",
+      "name": "Clone002.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 164
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part",
+    "object count=5",
+    "physical ledger spans=64 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

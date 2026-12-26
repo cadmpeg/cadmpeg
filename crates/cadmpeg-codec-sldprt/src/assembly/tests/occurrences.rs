@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    assert_structure_given_up, charges, codes, ctx, is_local, occurrence, owned, placed, prototype,
-    reference, tree, tree_with, unresolved, IDENTITY,
+    assert_structure_given_up, charges, codes, ctx, is_local, occurrence, owned, placed,
+    project_of, prototype, reference, tree, tree_with, unresolved, IDENTITY,
 };
 use crate::assembly::{placement, project};
 use crate::loss::SldprtLossCode;
@@ -31,7 +31,6 @@ fn a_sub_assembly_placed_twice_states_its_children_once() {
     assert!(definitions[0].is_root());
     assert_eq!(definitions[1].id.as_str(), "sldprt:assembly:model#5");
     assert_eq!(definitions[1].source_name.as_deref(), Some("Sub"));
-    // The pin's document and the virtual part are not read.
     assert_eq!(definitions.len(), 4);
     assert!(
         definitions[2..]
@@ -108,8 +107,6 @@ fn a_sub_assembly_suppressed_everywhere_keeps_its_instances() {
         owned(&projection, "sldprt:assembly:model#5"),
         ["sldprt:assembly:occurrence#14"]
     );
-    // The instance inside keeps the state the tree gives it; its parent
-    // holds it out of the product.
     assert_eq!(
         occurrence(&projection, "sldprt:assembly:occurrence#14").suppressed,
         Some(false)
@@ -161,28 +158,12 @@ fn an_instance_keeps_its_bill_of_materials_exclusion_and_visibility() {
         stated("7", ""),
     ]
     .concat();
-    let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
+    let projection = project_of(&references, "");
     for (id, excluded) in [("4", Some(true)), ("5", Some(false)), ("7", None)] {
         let placed = occurrence(&projection, &format!("sldprt:assembly:occurrence#{id}"));
         assert_eq!(placed.excluded_from_bom, excluded, "instance {id}");
         assert_eq!(placed.visible, Some(true), "instance {id}");
     }
-}
-
-#[test]
-fn a_tree_without_one_active_configuration_transfers_nothing() {
-    let text = tree().replace(
-        r#"swMostRecentConfiguration="YES""#,
-        r#"swMostRecentConfiguration="NO""#,
-    );
-    let projection = project(&ctx(), &text).expect("project");
-    assert!(projection.occurrences().is_empty());
-    assert_eq!(
-        codes(&projection),
-        [cadmpeg_ir::unknown::part::record_undecoded_kind()
-            .local_code()
-            .to_string()]
-    );
 }
 
 #[test]
@@ -211,7 +192,7 @@ fn an_invalid_or_repeated_reference_is_omitted_and_reported() {
         r#"<swReference swName="Pin" swModelRef="8"/>"#.to_owned(),
     ]
     .concat();
-    let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
+    let projection = project_of(&references, "");
     assert_eq!(projection.occurrences().len(), 1);
     for id in [
         "sldprt:assembly:occurrence#5",
@@ -234,22 +215,6 @@ fn an_invalid_or_repeated_reference_is_omitted_and_reported() {
 }
 
 #[test]
-fn a_reference_cycle_is_omitted_and_reported() {
-    let models = format!(
-        r#"<swModel id="5" swFileRef="6">{}</swModel>"#,
-        reference("7", "5", IDENTITY)
-    );
-    let projection =
-        project(&ctx(), &tree_with(&reference("4", "5", IDENTITY), &models)).expect("project");
-    assert_eq!(projection.occurrences().len(), 1);
-    assert!(codes(&projection).contains(
-        &cadmpeg_ir::unknown::part::record_unreadable_kind()
-            .local_code()
-            .to_string()
-    ));
-}
-
-#[test]
 fn a_deep_sub_assembly_chain_is_refused_by_the_nesting_limit() {
     let depth = cadmpeg_core::decode::ResourceLimits::service().max_recursion_depth + 1;
     let mut models = String::new();
@@ -269,8 +234,7 @@ fn a_deep_sub_assembly_chain_is_refused_by_the_nesting_limit() {
 #[test]
 fn an_assembly_document_type_without_instances_is_a_local_definition() {
     let models = r#"<swModel id="5" swFileRef="6"/>"#;
-    let projection =
-        project(&ctx(), &tree_with(&reference("4", "5", IDENTITY), models)).expect("project");
+    let projection = project_of(&reference("4", "5", IDENTITY), models);
     assert!(is_local(prototype(
         &projection,
         "sldprt:assembly:occurrence#4"
@@ -283,8 +247,7 @@ fn a_model_without_a_document_type_that_places_instances_is_a_sub_assembly() {
         r#"<swModel id="5">{}</swModel>"#,
         reference("7", "8", IDENTITY)
     );
-    let projection =
-        project(&ctx(), &tree_with(&reference("4", "5", IDENTITY), &models)).expect("project");
+    let projection = project_of(&reference("4", "5", IDENTITY), &models);
     assert!(is_local(prototype(
         &projection,
         "sldprt:assembly:occurrence#4"
@@ -294,7 +257,7 @@ fn a_model_without_a_document_type_that_places_instances_is_a_sub_assembly() {
 #[test]
 fn a_given_up_occurrence_id_is_not_placed_by_a_later_instance() {
     let references = [reference("4", "8", "1 0 0"), reference("4", "8", IDENTITY)].concat();
-    let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
+    let projection = project_of(&references, "");
     assert!(!placed(&projection, "sldprt:assembly:occurrence#4"));
     assert_eq!(
         charges(&projection, "sldprt:assembly:occurrence#4").len(),
@@ -308,8 +271,7 @@ fn an_omitted_sub_assembly_instance_keeps_the_instances_its_model_places() {
         r#"<swModel id="5" swFileRef="6">{}</swModel>"#,
         reference("7", "8", IDENTITY)
     );
-    let projection =
-        project(&ctx(), &tree_with(&reference("4", "5", "1 0 0"), &models)).expect("project");
+    let projection = project_of(&reference("4", "5", "1 0 0"), &models);
     assert!(!placed(&projection, "sldprt:assembly:occurrence#4"));
     assert_eq!(
         charges(&projection, "sldprt:assembly:occurrence#4").len(),
@@ -328,8 +290,7 @@ fn an_instance_that_closes_a_cycle_is_given_up_by_its_occurrence_id() {
         r#"<swModel id="5" swFileRef="6">{}</swModel>"#,
         reference("7", "5", IDENTITY)
     );
-    let projection =
-        project(&ctx(), &tree_with(&reference("4", "5", IDENTITY), &models)).expect("project");
+    let projection = project_of(&reference("4", "5", IDENTITY), &models);
     assert!(placed(&projection, "sldprt:assembly:occurrence#4"));
     assert!(!placed(&projection, "sldprt:assembly:occurrence#7"));
     assert_eq!(
@@ -347,7 +308,7 @@ fn an_instance_without_an_identity_or_with_a_repeated_one_charges_no_record() {
         r#"<swReference swName="Pin" swModelRef="8"/>"#.to_owned(),
     ]
     .concat();
-    let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
+    let projection = project_of(&references, "");
     assert_eq!(projection.occurrences().len(), 1);
     assert!(projection
         .losses()

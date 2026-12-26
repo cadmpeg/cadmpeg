@@ -25,8 +25,6 @@ pub(crate) fn definition(definition: &str) -> ProductDefinitionId {
     )
 }
 
-/// The root definition: the stage the root layer stack composes, which
-/// places the root prims.
 pub(crate) fn stage() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "root"),
@@ -34,8 +32,6 @@ pub(crate) fn stage() -> ProductDefinitionId {
     )
 }
 
-/// The definition of the document an external arc names: `asset`, and the
-/// prim inside it the arc targets.
 pub(crate) fn external_definition(asset: &str, prim_path: Option<&str>) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "external"),
@@ -50,7 +46,6 @@ pub(crate) fn occurrence(path: &str) -> OccurrenceId {
     )
 }
 
-/// The occurrence of external arc `ordinal` of the prim at `path`.
 pub(crate) fn external_occurrence(path: &str, ordinal: usize) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "occurrence"),
@@ -100,7 +95,6 @@ pub(crate) fn tessellation(definition: &str) -> TessellationId {
     )
 }
 
-/// Curve `ordinal` of the batch of `definition`.
 pub(crate) fn curve(definition: &str, ordinal: usize) -> CurveId {
     CurveId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "curve"),
@@ -115,7 +109,6 @@ pub(crate) fn edge(definition: &str, ordinal: usize) -> EdgeId {
     )
 }
 
-/// Vertex `end` (0 or 1) of curve `ordinal`.
 pub(crate) fn vertex(definition: &str, ordinal: usize, end: usize) -> VertexId {
     VertexId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "vertex"),
@@ -130,15 +123,18 @@ pub(crate) fn point(definition: &str, ordinal: usize, end: usize) -> PointId {
     )
 }
 
-/// The asset of the image with identity `identity`.
-pub(crate) fn asset(identity: &str) -> cadmpeg_ir::assets::AssetId {
+pub(crate) fn asset(name: &str, ordinal: usize) -> cadmpeg_ir::assets::AssetId {
+    let name = key(name);
     cadmpeg_ir::assets::AssetId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "asset"),
-        key(identity),
+        if ordinal == 0 {
+            name
+        } else {
+            name.colon(ordinal)
+        },
     )
 }
 
-/// The appearance of the material prim at `path`.
 pub(crate) fn appearance(path: &str) -> AppearanceId {
     AppearanceId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "appearance"),
@@ -146,8 +142,6 @@ pub(crate) fn appearance(path: &str) -> AppearanceId {
     )
 }
 
-/// The binding of the material of the geometry subset at `subset` of
-/// definition `definition`.
 pub(crate) fn subset_binding(definition: &str, subset: &str) -> AppearanceBindingId {
     AppearanceBindingId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "subset-binding"),
@@ -162,8 +156,6 @@ pub(crate) fn appearance_binding(definition: &str) -> AppearanceBindingId {
     )
 }
 
-/// The key of record `ordinal` of group `group` of the B-rep of a
-/// definition.
 fn brep_key(definition: &str, group: &str, ordinal: usize) -> IdentityKey {
     key(definition).colon(key(group)).colon(ordinal)
 }
@@ -196,7 +188,6 @@ pub(crate) mod brep {
         )
     }
 
-    /// A 3D curve of catalog `catalog` (`analytic` or `nurbs`).
     pub(crate) fn curve(definition: &str, catalog: &str, curve: usize) -> CurveId {
         CurveId::compose(
             &cadmpeg_ir::identity_namespace!("usd", "stage", "curve"),
@@ -225,7 +216,6 @@ pub(crate) mod brep {
         )
     }
 
-    /// The pcurve of pole `pole` of loop `loop_`.
     pub(crate) fn pole_pcurve(definition: &str, loop_: usize, pole: usize) -> PcurveId {
         PcurveId::compose(
             &cadmpeg_ir::identity_namespace!("usd", "stage", "pcurve"),
@@ -269,7 +259,6 @@ pub(crate) mod brep {
     }
 }
 
-/// The joint of the joint prim at `path`.
 pub(crate) fn joint(path: &str) -> cadmpeg_ir::products::JointId {
     cadmpeg_ir::products::JointId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "joint"),
@@ -277,8 +266,6 @@ pub(crate) fn joint(path: &str) -> cadmpeg_ir::products::JointId {
     )
 }
 
-/// The design joint feature of the joint prim at `path`: it restates the
-/// joint of [`joint`] under its id.
 pub(crate) fn joint_feature(path: &str) -> cadmpeg_ir::design::ids::FeatureId {
     cadmpeg_ir::design::ids::FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "joint"),
@@ -286,7 +273,6 @@ pub(crate) fn joint_feature(path: &str) -> cadmpeg_ir::design::ids::FeatureId {
     )
 }
 
-/// The unordered group of the stage's joint features.
 pub(crate) fn joint_group() -> cadmpeg_ir::design::ids::ContainerId {
     cadmpeg_ir::design::ids::ContainerId::from(cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "container"),
@@ -294,7 +280,6 @@ pub(crate) fn joint_group() -> cadmpeg_ir::design::ids::ContainerId {
     ))
 }
 
-/// The physical material of the material prim at `path`.
 pub(crate) fn physical_material(path: &str) -> cadmpeg_ir::ids::PhysicalMaterialId {
     cadmpeg_ir::ids::PhysicalMaterialId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "physical-material"),
@@ -302,7 +287,6 @@ pub(crate) fn physical_material(path: &str) -> cadmpeg_ir::ids::PhysicalMaterial
     )
 }
 
-/// The mass properties of the prim or definition `key`.
 pub(crate) fn mass_properties(path: &str) -> cadmpeg_ir::ids::MassPropertiesId {
     cadmpeg_ir::ids::MassPropertiesId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "mass"),
@@ -338,7 +322,6 @@ pub(crate) fn physics_scene(path: &str) -> cadmpeg_ir::ids::PhysicsSceneId {
     )
 }
 
-/// The settings of applied schema `schema` on the prim at `path`.
 pub(crate) fn solver_settings(path: &str, schema: &str) -> cadmpeg_ir::ids::SolverSettingsId {
     cadmpeg_ir::ids::SolverSettingsId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "solver-settings"),

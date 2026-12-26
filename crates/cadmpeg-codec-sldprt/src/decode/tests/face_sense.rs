@@ -8,8 +8,8 @@ use cadmpeg_ir::topology::Sense;
 
 use super::vertex_loop::two_loop_face_nodes;
 use crate::test_support::container::{make_block, outer_header};
-use crate::test_support::parasolid::sequence::{sequence_of, F};
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
 
 #[test]
 fn node_sequence_face_sense_reaches_cadir() {

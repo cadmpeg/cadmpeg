@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design parameter frames through the full decode.
 
-use std::io::{Cursor, Write};
-
 use super::decode;
-use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::zip_fixture::design_stream_archive;
 
-/// A compact null-owner parameter frame decodes through the full decode as a
-/// parameter without an owner binding, and its set trailer byte 3 reports the
-/// uninterpreted-flag loss.
-#[test]
-fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
+pub(super) fn parameter_design_archive(frame: &[u8], record_index: u64) -> Vec<u8> {
     const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
-    let target = 19u32;
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            TAIL_TYPE_GUID,
+            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
+            3,
+            "CommonData",
+            &[record_index],
+        )],
+        &[],
+    );
+    design_stream_archive(
+        "FusionAssetName[Active]/Design1/BulkStream.dat",
+        frame,
+        &metadata,
+    )
+}
+
+pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3u32.to_le_bytes());
     frame.extend_from_slice(b"372");
@@ -30,48 +41,35 @@ fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
     frame.extend_from_slice(&[0, 1]);
     frame.extend_from_slice(&target.to_le_bytes());
     frame.extend_from_slice(&[0; 6]);
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            TAIL_TYPE_GUID,
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[u64::from(target)],
-        )],
-        &[],
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-        zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-            .unwrap();
-        zip.write_all(&payload).unwrap();
-    }
-    let decoded = decode(zip.finish().unwrap().into_inner());
+    frame
+}
+
+/// A compact null-owner parameter frame decodes through the full decode as a
+/// parameter without an owner, which its trailer byte 3 states.
+#[test]
+fn a_compact_parameter_with_the_fourth_flag_has_no_owner() {
+    let decoded = decode(parameter_design_archive(&compact_null_owner_frame(19), 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
         panic!("expected the one null-owner parameter");
     };
     assert_eq!(parameter.name(), "d87");
     assert_eq!(parameter.owner_record_index(), None);
+    assert!(parameter.flags().detached);
     let losses = &decoded.report().losses;
-    assert!(losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::ParameterTrailerFlagUninterpreted.kind()
-    }));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::F3dLossCode::ParameterOwnerUnstored.kind()));
+    for code in [
+        crate::loss::F3dLossCode::ParameterTrailerFlagUninterpreted,
+        crate::loss::F3dLossCode::ParameterOwnerUnstored,
+    ] {
+        assert!(losses.iter().all(|loss| loss.code != code.kind()));
+    }
     assert!(!losses
         .iter()
         .any(crate::test_support::parameter_frame_given_up));
 }
 
-/// A discriminated parameter frame that sets the header flag decodes through
-/// the full decode and reports the uninterpreted header flag.
 #[test]
 fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
-    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let mut frame = crate::design::test_support::parameter_record(
         None,
         "2.50 mm",
@@ -84,25 +82,7 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
     frame[22..26].copy_from_slice(&6u32.to_le_bytes());
     let expression_end = 36 + 4 + 2 * "2.50 mm".len();
     frame.splice(expression_end..expression_end + 9, [0; 10]);
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            TAIL_TYPE_GUID,
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-        zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-            .unwrap();
-        zip.write_all(&payload).unwrap();
-    }
-    let decoded = decode(zip.finish().unwrap().into_inner());
+    let decoded = decode(parameter_design_archive(&frame, 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
         panic!("expected the one Thickness parameter");
@@ -118,21 +98,15 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
         .any(crate::test_support::parameter_frame_given_up));
 }
 
-/// A wide parameter frame that sets the header flag, or the first or the
-/// fourth flag byte of its trailer, decodes through the full decode and reports
-/// the flag.
 #[test]
 fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     use crate::loss::F3dLossCode::{
         ParameterHeaderFlagUninterpreted as Header, ParameterTrailerFlagUninterpreted as Trailer,
     };
-    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let first = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
-    let fourth = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
     for (kind, owner, header_flag, trailer, code) in [
         ("Thickness", None, 1, [0; 11], Header),
         ("TangencyWeight", Some(0x5d), 0, first, Trailer),
-        ("Linear Dimension-2", None, 0, fourth, Trailer),
     ] {
         let mut frame =
             crate::design::test_support::parameter_record(owner, "1", kind, None, "d4", 1.0);
@@ -141,25 +115,7 @@ fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
         frame.splice(22..22, [0; 4]);
         let expression_end = if owner.is_some() { 50 } else { 40 } + 4 + 2;
         frame.splice(expression_end..expression_end + 9, trailer);
-        let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-            &[(
-                TAIL_TYPE_GUID,
-                "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-                3,
-                "CommonData",
-                &[19],
-            )],
-            &[],
-        );
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        write_synthetic_manifests(&mut zip, stored);
-        for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-            zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-                .unwrap();
-            zip.write_all(&payload).unwrap();
-        }
-        let decoded = decode(zip.finish().unwrap().into_inner());
+        let decoded = decode(parameter_design_archive(&frame, 19));
         let native = f3d_native(decoded.ir());
         let [parameter] = native.design_parameters.as_slice() else {
             panic!("expected the one {kind} parameter");
@@ -182,12 +138,8 @@ fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     }
 }
 
-/// A discriminated parameter frame whose ten-byte trailer sets the second
-/// flag byte decodes through the full decode as driven and reports the
-/// driven-flag reading.
 #[test]
 fn ten_byte_trailer_driven_flag_reports_its_reading() {
-    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let mut frame = crate::design::test_support::parameter_record(
         Some(0x5d),
         "1",
@@ -201,25 +153,7 @@ fn ten_byte_trailer_driven_flag_reports_its_reading() {
         expression_end..expression_end + 9,
         [0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
     );
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            TAIL_TYPE_GUID,
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-        zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-            .unwrap();
-        zip.write_all(&payload).unwrap();
-    }
-    let decoded = decode(zip.finish().unwrap().into_inner());
+    let decoded = decode(parameter_design_archive(&frame, 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
         panic!("expected the one driven parameter");
@@ -408,9 +342,6 @@ fn derived_instance_with_unresolved_sources_keeps_a_neutral_component_selection(
     }
 }
 
-/// A commented document parameter keeps its comment through a source-less
-/// write in the comment discriminated form, a decode, a second write and a
-/// second decode.
 #[test]
 fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -434,25 +365,25 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
     }
 
     let mut source = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#0".into(),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 700,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::User {
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::User {
                 source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-                family_discriminator: Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                family_discriminator: Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             },
             expression: "12 mm".into(),
             expression_offset: 36,
             source_kind_offset: 70,
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 110,
             }),
@@ -463,7 +394,7 @@ fn commented_document_parameter_keeps_its_comment_through_a_rewrite() {
         },
     )
     .unwrap()
-    .with_comment(Some(crate::records::identity::RecordedValue {
+    .with_comment(Some(cadmpeg_f3d_native::records::identity::RecordedValue {
         value: COMMENT.into(),
         offset: 30,
     }))

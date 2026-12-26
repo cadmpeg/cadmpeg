@@ -8,25 +8,17 @@ use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use super::node::{Node, NodeKind};
 use super::{PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind};
 
-/// Unit-length and orthogonality bound of a stored work-geometry frame.
-const EPS_WORK_GEOMETRY_FRAME: f64 = 1.0e-10;
-
-/// Internal centimetres to model millimetres.
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
-/// Native family of a work axis whose stored span admits no direction.
 pub(crate) const AXIS_NATIVE_KIND: &str = "WorkAxis";
-/// Native family of a work point whose stored origin is not finite.
 pub(crate) const POINT_NATIVE_KIND: &str = "WorkPoint";
-/// Native family of a user coordinate system whose stored axes admit no frame.
 pub(crate) const FRAME_NATIVE_KIND: &str = "UserCoordinateSystem";
 
-/// The model-space position of a stored centimetre triple.
 fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(
         origin[0].get() * CENTIMETRE_TO_MILLIMETRE,
@@ -35,9 +27,6 @@ fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     ))
 }
 
-/// The model-space axis of a work-axis record: the line through `origin`
-/// along `span`, converted from centimetres to millimetres. A zero span
-/// admits no direction.
 pub(crate) fn axis(origin: &[FiniteReal; 3], span: &[FiniteReal; 3]) -> Option<AxisValue> {
     let direction = UnitVector3::normalized(Vector3::from(span.map(FiniteReal::get)))?;
     Some(AxisValue {
@@ -46,7 +35,6 @@ pub(crate) fn axis(origin: &[FiniteReal; 3], span: &[FiniteReal; 3]) -> Option<A
     })
 }
 
-/// The model-space position of a work-point record.
 pub(crate) fn point(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     position(origin)
 }
@@ -88,24 +76,17 @@ pub(crate) fn frame<'a>(
         return None;
     }
     let [x, y, z] = [axes[0].direction, axes[1].direction, axes[2].direction];
-    let (xv, yv, zv) = (Vector3::from(x), Vector3::from(y), Vector3::from(z));
-    if xv.dot(yv).abs() > EPS_WORK_GEOMETRY_FRAME
-        || yv.dot(zv).abs() > EPS_WORK_GEOMETRY_FRAME
-        || zv.dot(xv).abs() > EPS_WORK_GEOMETRY_FRAME
-        || xv.cross(yv).dot(zv) < 1.0 - EPS_WORK_GEOMETRY_FRAME
-    {
-        return None;
-    }
-    Some(FrameValue {
+    let frame = FrameValue {
         origin: points[0],
         x_axis: x,
         y_axis: y,
         z_axis: z,
-    })
+    };
+    frame
+        .is_orthonormal(&Tolerances::default())
+        .then_some(frame)
 }
 
-/// One loss per history work axis, work point, or user coordinate system
-/// that stays native.
 pub(crate) fn native_losses(nodes: &[Node]) -> Vec<LossNote> {
     nodes
         .iter()

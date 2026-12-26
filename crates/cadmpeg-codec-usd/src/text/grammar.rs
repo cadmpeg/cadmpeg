@@ -6,6 +6,7 @@
 //! follow §2.1: inline, single-line, and multiline.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::hex_value;
 use cadmpeg_core::CodecError;
 
 use super::syntax::{
@@ -82,19 +83,12 @@ fn is_keyword(word: &str) -> bool {
     KEYWORDS.contains(&word)
 }
 
-/// The character that, with the decimal index after it, stands for an
-/// attribute value held beside the text of a written layer
-/// ([`parse_written_layer`]). No USDA token holds it.
 pub(crate) const STORED: char = '\u{3}';
 
-/// Parses one whole layer. The header line is consumed as text; the caller
-/// classifies it.
 pub(crate) fn parse_layer(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Layer, CodecError> {
     parse_written_layer(ctx, bytes, Vec::new())
 }
 
-/// Parses a layer as [`parse_layer`] does, where an attribute value of
-/// [`STORED`] and the index `index` is `stored[index]`.
 pub(crate) fn parse_written_layer(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -121,17 +115,12 @@ struct Parser<'c, 'a, 't> {
     text: &'t str,
     bytes: &'t [u8],
     pos: usize,
-    /// The values [`STORED`] stands for, each taken when read.
     stored: Vec<Option<Value>>,
 }
 
 type Parsed<T> = Result<T, CodecError>;
 
 impl<'t> Parser<'_, '_, 't> {
-    // ----------------------------------------------------------------------
-    // Diagnostics
-    // ----------------------------------------------------------------------
-
     fn fail<T>(&self, expected: &str) -> Parsed<T> {
         Err(self.error_at(self.pos, expected))
     }
@@ -149,10 +138,6 @@ impl<'t> Parser<'_, '_, 't> {
             "usda: line {line} column {column}: expected {expected}"
         ))
     }
-
-    // ----------------------------------------------------------------------
-    // Characters and padding (§2.1 to §2.3)
-    // ----------------------------------------------------------------------
 
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.pos).copied()
@@ -201,7 +186,6 @@ impl<'t> Parser<'_, '_, 't> {
         matches!(byte, b'\n' | b'\r')
     }
 
-    /// Consumes one block comment when one starts here.
     fn block_comment(&mut self) -> Parsed<bool> {
         if !self.starts_with("/*") {
             return Ok(false);
@@ -217,7 +201,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// Consumes one line comment when one starts here.
     fn line_comment(&mut self) -> bool {
         if self.peek() == Some(b'#') || self.starts_with("//") {
             while let Some(byte) = self.peek() {
@@ -274,7 +257,6 @@ impl<'t> Parser<'_, '_, 't> {
         self.skip_inline()
     }
 
-    /// `=` with optional inline padding on each side.
     fn assignment(&mut self) -> Parsed<()> {
         self.skip_inline()?;
         self.require(b'=', "`=`")?;
@@ -313,15 +295,10 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    // ----------------------------------------------------------------------
-    // Words and identifiers (§2.4, §2.5)
-    // ----------------------------------------------------------------------
-
     fn next_char(&self) -> Option<char> {
         self.rest().chars().next()
     }
 
-    /// The UTF-8 identifier starting here, without consuming it.
     fn peek_identifier(&self) -> Option<&'t str> {
         let rest = self.rest();
         let mut chars = rest.char_indices();
@@ -345,7 +322,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// Whether `keyword` starts here as a whole word.
     fn at_keyword(&self, keyword: &str) -> bool {
         self.peek_identifier() == Some(keyword)
     }
@@ -367,7 +343,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// An identifier that is not a keyword.
     fn keywordless_identifier(&mut self, expected: &str) -> Parsed<&'t str> {
         match self.peek_identifier() {
             Some(word) if !is_keyword(word) => {
@@ -412,10 +387,6 @@ impl<'t> Parser<'_, '_, 't> {
     fn slice(&self, start: usize) -> &'t str {
         self.text.get(start..self.pos).unwrap_or("")
     }
-
-    // ----------------------------------------------------------------------
-    // Literals (§2.6 to §2.9)
-    // ----------------------------------------------------------------------
 
     fn at_number(&self) -> bool {
         match self.peek() {
@@ -628,10 +599,6 @@ impl<'t> Parser<'_, '_, 't> {
         Ok(path)
     }
 
-    // ----------------------------------------------------------------------
-    // Values (§7.1)
-    // ----------------------------------------------------------------------
-
     fn typed_value(&mut self) -> Parsed<Value> {
         if self.at_number() {
             return Ok(Value::Number(self.number()?));
@@ -658,7 +625,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// The held value that [`STORED`] and its index stand for.
     fn stored_value(&mut self) -> Parsed<Value> {
         let start = self.pos;
         self.advance(1);
@@ -672,8 +638,6 @@ impl<'t> Parser<'_, '_, 't> {
         value.ok_or_else(|| self.error_at(start, "a held value"))
     }
 
-    /// An item inside a tuple or list: an atomic value or a nested tuple or
-    /// list.
     fn item_value(&mut self, lists: bool) -> Parsed<Value> {
         match self.peek() {
             Some(b'(') => self.tuple(),
@@ -731,31 +695,27 @@ impl<'t> Parser<'_, '_, 't> {
     fn statement_sequence<T>(
         &mut self,
         close: u8,
-        mut item: impl FnMut(&mut Self) -> Parsed<T>,
+        item: impl FnMut(&mut Self) -> Parsed<T>,
     ) -> Parsed<Vec<T>> {
-        self.skip_multiline()?;
-        let mut items = Vec::new();
-        if self.peek() == Some(close) {
-            self.advance(1);
-            return Ok(items);
-        }
-        loop {
-            items.push(item(self)?);
-            let separated = self.statement_separator()?;
-            self.skip_multiline()?;
-            if self.eat(close) {
-                return Ok(items);
-            }
-            if !separated {
-                return self.fail("a line end or `;` between statements");
-            }
-        }
+        let missing = "a line end or `;` between statements";
+        self.separated_items(close, Self::statement_separator, missing, item)
     }
 
     /// A comma list of `item` up to `close`, inside an opened bracket (§3.4).
     fn comma_list<T>(
         &mut self,
         close: u8,
+        item: impl FnMut(&mut Self) -> Parsed<T>,
+    ) -> Parsed<Vec<T>> {
+        let missing = "`,` between list items";
+        self.separated_items(close, Self::list_separator, missing, item)
+    }
+
+    fn separated_items<T>(
+        &mut self,
+        close: u8,
+        separator: fn(&mut Self) -> Parsed<bool>,
+        missing: &'static str,
         mut item: impl FnMut(&mut Self) -> Parsed<T>,
     ) -> Parsed<Vec<T>> {
         self.skip_multiline()?;
@@ -765,13 +725,13 @@ impl<'t> Parser<'_, '_, 't> {
         }
         loop {
             items.push(item(self)?);
-            let separated = self.list_separator()?;
+            let separated = separator(self)?;
             self.skip_multiline()?;
             if self.eat(close) {
                 return Ok(items);
             }
             if !separated {
-                return self.fail("`,` between list items");
+                return self.fail(missing);
             }
         }
     }
@@ -815,7 +775,6 @@ impl<'t> Parser<'_, '_, 't> {
         })
     }
 
-    /// An optional `[]` after a type name.
     fn array_marker(&mut self) -> Parsed<bool> {
         let start = self.pos;
         self.skip_inline()?;
@@ -829,8 +788,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// Source text of a balanced bracket group, for spline and array-edit
-    /// values that the model keeps as text.
     fn balanced_text(&mut self, open: u8, close: u8) -> Parsed<String> {
         let start = self.pos;
         self.require(open, "an opening bracket")?;
@@ -855,10 +812,6 @@ impl<'t> Parser<'_, '_, 't> {
         Ok(self.slice(start).to_owned())
     }
 
-    // ----------------------------------------------------------------------
-    // Metadata (§4)
-    // ----------------------------------------------------------------------
-
     fn metadata_block(
         &mut self,
         mut item: impl FnMut(&mut Self) -> Parsed<MetaItem>,
@@ -876,8 +829,6 @@ impl<'t> Parser<'_, '_, 't> {
         })
     }
 
-    /// `None`, a dictionary, or a typed value: the right side of a generic
-    /// key-value item.
     fn generic_meta_value(&mut self) -> Parsed<MetaValue> {
         if self.eat_keyword("None") {
             Ok(MetaValue::None)
@@ -888,7 +839,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// `None` or a list value: the right side of a generic list-op item.
     fn list_op_value(&mut self) -> Parsed<MetaValue> {
         if self.eat_keyword("None") {
             Ok(MetaValue::None)
@@ -1000,7 +950,6 @@ impl<'t> Parser<'_, '_, 't> {
         })
     }
 
-    /// An optional `( offset = n; scale = n )` block.
     fn layer_offsets(&mut self) -> Parsed<(Option<Number>, Option<Number>)> {
         let start = self.pos;
         self.skip_inline()?;
@@ -1215,7 +1164,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// `None`, one path reference, or a bracketed list of them.
     fn path_list(&mut self) -> Parsed<PathList> {
         if self.eat_keyword("None") {
             return Ok(PathList::None);
@@ -1237,10 +1185,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
         Ok(vec![self.string()?])
     }
-
-    // ----------------------------------------------------------------------
-    // Layer and prims (§3, §5)
-    // ----------------------------------------------------------------------
 
     fn layer(&mut self) -> Parsed<Layer> {
         if self.peek() != Some(b'#') {
@@ -1393,8 +1337,6 @@ impl<'t> Parser<'_, '_, 't> {
         }
     }
 
-    /// A `reorder nameChildren` or `reorder properties` statement. Returns
-    /// false, consuming nothing, when `reorder` starts a list-op property.
     fn order_statement(&mut self, body: &mut PrimBody) -> Parsed<bool> {
         let start = self.pos;
         self.require_keyword("reorder")?;
@@ -1451,10 +1393,6 @@ impl<'t> Parser<'_, '_, 't> {
             });
         }
     }
-
-    // ----------------------------------------------------------------------
-    // Properties (§6)
-    // ----------------------------------------------------------------------
 
     fn property_spec(&mut self) -> Parsed<PropertySpec> {
         let offset = self.pos;
@@ -1686,7 +1624,7 @@ fn unescape(raw: &str) -> Option<String> {
             b'x' => {
                 let mut value = 0_u16;
                 for _ in 0..2 {
-                    match bytes.get(index).and_then(|digit| hex_digit(*digit)) {
+                    match bytes.get(index).and_then(|digit| hex_value(*digit)) {
                         Some(digit) => {
                             value = value * 16 + u16::from(digit);
                             index += 1;
@@ -1716,25 +1654,13 @@ fn unescape(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// The occurrences of `needle` in `haystack`.
 fn memchr_count(haystack: &[u8], needle: u8) -> usize {
     haystack.split(|byte| *byte == needle).count() - 1
-}
-
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
 mod tests;
 
-/// The shape of a list item that packs: a number, a tuple of numbers, or a
-/// tuple of equal tuples of numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ItemShape {
     Scalar,
@@ -1752,7 +1678,6 @@ impl ItemShape {
     }
 }
 
-/// The shape and numbers of an item that packs.
 fn packable(value: &Value) -> Option<(ItemShape, Vec<Number>)> {
     let numbers = |items: &[Value]| -> Option<Vec<Number>> {
         items
@@ -1786,9 +1711,6 @@ fn packable(value: &Value) -> Option<(ItemShape, Vec<Number>)> {
     }
 }
 
-/// The items of a list, packed while every item is a number or a tuple of
-/// numbers of one shape. While every number is an integer literal, both
-/// its exact integer and its binary64 value are kept.
 #[derive(Default)]
 struct Packer {
     shape: Option<ItemShape>,
@@ -1816,7 +1738,6 @@ impl Packer {
         }
     }
 
-    /// The items pushed so far as values.
     fn unpacked(&mut self) -> Vec<Value> {
         let Some(shape) = self.shape else {
             return Vec::new();

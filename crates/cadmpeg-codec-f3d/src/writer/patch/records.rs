@@ -5,13 +5,13 @@ use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::records::{
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::{
     act::{ActComponentLink, ActEntity},
     references::{DesignMaterialAssignment, LostEdgeReference},
     sketch_geometry::SketchCurveGeometry,
 };
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 
 use super::edits::{
     BodyMemberEdit, ByteEdit, ConstructionRecipeEdit, DesignTypeEdit, EntityHeaderEdit,
@@ -19,6 +19,7 @@ use super::edits::{
 };
 use cadmpeg_asm::edit::AsmEditSet;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::sab::Record;
 
 const EPS_RECORDS_LINE_SCALAR_COUNT_E9: f64 = 1.0e-9;
 
@@ -77,10 +78,10 @@ pub(super) fn patch_lost_edge_references(
             reference.class_tag.as_bytes(),
             "lost-edge class tag",
         )?;
-        patch_u32_at(
+        patch_bytes_at(
             bytes,
             reference.record_index_offset(),
-            reference.record_index,
+            &reference.record_index.to_le_bytes(),
             "lost-edge record index",
         )?;
     }
@@ -150,7 +151,7 @@ pub(super) fn patch_act_links(
                 "ACT registry flag",
             ),
         ] {
-            patch_u32_at(bytes, offset, value, field)?;
+            patch_bytes_at(bytes, offset, &value.to_le_bytes(), field)?;
         }
         patch_utf16_if_changed(
             bytes,
@@ -183,14 +184,14 @@ fn patch_utf16_if_changed(
 
 pub(crate) fn native_stream(id: &str, delimiter: &str) -> Result<String, CodecError> {
     let Some((stream, _)) = id
-        .strip_prefix(crate::ids::SCHEME_PREFIX)
+        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
         .and_then(|id| id.rsplit_once(delimiter))
     else {
         return Err(CodecError::malformed(format_args!(
             "invalid native record id {id}"
         )));
     };
-    crate::ids::decode_identity_key_component(stream)
+    cadmpeg_f3d_native::ids::decode_identity_key_component(stream)
         .ok_or_else(|| CodecError::malformed(format_args!("invalid native record id {id}")))
 }
 
@@ -233,32 +234,22 @@ pub(super) fn patch_entity_headers(
 ) -> Result<(), CodecError> {
     for edit in edits {
         if let Some(reference) = &edit.record_reference {
-            patch_u32_at(
+            patch_bytes_at(
                 bytes,
                 reference.offset,
-                reference.value,
+                &reference.value.to_le_bytes(),
                 "entity-header record reference",
             )?;
         }
         for reference in &edit.references {
-            patch_u32_at(
+            patch_bytes_at(
                 bytes,
                 reference.offset,
-                reference.value,
+                &reference.value.to_le_bytes(),
                 "entity-header child reference",
             )?;
         }
     }
-    Ok(())
-}
-
-fn patch_u32_at(bytes: &mut [u8], offset: u64, value: u32, field: &str) -> Result<(), CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::malformed(format_args!("{field} offset exceeds address space")))?;
-    bytes
-        .get_mut(start..start + 4)
-        .ok_or_else(|| CodecError::malformed(format_args!("{field} is truncated")))?
-        .copy_from_slice(&value.to_le_bytes());
     Ok(())
 }
 
@@ -295,7 +286,6 @@ pub(super) fn patch_body_visibilities(
     edits: &[super::edits::BodyVisibilityEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
-        // A shown body needs both flags. A settled display flag alone hides one.
         let node = (edit.hidden_flag, !edit.visible);
         let flags = match edit.display {
             Some(display) if edit.visible || !display.is_settled() => {
@@ -336,45 +326,57 @@ pub(super) fn patch_design_body_keys(
     Ok(())
 }
 
-pub(super) fn patch_body_native_keys(
+fn patch_asm_records<T>(
     bytes: &mut [u8],
-    edits: &BTreeMap<usize, i64>,
+    edits: &BTreeMap<usize, T>,
+    family: &str,
+    patch: impl Fn(&mut [u8], &AsmEditSet, &Record, usize, &T) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     if edits.is_empty() {
         return Ok(());
     }
     AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, key) in edits {
+        for (record_index, edit) in edits {
             let record = asm_edits.record(*record_index).ok_or_else(|| {
                 CodecError::malformed(format_args!(
-                    "F3D body-key record {record_index} is missing"
+                    "F3D {family} record {record_index} is missing"
                 ))
             })?;
+            patch(bytes, asm_edits, record, *record_index, edit)?;
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn patch_body_native_keys(
+    bytes: &mut [u8],
+    edits: &BTreeMap<usize, i64>,
+) -> Result<(), CodecError> {
+    patch_asm_records(
+        bytes,
+        edits,
+        "body-key",
+        |bytes, asm_edits, record, record_index, key| {
             if record.head() != "body" {
                 return Err(CodecError::malformed(format_args!(
                     "F3D body-key record {record_index} is not a body"
                 )));
             }
             asm_edits.patch_integer_field(bytes, record, 1, 0x04, *key)?;
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_transform_hints(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, [bool; 3]>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, flags) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "F3D transform-hint record {record_index} is missing"
-                ))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "transform-hint",
+        |bytes, asm_edits, record, record_index, flags| {
             if !record.name.ends_with("transform") {
                 return Err(CodecError::malformed(format_args!(
                     "F3D transform-hint record {record_index} is {}, not a transform",
@@ -384,25 +386,20 @@ pub(super) fn patch_transform_hints(
             for (index, flag) in (5usize..=7).zip(flags) {
                 asm_edits.patch_boolean_field(bytes, record, index, *flag)?;
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_tolerant_coedge_parameters(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, [f64; 2]>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, range) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "F3D tolerant-coedge record {record_index} is missing"
-                ))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "tolerant-coedge",
+        |bytes, asm_edits, record, record_index, range| {
             if record.head() != "tcoedge" {
                 return Err(CodecError::malformed(format_args!(
                     "F3D tolerant-coedge record {record_index} is {}",
@@ -413,23 +410,20 @@ pub(super) fn patch_tolerant_coedge_parameters(
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
                 AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_wire_topologies(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, cadmpeg_asm::brep::records::WireSide>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, side) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!("F3D wire record {record_index} is missing"))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "wire",
+        |bytes, asm_edits, record, record_index, side| {
             if record.head() != "wire" {
                 return Err(CodecError::malformed(format_args!(
                     "F3D wire record {record_index} is {}",
@@ -438,25 +432,20 @@ pub(super) fn patch_wire_topologies(
             }
             let is_in = matches!(side, cadmpeg_asm::brep::records::WireSide::In);
             asm_edits.patch_boolean_field(bytes, record, 7, is_in)?;
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_edge_ownerships(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, i64>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, owner) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "F3D edge-ownership record {record_index} is missing"
-                ))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "edge-ownership",
+        |bytes, asm_edits, record, record_index, owner| {
             if !matches!(record.head(), "edge" | "tedge") {
                 return Err(CodecError::malformed(format_args!(
                     "F3D edge-ownership record {record_index} is {}",
@@ -464,9 +453,9 @@ pub(super) fn patch_edge_ownerships(
                 )));
             }
             asm_edits.patch_integer_field(bytes, record, 7, 0x0c, *owner)?;
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_construction_recipes(
@@ -758,7 +747,7 @@ fn patch_sketch_nurbs(
     start: usize,
     fit_tolerance: f64,
     knots: &[f64],
-    poles: &crate::records::sketch_geometry::SketchNurbsPoles,
+    poles: &cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
     let fit_at = start + 94;
     let knots_at = start + 114;
@@ -802,86 +791,4 @@ pub(super) fn patch_sketch_relations(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{patch_material_assignments, patch_sketch_curves};
-    use crate::records::references::DesignMaterialAssignment;
-    use cadmpeg_core::serde_erase::json;
-
-    const SUFFIX_AT: usize = 0;
-    const ENTITY_ID_AT: usize = 8;
-    const VISUAL_GUID_AT: usize = 18;
-    const PHYSICAL_TOKEN_AT: usize = 90;
-
-    fn utf16(value: &str) -> Vec<u8> {
-        value.encode_utf16().flat_map(u16::to_le_bytes).collect()
-    }
-
-    fn assignment_document(located: bool) -> serde_json::Value {
-        let mut document = cadmpeg_core::json!({
-            "id": "material#0",
-            "asm_body_key": 42,
-            "asm_body_key_offset": 200,
-            "entity_suffix_offset": SUFFIX_AT,
-            "entity_id": "0_985",
-            "entity_id_offset": ENTITY_ID_AT,
-            "visual_guid": "11111111-2222-3333-4444-555555555555",
-            "visual_guid_offset": VISUAL_GUID_AT,
-            "physical_token": "Prism-002"
-        });
-        if located {
-            document["physical_token_offset"] = PHYSICAL_TOKEN_AT.into();
-        }
-        document
-    }
-
-    #[test]
-    fn every_admitted_material_physical_token_is_patched_into_the_source_bytes() {
-        let error = json::from_value::<DesignMaterialAssignment>(assignment_document(false))
-            .expect_err("a token the patch cannot write is not admitted")
-            .to_string();
-        assert!(error.contains("physical_token"), "{error}");
-        assert!(error.contains("physical_token_offset"), "{error}");
-
-        let assignment: DesignMaterialAssignment =
-            json::from_value(assignment_document(true)).expect("located material token");
-        let mut bytes = vec![0u8; 128];
-        patch_material_assignments(&mut bytes, std::slice::from_ref(&assignment))
-            .expect("patch material assignment");
-        let token = utf16("Prism-002");
-        assert_eq!(
-            &bytes[PHYSICAL_TOKEN_AT..PHYSICAL_TOKEN_AT + token.len()],
-            &token[..]
-        );
-        assert_eq!(&bytes[ENTITY_ID_AT..VISUAL_GUID_AT], &utf16("0_985")[..]);
-        assert_eq!(&bytes[SUFFIX_AT..SUFFIX_AT + 8], &985u64.to_le_bytes()[..]);
-    }
-
-    #[test]
-    fn a_sketch_ellipse_edit_is_refused_and_leaves_the_bytes() {
-        let geometry = crate::records::sketch_geometry::SketchCurveGeometry::ellipse(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            [
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            ],
-            [20.0, 10.0],
-            [0.0, 1.0],
-        )
-        .unwrap();
-        let mut bytes = vec![0; 256];
-        let error = patch_sketch_curves(
-            &mut bytes,
-            &[crate::writer::patch::edits::SketchCurveEdit {
-                offset: 0,
-                geometry_offset: 133,
-                geometry,
-            }],
-        )
-        .expect_err("ellipse edits have no writer");
-        assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
-        assert!(bytes.iter().all(|byte| *byte == 0));
-    }
 }

@@ -95,7 +95,6 @@ impl TryFrom<SchemaWire> for ParasolidDeltasSchema {
     }
 }
 
-/// One field of an instance event, read from the retained stream at extraction.
 struct OwnedField {
     inflated_offset: u64,
     byte_len: u64,
@@ -136,8 +135,6 @@ impl ParasolidDeltasSchema {
 }
 
 impl ParasolidDeltasInstance {
-    /// Locates `event` and projects its GROUP or REGION record family. The
-    /// typed field values are read and checked against `source` here.
     pub(super) fn from_owned(
         source: &[u8],
         ordinal: u32,
@@ -228,7 +225,6 @@ impl ParasolidDeltasInstance {
         Ok(())
     }
 
-    /// The offset after the identity, where the first field starts.
     fn fields_start(&self) -> Option<u64> {
         let identity_width = if u32::from(self.xmt) <= 32_767 { 2 } else { 4 };
         self.identity_offset.checked_add(identity_width)
@@ -283,9 +279,6 @@ impl ParasolidDeltasInstance {
         Ok(())
     }
 
-    // The schema is shared directly with the owner at extraction. Reopened source
-    // validation must re-read and compare every schema, including prefix declarations;
-    // a matching declaration hash alone does not authenticate a serialized plan.
     fn validate_source(
         &self,
         schema: &ParasolidDeltasSchema,
@@ -347,8 +340,6 @@ impl ParasolidDeltasInstance {
     }
 }
 
-/// The source projections with downstream readers use declared field names.
-/// BODY has no role projection: its values remain in the retained stream.
 fn project_record(schema: &ParasolidDeltasSchema, fields: &[OwnedField]) -> Option<RecordFamily> {
     let plan = &schema.definition;
     let region = plan.kind == 19
@@ -484,6 +475,7 @@ pub(in crate::native) fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_wire::with_member;
     use crate::test_support::with_decode_context;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_parasolid::test_support::owned_deltas;
@@ -512,9 +504,8 @@ mod tests {
                 ("stream_ordinal", cadmpeg_core::json!(2)),
                 ("variable_length", cadmpeg_core::json!(3)),
             ] {
-                let mut bad = wire.clone();
-                bad[key] = value;
-                let value: ParasolidDeltasInstance = json::from_value(bad).unwrap();
+                let value: ParasolidDeltasInstance =
+                    json::from_value(with_member(&wire, key, value)).unwrap();
                 assert!(value.validate(&schema).is_err());
             }
             let mut changed = bytes.clone();

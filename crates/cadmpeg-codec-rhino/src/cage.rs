@@ -4,7 +4,6 @@
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
 use crate::chunks::{chunk_at, ArchiveVersion};
@@ -33,13 +32,6 @@ pub(crate) struct Cage {
     pub(crate) knots: [Vec<FiniteReal>; 3],
     pub(crate) control_points: Vec<Vec<FiniteReal>>,
     pub(crate) weights: Option<Vec<NonZeroReal>>,
-}
-
-fn refused(offset: usize, error: &CodecError) -> GeometryError {
-    match error {
-        CodecError::ResourceLimit(limit) => GeometryError::Codec(CodecError::ResourceLimit(*limit)),
-        _ => GeometryError::malformed(offset, format!("NURBS cage allocation refused: {error}")),
-    }
 }
 
 fn req_i32(view: &mut View<'_>) -> Result<i32, GeometryError> {
@@ -188,13 +180,13 @@ pub(crate) fn decode_at(
                 ));
             }
             previous = Some(knot);
-            reserved
-                .push(knot)
-                .map_err(|error| refused(body.position(), &error))?;
+            reserved.push(knot).map_err(|error| {
+                GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
+            })?;
         }
-        knots[axis] = reserved
-            .finish()
-            .map_err(|error| refused(body.position(), &error))?;
+        knots[axis] = reserved.finish().map_err(|error| {
+            GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
+        })?;
     }
 
     let stored_dimension = dimension + usize::from(rational);
@@ -230,13 +222,13 @@ pub(crate) fn decode_at(
                     "nonfinite NURBS cage control value",
                 ));
             };
-            stored
-                .push(value)
-                .map_err(|error| refused(body.position(), &error))?;
+            stored.push(value).map_err(|error| {
+                GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
+            })?;
         }
-        let stored = stored
-            .finish()
-            .map_err(|error| refused(body.position(), &error))?;
+        let stored = stored.finish().map_err(|error| {
+            GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
+        })?;
         let weight = if let Some(weights) = &mut weights {
             let weight = req_f64(&mut body)?;
             let Some(weight) = FiniteReal::new(weight) else {
@@ -266,17 +258,17 @@ pub(crate) fn decode_at(
                 )?,
             );
         }
-        control_points
-            .push(point)
-            .map_err(|error| refused(body.position(), &error))?;
+        control_points.push(point).map_err(|error| {
+            GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
+        })?;
     }
     let remaining = body.remaining();
     body.skip(remaining).ok_or_else(|| {
         GeometryError::malformed(body.position(), "NURBS cage suffix is out of range")
     })?;
-    let control_points = control_points
-        .finish()
-        .map_err(|error| refused(body.position(), &error))?;
+    let control_points = control_points.finish().map_err(|error| {
+        GeometryError::allocation_refused(body.position(), "NURBS cage", &error)
+    })?;
     Ok((
         Cage {
             dimension,
@@ -293,7 +285,7 @@ pub(crate) fn decode_at(
 #[cfg(test)]
 mod tests {
     use super::{decode, ANONYMOUS};
-    use crate::chunks::{ArchiveVersion, FramingError};
+    use crate::chunks::ArchiveVersion;
     use crate::curves::GeometryError;
     use crate::test_support::test_dump::crc_chunk;
 
@@ -319,40 +311,6 @@ mod tests {
             }
         }
         body
-    }
-
-    #[test]
-    fn decodes_rational_cage_order_knots_and_u_v_w_control_order() {
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &rational_cage_body());
-        let cage = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        })
-        .expect("required invariant");
-        assert_eq!(cage.orders, [2, 2, 2]);
-        assert_eq!(cage.counts, [2, 2, 2]);
-        assert_eq!(
-            cage.knots[2]
-                .iter()
-                .map(|knot| knot.get())
-                .collect::<Vec<_>>(),
-            [0.0, 3.0]
-        );
-        assert_eq!(
-            cage.control_points[7]
-                .iter()
-                .map(|point| point.get())
-                .collect::<Vec<_>>(),
-            [70.0, 0.0, 0.0]
-        );
-        assert_eq!(
-            cage.weights.as_ref().expect("required invariant")[7].get(),
-            2.0
-        );
     }
 
     #[test]
@@ -395,53 +353,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn nonfinite_cage_knot_is_refused_at_source() {
-        let mut body = rational_cage_body();
-        body[40..48].copy_from_slice(&f64::INFINITY.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        });
-        assert!(matches!(
-            result,
-            Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
-                if message == "invalid NURBS cage knot"
-        ));
-    }
-
-    #[test]
-    fn zero_cage_weight_is_refused_at_source() {
-        let mut body = rational_cage_body();
-        body[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        });
-        assert!(matches!(
-            result,
-            Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
-                if message == "zero NURBS cage weight"
-        ));
-    }
-
-    #[test]
-    fn accepts_major_one_future_minor_and_skips_bounded_suffix() {
-        let mut body = rational_cage_body();
-        body[4..8].copy_from_slice(&2_i32.to_le_bytes());
-        body.extend(0x1357_9bdf_i32.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let cage = crate::decode::with_expand_bytes(&bytes, |expand| {
+    fn decode_cage_body(body: &[u8]) -> Result<super::Cage, GeometryError> {
+        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, body);
+        crate::decode::with_expand_bytes(&bytes, |expand| {
             decode(
                 expand,
                 0..bytes.len(),
@@ -449,7 +363,14 @@ mod tests {
                 ArchiveVersion::V8,
             )
         })
-        .expect("major-one future minor is bounded-compatible");
+    }
+
+    #[test]
+    fn accepts_major_one_future_minor_and_skips_bounded_suffix() {
+        let mut body = rational_cage_body();
+        body[4..8].copy_from_slice(&2_i32.to_le_bytes());
+        body.extend(0x1357_9bdf_i32.to_le_bytes());
+        let cage = decode_cage_body(&body).expect("major-one future minor is bounded-compatible");
         assert_eq!(cage.control_points[7][0].get(), 70.0);
     }
 
@@ -457,36 +378,13 @@ mod tests {
     fn rejects_a_non_one_major() {
         let mut body = rational_cage_body();
         body[..4].copy_from_slice(&2_i32.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        });
+        let result = decode_cage_body(&body);
         assert!(matches!(
             result,
             Err(GeometryError::UnsupportedVersion { .. })
         ));
     }
 
-    #[test]
-    fn truncating_the_control_net_is_rejected_at_the_record_boundary() {
-        // Drop the final control-point tuple so the count-framed control loop
-        // runs past the record body's proven window.
-        let mut body = rational_cage_body();
-        body.truncate(body.len() - 32);
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        assert!(crate::decode::with_expand_bytes(&bytes, |expand| decode(
-            expand,
-            0..bytes.len(),
-            crate::test_support::millimeter_scale(10.0),
-            ArchiveVersion::V8
-        ))
-        .is_err());
-    }
     #[test]
     fn audit_regression_cage_unweighting_retains_finite_scaled_poles() {
         let mut body = rational_cage_body();

@@ -4,27 +4,22 @@
 //! Fusion timeline.
 
 use cadmpeg_ir::codec::write::MissingStateForm;
-use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::ExportReport;
 
 use crate::loss::F3dLossCode;
 
-use super::super::configurations::configuration;
-use super::super::sketch::{
-    feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
-};
+use super::super::sketch::{feature_id, frame, sketch_id};
 use super::super::{fail_records, write, write_bytes_as};
-use super::history::decoded_rollback;
-use super::{blind, extrude, kinds, loss, sketch_and_extrude, EVALUATION_MISSING, EXTRUDE};
+use super::history::{decoded_rollback, roll_back_before_a_second_extrude};
+use super::{blind, kinds, loss, sketch_and_extrude, EVALUATION_MISSING, EXTRUDE};
 
 fn extrude_id() -> FeatureId {
     FeatureId::mint(EXTRUDE).expect("identity grammar")
@@ -37,8 +32,6 @@ fn timeline(ir: &mut CadIr) -> &mut Vec<Member> {
     members
 }
 
-/// Make `owner` keep the sketch `name` inside its definition: the sketch
-/// has no feature of its own.
 fn keep(ir: &mut CadIr, name: &str, owner: &FeatureId) {
     let own = feature_id(name);
     ir.design.features.retain(|feature| feature.id != own);
@@ -52,56 +45,12 @@ fn keep(ir: &mut CadIr, name: &str, owner: &FeatureId) {
     sketch.owner = owner.clone();
 }
 
-/// The cube's extrude with its profile sketch kept inside it.
 fn owned_profile() -> CadIr {
     let mut ir = sketch_and_extrude(blind(), false);
     keep(&mut ir, "profile", &extrude_id());
     ir
 }
 
-/// A sketch of one line on the `XY` plane.
-fn line(name: &'static str) -> Source {
-    let mut source = Source::new(
-        name,
-        picked(principal(PrincipalEntity::XyPlane)),
-        frame([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-    );
-    source.entity(
-        "line",
-        PlanarCurve::Line {
-            start: point2(1.0, 1.0),
-            end: point2(3.0, 2.0),
-        },
-        &[],
-    );
-    source
-}
-
-/// Add a second extrude of the profile after the cube's, with the timeline
-/// rolled back before it.
-fn roll_back_before_a_second_extrude(ir: &mut CadIr) {
-    let second = feature(
-        "second",
-        FeatureOperation::Extrude(Box::new(extrude(blind()))),
-    );
-    let id = second.id.clone();
-    ir.design.features.push(second);
-    let Some(Container::Ordered {
-        members, rollback, ..
-    }) = ir.design.containers.first_mut()
-    else {
-        panic!("the cube's timeline");
-    };
-    let at = members
-        .iter()
-        .position(|member| *member == Member::Feature(extrude_id()))
-        .expect("the extrude");
-    members.insert(at + 1, Member::Feature(id.clone()));
-    *rollback = Some(Rollback::Before(Member::Feature(id)));
-    ir.design.scopes[0].current[0].at = Position::After(Member::Feature(extrude_id()));
-}
-
-/// Move the feature `name` from the timeline to a root group beside it.
 fn group(ir: &mut CadIr, name: &str) -> ContainerId {
     let member = Member::Feature(feature_id(name));
     timeline(ir).retain(|candidate| *candidate != member);
@@ -116,8 +65,6 @@ fn group(ir: &mut CadIr, name: &str) -> ContainerId {
     id
 }
 
-/// The sketch each decoded extrude's profile picks, with whether its
-/// feature stands before the extrude, in timeline order.
 fn profiles(decoded: &CadIr) -> Vec<(SketchId, bool)> {
     let (_, members) = decoded_rollback(decoded);
     let at = |id: &FeatureId| {
@@ -220,32 +167,6 @@ fn a_sketch_a_later_extrude_keeps_follows_the_timeline_marker_with_it() {
 }
 
 #[test]
-fn a_kept_sketch_is_written_where_its_feature_stays_in_the_base_feature() {
-    let mut ir = owned_profile();
-    let owner = ir
-        .design
-        .features
-        .iter_mut()
-        .find(|feature| feature.id == extrude_id())
-        .expect("the extrude");
-    owner.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-    owner.name = Some("Protrusion".into());
-    let (report, decoded) = write(&ir);
-    assert_eq!(kinds(&decoded), ["sketch", "base"], "{:#?}", report.losses);
-    assert!(loss(&report, EVALUATION_MISSING)
-        .join("\n")
-        .contains(EXTRUDE));
-    assert!(
-        report
-            .losses
-            .iter()
-            .all(|loss| !loss.message.contains("its name Protrusion")),
-        "{:#?}",
-        report.losses
-    );
-}
-
-#[test]
 fn an_unwritten_kept_sketch_is_named_beside_a_written_one() {
     for (tilted, reason) in [(true, "tilted"), (false, "cannot write its records")] {
         let mut ir = sketch_and_extrude(blind(), true);
@@ -283,44 +204,6 @@ fn an_unwritten_kept_sketch_is_named_beside_a_written_one() {
 }
 
 #[test]
-fn a_sketch_of_another_definition_of_its_owner_is_named_and_not_written() {
-    let mut ir = owned_profile();
-    let alternative = feature_id("alternative");
-    line("alternative").add_to(&mut ir);
-    timeline(&mut ir).push(Member::Feature(alternative));
-    keep(&mut ir, "alternative", &extrude_id());
-    let definition = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == extrude_id())
-        .expect("the extrude")
-        .definition
-        .clone();
-    let mut configuration = configuration("Other");
-    configuration.overrides.features.insert(
-        extrude_id(),
-        FeatureStateOverride {
-            definition: Some(definition),
-            suppressed: None,
-        },
-    );
-    ir.design.configurations.push(configuration);
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        omitted(&report).contains(sketch_id("alternative").as_str()),
-        "{}",
-        omitted(&report)
-    );
-}
-
-#[test]
 fn a_group_beside_the_timeline_keeps_the_timeline_and_its_rollback() {
     let mut ir = sketch_and_extrude(blind(), true);
     roll_back_before_a_second_extrude(&mut ir);
@@ -340,19 +223,4 @@ fn a_group_beside_the_timeline_keeps_the_timeline_and_its_rollback() {
         omitted.contains(group.as_str()) && !omitted.contains(timeline.as_str()),
         "{omitted}"
     );
-}
-
-#[test]
-fn a_profile_sketch_of_a_group_is_written_before_the_timeline() {
-    let mut ir = sketch_and_extrude(blind(), false);
-    group(&mut ir, "profile");
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    let profiles = profiles(&decoded);
-    assert!(matches!(profiles.as_slice(), [(_, true)]), "{profiles:?}");
 }

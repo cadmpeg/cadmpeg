@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The chain rules on profiles that pick the curves of a sketch.
 
+use crate::validate::design::fixture::{line, point2};
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -12,13 +13,13 @@ use crate::design::ids::SketchEntityId;
 use crate::design::ops::sheet_metal::SheetMetalKind;
 use crate::design::ops::sketch::{
     BoundedCurve, EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
-    SpatialCurve, SpatialSketch,
+    SketchSpace, SpatialCurve, SpatialSketch,
 };
 use crate::design::ops::swept::Revolve;
 use crate::design::options::{BodyForm, CornerRound, SolidOutput, Thickness, ThinWall, WallSide};
 use crate::design::selection::{
-    Anchor, BoundaryUse, MemberOrder, Members, OrderedSelection, PickTarget, Picked, Picks,
-    Selection, SketchRegion,
+    Anchor, BoundaryUse, MemberOrder, Members, OrderedSelection, PickDomain, PickTarget, Picked,
+    Picks, Selection, SketchRegion,
 };
 use crate::document::CadIr;
 use crate::geometry::analytic::{CircleCurve, LineCurve};
@@ -26,24 +27,11 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::math::{Point2, Point3, Vector3};
-use crate::scalar::{Angle, PositiveLength};
+use crate::scalar::{Angle, FiniteReal, PositiveLength};
 use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint3;
-use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
+use crate::units::{UnitVector2, UnitVector3};
 
-fn point(u: f64, v: f64) -> FinitePoint2 {
-    FinitePoint2::new(Point2 { u, v }).unwrap()
-}
-
-fn line(start: [f64; 2], end: [f64; 2]) -> PlanarCurve {
-    PlanarCurve::Line {
-        start: point(start[0], start[1]),
-        end: point(end[0], end[1]),
-    }
-}
-
-/// The square of side 10 at the sketch origin, counterclockwise from the
-/// origin.
 fn square() -> Vec<PlanarCurve> {
     vec![
         line([0.0, 0.0], [10.0, 0.0]),
@@ -53,8 +41,34 @@ fn square() -> Vec<PlanarCurve> {
     ]
 }
 
-/// Gives the fixture the current sketch of the extrude that holds `curves`,
-/// keyed by their place.
+fn free_entities<S>(
+    kind: &str,
+    sketch: &S::Sketch,
+    curves: impl IntoIterator<Item = S::Curve>,
+) -> Vec<SketchEntity<S>>
+where
+    S: SketchSpace,
+    S::Entity: TryFrom<String>,
+    <S::Entity as TryFrom<String>>::Error: std::fmt::Debug,
+{
+    curves
+        .into_iter()
+        .enumerate()
+        .map(|(at, curve)| SketchEntity {
+            id: id(kind, &format!("c{at}")),
+            sketch: sketch.clone(),
+            definition: EntityDefinition::Free(curve),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+        .collect()
+}
+
 fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
     ir.design.sketches = vec![Sketch {
         loops: Vec::new(),
@@ -71,22 +85,7 @@ fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
         source_settings: BTreeMap::new(),
         native_ref: None,
     }];
-    ir.design.sketch_entities = curves
-        .into_iter()
-        .enumerate()
-        .map(|(at, curve)| SketchEntity {
-            id: id("sketch-entity", &format!("c{at}")),
-            sketch: id("sketch", "profile"),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
+    ir.design.sketch_entities = free_entities("sketch-entity", &id("sketch", "profile"), curves);
     ir.design
         .sketch_entities
         .iter()
@@ -95,18 +94,7 @@ fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
 }
 
 fn selection<O: MemberOrder>(targets: Vec<PickTarget>) -> Selection<O> {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect();
+    let picks = targets.into_iter().map(Picked::new).collect();
     Selection {
         at: Anchor::Input,
         picks: Picks::Named(Members::new(picks).unwrap()),
@@ -188,7 +176,7 @@ fn a_thin_wall_side_and_corners_fit_whether_its_sketch_profile_closes() {
     assert!(ruled(&ir, lines).is_empty());
     let mut bent = square();
     bent[1] = PlanarCurve::Arc {
-        center: point(10.0, 5.0),
+        center: point2(10.0, 5.0),
         radius: PositiveLength::new(5.0).unwrap(),
         start: Angle::new(-FRAC_PI_2).unwrap(),
         end: Angle::new(FRAC_PI_2).unwrap(),
@@ -230,7 +218,6 @@ fn a_contour_flange_sketch_profile_is_one_open_chain() {
     assert_eq!(ruled(&ir, open).len(), 1);
 }
 
-/// The clamped quadratic NURBS curve through three control points.
 fn quadratic<P>(
     points: [P; 3],
     build: impl FnOnce(Vec<f64>, Vec<P>) -> PlanarCurve,
@@ -292,7 +279,7 @@ fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
     let mut spanned = square();
     spanned[1] = spline([(10.0, 0.0), (15.0, 5.0), (10.0, 10.0)].map(|(u, v)| Point2 { u, v }));
     spanned[3] = PlanarCurve::Ellipse {
-        center: point(0.0, 5.0),
+        center: point2(0.0, 5.0),
         major: UnitVector2::new([0.0, 1.0]).unwrap(),
         radii: [5.0, 2.0].map(|radius| PositiveLength::new(radius).unwrap()),
         range: Some([0.0, PI].map(|angle| Angle::new(angle).unwrap())),
@@ -311,8 +298,6 @@ fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
     assert!(ruled(&ir, side).is_empty());
 }
 
-/// Gives the fixture the current spatial sketch of the extrude that holds
-/// `pieces`, keyed by their place.
 fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarget> {
     ir.design.spatial_sketches = vec![SpatialSketch {
         id: id("spatial-sketch", "path"),
@@ -326,22 +311,11 @@ fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarg
         source_settings: BTreeMap::new(),
         native_ref: None,
     }];
-    ir.design.spatial_sketch_entities = pieces
-        .into_iter()
-        .enumerate()
-        .map(|(at, piece)| SketchEntity {
-            id: id("spatial-sketch-entity", &format!("c{at}")),
-            sketch: id("spatial-sketch", "path"),
-            definition: EntityDefinition::Free(SpatialCurve::Bounded(piece)),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
+    ir.design.spatial_sketch_entities = free_entities(
+        "spatial-sketch-entity",
+        &id("spatial-sketch", "path"),
+        pieces.into_iter().map(SpatialCurve::Bounded),
+    );
     ir.design
         .spatial_sketch_entities
         .iter()
@@ -356,8 +330,6 @@ fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
         carrier,
         range: Some(IncreasingParameterInterval::new(range).unwrap()),
     };
-    // The half circle of radius 5 about (10, 5, 1), from (10, 0, 1) through
-    // (15, 5, 1), closed by three lines of the plane z = 1.
     let half = CircleCurve::try_new(
         Point3::new(10.0, 5.0, 1.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -400,5 +372,29 @@ fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
     with(&mut ir, |_| chain(4, WallSide::Inside));
     assert!(ruled(&ir, side).is_empty());
     with(&mut ir, |_| chain(3, WallSide::Left));
+    assert!(ruled(&ir, side).is_empty());
+}
+
+#[test]
+fn a_piece_of_a_curve_states_no_closed_or_open_chain() {
+    let side = "design.wall-side-profile-closure";
+    let mut ir = fixture::document();
+    let around = sketched(&mut ir, square());
+    with(&mut ir, |_| revolve(curves(&around), WallSide::Left, None));
+    assert_eq!(ruled(&ir, side).len(), 1);
+    with(&mut ir, |_| {
+        let mut picks: Vec<_> = around
+            .iter()
+            .cloned()
+            .map(|id| Picked::new(PickTarget::SketchEntity(id)))
+            .collect();
+        picks[0].domain = Some(PickDomain::EdgeInterval {
+            start: FiniteReal::new(0.0).unwrap(),
+            end: FiniteReal::new(0.5).unwrap(),
+        });
+        let mut profile: OrderedSelection = curves(&around);
+        profile.picks = Picks::Named(Members::new(picks).unwrap());
+        revolve(profile, WallSide::Left, None)
+    });
     assert!(ruled(&ir, side).is_empty());
 }

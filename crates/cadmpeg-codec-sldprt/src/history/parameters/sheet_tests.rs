@@ -6,19 +6,15 @@ use cadmpeg_core::text::NonBlankString;
 
 use super::{native_parameter_is_length, sheet_thickness_name};
 use crate::records::{Feature, FeatureSource};
+use crate::test_support::history::bare_feature;
 
 fn record(kind: &str, class: &str, names: &[&str]) -> Feature {
     Feature {
         id: "sldprt:history:feature#1".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(1),
         ordinal: 1,
-        name: "Label A".into(),
         kind: kind.into(),
         input_class: Some(class.into()),
-        suppressed: false,
         parameters: names
             .iter()
             .map(|name| {
@@ -28,10 +24,7 @@ fn record(kind: &str, class: &str, names: &[&str]) -> Feature {
                 )
             })
             .collect::<BTreeMap<_, _>>(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature("Label A")
     }
 }
 

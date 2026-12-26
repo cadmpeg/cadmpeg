@@ -13,33 +13,24 @@ use cadmpeg_measure::test_support::round_trip::measured;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 
-/// Allowance of a measured area against its closed form beyond the value's
-/// numeric error, per unit of the expected area.
 const AREA_RELATIVE: f64 = 1.0e-9;
 
-/// The spindle torus: major radius 1, minor radius 5.
 const SPINDLE: (f64, f64) = (1.0, 5.0);
 
-/// The ring torus: major radius 5, minor radius 1.
 const RING: (f64, f64) = (5.0, 1.0);
 
-/// Half the height of the spindle bands.
 const SPINDLE_BAND_HALF_HEIGHT: f64 = 2.0;
 
-/// Half the height of the ring band.
 const RING_BAND_HALF_HEIGHT: f64 = 0.5;
 
-/// A face between `z = -height` and `z = height` on one sheet of the torus.
 #[derive(Clone, Copy)]
 struct Band {
     outer: bool,
     height: f64,
-    /// A radial displacement of the bounding circles off their sheet.
     offset: f64,
 }
 
 impl Band {
-    /// The radius of the band's bounding circles: `√(r² − z²) ± R`.
     fn radius(self, (major, minor): (f64, f64)) -> f64 {
         let reach = minor.mul_add(minor, -self.height * self.height).sqrt();
         let on_sheet = if self.outer {
@@ -50,7 +41,6 @@ impl Band {
         on_sheet + self.offset
     }
 
-    /// `2π·∫ r|R + r cos v| dv` over the band's `v` range.
     fn area(self, (major, minor): (f64, f64)) -> f64 {
         let half = (self.height / minor).asin();
         let integral = if self.outer {
@@ -62,8 +52,6 @@ impl Band {
     }
 }
 
-/// A sheet part whose one open shell holds `bands` on one torus, in Part 21
-/// records.
 fn part((major, minor): (f64, f64), bands: &[Band]) -> String {
     let mut records = format!(
         "#10=CARTESIAN_POINT('',(0.,0.,0.));\n\
@@ -77,8 +65,6 @@ fn part((major, minor): (f64, f64), bands: &[Band]) -> String {
     for band in bands {
         let radius = band.radius((major, minor));
         let mut bounds = Vec::new();
-        // The natural normal points away from the axis on the outer sheet and
-        // toward it on the inner sheet; each bound keeps the band on its left.
         let (lower, upper) = if band.outer {
             (".T.", ".F.")
         } else {
@@ -150,7 +136,6 @@ fn part((major, minor): (f64, f64), bands: &[Band]) -> String {
     records
 }
 
-/// The sheet selections the decode attaches.
 fn selections(result: &DecodeResult) -> Vec<bool> {
     result
         .ir()
@@ -173,8 +158,6 @@ fn sheet_losses(result: &DecodeResult) -> usize {
         .count()
 }
 
-/// The decode selects `outer`, validates, and measures the band's closed-form
-/// area.
 fn assert_selects(band: Band) {
     let result = decode_inline(&part(SPINDLE, &[band]));
     assert_eq!(selections(&result), [band.outer]);
@@ -190,8 +173,6 @@ fn assert_selects(band: Band) {
         panic!("one body row");
     };
     let area = body.area().as_ref().expect("area row");
-    // A measurer without trimmed spindle sheet domains refuses the region
-    // domain; every other measurer meets the closed form.
     let Some(area) = area.measured() else {
         assert!(
             format!("{area:?}").contains("region.domain-unsupported"),
@@ -261,12 +242,8 @@ fn a_ring_torus_has_no_sheet_selection_and_no_loss() {
     assert_eq!(sheet_losses(&result), 0);
 }
 
-/// A displacement of the bounding circles off the outer sheet, ten times the
-/// default linear uncertainty and far below the distance between the sheets.
 const EXPORTER_OFFSET: f64 = 1.0e-4;
 
-/// The radius at which a band's circles lie about equally far from both
-/// sheets: close to the axis, away from the poles.
 const BETWEEN_SHEETS_RADIUS: f64 = 1.0e-3;
 
 #[test]

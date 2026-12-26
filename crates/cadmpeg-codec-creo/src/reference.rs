@@ -11,13 +11,6 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-/// Bounds the stored lengths and the normalized dot product of a conic local system's two
-/// stored directions.
-///
-/// This is not the admission of [`cadmpeg_ir::units::OrthonormalFrame3::new`], which gates the
-/// same shape at the same value. That admission takes the dot product of the stored pair, where
-/// this site takes it of the normalized pair, so the two bounds differ by the product of the
-/// stored lengths.
 const EPS_ELLIPSE_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
@@ -28,30 +21,20 @@ const EPS_LINE_NONZERO: f64 = 1.0e-12;
 const EPS_CIRCLE_NORMAL_NONZERO: f64 = 1.0e-12;
 const EPS_DIAMETER_PLANAR: f64 = 1.0e-10;
 
-/// Stored reference-line family.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReferenceLineKind {
-    /// Planar `entity(line)` record.
     Line,
-    /// Spatial `line3d` record with a stored original length.
     Line3d {
-        /// Canonical entity identifier repeated across the row boundary.
         entity_id: u32,
-        /// Stored `orig_len` in source units, equal to the endpoint distance.
         original_length: PositiveReal,
     },
 }
 
-/// One finite model-space line entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceLine {
-    /// Native entity family.
     kind: ReferenceLineKind,
-    /// First endpoint in model coordinates.
     start: FinitePoint3,
-    /// Second endpoint in model coordinates.
     end: FinitePoint3,
-    /// Byte offset of the positional row in its section.
     pub(crate) offset: usize,
 }
 
@@ -95,7 +78,6 @@ impl ReferenceLine {
     }
 }
 
-/// Source form used to admit a circle center.
 #[derive(Clone, Copy)]
 pub(crate) enum ReferenceCircleCenter {
     Stored(FinitePoint3),
@@ -108,22 +90,14 @@ enum CircleCenter {
     EndpointMidpoint(FinitePoint3),
 }
 
-/// One circular reference entity reconstructed from a positional row.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceCircle {
-    /// Canonical entity identifier repeated across the row boundary.
     pub(crate) entity_id: u32,
-    /// Circle center in model coordinates.
     center: CircleCenter,
-    /// Circle radius.
     radius: PositiveLength,
-    /// Unit circle-plane normal.
     axis: UnitVector3,
-    /// First stored endpoint.
     start: FinitePoint3,
-    /// Second stored endpoint.
     end: FinitePoint3,
-    /// Byte offset of the positional row in its section.
     pub(crate) offset: usize,
 }
 
@@ -215,14 +189,12 @@ impl ReferenceCircle {
     }
 }
 
-/// Native conic discriminator, with the ellipse code classified explicitly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConicType {
     Ellipse,
     Other(OtherConicType),
 }
 
-/// A conic code other than the ellipse discriminator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OtherConicType(u32);
 
@@ -244,51 +216,30 @@ impl serde::Serialize for ConicType {
     }
 }
 
-/// One named model-reference conic record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceConic {
-    /// Entity identifier in the conic list.
     pub(crate) entity_id: u32,
-    /// Stored conic type discriminator.
     pub(crate) type_id: ConicType,
-    /// Stored orientation selector.
     pub(crate) flip: u32,
-    /// First stored endpoint in model coordinates.
     pub(crate) start: FinitePoint3,
-    /// Second stored endpoint in model coordinates.
     pub(crate) end: FinitePoint3,
-    /// First stored conic parameter, when its scalar form is defined.
     pub(crate) parameter_start: Option<FiniteReal>,
-    /// Second stored conic parameter, when its scalar form is defined.
     pub(crate) parameter_end: Option<FiniteReal>,
-    /// First stored conic coefficient.
     pub(crate) coefficient_1: FiniteReal,
-    /// Second stored conic coefficient.
     pub(crate) coefficient_2: FiniteReal,
-    /// Twelve decoded local-system slots, when the body is complete.
     pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
-    /// Exact bytes from the `id` value through the local-system body.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the named conic list record.
     pub(crate) offset: usize,
 }
 
-/// Complete model-space ellipse derived from a conic record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceEllipse {
-    /// Canonical identifier of the source conic entity.
     pub(crate) source_entity_id: u32,
-    /// Ellipse center.
     center: FinitePoint3,
-    /// Unit normal of the ellipse plane.
     axis: UnitVector3,
-    /// Unit direction of the semi-major axis.
     major_direction: UnitVector3,
-    /// Semi-major radius.
     major_radius: PositiveLength,
-    /// Semi-minor radius.
     minor_radius: PositiveLength,
-    /// Source conic byte offset.
     pub(crate) offset: usize,
 }
 
@@ -335,8 +286,6 @@ impl ReferenceEllipse {
     }
 }
 
-/// Derive every ellipse whose conic frame, radii, and endpoints independently
-/// satisfy one model-space equation.
 pub(crate) fn ellipse_carriers(conics: &[ReferenceConic]) -> Vec<ReferenceEllipse> {
     let mut result = Vec::new();
     for conic in conics {
@@ -586,9 +535,6 @@ fn conic_point_at(
     Some((FinitePoint3::new(values.into())?, cursor.pos()))
 }
 
-/// One decoded run of conic local-frame slots: the axis marker `18 e5` emits
-/// `[0, 1, 0]`, a bare `18` zero marker emits `[0]`, and a frame coordinate
-/// emits its single value.
 struct ConicFrameRun {
     slots: [f64; 3],
     len: usize,
@@ -611,16 +557,6 @@ impl ConicFrameRun {
     }
 }
 
-/// Decode one conic local-frame slot run at `offset`.
-///
-/// - `18 e5`: axis marker, emits `[0, 1, 0]` and consumes two bytes.
-/// - `18` at end of body: zero marker, emits `[0]` and consumes one byte.
-/// - `18` followed by a frame coordinate: zero marker, emits `[0]` and
-///   consumes only the `18` (the coordinate is left for the next run).
-/// - otherwise: a frame coordinate, emitting its value.
-///
-/// Returns `None` only when no arm applies, aborting the frame walk exactly as
-/// the original trailing `frame_coordinate(cursor)?` did.
 fn conic_frame_run(
     data: &[u8],
     offset: usize,
@@ -706,15 +642,10 @@ fn named_conic_local_system(
     }
 }
 
-/// Decode the named entity that establishes each `ent_list(conic)` schema.
-///
-/// The coefficients and parameter fields remain stored conic semantics; this
-/// function does not classify the record as an ellipse, parabola, or
-/// hyperbola.
 pub(crate) fn named_conics(payload: &[u8]) -> Vec<ReferenceConic> {
     const LIST: &[u8] = b"ent_list(conic)\0";
     const NEXT_LIST: &[u8] = b"\xe0\x00ent_list(";
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(offset) = find_in(payload, LIST, search, payload.len()) {
@@ -986,57 +917,25 @@ fn positional_conic_body(
     }))
 }
 
-/// Decode complete positional rows following an `ent_list(conic)` schema.
 pub(crate) fn positional_conics(
     payload: &[u8],
     unresolved_flip_prefix: &mut bool,
 ) -> Result<Vec<ReferenceConic>, CodecError> {
-    const LIST: &[u8] = b"ent_list(conic)\0";
-    const NEXT_LIST: &[u8] = b"\xe0\x00ent_list(";
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
-    let mut search = 0;
-    while let Some(prototype) = find_in(payload, LIST, search, payload.len()) {
-        let rows_start = prototype + LIST.len();
-        let block_end =
-            find_in(payload, NEXT_LIST, rows_start, payload.len()).unwrap_or(payload.len());
-        let mut headers = Vec::new();
-        for close in rows_start..block_end {
-            if payload.get(close) != Some(&0xe3) {
-                continue;
-            }
-            let Ok((entity_id, after_id)) = crate::psb::reference_id(payload, close + 1) else {
-                continue;
-            };
-            if !matching_row_id(payload, close, entity_id) {
-                continue;
-            }
-            let (type_id, after_type) = crate::psb::compact_int(payload, after_id);
-            if after_type == after_id || payload.get(after_type) != Some(&0xe2) {
-                continue;
-            }
-            headers.push((close, entity_id, type_id, after_type + 1));
+    for row in entity_list_rows(payload, b"ent_list(conic)\0") {
+        *unresolved_flip_prefix |= unresolved_ellipse_flip_prefix(row.body, row.type_id);
+        if let Some(conic) =
+            positional_conic_body(row.body, row.entity_id, row.type_id, row.close + 1, &cache)
+        {
+            result.push(conic?);
         }
-        for (index, &(close, entity_id, type_id, body_start)) in headers.iter().enumerate() {
-            let body_end = headers
-                .get(index + 1)
-                .map_or(block_end, |(next_close, _, _, _)| *next_close);
-            let body = &payload[body_start..body_end];
-            *unresolved_flip_prefix |= unresolved_ellipse_flip_prefix(body, type_id);
-            if let Some(conic) = positional_conic_body(body, entity_id, type_id, close + 1, &cache)
-            {
-                let conic = conic?;
-                result.push(conic);
-            }
-        }
-        search = block_end.max(rows_start);
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result.dedup_by_key(|conic| conic.offset);
     Ok(result)
 }
 
-/// Decode every complete positional `entity(line)` row.
 pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
     const PROTOTYPE: &[u8] = b"ent_list(line)\0";
     const LIST: &[u8] = b"\xe0\x00ent_list(";
@@ -1044,7 +943,7 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
     const ENTITY: &[u8] = b"\xe0\x00entity(";
     const ROW_START: &[u8] = b"\xf6\xe2";
 
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
     let mut search = 0;
     while let Some(prototype) = cadmpeg_core::bytes::find_from(payload, PROTOTYPE, search) {
@@ -1067,7 +966,7 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
             if starts.is_empty()
                 || match start.checked_sub(1) {
                     Some(before) => payload.get(before) == Some(&0xe3),
-                    None => false, // Position zero has no preceding row marker.
+                    None => false,
                 }
             {
                 starts.push(start);
@@ -1140,6 +1039,55 @@ fn line3d_fields(
     Some((first, second, stored_length))
 }
 
+struct EntityListRow<'a> {
+    /// Offset of the `0xe3` that closes the preceding reference.
+    close: usize,
+    entity_id: u32,
+    type_id: u32,
+    body: &'a [u8],
+}
+
+fn entity_list_rows<'a>(payload: &'a [u8], list: &[u8]) -> Vec<EntityListRow<'a>> {
+    const NEXT_LIST: &[u8] = b"\xe0\x00ent_list(";
+    let mut rows = Vec::new();
+    let mut search = 0;
+    while let Some(prototype) = find_in(payload, list, search, payload.len()) {
+        let rows_start = prototype + list.len();
+        let block_end =
+            find_in(payload, NEXT_LIST, rows_start, payload.len()).unwrap_or(payload.len());
+        let mut headers = Vec::new();
+        for close in rows_start..block_end {
+            if payload.get(close) != Some(&0xe3) {
+                continue;
+            }
+            let Ok((entity_id, after_id)) = crate::psb::reference_id(payload, close + 1) else {
+                continue;
+            };
+            if !matching_row_id(payload, close, entity_id) {
+                continue;
+            }
+            let (type_id, after_type) = crate::psb::compact_int(payload, after_id);
+            if after_type == after_id || payload.get(after_type) != Some(&0xe2) {
+                continue;
+            }
+            headers.push((close, entity_id, type_id, after_type + 1));
+        }
+        for (index, &(close, entity_id, type_id, body_start)) in headers.iter().enumerate() {
+            let body_end = headers
+                .get(index + 1)
+                .map_or(block_end, |(next_close, _, _, _)| *next_close);
+            rows.push(EntityListRow {
+                close,
+                entity_id,
+                type_id,
+                body: &payload[body_start..body_end],
+            });
+        }
+        search = block_end;
+    }
+    rows
+}
+
 fn matching_row_id(payload: &[u8], close: usize, id: u32) -> bool {
     let Some(prefix) = payload.get(..close) else {
         return false;
@@ -1163,59 +1111,24 @@ fn matching_row_id(payload: &[u8], close: usize, id: u32) -> bool {
         })
 }
 
-/// Decode complete positional `line3d` rows whose endpoint distance equals
-/// their stored original length.
 pub(crate) fn line3d_lines(payload: &[u8]) -> Vec<ReferenceLine> {
-    const PROTOTYPE: &[u8] = b"ent_list(line3d)\0";
-    const LIST: &[u8] = b"\xe0\x00ent_list(";
-
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
-    let mut search = 0;
-    while let Some(prototype) = cadmpeg_core::bytes::find_from(payload, PROTOTYPE, search) {
-        let rows_start = prototype + PROTOTYPE.len();
-        let block_end =
-            cadmpeg_core::bytes::find_from(payload, LIST, rows_start).unwrap_or(payload.len());
-        let mut headers = Vec::new();
-        for close in rows_start..block_end {
-            if payload.get(close) != Some(&0xe3) {
-                continue;
-            }
-            let Ok((id, after_id)) = crate::psb::reference_id(payload, close + 1) else {
-                continue;
-            };
-            if !matching_row_id(payload, close, id) {
-                continue;
-            }
-            let (_, body_start) = crate::psb::compact_int(payload, after_id);
-            if body_start == after_id || payload.get(body_start) != Some(&0xe2) {
-                continue;
-            }
-            let body_start = body_start + 1;
-            headers.push((close, body_start, id));
+    for row in entity_list_rows(payload, b"ent_list(line3d)\0") {
+        let Some((start, end, original_length)) = line3d_fields(row.body, &cache) else {
+            continue;
+        };
+        if let Some(value) = ReferenceLine::try_new(
+            ReferenceLineKind::Line3d {
+                entity_id: row.entity_id,
+                original_length,
+            },
+            start,
+            end,
+            row.close + 1,
+        ) {
+            result.push(value);
         }
-        for (index, (close, body_start, entity_id)) in headers.iter().copied().enumerate() {
-            let body_end = headers
-                .get(index + 1)
-                .map_or(block_end, |(next_close, _, _)| *next_close);
-            let Some((start, end, original_length)) =
-                line3d_fields(&payload[body_start..body_end], &cache)
-            else {
-                continue;
-            };
-            if let Some(value) = ReferenceLine::try_new(
-                ReferenceLineKind::Line3d {
-                    entity_id,
-                    original_length,
-                },
-                start,
-                end,
-                close + 1,
-            ) {
-                result.push(value);
-            }
-        }
-        search = block_end.max(rows_start);
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result.dedup_by_key(|line| line.offset);
@@ -1311,49 +1224,15 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
     candidates.next().is_none().then_some(circle)
 }
 
-/// Decode complete positional `arc_z` rows whose stored center, radius, and
-/// endpoints satisfy the model-Z circle equation. Diameter-compressed rows
-/// derive the center from their endpoint midpoint.
 pub(crate) fn arc_z_circles(payload: &[u8]) -> Vec<ReferenceCircle> {
-    const PROTOTYPE: &[u8] = b"ent_list(arc_z)\0";
-    const LIST: &[u8] = b"\xe0\x00ent_list(";
-
-    let cache = ScalarCache::from_section_checked(payload);
+    let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
-    let mut search = 0;
-    while let Some(prototype) = cadmpeg_core::bytes::find_from(payload, PROTOTYPE, search) {
-        let rows_start = prototype + PROTOTYPE.len();
-        let block_end =
-            cadmpeg_core::bytes::find_from(payload, LIST, rows_start).unwrap_or(payload.len());
-        let mut headers = Vec::new();
-        for close in rows_start..block_end {
-            if payload.get(close) != Some(&0xe3) {
-                continue;
-            }
-            let Ok((id, after_id)) = crate::psb::reference_id(payload, close + 1) else {
-                continue;
-            };
-            if !matching_row_id(payload, close, id) {
-                continue;
-            }
-            let (_, body_start) = crate::psb::compact_int(payload, after_id);
-            if body_start == after_id || payload.get(body_start) != Some(&0xe2) {
-                continue;
-            }
-            headers.push((close, body_start + 1, id));
-        }
-        for (index, (close, body_start, entity_id)) in headers.iter().copied().enumerate() {
-            let body_end = headers
-                .get(index + 1)
-                .map_or(block_end, |(next_close, _, _)| *next_close);
-            let Some(mut circle) = arc_z_fields(&payload[body_start..body_end], &cache, entity_id)
-            else {
-                continue;
-            };
-            circle.offset = close + 1;
-            result.push(circle);
-        }
-        search = block_end;
+    for row in entity_list_rows(payload, b"ent_list(arc_z)\0") {
+        let Some(mut circle) = arc_z_fields(row.body, &cache, row.entity_id) else {
+            continue;
+        };
+        circle.offset = row.close + 1;
+        result.push(circle);
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result.dedup_by_key(|circle| circle.offset);

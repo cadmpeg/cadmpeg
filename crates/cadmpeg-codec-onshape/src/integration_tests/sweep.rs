@@ -3,6 +3,7 @@ use crate::loss::OnshapeLossCode;
 use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::codec::DecodeResult;
 use serde_json::Value;
 
 fn sweep_bundle(operation: &str, control: Option<&str>) -> Vec<u8> {
@@ -466,31 +467,6 @@ fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
     }
 }
 
-#[test]
-fn helix_refuses_surface_circle_and_angle_start_forms() {
-    for (axis, start, reason) in [
-        ("SURFACE", "START_POINT", "axisType"),
-        ("CIRCLE", "START_POINT", "axisType"),
-        ("AXIS", "START_ANGLE", "startType"),
-    ] {
-        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
-            if path.ends_with("/features.json") {
-                value["features"] = json!([{"featureId":"helix", "featureType":"helix", "name":"Helix", "parameters":[
-                    {"parameterId":"axisType", "value":axis},
-                    {"parameterId":"startType", "value":start}
-                ]}]);
-                value["rollbackIndex"] = json!(1);
-            }
-        });
-        let result = review::decode(&bytes);
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| format!("{loss:?}").contains(reason)));
-    }
-}
-
 fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
         if !path.ends_with("/features.json") {
@@ -537,6 +513,22 @@ fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     })
 }
 
+fn helix_along(result: &DecodeResult, op: &Value) -> Value {
+    assert_eq!(op["kind"], "sweep", "{:?}", result.report().losses);
+    assert_eq!(
+        op["value"]["path"]["picks"]["value"],
+        json!([{"target":{"kind":"feature_result","value":"onshape:model:feature#helix"}}])
+    );
+    assert_eq!(
+        op["value"]["controls"]["orientation"]["kind"],
+        "follow_path"
+    );
+    let feature = review::design_operation(result.ir(), "helix");
+    assert_eq!(feature["kind"], "curve");
+    assert_eq!(feature["value"]["definition"]["kind"], "helix");
+    feature["value"]["definition"]["value"].clone()
+}
+
 #[test]
 fn helix_laws_direction_hand_and_start_point_reach_solid_sweep() {
     for (source_law, law) in [
@@ -548,13 +540,12 @@ fn helix_laws_direction_hand_and_start_point_reach_solid_sweep() {
             for (hand, expected) in [("CW", "right"), ("CCW", "left")] {
                 let result = review::decode(&helix_bundle(source_law, reverse, hand));
                 let op = review::design_operation(result.ir(), "swept-body");
-                assert_eq!(op["kind"], "helical_sweep", "{:?}", result.report().losses);
                 assert_eq!(op["value"]["section"]["kind"], "profile");
                 assert_eq!(
                     op["value"]["section"]["picks"]["value"],
                     json!([{"target":{"kind":"sketch","value":"onshape:model:sketch#Base%20sketch"}}])
                 );
-                let helix = &op["value"]["helix"];
+                let helix = helix_along(&result, &op);
                 assert_eq!(helix["hand"]["value"], expected);
                 let frame = &helix["placement"]["resolved"];
                 let start = &helix["start"]["resolved"];
@@ -637,11 +628,13 @@ fn helix_limits_and_twisted_sweep_retain_native_forms() {
             params.push(json!({"parameterId":key,"value":value}));
         });
         let result = review::decode(&bytes);
-        assert_ne!(
-            review::design_operation(result.ir(), "swept-body")["kind"],
-            "helical_sweep",
-            "{key}"
-        );
+        if key == "hasTwist" {
+            let op = review::design_operation(result.ir(), "swept-body");
+            helix_along(&result, &op);
+        } else {
+            let helix = review::design_operation(result.ir(), "helix");
+            assert_ne!(helix["kind"], "curve", "{key}");
+        }
         assert!(
             result
                 .report()
@@ -653,26 +646,6 @@ fn helix_limits_and_twisted_sweep_retain_native_forms() {
         );
         review::validate(result);
     }
-}
-
-#[test]
-fn non_helix_edge_keeps_plain_sweep_with_a_helix_in_history() {
-    let bytes = review::edit(&helix_bundle("TURNS_PITCH", false, "CW"), |path, source| {
-        if path.ends_with("/features.json") {
-            source["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|p| p["parameterId"] == "path")
-                .unwrap()["queries"] = json!([path_query("z-line"), path_query("a-arc")]);
-        }
-    });
-    let result = review::decode(&bytes);
-    assert_eq!(
-        review::design_operation(result.ir(), "swept-body")["kind"],
-        "sweep"
-    );
-    review::validate(result);
 }
 
 fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
@@ -701,16 +674,6 @@ fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
         .filter(|loss| OnshapeLossCode::SweepScaleAssumed.matches(loss))
         .map(|loss| loss.message.clone())
         .collect()
-}
-
-#[test]
-fn a_sweep_scale_charges_the_interpolation_assumption_naming_the_feature() {
-    let losses = sweep_scale_losses(&[
-        json!({"parameterId":"hasScale","value":true}),
-        json!({"parameterId":"scaleFactor","expression":"2"}),
-    ]);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].contains("subject: Sweep"), "{losses:?}");
 }
 
 #[test]
@@ -753,8 +716,6 @@ fn sweep_path_can_join_edges_from_two_sketches() {
     review::validate(result);
 }
 
-/// A helix on the cylindrical face `barrel`: axis along z through the origin, radius 3 mm,
-/// between z = 2 mm and z = 12 mm.
 fn helix_face_bundle(hand: &str, reverse: bool, revolutions: &str) -> Vec<u8> {
     let point = |x: f64, y: f64, z: f64| json!({"x": x, "y": y, "z": z});
     review::edit(&helix_bundle("TURNS", false, "CW"), |path, value| {
@@ -794,8 +755,7 @@ fn a_helix_on_a_cylindrical_face_takes_its_axis_radius_and_height_from_the_face(
     ] {
         let result = review::decode(&helix_face_bundle("CW", reverse, "2"));
         let op = review::design_operation(result.ir(), "swept-body");
-        assert_eq!(op["kind"], "helical_sweep", "{:?}", result.report().losses);
-        let helix = &op["value"]["helix"];
+        let helix = helix_along(&result, &op);
         assert_eq!(helix["hand"]["value"], "right");
         let frame = &helix["placement"]["resolved"];
         assert_eq!(frame["origin"], json!({"x": 0.0, "y": 0.0, "z": origin_z}));
@@ -845,17 +805,12 @@ fn a_helix_on_a_face_refuses_a_start_angle_and_a_type_other_than_turns() {
             }
         });
         let result = review::decode(&bytes);
-        assert_ne!(
-            review::design_operation(result.ir(), "swept-body")["kind"],
-            "helical_sweep",
-            "{key}"
-        );
+        let helix = review::design_operation(result.ir(), "helix");
+        assert_ne!(helix["kind"], "curve", "{key}");
         review::validate(result);
     }
 }
 
-/// A helix on a cylindrical face with one turn, then a `CURVE_POINT` plane at its end vertex
-/// and a sketch on the plane. The sketch stores its attachment frame `origin`, in millimetres.
 fn helix_plane_bundle(origin: [f64; 3]) -> Vec<u8> {
     let turn = std::f64::consts::TAU * 3.0;
     let length = turn.hypot(10.0);

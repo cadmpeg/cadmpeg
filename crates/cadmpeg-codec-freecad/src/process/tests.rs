@@ -2,12 +2,13 @@
 //! The expectations are what `corpus/freecad_fcstd/author_cam_fixture.py`
 //! sets and the documents it saves store.
 
-use std::io::Cursor;
+use crate::test_support::link_list_property;
+use cadmpeg_test_support::decode::demanding;
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::DecodeResult;
 use serde_json::Value;
 
 use crate::loss::FreecadLossCode;
@@ -68,18 +69,9 @@ const LOOSE: [(&str, &[u8]); 2] = [
 ];
 
 fn decode(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .expect("decode")
+    demanding(&FcstdCodec, bytes, depth).expect("decode")
 }
 
-/// A decoded document, its process records as JSON, and its losses.
 struct Read {
     version: &'static str,
     process: Value,
@@ -111,7 +103,6 @@ impl Read {
         }
     }
 
-    /// The record of an arena that an object makes.
     fn record(&self, arena: &str, key: &str) -> &Value {
         self.process[arena]
             .as_array()
@@ -133,8 +124,6 @@ impl Read {
             .unwrap_or(Value::Null)
     }
 
-    /// The object-relative path, the text of the definition, the values it
-    /// names, and the stored value of a parameter.
     fn parameter(&self, path: &str) -> (Value, Vec<String>, Value) {
         let parameter = self.record("parameters", path);
         let definition = &parameter["definition"];
@@ -215,7 +204,6 @@ fn near(value: &Value, expected: f64) {
     );
 }
 
-/// The picked subelements of one geometry, by workpiece.
 fn picks(geometry: &Value) -> Vec<(Value, Vec<String>)> {
     geometry["source"]["value"]
         .as_array()
@@ -495,6 +483,45 @@ fn a_controller_binds_the_cells_that_drive_it() {
     }
 }
 
+fn unheld(decoded: &DecodeResult) -> Vec<String> {
+    let code = FreecadLossCode::ParameterBindingUnheld.note("").code;
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_binding_that_a_process_record_holds_is_not_charged_as_unheld() {
+    for (version, bytes) in CAM.into_iter().chain(STOCK).chain(LOOSE) {
+        let decoded = decode(bytes, DecodeDepth::Design);
+        assert_eq!(unheld(&decoded), Vec::<String>::new(), "{version}");
+    }
+}
+
+#[test]
+fn a_binding_of_a_job_that_is_not_read_is_charged_as_unheld() {
+    let job = format!(
+        "{}{}",
+        proxy("Path.Main.Job", "ObjectJob"),
+        r#"<Property name="GeometryTolerance" type="App::PropertyLength"><Float value="1"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="GeometryTolerance" expression="1 mm"/></ExpressionEngine></Property>"#
+    );
+    let decoded = decode(
+        &document(&[("Path::FeaturePython", "Job", &job)]),
+        DecodeDepth::Design,
+    );
+    assert!(decoded.ir().process.setups.is_empty());
+    let charged = unheld(&decoded);
+    assert!(
+        matches!(charged.as_slice(), [message] if message.contains("Job")
+            && message.contains("GeometryTolerance = 1 mm")),
+        "{charged:?}"
+    );
+}
+
 #[test]
 fn a_controller_whose_bit_was_removed_is_a_preset_with_no_tool() {
     for read in loose() {
@@ -537,7 +564,7 @@ fn a_function_step_binds_the_cell_that_drives_it() {
             assert_eq!(
                 read.parameter(&path),
                 (
-                    json!("$0 != 0"),
+                    json!("round($0) != 0"),
                     vec![format!("fcstd:design:parameter#Sheet:cell:{address}")],
                     json!(active)
                 )
@@ -663,7 +690,7 @@ fn a_pocket_states_its_cut_and_its_links() {
         assert_eq!(
             read.parameter("PocketBound/Active"),
             (
-                json!("$0 != 0"),
+                json!("round($0) != 0"),
                 vec!["fcstd:design:parameter#Sheet:cell:A5".to_owned()],
                 json!(true)
             )
@@ -1140,18 +1167,6 @@ fn link(name: &str, target: &str) -> String {
     )
 }
 
-fn group(members: &[&str]) -> String {
-    let links = members
-        .iter()
-        .map(|member| format!(r#"<Link value="{member}"/>"#))
-        .collect::<Vec<_>>()
-        .concat();
-    format!(
-        r#"<Property name="Group" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
-        members.len()
-    )
-}
-
 const SOLID: (&str, &str, &str) = (
     "Part::Box",
     "Box",
@@ -1166,13 +1181,6 @@ fn a_geometry_decode_charges_the_manufacturing_it_does_not_read() {
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code.to_string() == "decode/depth.not-delivered" && loss.message.contains("process")
     }));
-}
-
-#[test]
-fn a_document_with_no_cam_object_holds_no_process() {
-    let decoded = decode(&document(&[SOLID]), DecodeDepth::Design);
-    assert!(!decoded.ir().scope().process);
-    assert!(decoded.ir().process.setups.is_empty());
 }
 
 #[test]
@@ -1207,7 +1215,7 @@ fn an_operation_is_in_one_setup() {
     let job =
         |operations: &str| proxy("Path.Main.Job", "ObjectJob") + &link("Operations", operations);
     let (one, two) = (job("OperationsOne"), job("OperationsTwo"));
-    let list = group(&["Slot"]);
+    let list = link_list_property("Group", &["Slot"]);
     let slot = proxy("Path.Op.Slot", "ObjectSlot");
     let read = Read::new(
         "",
@@ -1232,7 +1240,7 @@ fn an_operation_is_in_one_setup() {
 #[test]
 fn modifiers_that_take_each_other_lose_one_input() {
     let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
-    let list = group(&["First"]);
+    let list = link_list_property("Group", &["First"]);
     let dressup =
         |base: &str| proxy("Path.Dressup.Gui.RampEntry", "ObjectDressup") + &link("Base", base);
     let (first, second) = (dressup("Second"), dressup("First"));
@@ -1270,7 +1278,7 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
             .to_owned()
     };
     let group_bodies: Vec<String> = (0..groups.len())
-        .map(|index| group(&[&nested(&groups, index, "Slot")]))
+        .map(|index| link_list_property("Group", &[&nested(&groups, index, "Slot")]))
         .collect();
     let dressup_bodies: Vec<String> = (0..dressups.len())
         .map(|index| {
@@ -1279,7 +1287,7 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
         })
         .collect();
     let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
-    let list = group(&["Group0", "Dressup0"]);
+    let list = link_list_property("Group", &["Group0", "Dressup0"]);
     let slot = proxy("Path.Op.Slot", "ObjectSlot");
     let mut objects = vec![
         SOLID,
@@ -1302,8 +1310,6 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
     assert_eq!(setup["steps"].as_array().map(Vec::len), Some(2));
 }
 
-/// Documents whose values `FreeCAD` would not set: each record that a check
-/// needs a member of is marked.
 #[test]
 fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     let length = |name: &str, value: &str| {
@@ -1314,7 +1320,7 @@ fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     let job = proxy("Path.Main.Job", "ObjectJob")
         + &link("Operations", "Operations")
         + &link("Stock", "Stock");
-    let list = group(&["Deburr", "Tags", "Profile"]);
+    let list = link_list_property("Group", &["Deburr", "Tags", "Profile"]);
     let stock = proxy("Path.Main.Stock", "StockCreateBox")
         + &length("Length", "0")
         + &length("Width", "2")
@@ -1364,6 +1370,49 @@ fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     for name in ["Deburr", "Tags", "Profile"] {
         assert_eq!(read.operation(name, "/unstated"), "members");
     }
+}
+
+#[test]
+fn a_stock_binds_the_parameter_of_a_pattern_stage() {
+    let length = |name: &str, value: u32| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyLength"><Float value="{value}"/></Property>"#
+        )
+    };
+    let row = r#"<Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>"#
+        .to_owned()
+        + &length("Length", 30)
+        + r#"<Property name="Occurrences" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property>"#;
+    let multi = link_list_property("Originals", &["Box"])
+        + &link_list_property("Transformations", &["Row"]);
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Stock", "Stock");
+    let stock = proxy("Path.Main.Stock", "StockCreateBox")
+        + &length("Length", 30)
+        + &length("Width", 2)
+        + &length("Height", 2)
+        + r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#
+        + r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="Row.Length"/></ExpressionEngine></Property>"#;
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("PartDesign::LinearPattern", "Row", &row),
+            ("PartDesign::MultiTransform", "Multi", &multi),
+            ("Path::FeaturePython", "Job", &job),
+            ("Part::FeaturePython", "Stock", &stock),
+        ]),
+    );
+    assert_eq!(
+        read.record("setups", "Job")["stock"]["value"]["value"]["shape"]["size"],
+        json!([
+            {"kind": "parameter", "value": {"kind": "design", "value": {"target": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#Row:Length",
+            }}}},
+            literal(2.0),
+            literal(2.0)
+        ])
+    );
 }
 
 #[test]

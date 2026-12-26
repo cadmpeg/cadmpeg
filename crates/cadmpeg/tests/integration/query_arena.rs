@@ -4,7 +4,7 @@
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{assert_refused, cadmpeg};
 use crate::query_support::write;
 
 const ITEM_DOC: &str = r#"{
@@ -65,7 +65,6 @@ fn item_arena_flag_all_and_truncation_note() {
     let doc = write(dir.path(), "doc.json", ITEM_DOC);
     let path = doc.to_str().unwrap();
 
-    // Default head = 1 emits a stderr note when more records exist.
     let single = cadmpeg()
         .args(["query", "item", path, "--arena", "sketch_entities"])
         .output()
@@ -86,7 +85,6 @@ fn item_arena_flag_all_and_truncation_note() {
     );
     assert!(stderr.contains("--all"), "{stderr}");
 
-    // --arena before FILE with IDs works.
     let reordered = cadmpeg()
         .args([
             "query",
@@ -108,7 +106,6 @@ fn item_arena_flag_all_and_truncation_note() {
     assert!(stdout.contains("skamp:2") && stdout.contains("face#802"));
     assert!(reordered.stderr.is_empty());
 
-    // --arena with --head works and emits no default-head note.
     let headed = cadmpeg()
         .args([
             "query",
@@ -127,7 +124,6 @@ fn item_arena_flag_all_and_truncation_note() {
     assert!(!stdout.contains("face#802"));
     assert!(headed.stderr.is_empty());
 
-    // --all prints every record and emits no truncation note.
     let all = cadmpeg()
         .args(["query", "item", path, "--arena", "sketch_entities", "--all"])
         .output()
@@ -142,7 +138,6 @@ fn item_arena_flag_all_and_truncation_note() {
     );
     assert!(all.stderr.is_empty());
 
-    // --all conflicts with --head and with resolved IDs.
     let all_head = cadmpeg()
         .args([
             "query",
@@ -174,7 +169,6 @@ fn item_arena_flag_all_and_truncation_note() {
     assert_eq!(all_id.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&all_id.stderr).contains("cannot be used with"));
 
-    // Missing arena names ARENA and --arena.
     let missing = cadmpeg().args(["query", "item", path]).output().unwrap();
     assert_eq!(missing.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&missing.stderr);
@@ -183,16 +177,9 @@ fn item_arena_flag_all_and_truncation_note() {
         "{stderr}"
     );
 
-    // Unknown bare arena suggests close matches from the document.
-    let suggest = cadmpeg()
-        .args(["query", "item", path, "curve_parameters"])
-        .output()
-        .unwrap();
-    assert_eq!(suggest.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&suggest.stderr);
-    assert!(
-        stderr.contains("did you mean: native.creo.curve_parameters?"),
-        "{stderr}"
+    assert_refused(
+        &["query", "item", path, "curve_parameters"],
+        &["did you mean: native.creo.curve_parameters?"],
     );
 }
 
@@ -216,8 +203,8 @@ fn group_and_schema_file_accept_arena_flag() {
         .success()
         .stdout(predicate::str::contains("point\tstring\t1"));
 
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "group",
             path,
@@ -226,10 +213,9 @@ fn group_and_schema_file_accept_arena_flag() {
             "other",
             "--by",
             "kind",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("cannot be used with"));
+        ],
+        &["cannot be used with"],
+    );
 
     cadmpeg()
         .args([
@@ -244,12 +230,8 @@ fn group_and_schema_file_accept_arena_flag() {
         .success()
         .stdout(predicate::str::contains("feature_id\t2/2\tnumber"));
 
-    // Bare unknown arena on schema file suggests close matches from the document.
-    cadmpeg()
-        .args(["query", "schema", "file", path, "curve_parameters"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "did you mean: native.creo.curve_parameters?",
-        ));
+    assert_refused(
+        &["query", "schema", "file", path, "curve_parameters"],
+        &["did you mean: native.creo.curve_parameters?"],
+    );
 }

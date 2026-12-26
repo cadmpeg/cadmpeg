@@ -22,12 +22,17 @@ use serde::{Deserialize, Serialize};
 
 use super::body::ScaleFactors;
 use super::shared::{Joint, PatternLayout};
-use crate::design::construction::{kinds, Construction};
-use crate::design::feature::FeatureOperation;
+use crate::design::construction::{kinds, Construction, PlaneValue};
+use crate::design::dimension::Dimension;
+use crate::design::feature::{Feature, FeatureOperation};
+use crate::design::ids::FeatureId;
 use crate::design::names::InstanceIndex;
-use crate::design::options::NativeOptions;
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::selection::{OccurrencePath, OrderedSelection, SetSelection};
 use crate::ids::OccurrenceId;
+use crate::math::Vector3;
+use crate::transform::Transform;
+use crate::units::{FiniteVector3, UnitVector3};
 
 #[cfg(test)]
 mod tests;
@@ -36,15 +41,11 @@ mod tests;
 /// features that name it creates it (§6.7, Existence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Namer {
-    /// A `Combine`'s `new_component`.
     Combine,
-    /// A `Place` or a `PlaceSet`.
     Placement,
-    /// A component pattern or mirror.
     Creator,
 }
 
-/// The occurrences an operation names, with how it names them.
 pub(crate) fn named_occurrences(
     operation: &FeatureOperation,
 ) -> Option<(Namer, Vec<&OccurrenceId>)> {
@@ -71,6 +72,53 @@ pub(crate) fn named_occurrences(
         }
         _ => None,
     }
+}
+
+/// The occurrence that the operation moves, where the occurrence exists before
+/// it: a Fusion cut-and-paste, which its item kind names (§6.7).
+fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
+    let FeatureOperation::Place(place) = operation else {
+        return None;
+    };
+    matches!(
+        place.source_settings.get(&crate::codec_name!("f3d:item_kind")),
+        Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
+    )
+    .then_some(&place.occurrence)
+}
+
+/// The features that create each occurrence (§6.7, Existence): of the
+/// features that name it, those of the first [`Namer`], in arena order, with
+/// that [`Namer`]. The first `Placement`
+/// in order creates the occurrence, so it exists where any of them is built.
+/// A cut-and-paste creates nothing. An occurrence that no other feature names
+/// is absent.
+pub(crate) fn creating_features(
+    features: &[Feature],
+) -> BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> {
+    let mut named: BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> = BTreeMap::new();
+    for feature in features {
+        let operation = &feature.definition.operation;
+        if moved_occurrence(operation).is_some() {
+            continue;
+        }
+        let Some((namer, occurrences)) = named_occurrences(operation) else {
+            continue;
+        };
+        for occurrence in occurrences {
+            let (creating, ids) = named
+                .entry(occurrence)
+                .or_insert_with(|| (namer, Vec::new()));
+            if namer < *creating {
+                *creating = namer;
+                ids.clear();
+            }
+            if namer == *creating {
+                ids.push(&feature.id);
+            }
+        }
+    }
+    named
 }
 
 /// The placement of one occurrence, where the source orders a component's
@@ -323,6 +371,71 @@ pub enum MirrorPivot {
     CentreOfMass,
     /// The seed's origin.
     Origin,
+}
+
+/// The placement of a result with `orientation`, where `seed` places the seed
+/// that is mirrored across `plane`.
+///
+/// The point a reversal is through moves the result along the reversed axis,
+/// and for all three axes in any direction. Where that point is not the
+/// seed's origin, the placement is the one nearest to `stored`.
+///
+/// `None` is a `Native` orientation, or arithmetic that leaves the finite
+/// range.
+#[must_use]
+pub fn mirrored_placement(
+    plane: &PlaneValue,
+    orientation: Option<&MirrorOrientation>,
+    seed: Transform,
+    stored: Transform,
+) -> Option<Transform> {
+    let reflected = reflection(plane)?.compose(seed).ok()?;
+    let (reversed, about) = match orientation {
+        None => return Some(reflected),
+        Some(MirrorOrientation::SeedAxes { reversed, about }) => (*reversed, *about),
+        Some(MirrorOrientation::Native(_)) => return None,
+    };
+    let copy = reflected.compose(reversal(reversed)?).ok()?;
+    if about == Some(MirrorPivot::Origin) {
+        return Some(copy);
+    }
+    let [x, y, z] = copy.linear_columns();
+    let axis = match reversed {
+        MirrorReversal::X => x,
+        MirrorReversal::Y => y,
+        MirrorReversal::Z => z,
+        MirrorReversal::All => return Some(copy.with_translation(stored.translation())),
+    };
+    let axis = Vector3::from(UnitVector3::normalized(axis.get())?);
+    let origin = copy.translation().get();
+    let along = (stored.translation().get() - origin).dot(axis);
+    Some(copy.with_translation(FiniteVector3::new(origin + axis.scale(along))?))
+}
+
+fn reflection(plane: &PlaneValue) -> Option<Transform> {
+    let n = Vector3::from(plane.normal);
+    let origin = plane.origin.get();
+    let offset = 2.0 * (origin.x * n.x + origin.y * n.y + origin.z * n.z);
+    let component = |i: usize| [n.x, n.y, n.z][i];
+    let mut rows = [[0.0; 4]; 3];
+    for (row, values) in rows.iter_mut().enumerate() {
+        for (column, value) in values.iter_mut().take(3).enumerate() {
+            let identity = if row == column { 1.0 } else { 0.0 };
+            *value = identity - 2.0 * component(row) * component(column);
+        }
+        values[3] = offset * component(row);
+    }
+    Transform::affine(rows)
+}
+
+fn reversal(reversed: MirrorReversal) -> Option<Transform> {
+    let [x, y, z] = match reversed {
+        MirrorReversal::X => [-1.0, 1.0, 1.0],
+        MirrorReversal::Y => [1.0, -1.0, 1.0],
+        MirrorReversal::Z => [1.0, 1.0, -1.0],
+        MirrorReversal::All => [-1.0, -1.0, -1.0],
+    };
+    Transform::affine([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
 }
 
 /// The context of an assembly feature: the occurrences, or bodies through

@@ -130,6 +130,7 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
 
 #[cfg(all(feature = "step", feature = "iges"))]
 mod box_pass;
+mod help;
 mod repro;
 
 #[cfg(all(

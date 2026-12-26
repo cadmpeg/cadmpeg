@@ -7,22 +7,15 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::record_identity::RecordIdentity;
 
-/// The surface-body wrappers that the result slot of one feature names.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureResult {
-    /// The feature whose result it is.
     pub(crate) output_of: FeatureId,
-    /// Wrapper record ids, distinct and in slot order.
     pub(crate) bodies: Vec<NonBlankString>,
-    /// The edges of the result that later features name.
     pub(crate) edges: Vec<NonBlankString>,
-    /// The record that holds the wrappers.
     pub(crate) native_ref: String,
 }
 
 impl FeatureResult {
-    /// The result of the feature record `source`, held by the record
-    /// `native_ref`. `None` when it names no wrapper or names one twice.
     pub(crate) fn new(
         source: &RecordIdentity,
         bodies: Vec<NonBlankString>,

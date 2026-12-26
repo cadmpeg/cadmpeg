@@ -24,29 +24,19 @@ use super::print_json;
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{select_configuration, select_scope};
 
-/// One scope the view resolves, in document order.
 pub(super) struct ScopeChoice {
-    /// The product definition that owns the scope.
     pub(super) definition: ProductDefinitionId,
-    /// The configuration the view resolves.
-    ///
-    /// This is the requested configuration on the scope that holds it, and
-    /// the scope's active configuration on every other scope.
     pub(super) configuration: Option<ConfigurationId>,
-    /// The scope's active configuration.
     pub(super) active: Option<ConfigurationId>,
-    /// `--config` named a configuration of this scope.
     pub(super) requested: bool,
 }
 
-/// One table cell: its TSV text and its JSON value.
 pub(super) struct Cell {
     text: String,
     json: Value,
 }
 
 impl Cell {
-    /// A text cell.
     pub(super) fn text(text: impl Into<String>) -> Self {
         let text = text.into();
         Self {
@@ -55,12 +45,10 @@ impl Cell {
         }
     }
 
-    /// A text cell that is empty in TSV and `null` in JSON where absent.
     pub(super) fn optional(text: Option<impl Into<String>>) -> Self {
         text.map_or(Self::null(), Self::text)
     }
 
-    /// An absent value.
     pub(super) fn null() -> Self {
         Self {
             text: String::new(),
@@ -68,7 +56,6 @@ impl Cell {
         }
     }
 
-    /// A flag.
     pub(super) fn flag(value: bool) -> Self {
         Self {
             text: if value { "yes" } else { "no" }.to_owned(),
@@ -76,7 +63,6 @@ impl Cell {
         }
     }
 
-    /// A flag that may be unknown.
     pub(super) fn tristate(value: Option<bool>) -> Self {
         value.map_or_else(
             || Self {
@@ -87,7 +73,6 @@ impl Cell {
         )
     }
 
-    /// A count.
     pub(super) fn count(value: usize) -> Self {
         Self {
             text: value.to_string(),
@@ -95,7 +80,6 @@ impl Cell {
         }
     }
 
-    /// A value whose TSV text and JSON form differ.
     pub(super) fn shown(text: impl Into<String>, json: Value) -> Self {
         Self {
             text: text.into(),
@@ -103,7 +87,6 @@ impl Cell {
         }
     }
 
-    /// A JSON-only value.
     pub(super) fn json(json: Value) -> Self {
         Self {
             text: String::new(),
@@ -112,21 +95,14 @@ impl Cell {
     }
 }
 
-/// One TSV table and the JSON array of the same rows.
 pub(super) struct Table {
-    /// The `view` field of the query envelope.
     pub(super) view: &'static str,
-    /// Column names, in TSV and JSON.
     pub(super) header: &'static [&'static str],
-    /// Columns only the JSON rows carry, after `header`.
     pub(super) json_only: &'static [&'static str],
-    /// One cell per column of `header`, then of `json_only`.
     pub(super) rows: Vec<Vec<Cell>>,
-    /// Standard-error note printed when `rows` is empty. Printed for `--json` too.
     pub(super) empty_note: &'static str,
 }
 
-/// Loads a typed document for one semantic view.
 pub(super) fn load_design(
     inputs: &InputCatalog,
     path: &Path,
@@ -147,9 +123,6 @@ fn read_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<CadIr, Applicatio
     Ok(read.without_sidecar().0)
 }
 
-/// Prints `table` as TSV, or as the query envelope when `json_output` is set.
-///
-/// An empty table still prints its header. The empty note goes to standard error.
 pub(super) fn emit(json_output: bool, table: &Table) -> Result<()> {
     if json_output {
         let names = table.header.iter().chain(table.json_only);
@@ -184,11 +157,6 @@ pub(super) fn emit(json_output: bool, table: &Table) -> Result<()> {
     Ok(())
 }
 
-/// The scopes a view walks.
-///
-/// `--scope` and `--config` resolve by [`crate::selection`]. `--config`
-/// searches the configurations of the selected scope, or of the whole
-/// document when `--scope` is absent.
 pub(super) fn scope_choices(
     ir: &CadIr,
     scope: Option<&str>,

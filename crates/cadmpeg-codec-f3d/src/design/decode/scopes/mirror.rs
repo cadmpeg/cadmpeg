@@ -1,27 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact mirror scopes and mirror construction binding.
 
-use crate::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use crate::container::ContainerScan;
+use crate::design::decode::meta::stream_types_by_entity;
+use crate::design::decode::operands::entity_selections::selection_plane_frame;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
+use crate::design::decode::scopes::shared_frames::{located_flag, marked_record_reference};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::design_mirror_scope_class441_count_owner as mirror_441_count;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::mirror;
-use crate::records::feature::mirror::DesignMirrorConstruction;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameterOwner;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::layout::mirror_settings_prefix as settings_prefix;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::mirror;
+use cadmpeg_f3d_native::records::feature::mirror::{
+    DesignMirrorConstruction, MIRROR_SETTINGS_TYPE,
+};
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::scalar::PositiveReal;
 use std::collections::HashMap;
 
@@ -46,8 +55,9 @@ fn exact_legacy_mirror_scope_count(
     if paired.checked_sub(*start)? != mirror_441_count::LEN {
         return None;
     }
-    let (paired_class_tag, paired_after_tag) = borrowed_ascii_tag(bytes, *paired)?;
-    if paired_class_tag != b"267"
+    let (paired_class_tag, paired_after_tag) =
+        lp_ascii_filtered_view(bytes, *paired, 0..=2000, u8::is_ascii_graphic)?;
+    if paired_class_tag != "267"
         || paired_after_tag != paired.checked_add(7)?
         || View::u32_le_at(bytes, paired_after_tag) != Some(count_record_index)
     {
@@ -79,11 +89,12 @@ fn exact_legacy_mirror_scope_count(
     ))
 }
 
-/// The seed group among the construction groups of one Mirror scope.
 fn mirror_seed_group<'a>(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
-    scope_groups: &[&'a crate::records::topology::construction::DesignConstructionOperandGroup],
-) -> UniqueMatch<&'a crate::records::topology::construction::DesignConstructionOperandGroup> {
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    scope_groups: &[&'a cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> UniqueMatch<
+    &'a cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+> {
     match unique_match(scope_groups.iter().copied().filter(|group| {
         matches!(
             group.role(),
@@ -100,7 +111,6 @@ fn mirror_seed_group<'a>(
     }
 }
 
-/// Count matching records without retaining the input-sized run.
 enum UniqueMatch<T> {
     Zero,
     One(T),
@@ -115,14 +125,12 @@ fn unique_match<I: Iterator>(mut items: I) -> UniqueMatch<I::Item> {
     }
 }
 
-/// Join a Mirror scope's two operand groups and fixed parameters with either a
-/// referenced `WorkPlane` or a persistent plane-face selection.
 pub(crate) fn bind_mirror_constructions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+    (headers, types): (&[DesignRecordHeader], &[SegmentType]),
     owners: &[DesignParameterOwner],
     recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
@@ -134,6 +142,7 @@ pub(crate) fn bind_mirror_constructions(
         let key = (stream, header.record_index);
         headers_by_record.insert(key, header);
     }
+    let mut types_by_stream = HashMap::new();
     for index in 0..scopes.len() {
         if design_feature_family(&scopes[index].kind()) != Some(DesignFeatureFamily::Mirror) {
             continue;
@@ -166,7 +175,7 @@ pub(crate) fn bind_mirror_constructions(
         else {
             continue;
         };
-        let [crate::records::identity::Located {
+        let [Located {
             value: plane_member,
             ..
         }] = plane_group.members()
@@ -218,10 +227,17 @@ pub(crate) fn bind_mirror_constructions(
             .transpose()?
             .is_some()
         };
+        let plane_frame = {
+            let records = scan.design_record_offsets(&entry.name)?;
+            let stream_types = types_by_stream
+                .entry(stream.clone())
+                .or_insert_with(|| stream_types_by_entity(types, &entry.name));
+            selection_plane_frame(bytes, &records, plane_header, stream_types)
+        };
         let (plane_scope_record_index, plane_selection_record_index) =
             if let Some((plane_scope_record_index, plane_reference_offset)) = work_plane {
                 (
-                    Some(crate::records::identity::Located {
+                    Some(Located {
                         value: plane_scope_record_index,
                         offset: plane_reference_offset,
                     }),
@@ -235,6 +251,7 @@ pub(crate) fn bind_mirror_constructions(
             )
             .is_some()
                 || face_recipe
+                || plane_frame.is_some()
             {
                 (None, Some(*plane_member))
             } else {
@@ -242,7 +259,7 @@ pub(crate) fn bind_mirror_constructions(
             };
         let seed_feature = match seed_group.members() {
             _ if seed_group.role() != DesignOperandRole::BODIES_B => None,
-            [crate::records::identity::Located { value: member, .. }] => {
+            [Located { value: member, .. }] => {
                 match headers_by_record.get(&(stream.as_str(), *member)) {
                     Some(header) => {
                         compact_feature_reference(bytes, header).filter(|(record_index, _)| {
@@ -304,12 +321,14 @@ pub(crate) fn bind_mirror_constructions(
                 seed_group_record_index: seed_group.record_index,
                 plane_group_record_index: plane_group.record_index,
                 seed_feature_scope_record_index: seed_feature
-                    .map(|(value, offset)| crate::records::identity::Located { value, offset }),
+                    .map(|(value, offset)| Located { value, offset }),
                 plane_scope_record_index,
                 plane_selection_record_index,
                 plane: None,
+                plane_frame,
                 construction_plane_scope: None,
                 assumed_plane_scope: None,
+                combine: None,
             });
             if let scope::DesignScopePayloadMut::Mirror(slot) = scopes[index].payload_mut() {
                 *slot = construction;
@@ -319,15 +338,67 @@ pub(crate) fn bind_mirror_constructions(
     Ok(())
 }
 
-fn borrowed_ascii_tag(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if count > 2000 {
+pub(crate) fn bind_mirror_combine(
+    scan: &ContainerScan,
+    scopes: &mut [DesignParameterScope],
+    types: &[SegmentType],
+) -> Result<(), CodecError> {
+    let mut types_by_stream = HashMap::new();
+    for scope in scopes {
+        if scope.mirror_construction().is_none() {
+            continue;
+        }
+        let Some(stream) = native_stream(&scope.id).map(str::to_owned) else {
+            continue;
+        };
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, &stream)
+        else {
+            continue;
+        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let records = scan.design_record_offsets(&entry.name)?;
+        let stream_types = types_by_stream
+            .entry(stream)
+            .or_insert_with(|| stream_types_by_entity(types, &entry.name));
+        let combine = mirror_combine(bytes, &records, scope, stream_types);
+        if let Some(construction) = scope.mirror_construction_mut() {
+            construction.combine = combine;
+        }
+    }
+    Ok(())
+}
+
+fn mirror_combine(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<Located<bool>> {
+    let construction = scope.mirror_construction()?;
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let prefix = bytes.get(start.checked_add(11)?..start.checked_add(25)?)?;
+    let reference_at = match prefix.split_at(9) {
+        ([0, 0, 0, 0, 0, 0, 0, 0, 0], [0, ..]) => start.checked_add(21)?,
+        ([0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0]) => start.checked_add(25)?,
+        _ => return None,
+    };
+    let record = marked_record_reference(bytes, reference_at)?;
+    if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
         return None;
     }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(count)?;
-    let raw = bytes.get(start..end)?;
-    raw.iter().all(u8::is_ascii_graphic).then_some((raw, end))
+    let at = *records.offsets(record).first()?;
+    let frame = bytes.get(at..at.checked_add(settings_prefix::LEN)?)?;
+    let agrees = frame.get(settings_prefix::ZERO_RUN_10..settings_prefix::COMBINE)? == [0; 10]
+        && marked_record_reference(frame, settings_prefix::STITCH_TOLERANCE_REFERENCE)
+            == construction
+                .stitch_tolerance
+                .map(|tolerance| tolerance.owner_record_index)
+        && marked_record_reference(frame, settings_prefix::PLANE_GROUP_REFERENCE)
+            == Some(construction.plane_group_record_index);
+    if !agrees {
+        return None;
+    }
+    located_flag(bytes, at.checked_add(settings_prefix::COMBINE)?)
 }
 
 fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Option<(u32, u64)> {
@@ -342,8 +413,8 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
     }
     let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, start + 36, 1..=256)?;
     let (context_id, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
-    if !crate::bytes::is_guid_relaxed(&asset_id)
-        || !crate::bytes::is_guid_relaxed(&context_id)
+    if !cadmpeg_f3d_native::bytes::is_guid_relaxed(&asset_id)
+        || !cadmpeg_f3d_native::bytes::is_guid_relaxed(&context_id)
         || View::u32_le_at(bytes, after_context_id) != Some(2)
         || bytes.get(after_context_id + 4..after_context_id + 8) != Some(&[0; 4][..])
     {
@@ -362,7 +433,8 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
             (identity_at, header.record_index.checked_add(3)?),
             (next_at, header.record_index.checked_add(4)?),
         ] {
-            let (_, after_tag) = borrowed_ascii_tag(bytes, offset)?;
+            let (_, after_tag) =
+                lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
             if View::u32_le_at(bytes, after_tag)? != expected {
                 return None;
             }

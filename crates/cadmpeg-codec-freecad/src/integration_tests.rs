@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized `FCStd` archives and application graphs.
 
+mod attached_to_edge;
 mod authored_assembly;
 mod authored_binary_shape;
 mod authored_constraints;
@@ -9,9 +10,16 @@ mod authored_gui;
 mod authored_history;
 mod authored_operations;
 mod body_ownership;
+mod bound_steps;
 mod brep_counts;
+mod component_copies;
 mod design_v11;
+mod display_precedence;
 mod distance_joints;
+mod draft_outlines;
+mod drawing_facts;
+mod edge_sizes;
+mod expressions;
 mod free_vertex_incidence;
 mod geometry_depth;
 mod geometry_topology;
@@ -22,14 +30,25 @@ mod metadata_recovery;
 mod missing_shapes;
 mod named_bindings;
 mod native_demand;
+mod nested_links;
 mod non_boundary_edges;
+mod pattern_stages;
 mod placed_pcurve_trims;
 mod primitive_placement;
 mod revolve_direction;
 mod ring_traversal;
 mod shape_placement;
+mod sheet_metal;
+mod sheet_metal_allowance_and_corner;
+mod sheet_metal_corners_and_flats;
+mod sheet_metal_refold;
+mod sheet_metal_walls;
 mod sketch_arc_normal;
 mod sketch_bspline;
+mod sketch_stored_geometry;
+mod text_outlines;
+mod transient_placement;
+mod two_point_line;
 mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;
@@ -38,8 +57,8 @@ mod zero_area_void;
 
 use super::FcstdCodec;
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_valid_document, rewrite_schema_version, streaming_archive,
-    streaming_archive_with_options, CORE_OPERATIONS,
+    archive, archive_entries, assert_valid_document, decode_shape, rewrite_schema_version,
+    streaming_archive, streaming_archive_with_options, CORE_OPERATIONS,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -93,10 +112,6 @@ fn thumbnail_copy_refuses_at_matching_retained_limit() {
 
 #[test]
 fn topology_loss_output_reports_unconvertible_pcurves() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 2
@@ -119,10 +134,7 @@ Sh 1001000 +4 0 *
 So 1001000 +3 0 *
 Co 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("invalid pcurve can be retained as a loss");
+    let result = decode_shape(brep).expect("invalid pcurve can be retained as a loss");
     assert!(result
         .report()
         .losses
@@ -368,12 +380,6 @@ fn public_cc0_fixtures_decode_deterministically_without_blocking_loss() {
     }
 }
 
-/// Every reported dialect path, end to end through the public codec surface.
-///
-/// The unit tests in `dialect/tests.rs` pin `classify` against the registry.
-/// This one pins what a caller sees: the match on the container summary, the
-/// match and the loss on the decode report, and the `SourceMeta` mirror, for a
-/// declared schema and for one outside the declared rows.
 #[test]
 fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
     let unverified = crate::loss::FreecadLossCode::SourceDialectUnverified
@@ -381,7 +387,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
         .code;
     let body = "<Objects Count=\"0\"></Objects><ObjectData Count=\"0\"></ObjectData>";
 
-    // A declared schema: its own row, admitted, no dialect loss.
     let bytes = archive(&format!(
         "<Document SchemaVersion=\"4\" FileVersion=\"1\" ProgramVersion=\"1.0\">{body}</Document>"
     ));
@@ -421,8 +426,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
     assert!(!source.attributes.contains_key("schema_version"));
     assert!(!source.attributes.contains_key("file_version"));
 
-    // A schema outside the declared rows: the totality row, admitted with the
-    // schema-4 vocabulary substituted, and the loss naming the substitution.
     let bytes = archive(&format!(
         "<Document SchemaVersion=\"5\" FileVersion=\"1\">{body}</Document>"
     ));
@@ -482,8 +485,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
         .declared()
         .contains_key("program_version"));
 
-    // A full decode attempts the nearest declared strategy rather than
-    // refusing on the discriminant, and reports the same match and loss.
     let result = decode(bytes);
     assert_eq!(result.report().dialects(), summary.dialects());
     assert_eq!(
@@ -499,12 +500,6 @@ fn dialect_pipeline_reports_identity_admission_and_the_unverified_loss() {
     assert_eq!(source.dialect().unwrap().declared()["schema_version"], "5");
 }
 
-/// A document that differs from a schema-4 document only in its declared
-/// version decodes to the same model.
-///
-/// This is what separates an attempt from a label: the undeclared version runs
-/// the schema-4 parse path, so the recovered content is byte-identical to the
-/// schema-4 baseline while the identity, admission, and charged loss differ.
 #[test]
 fn an_undeclared_schema_version_alone_recovers_the_schema_four_content() {
     let baseline = decode(CORE_OPERATIONS.to_vec());
@@ -552,13 +547,8 @@ fn an_undeclared_schema_version_alone_recovers_the_schema_four_content() {
             .filter(|loss| loss.code == unverified)
             .count()
     };
-    // The declared versions carry no dialect loss; only the drifted one does.
     assert_eq!(charged(&baseline), 0);
     assert_eq!(charged(&drifted), 1);
-    // Schema 2 is excluded: it selects the `Features` vocabulary, which this
-    // `Objects` document does not carry, so the version cannot be varied alone.
-    // `schema_two_uses_the_feature_envelope_and_common_property_grammar` covers
-    // that row on a document of its own.
     for version in ["3", "4"] {
         let declared = decode(rewrite_schema_version(CORE_OPERATIONS, version));
         assert_eq!(charged(&declared), 0, "schema {version} charged a loss");
@@ -576,12 +566,8 @@ fn an_undeclared_schema_version_alone_recovers_the_schema_four_content() {
     }
 }
 
-/// The attempt is self-limiting: an element vocabulary that does not fit still
-/// fails, under an undeclared version exactly as under schema 4.
 #[test]
 fn a_structurally_alien_document_under_a_foreign_version_still_fails() {
-    // The schema-2 `Features` vocabulary is alien to the `Objects` strategy the
-    // undeclared version attempts, so the parse fails on the missing section.
     let alien = "<Features Count=\"0\"></Features><FeatureData Count=\"0\"></FeatureData>";
     for version in ["5", "4"] {
         let bytes = archive(&format!(

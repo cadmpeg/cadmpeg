@@ -7,27 +7,24 @@ use crate::loss::SolidEdgeLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
 use cadmpeg_ir::geometry::ProceduralSurface;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, FaceId, SurfaceId};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::ids::{FaceId, Identity, SurfaceId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::xt::topology;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Offset links followed from a surface to the spun surface it offsets.
 // resource-cap: MAX_OFFSET_LINKS = 2
 const MAX_OFFSET_LINKS: usize = 8;
-/// The two radii of a constant-radius blend differ by at most this, in metres.
 const EPS_EQUAL_RADII: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
@@ -36,154 +33,47 @@ pub(super) struct CarrierSource<'a, 'b> {
     pub stream: u32,
 }
 
-fn construction_inputs(
-    definition: &ProceduralSurfaceDefinition,
-) -> (Vec<SurfaceId>, Option<CurveId>) {
-    match definition {
-        ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-            (Vec::new(), Some(sweep.directrix().clone()))
-        }
-        ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
-            (Vec::new(), Some(revolution.directrix().clone()))
-        }
-        ProceduralSurfaceDefinition::Offset(offset) => (vec![offset.support().clone()], None),
-        ProceduralSurfaceDefinition::Blend(blend) => (
-            blend
-                .supports()
-                .iter()
-                .flatten()
-                .map(|support| support.surface.clone())
-                .collect(),
-            blend.spine().clone(),
-        ),
-        _ => (Vec::new(), None),
-    }
-}
-
-/// Drops the surface of each face of `dropped`, and each solved surface of
-/// `supports`, that no stated face uses and no stated construction names. Its
-/// construction leaves with it, and so do the surfaces and the curve of that
-/// construction where nothing else uses them. A procedural support stays,
-/// because its own construction carries it. An intersection curve that is
-/// stated without its construction names no support.
 pub(super) fn drop_unused_surfaces(
+    ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
     ir: &mut CadIr,
     stream: u32,
     supports: &BTreeSet<u32>,
     dropped: Vec<(FaceId, u32)>,
     losses: &mut Vec<LossNote>,
-) {
-    let constructions: BTreeMap<_, _> = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
-    let inputs: BTreeMap<SurfaceId, (Vec<SurfaceId>, Option<CurveId>)> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .filter_map(|surface| {
-            let definition = constructions.get(surface.geometry.procedural_construction()?)?;
-            Some((surface.id.clone(), construction_inputs(definition)))
-        })
-        .collect();
-    let mut pending: Vec<SurfaceId> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| face.surface.clone())
-        .collect();
-    for procedural in &ir.geometry.procedural_curves {
-        if let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() {
-            pending.extend(
-                context
-                    .sides()
-                    .iter()
-                    .filter_map(|side| side.surface.clone()),
-            );
-        }
+) -> Result<(), CodecError> {
+    if supports.is_empty() && dropped.is_empty() {
+        return Ok(());
     }
-    let mut named = BTreeSet::new();
-    while let Some(surface) = pending.pop() {
-        if let Some((surfaces, _)) = inputs.get(&surface) {
-            if !named.contains(&surface) {
-                pending.extend(surfaces.iter().cloned());
-            }
-        }
-        named.insert(surface);
-    }
-    let mut unused: Vec<(Option<FaceId>, SurfaceId, bool)> = supports
+    let supports: BTreeSet<SurfaceId> = supports
         .iter()
-        .map(|index| (None, resolved_surface(nodes, stream, *index), true))
-        .chain(
-            dropped
-                .into_iter()
-                .map(|(face, index)| (Some(face), resolved_surface(nodes, stream, index), false)),
-        )
+        .map(|index| resolved_surface(nodes, stream, *index))
         .collect();
-    let mut remaining = ir
-        .geometry
-        .surfaces
-        .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    while let Some((face, surface, support)) = unused.pop() {
-        if named.contains(&surface) {
-            continue;
+    let faces: BTreeMap<Identity, FaceId> = dropped
+        .into_iter()
+        .map(|(face, index)| (resolved_surface(nodes, stream, index).into(), face))
+        .collect();
+    let removed = drop_unused_carriers(ctx, ir, &[], |carrier| match carrier {
+        Carrier::Surface(surface) => {
+            faces.contains_key(surface.id.as_ref())
+                || (supports.contains(&surface.id)
+                    && surface.geometry.procedural_construction().is_none())
         }
-        let Some(&slot) = remaining.get(&surface) else {
-            continue;
-        };
-        if support
-            && ir.geometry.surfaces[slot]
-                .geometry
-                .procedural_construction()
-                .is_some()
-        {
-            continue;
-        }
-        remaining.remove(&surface);
-        let record = &ir.geometry.surfaces[slot];
-        losses.push(match face {
-            Some(face) => dropped_with(&surface, &face),
-            None => SolidEdgeLossCode::IntersectionSupportDropped.note(format!(
+        Carrier::Curve(_) | Carrier::ProceduralSurface(_) | Carrier::ProceduralCurve(_) => false,
+    })?;
+    losses.extend(removed.into_iter().map(|carrier| {
+        if let Some(freed_by) = carrier.freed_by {
+            dropped_with(carrier.id, freed_by)
+        } else if let Some(face) = faces.get(&carrier.id) {
+            dropped_with(carrier.id, face)
+        } else {
+            SolidEdgeLossCode::IntersectionSupportDropped.note(format!(
                 "surface {} supports only intersection curves that are stated without their construction",
-                surface.as_str()
-            )),
-        });
-        let Some(construction) = record.geometry.procedural_construction() else {
-            continue;
-        };
-        ir.geometry
-            .procedural_surfaces
-            .retain(|procedural| &procedural.id != construction);
-        losses.push(dropped_with(construction, &surface));
-        let Some((surfaces, curve)) = inputs.get(&surface) else {
-            continue;
-        };
-        unused.extend(surfaces.iter().map(|input| (None, input.clone(), false)));
-        let Some(curve) = curve else {
-            continue;
-        };
-        let used = ir
-            .geometry
-            .edges
-            .iter()
-            .any(|edge| edge.carrier.curve() == Some(curve))
-            || ir.geometry.procedural_surfaces.iter().any(|procedural| {
-                construction_inputs(procedural.definition()).1.as_ref() == Some(curve)
-            });
-        if !used {
-            ir.geometry.curves.retain(|record| &record.id != curve);
-            losses.push(dropped_with(curve, &surface));
+                carrier.id
+            ))
         }
-    }
-    ir.geometry
-        .surfaces
-        .retain(|row| remaining.contains_key(&row.id));
+    }));
+    Ok(())
 }
 
 pub(super) fn construction_surface(
@@ -216,9 +106,6 @@ pub(super) fn construction_surface(
     result
 }
 
-/// The spine parameters at which a construction is evaluated for admission:
-/// the middle stored point, then the middle of the domain. A spine stored as a
-/// coarse chart departs from the exact spine between its points.
 fn spine_stations(spine: &Curve) -> Option<[f64; 2]> {
     let Some(SolvedCurveGeometry::Nurbs(nurbs)) = spine.geometry.solved() else {
         return spine.parameter_range.map(|range| {
@@ -378,12 +265,16 @@ fn construction_surface_inner(
             ) else {
                 return Ok(false);
             };
-            if node.char("blend_type") == Some(b'E') {
-                losses.push(
-                    SolidEdgeLossCode::SurfaceBlendSubtypeAssumed.note(
-                        "BLEND_SURF subtype E uses the shared constant circular canal reading",
-                    ),
-                );
+            let rolls_on_edge = supports.iter().any(|support| {
+                nodes.get(support).is_some_and(|node| {
+                    node.kind() == kind::BLEND_SURF
+                        && node.real_array::<2>("range") == Some([0.0; 2])
+                })
+            });
+            if subtype != Some(b'R') && !rolls_on_edge {
+                losses.push(SolidEdgeLossCode::SurfaceBlendSubtypeAssumed.note(
+                    "no support of a BLEND_SURF of subtype E is the zero-radius canal of an edge; the surface uses the shared constant circular canal reading",
+                ));
             }
             ProceduralSurfaceDefinition::Blend(payload)
         }
@@ -485,15 +376,10 @@ fn construction_surface_inner(
     Ok(evaluated)
 }
 
-/// Whether `surface` is a spun surface or a chain of offsets over one. Its
-/// model parameters transpose the serialized parameters, which reverses the
-/// model normal.
 pub(super) fn spun_lineage(nodes: &Nodes<'_>, surface: Node<'_>) -> bool {
     offset_terminal(nodes, surface).is_some_and(|terminal| terminal.kind() == kind::SPUN_SURF)
 }
 
-/// The first surface along the `OFFSET_SURF` support chain from `surface`
-/// that is not an `OFFSET_SURF`.
 fn offset_terminal<'a>(nodes: &Nodes<'a>, surface: Node<'a>) -> Option<Node<'a>> {
     let mut node = surface;
     for _ in 0..=MAX_OFFSET_LINKS {
@@ -520,16 +406,8 @@ pub(super) fn spun_surface(
         let profile = ptr(node, "profile")?;
         let base = node.vector("base")?;
         let axis = node.vector("axis")?;
-        let origin = FinitePoint3::new(Point3::new(
-            base[0] * MM_PER_METRE,
-            base[1] * MM_PER_METRE,
-            base[2] * MM_PER_METRE,
-        ))?;
-        let axis = cadmpeg_ir::units::SumSquaresUnitVector3::new(cadmpeg_ir::math::Vector3::new(
-            axis[0], axis[1], axis[2],
-        ))?;
-        let direction = cadmpeg_ir::units::UnitVector3::new(*axis.as_raw())?;
         let id = curve_id(stream, profile);
+        let definition = topology::spun_construction(id.clone(), base, axis)?;
         let pending = if let Some(curve) = emitted.curve(ir, &id) {
             if matches!(
                 curve.geometry.solved(),
@@ -546,10 +424,10 @@ pub(super) fn spun_surface(
                 source_object: None,
             })
         };
-        Some((id, pending, origin, direction))
+        Some((id, pending, definition))
     };
     let owner = surface_id(stream, index);
-    let Some((profile, pending, origin, direction)) = read() else {
+    let Some((profile, pending, definition)) = read() else {
         losses.push(
             SolidEdgeLossCode::SurfaceSpunUnsupported
                 .note("SPUN_SURF profile or axis does not read; its carrier is unknown"),
@@ -577,12 +455,6 @@ pub(super) fn spun_surface(
         },
         source_object: None,
     });
-    let definition =
-        cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction::from_parts(
-            profile.clone(),
-            origin,
-            direction,
-        );
     let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
@@ -612,7 +484,7 @@ pub(super) fn spun_surface(
         losses.push(SolidEdgeLossCode::SurfaceSpunDirectionAssumed.note(
             "SPUN_SURF uses the profile curve parameter direction and positive right-hand rotation about the stated axis; the bytes do not settle these parameter directions",
         ));
-        if !spun_full_revolution(node) {
+        if !states_full_revolution(node) {
             losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
                 "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
             ));
@@ -621,17 +493,17 @@ pub(super) fn spun_surface(
     Ok(())
 }
 
-/// Whether the `start`, `end`, `start_param` and `end_param` limits of a
-/// `SPUN_SURF` are null, which selects a full revolution. A vector limit is
-/// null when its first component holds the null real.
-fn spun_full_revolution(node: Node<'_>) -> bool {
-    let null = cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE.to_bits();
-    ["start", "end"].iter().all(|name| {
-        node.vector(name)
-            .is_some_and(|limit| limit[0].to_bits() == null)
-    }) && ["start_param", "end_param"]
-        .iter()
-        .all(|name| node.is_null(name) == Some(true))
+/// Whether the limits of a `SPUN_SURF` node select a full revolution.
+fn states_full_revolution(node: Node<'_>) -> bool {
+    let limits = || {
+        Some([
+            node.vector("start")?[0],
+            node.vector("end")?[0],
+            node.real("start_param")?,
+            node.real("end_param")?,
+        ])
+    };
+    limits().is_some_and(topology::is_full_revolution)
 }
 
 #[cfg(test)]

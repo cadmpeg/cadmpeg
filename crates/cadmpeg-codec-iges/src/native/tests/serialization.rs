@@ -31,7 +31,6 @@ fn optional_cards_keep_exact_bytes() {
         ));
     }
     bytes.extend_from_slice(&original[81..]);
-    // The source census includes the added Start records.
     let terminate = bytes.len() - 81;
     bytes[terminate..terminate + 8].copy_from_slice(b"S0000003");
     let result = crate::IgesCodec

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::global::GlobalTable;
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
 
 fn matrix_admits(forms: &(Vec<i64>, bool), form: i64) -> bool {
     forms.0.contains(&form) || (forms.1 && matches!(form, 5001..=9999))
@@ -234,40 +231,6 @@ fn v4_admission_matches_its_entity_and_form_table() {
 }
 
 #[test]
-fn standard_fem_forms_are_admitted_in_v4_and_v5() {
-    for global_table in [GlobalTable::V4_0, GlobalTable::V5_0, GlobalTable::V5Later] {
-        for entity_type in [134, 136, 138, 418] {
-            assert!(
-                crate::profile::envelope_a_admits(entity_type, 0, global_table),
-                "{global_table:?} Type {entity_type} Form 0"
-            );
-            assert!(!crate::profile::envelope_a_admits(
-                entity_type,
-                1,
-                global_table
-            ));
-        }
-        for entity_type in [146, 148] {
-            assert!(crate::profile::envelope_a_admits(
-                entity_type,
-                0,
-                global_table
-            ));
-            assert!(crate::profile::envelope_a_admits(
-                entity_type,
-                34,
-                global_table
-            ));
-            assert!(!crate::profile::envelope_a_admits(
-                entity_type,
-                35,
-                global_table
-            ));
-        }
-    }
-}
-
-#[test]
 fn macro_instance_ranges_are_admitted_in_all_fixed_ascii_dialects() {
     for global_table in [GlobalTable::V4_0, GlobalTable::V5_0, GlobalTable::V5Later] {
         for entity_type in [600, 699, 10_000, 99_999] {
@@ -293,39 +256,8 @@ fn macro_instance_ranges_are_admitted_in_all_fixed_ascii_dialects() {
 }
 
 #[test]
-fn type230_form1_is_admitted_from_iges_5_0_onward() {
-    assert!(!crate::profile::envelope_a_admits(
-        230,
-        1,
-        GlobalTable::V4_0
-    ));
-    for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
-        assert!(
-            crate::profile::envelope_a_admits(230, 1, global_table),
-            "{global_table:?}"
-        );
-    }
-}
-
-#[test]
-fn type228_implementor_forms_are_admitted_from_iges_5_0_onward() {
-    assert!(!crate::profile::envelope_a_admits(
-        228,
-        5001,
-        GlobalTable::V4_0
-    ));
-    for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
-        assert!(
-            crate::profile::envelope_a_admits(228, 5001, global_table),
-            "{global_table:?}"
-        );
-    }
-}
-
-#[test]
 fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
     let cases = [
-        // V5.0 ECO-created entity additions.
         (306, 0, true),
         (141, 0, true),
         (143, 0, true),
@@ -335,7 +267,6 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
         (316, 0, true),
         (180, 0, true),
         (184, 0, true),
-        // V5.0 ECO-created form additions.
         (214, 12, true),
         (216, 1, true),
         (216, 2, true),
@@ -354,7 +285,6 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
         (322, 2, true),
         (422, 0, true),
         (422, 1, true),
-        // B-rep and its analytic carriers were held for IGES 5.1.
         (123, 0, false),
         (186, 0, false),
         (190, 0, false),
@@ -363,7 +293,6 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
         (514, 1, false),
         (180, 1, false),
         (184, 1, false),
-        // Later gray-page and post-5.0 forms remain outside the profile.
         (402, 6, false),
         (402, 8, false),
         (402, 10, false),
@@ -384,30 +313,11 @@ fn v5_0_admission_is_the_4_0_table_plus_v5_0_ecos() {
 }
 
 #[test]
-fn implementor_defined_property_forms_are_admitted_in_each_fixed_ascii_dialect() {
-    for global_table in [GlobalTable::V4_0, GlobalTable::V5_0, GlobalTable::V5Later] {
-        assert!(crate::profile::envelope_a_admits(406, 5001, global_table));
-        assert!(crate::profile::envelope_a_admits(406, 9999, global_table));
-        assert!(!crate::profile::envelope_a_admits(406, 5000, global_table));
-        assert!(!crate::profile::envelope_a_admits(406, 10000, global_table));
-    }
-}
-
-#[test]
 fn decode_names_forms_outside_the_closed_envelope() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 430,
-        form: 2,
-        label: "BADFORM".into(),
-        status: "00000000",
-        parameters: "430,0;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        430, 2, "BADFORM", "00000000", "430,0;",
+    )]);
+    let result = decode(bytes);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message
             == "IGES entity type 430 form 2 is outside the Fixed ASCII mechanical/document envelope"

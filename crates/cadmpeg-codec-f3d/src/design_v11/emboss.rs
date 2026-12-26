@@ -11,10 +11,9 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::Source;
 use crate::loss::F3dLossCode;
-use crate::records::feature::emboss::DesignEmbossConstruction;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::feature::emboss::DesignEmbossConstruction;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
-/// The group of the scope at `record`.
 fn group<'a>(
     record: Option<u32>,
     source: &Source<'a>,
@@ -27,7 +26,6 @@ fn group<'a>(
         .find(|group| Some(group.record_index) == record)
 }
 
-/// The scalar roles of an emboss, in the order of their owner references.
 const ROLES: [&str; 4] = [
     "Depth",
     "Horizontal Distance",
@@ -35,7 +33,6 @@ const ROLES: [&str; 4] = [
     "Rotation Angle",
 ];
 
-/// The owner record of `role`.
 fn record(stored: Option<&DesignEmbossConstruction>, role: &str) -> Option<u32> {
     stored?
         .scalar_owners()
@@ -44,8 +41,6 @@ fn record(stored: Option<&DesignEmbossConstruction>, role: &str) -> Option<u32> 
         .map(|(record, _)| record.value)
 }
 
-/// The one parameter of `kind` with the stored role `role` that no owner
-/// record of another role holds.
 fn by_role<'a>(
     stored: Option<&DesignEmbossConstruction>,
     role: &str,
@@ -82,7 +77,6 @@ fn parameter<'a>(
         .or_else(|| by_role(stored, role, kind, source))
 }
 
-/// The stored role of `parameter` where it is not `role`.
 fn other_role<'a>(parameter: &'a DesignParameter, role: &str) -> Option<&'a str> {
     match parameter
         .source_settings
@@ -95,9 +89,6 @@ fn other_role<'a>(parameter: &'a DesignParameter, role: &str) -> Option<&'a str>
     }
 }
 
-/// Notes how the value of `role` is bound: by its owner record against a
-/// conflicting role label, by role where the owner record holds no single
-/// parameter of its quantity, or not at all.
 fn check(stored: Option<&DesignEmbossConstruction>, role: &'static str, source: &mut Source<'_>) {
     let quantity = match role {
         "Rotation Angle" => Quantity::ANGLE,
@@ -142,8 +133,6 @@ fn check(stored: Option<&DesignEmbossConstruction>, role: &'static str, source: 
     }
 }
 
-/// An emboss. The sign of its depth states whether it raises or sinks its
-/// profile.
 pub(super) fn emboss(
     stored: Option<&DesignEmbossConstruction>,
     source: &mut Source<'_>,

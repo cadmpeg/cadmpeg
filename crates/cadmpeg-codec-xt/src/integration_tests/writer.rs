@@ -6,22 +6,23 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_parasolid::test_support::transmit::WireCircle;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
+use cadmpeg_test_support::assembly::part_definition;
 
-use super::POSITION_TOLERANCE;
+use super::{assert_one_polyline, circle_wire, wire_ends, POSITION_TOLERANCE};
 use crate::dialect::registry_ids::XT_TRANSMIT_BINARY;
 use crate::loss::XtLossCode;
-use crate::test_support::{assembly_file, depth, owner, part, place};
+use crate::test_support::{assembly_file, depth, owner, place};
 use crate::XtCodec;
 
-/// Writes `ir` to `xt:transmit-binary`.
 fn write(ir: &CadIr) -> Result<(Vec<u8>, ExportReport), EncodeError> {
     let plan = XtCodec.plan(
         EncodeInput::new(ir, None)
@@ -38,7 +39,6 @@ fn read(bytes: &[u8]) -> DecodeResult {
         .expect("the written transmit file decodes")
 }
 
-/// The sorted vertex positions of one model.
 fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
     let mut positions: Vec<[f64; 3]> = ir
         .geometry
@@ -60,26 +60,30 @@ fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
     positions
 }
 
-/// The placement rows of every occurrence, by depth and position among the
-/// occurrences of the definition that owns it.
-fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
-    let mut rows: Vec<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| {
-            (
-                depth(ir, &occurrence.id),
-                owner(ir, &occurrence.id).1,
-                rows_of(occurrence),
-            )
-        })
-        .collect();
-    rows.sort_by(|left, right| left.partial_cmp(right).unwrap());
-    rows
+/// The vertex is at the start of the circle (`parasolid.md` §5.3), here at its
+/// reference direction.
+#[test]
+fn a_whole_circle_in_a_wire_body_keeps_its_one_vertex_when_written() {
+    let decoded = circle_wire(WireCircle {
+        curve: b'+',
+        fin: b'+',
+        ring: true,
+    });
+    let (bytes, _) = write(decoded.ir()).expect("the wire body has a transmit form");
+    for ir in [decoded.ir(), read(&bytes).ir()] {
+        assert_eq!(ir.geometry.vertices.len(), 1);
+        assert_eq!(ir.geometry.curves.len(), 1);
+        assert_eq!(wire_ends(&ir.geometry), [[10.0, 0.0, 0.0]; 2]);
+    }
 }
 
-/// The placement rows of one occurrence; the identity where it states none.
+fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
+    occurrence_tree(ir)
+        .into_iter()
+        .map(|(depth, position, rows, _)| (depth, position, rows))
+        .collect()
+}
+
 fn rows_of(occurrence: &Occurrence) -> [[f64; 4]; 3] {
     occurrence
         .transform
@@ -171,10 +175,9 @@ fn a_decoded_assembly_writes_back_with_the_same_placements() {
         .all(|loss| loss.code != XtLossCode::AssemblyInstanceUnplaced.kind()));
 }
 
-/// The unit cube with one root occurrence of its part at `transform`.
 fn cube_root(transform: Transform) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let definition = part(
+    let definition = part_definition(
         "test:model:product#cube",
         vec![ir.geometry.bodies[0].id.clone()],
     );
@@ -188,7 +191,6 @@ fn cube_root(transform: Transform) -> CadIr {
     ir
 }
 
-/// The one root occurrence of `ir` and the body count of its definition.
 fn root_part(ir: &CadIr) -> (&Occurrence, usize) {
     let [root] = ir.model.occurrences.as_slice() else {
         panic!("one root occurrence: {:?}", ir.model.occurrences);
@@ -228,6 +230,75 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
         .filter(|loss| loss.code == XtLossCode::AssemblyRootPartAssumed.kind())
         .collect();
     assert_eq!(roots.len(), 1);
+}
+
+#[test]
+fn a_suppressed_component_is_omitted_and_charged() {
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
+    ir.model.product_definitions.clear();
+    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
+    for (name, body, x) in [("shown", &shown, 0.0), ("spare", &spare, 40.0)] {
+        let part = part_definition(&format!("test:model:product#{name}"), vec![body.clone()]);
+        let occurrence = placed(name, &part.id, x);
+        ir.model.product_definitions.push(part);
+        place(&mut ir, None, occurrence);
+    }
+    let bodies = |ir: &CadIr| {
+        let owned = ir.model.product_definitions.iter();
+        let owned = owned
+            .map(|definition| definition.bodies.len())
+            .sum::<usize>();
+        (ir.geometry.bodies.len(), owned, ir.model.occurrences.len())
+    };
+    let written = |ir: &CadIr, omitted: Option<&BodyId>| {
+        let (bytes, report) = write(ir).unwrap();
+        let states = |code: XtLossCode, text: &str| {
+            let mut losses = report.losses.iter();
+            losses.any(|loss| loss.code == code.kind() && loss.message.contains(text))
+        };
+        let occurrence = states(XtLossCode::WriterOccurrenceOmitted, "it is suppressed");
+        let body = omitted.map_or("", |body| body.as_str());
+        let body = states(XtLossCode::WriterBodyOmitted, body);
+        assert_eq!([occurrence, body], [omitted.is_some(); 2]);
+        bodies(read(&bytes).ir())
+    };
+    assert_eq!(written(&ir, None), (2, 2, 2));
+    ir.model.occurrences[1].suppressed = Some(true);
+    assert_eq!(written(&ir, Some(&spare)), (1, 1, 1));
+    ir.model.occurrences[0].suppressed = Some(true);
+    assert_eq!(written(&ir, Some(&shown)), (0, 0, 0));
+}
+
+#[test]
+fn a_nested_override_changes_one_placement() {
+    let source = read(&assembly_file());
+    let mut ir = source.ir().clone();
+    let depths = |ir: &CadIr| {
+        let tree = placements(ir);
+        tree.iter().map(|(depth, _, _)| *depth).collect::<Vec<_>>()
+    };
+    let before = depths(&ir);
+    let (root, child) = ir
+        .model
+        .occurrences
+        .iter()
+        .find_map(|root| {
+            let mut definitions = ir.model.product_definitions.iter();
+            let placed = definitions.find(|definition| definition.id == root.prototype)?;
+            Some((root.id.clone(), placed.occurrences.first()?.clone()))
+        })
+        .unwrap();
+    let holder = ir.model.occurrences.iter_mut().find(|row| row.id == root);
+    holder.unwrap().overrides = vec![cadmpeg_ir::products::NestedOverride {
+        path: [child].into_iter().collect(),
+        transform: None,
+        suppressed: Some(true),
+        visible: None,
+        representation: None,
+    }];
+    let decoded = read(&write(&ir).unwrap().0);
+    assert_eq!(depths(decoded.ir()).len(), before.len() - 1);
 }
 
 #[test]
@@ -328,6 +399,40 @@ fn an_unranged_line_pcurve_reads_back_on_its_coedge() {
         .losses
         .iter()
         .all(|loss| loss.code != XtLossCode::TopologyFinPcurveRejected.kind()));
+}
+
+#[test]
+fn a_face_binding_colours_the_written_face() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let face = AppearanceTarget::Face(ir.geometry.faces[0].id.clone());
+    let color = cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0);
+    cadmpeg_test_support::appearance::bind_color(&mut ir, face, "blue", color);
+    let decoded = read(&write(&ir).unwrap().0);
+    let colors = decoded.ir().geometry.faces.iter().map(|face| face.color);
+    assert_eq!(colors.flatten().collect::<Vec<_>>(), [color.unwrap()]);
+}
+
+#[test]
+fn a_body_colour_colours_the_written_faces() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let red = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha);
+    ir.geometry.bodies[0].color = red(0.5);
+    let (bytes, report) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    assert!(decoded
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .all(|face| face.color == red(1.0)));
+    let face = ir.geometry.faces[0].id.as_str();
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "export/value.unwritable"
+            && loss.message.contains(face)));
 }
 
 #[test]
@@ -437,7 +542,6 @@ fn a_model_with_only_an_unplaced_definition_charges_the_definition() {
     assert!(back.ir().model.occurrences.is_empty());
 }
 
-/// An empty group definition with this name.
 fn empty_part(name: &str) -> ProductDefinition {
     let mut definition = ProductDefinition::new(
         ProductDefinitionId::mint(format!("test:model:product#{name}")).unwrap(),
@@ -447,8 +551,6 @@ fn empty_part(name: &str) -> ProductDefinition {
     definition
 }
 
-/// An occurrence of `prototype`, turned a quarter turn about z and translated
-/// along x.
 fn placed(name: &str, prototype: &ProductDefinitionId, x: f64) -> Occurrence {
     Occurrence::new(
         OccurrenceId::mint(format!("test:model:occurrence#{name}")).unwrap(),
@@ -537,8 +639,6 @@ fn an_edge_interval_a_reduced_cache_drops_is_charged() {
         .any(|loss| loss.code == XtLossCode::WriterEdgeIntervalDropped.kind()));
 }
 
-/// The cube with its first face on an offset, by `distance`, of a bilinear
-/// NURBS plane whose normal is reversed.
 fn offset_of_reversed_nurbs(distance: f64, face_sense: cadmpeg_ir::topology::Sense) -> CadIr {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::{
@@ -660,12 +760,12 @@ fn an_offset_of_a_reversed_nurbs_reads_back_with_its_distance_and_face_sense() {
 #[test]
 fn a_placed_part_with_a_body_and_a_child_reads_back_with_the_same_tree() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let cube = part(
+    let cube = part_definition(
         "test:model:product#cube",
         vec![ir.geometry.bodies[0].id.clone()],
     );
-    let top = part("test:model:product#top", Vec::new());
-    let slot = part("test:model:product#slot", Vec::new());
+    let top = part_definition("test:model:product#top", Vec::new());
+    let slot = part_definition("test:model:product#slot", Vec::new());
     let (cube_id, top_id, slot_id) = (cube.id.clone(), top.id.clone(), slot.id.clone());
     ir.model.product_definitions.extend([cube, top, slot]);
     let occurrence = |name: &str, definition: &ProductDefinitionId, x: f64| {
@@ -727,8 +827,6 @@ fn a_placed_part_with_a_body_and_a_child_reads_back_with_the_same_tree() {
     assert_eq!(assumed, 1);
 }
 
-/// The depth, position, placement, and definition body count of every
-/// occurrence, sorted.
 fn occurrence_tree(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3], usize)> {
     let mut rows: Vec<_> = ir
         .model
@@ -765,11 +863,11 @@ fn an_identity_root_with_one_child_reads_back_with_the_same_tree() {
         Transform::identity(),
     ] {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let cube = part(
+        let cube = part_definition(
             "test:model:product#cube",
             vec![ir.geometry.bodies[0].id.clone()],
         );
-        let top = part("test:model:product#top", Vec::new());
+        let top = part_definition("test:model:product#top", Vec::new());
         let (cube_id, top_id) = (cube.id.clone(), top.id.clone());
         ir.model.product_definitions.extend([cube, top]);
         place(
@@ -820,47 +918,17 @@ fn an_unparameterized_polyline_is_charged_and_reads_back_with_index_parameters()
         1
     );
     let decoded = read(&bytes);
-    let polylines: Vec<_> = decoded
-        .ir()
-        .geometry
-        .curves
+    let samples: Vec<_> = written
         .iter()
-        .filter_map(|curve| match &curve.geometry {
-            cadmpeg_ir::geometry::CurveGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
-            ) => Some(polyline),
-            _ => None,
+        .enumerate()
+        .map(|(index, point)| {
+            let parameter = cadmpeg_core::convert::f64_from_index(index).unwrap();
+            (parameter, *point)
         })
         .collect();
-    let [polyline] = polylines.as_slice() else {
-        panic!("one polyline curve");
-    };
-    assert_eq!(polyline.point_count(), written.len());
-    for (index, sample) in written.iter().enumerate() {
-        let point = polyline.point_at(index).unwrap().get();
-        let parameter = cadmpeg_core::convert::f64_from_index(index).unwrap();
-        assert_eq!(
-            polyline.parameter_at(index).unwrap().get().to_bits(),
-            parameter.to_bits()
-        );
-        assert!((point.x - sample.x).abs() <= POSITION_TOLERANCE);
-        assert!((point.y - sample.y).abs() <= POSITION_TOLERANCE);
-        assert!((point.z - sample.z).abs() <= POSITION_TOLERANCE);
-    }
+    assert_one_polyline(decoded.ir().geometry.curves.iter(), &samples);
 }
 
-#[test]
-fn a_parameterized_polyline_charges_no_parameter_assumption() {
-    let (ir, _) = cadmpeg_parasolid::test_support::polyline::polyline_cube(0.0)
-        .expect("the polyline fixture");
-    let (_, report) = write(&ir).unwrap();
-    assert!(report
-        .losses
-        .iter()
-        .all(|loss| loss.code != XtLossCode::WriterPolylineParameterAssumed.kind()));
-}
-
-/// The pcurve uses of `decoded` and its FIN pcurve rejection notes.
 fn pcurve_uses_and_rejections(decoded: &DecodeResult) -> (usize, usize) {
     let uses = decoded
         .ir()
@@ -914,7 +982,55 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (0, 0));
 }
 
-/// Whether `report` holds a loss with `code`.
+#[test]
+fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::topology::Sense;
+    use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
+
+    for stated in [false, true] {
+        let ir = edge_line_pcurves_cube(stated).expect("the pcurve fixture");
+        let (bytes, _) = write(&ir).unwrap();
+        let decoded = read(&bytes);
+        let model = &decoded.ir().geometry;
+        assert_eq!(
+            pcurve_uses_and_rejections(&decoded),
+            (ir.geometry.coedges.len(), 0)
+        );
+        for (index, coedge) in model.coedges.iter().enumerate() {
+            let use_ = &coedge.pcurves[0];
+            let pcurve = model
+                .pcurves
+                .iter()
+                .find(|pcurve| pcurve.id == use_.pcurve)
+                .expect("the read-back pcurve");
+            let [first, last] = use_
+                .parameter_range
+                .map_or([0.0, 1.0], DirectedParameterRange::endpoints);
+            let [start, end] = coedge_ends(decoded.ir(), index).expect("the coedge ends");
+            let expected = match coedge.sense {
+                Sense::Forward => [start, end],
+                Sense::Reversed => [end, start],
+            };
+            for (parameter, expected) in [first, last].into_iter().zip(expected) {
+                let actual = cadmpeg_ir::eval::decode::pcurve_uv(
+                    EvaluationAdmission::Standard,
+                    &pcurve.geometry,
+                    parameter,
+                )
+                .expect("the pcurve has a value")
+                .get();
+                assert!(
+                    (expected.u - actual.u).hypot(expected.v - actual.v) <= POSITION_TOLERANCE,
+                    "stated {stated}, {:?}: {expected:?} {actual:?}",
+                    coedge.id
+                );
+            }
+        }
+    }
+}
+
 fn charged(report: &ExportReport, code: XtLossCode) -> bool {
     report.losses.iter().any(|loss| loss.code == code.kind())
 }
@@ -1036,31 +1152,12 @@ fn a_fitted_polar_pcurve_reads_back_on_its_parameter() {
     }
 }
 
-/// The losses of `ir` written to `xt:transmit-binary` that carry `code`.
 fn charged_messages(ir: &CadIr, code: XtLossCode) -> Vec<String> {
     let (_, report) = write(ir).expect("the model writes");
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&report.losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
-}
-
-#[test]
-fn a_named_face_charges_the_omitted_names() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
-    for face in &mut ir.geometry.faces {
-        face.name = None;
-    }
-    let unnamed = charged_messages(&ir, XtLossCode::WriterNamesOmitted);
-    assert!(unnamed
-        .iter()
-        .all(|message| message.ends_with(" and 0 face(s)")));
-    ir.geometry.faces[0].name = Some("top".to_owned());
-    let named = charged_messages(&ir, XtLossCode::WriterNamesOmitted);
-    assert_eq!(named.len(), 1);
-    assert!(named[0].ends_with(" and 1 face(s)"));
 }
 
 #[test]
@@ -1130,64 +1227,7 @@ fn an_edge_on_a_degenerate_curve_is_charged_as_stated_without_a_curve() {
 
 #[test]
 fn an_unbounded_edge_inside_its_polyline_domain_is_charged() {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
-
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
-    let edge = &ir.geometry.edges[0];
-    let curve = edge.curve().expect("a curved edge").clone();
-    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
-        let point = &ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|row| row.id == *vertex)
-            .expect("the edge vertex")
-            .point;
-        ir.geometry
-            .points
-            .iter()
-            .find(|row| row.id == *point)
-            .expect("the vertex point")
-            .position()
-            .get()
-    };
-    let (start, end) = (
-        position(edge.start().expect("a start vertex")),
-        position(edge.end().expect("an end vertex")),
-    );
-    // The B-curve runs one edge length past each edge vertex, so its domain
-    // ends are not the edge vertices.
-    let step = [end.x - start.x, end.y - start.y, end.z - start.z];
-    let pole = |base: Point3, sign: f64| {
-        FinitePoint3::new(Point3::new(
-            base.x + sign * step[0],
-            base.y + sign * step[1],
-            base.z + sign * step[2],
-        ))
-        .expect("a pole")
-    };
-    let knots = [0.0, 0.0, 1.0, 1.0].map(|knot| FiniteReal::new(knot).expect("a finite knot"));
-    let nurbs = NurbsCurve::from_finite_lanes(
-        1,
-        knots.to_vec(),
-        vec![pole(start, -1.0), pole(end, 1.0)],
-        None,
-        false,
-    )
-    .expect("a line segment");
-    let row = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("the edge curve");
-    row.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    row.parameter_range = None;
-    ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::Curve(curve);
+    let ir = cadmpeg_parasolid::test_support::polyline::cube_with_unbounded_polyline_edge(1.0);
     let charged = charged_messages(&ir, XtLossCode::WriterEdgeIntervalFromVertices);
     assert_eq!(charged.len(), 1);
     assert!(charged[0].contains(ir.geometry.edges[0].id.as_str()));

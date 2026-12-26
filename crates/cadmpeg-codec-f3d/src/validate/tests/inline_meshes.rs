@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::F3dNative;
 use crate::test_support::inline_mesh_fixture::f3d_with_inline_mesh;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
+use cadmpeg_f3d_native::native::F3dNative;
 
-/// The findings on the inline meshes of a decoded design after `change`.
 fn findings(change: impl Fn(&mut F3dNative)) -> usize {
     let result = decode_full(&f3d_with_inline_mesh(1, None));
     crate::test_support::with_decode_context(|service| {
@@ -12,12 +11,7 @@ fn findings(change: impl Fn(&mut F3dNative)) -> usize {
         let mut native = f3d_native(ir);
         assert_eq!(native.design_inline_meshes.len(), 1);
         change(&mut native);
-        let ctx = super::super::Ctx::new(
-            ir,
-            &native,
-            service,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(ir, &native, service);
         let mut findings = Vec::new();
         super::super::design_records::validate_inline_meshes(&ctx, &mut findings);
         findings.len()

@@ -2,12 +2,9 @@
 //! Synthetic `.f3d` ZIP archive builders.
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::write::EncodeInput;
 use std::io::{Cursor, Write};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use zip::CompressionMethod;
 
 use crate::container;
@@ -19,6 +16,7 @@ use crate::test_support::protein_fixture::{
     generated_definition_catalog_for, generated_instance_properties_for,
     generated_schema_from_paged,
 };
+use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::test_support::smbh_revision_fixture::scrubbed_definition;
@@ -35,7 +33,6 @@ use crate::test_support::streams_fixture::{
     generated_design_surface_stitch_bulkstream, generated_design_surface_stitch_metastream,
     generated_design_types, GeneratedDesignMetastreamVariant,
 };
-use crate::F3dCodec;
 
 pub(crate) fn with_scan<T>(bytes: &[u8], f: impl FnOnce(&container::ContainerScan<'_>) -> T) -> T {
     let arena = DecodeArena::new();
@@ -46,12 +43,7 @@ pub(crate) fn with_scan<T>(bytes: &[u8], f: impl FnOnce(&container::ContainerSca
 }
 
 pub(crate) fn assert_revision_surface_round_trip(smbh: Vec<u8>, expected_kind: &str) {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("revision surface decode");
+    let result = decode_smbh(&smbh, "revision surface decode");
     let procedural = result
         .ir()
         .geometry
@@ -64,23 +56,12 @@ pub(crate) fn assert_revision_surface_round_trip(smbh: Vec<u8>, expected_kind: &
         .expect("kind string")
         .to_string();
     assert_eq!(kind, expected_kind);
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less revision surface encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less revision surface round trip");
+    let source_less = into_source_less(result);
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less revision surface encode",
+        "source-less revision surface round trip",
+    );
     let actual = scrubbed_definition(
         round_trip
             .ir()
@@ -93,22 +74,49 @@ pub(crate) fn assert_revision_surface_round_trip(smbh: Vec<u8>, expected_kind: &
     assert_eq!(actual, expected);
 }
 
-/// Wrap an ASM stream byte blob into a `.f3d` ZIP as `Body1.smbh`.
-pub(crate) fn f3d_with_smbh(smbh: &[u8]) -> Vec<u8> {
+pub(crate) fn manifest_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
-        .unwrap();
-    zip.write_all(smbh).unwrap();
+    for &(name, bytes) in entries {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
     zip.finish().unwrap().into_inner()
 }
 
-/// The same archive as [`f3d_with_smbh`], with the top-level manifest
-/// declaring `version`. The two archives differ in the version field alone.
+pub(crate) fn root_manifest_archive(
+    compression: CompressionMethod,
+    root: &str,
+    members: &[(&str, &[u8])],
+    design_description: &[u8],
+) -> Vec<u8> {
+    let options = cadmpeg_container::member_options(compression);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for &(name, bytes) in members {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.start_file("Manifest.json", options).unwrap();
+    zip.write_all(format!(r#"{{"root":"{root}"}}"#).as_bytes())
+        .unwrap();
+    zip.start_file("DesignDescription.json", options).unwrap();
+    zip.write_all(design_description).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+pub(crate) fn design_stream_archive(stream: &str, bulk: &[u8], metadata: &[u8]) -> Vec<u8> {
+    let meta = stream.replace("BulkStream.dat", "MetaStream.dat");
+    manifest_archive(&[(stream, bulk), (&meta, metadata)])
+}
+
+pub(crate) fn f3d_with_smbh(smbh: &[u8]) -> Vec<u8> {
+    manifest_archive(&[("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", smbh)])
+}
+
 pub(crate) fn f3d_with_smbh_and_manifest_version(smbh: &[u8], version: &str) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests_with_version(&mut zip, stored, version);
     zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
         .unwrap();
@@ -116,9 +124,6 @@ pub(crate) fn f3d_with_smbh_and_manifest_version(smbh: &[u8], version: &str) -> 
     zip.finish().unwrap().into_inner()
 }
 
-/// `archive` with `version` as the document version of its root
-/// `Manifest.dat`, which leads that record as a length-prefixed string. The
-/// other members are copied as stored.
 pub(crate) fn with_manifest_version(archive: &[u8], version: &str) -> Vec<u8> {
     with_member(archive, "Manifest.dat", |payload| {
         let length = usize::try_from(u32::from_le_bytes(payload[..4].try_into().unwrap())).unwrap();
@@ -129,8 +134,6 @@ pub(crate) fn with_manifest_version(archive: &[u8], version: &str) -> Vec<u8> {
     })
 }
 
-/// `archive` with the payload of the member `member` that `edit` gives for
-/// its stored payload. The other members are copied as stored.
 pub(crate) fn with_member(
     archive: &[u8],
     member: &str,
@@ -147,7 +150,7 @@ pub(crate) fn with_member(
         .unwrap();
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     for index in 0..source.len() {
         let name = source
             .by_index_raw(index)
@@ -178,10 +181,38 @@ pub(crate) fn with_member(
     zip.finish().unwrap().into_inner()
 }
 
+pub(crate) fn with_design_asset_base(archive: &[u8], base: &str) -> Vec<u8> {
+    use crate::manifest;
+
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let folder = format!("{base}[Active]");
+    let asset_manifest = format!("{folder}/Manifest.dat");
+    for index in 0..source.len() {
+        let entry = source.by_index_raw(index).unwrap();
+        let name = entry
+            .name()
+            .unwrap()
+            .replace(manifest::GENERATED_DESIGN_ASSET_FOLDER, &folder);
+        let payload = if name == "Manifest.dat" {
+            manifest::encode_top_level(manifest::GENERATED_ASSET_FOLDER_GUID, &[base])
+        } else if name == asset_manifest {
+            manifest::encode_design_asset(base, manifest::GENERATED_ASSET_FOLDER_GUID)
+        } else {
+            zip.raw_copy_file_rename(entry, name).unwrap();
+            continue;
+        };
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(&payload.unwrap()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
 pub(crate) fn f3d_with_deflated_smbh(smbh: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(
         "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
@@ -215,20 +246,10 @@ pub(crate) fn f3d_with_configuration(smbh: &[u8], name: &str, payload: &[u8]) ->
     f3d_with_configurations(smbh, &[(name, payload)])
 }
 
-/// An archive of `smbh` with a configuration table document of each name and
-/// payload of `documents`.
 pub(crate) fn f3d_with_configurations(smbh: &[u8], documents: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
-        .unwrap();
-    zip.write_all(smbh).unwrap();
-    for (name, payload) in documents {
-        zip.start_file(*name, stored).unwrap();
-        zip.write_all(payload).unwrap();
-    }
-    zip.finish().unwrap().into_inner()
+    let mut entries = vec![("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", smbh)];
+    entries.extend_from_slice(documents);
+    manifest_archive(&entries)
 }
 
 pub(crate) fn f3d_with_smbh_and_protein(smbh: &[u8]) -> Vec<u8> {
@@ -318,9 +339,6 @@ pub(crate) fn f3d_with_smbh_and_protein_with_generated_remove_body(smbh: &[u8]) 
     )
 }
 
-/// The generated `RemoveBody` design whose construction group's identity
-/// wrapper is followed by an entity-tracking path at an unrelated record index,
-/// with both tracking records registered in the Design type table.
 pub(crate) fn f3d_with_smbh_and_remove_body_tracking_path(smbh: &[u8]) -> Vec<u8> {
     let properties = vec![generated_instance_properties_for(
         "11111111-2222-3333-4444-555555555555",
@@ -347,8 +365,6 @@ pub(crate) fn f3d_with_smbh_and_remove_body_tracking_path(smbh: &[u8]) -> Vec<u8
     )
 }
 
-/// The generated `RemoveBody` design whose two-operand construction group ends
-/// an unresolved edge run of `run` records.
 pub(crate) fn f3d_with_smbh_and_remove_body_lost_edge_run(smbh: &[u8], run: u32) -> Vec<u8> {
     let properties = vec![generated_instance_properties_for(
         "11111111-2222-3333-4444-555555555555",
@@ -703,9 +719,8 @@ pub(crate) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream(
     )
 }
 
-/// A `.protein` asset with `properties` and their definition catalog.
 pub(crate) fn protein_asset(properties: &[u8]) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
     nested
         .start_file("AssetData/InstanceProperties.bin", stored)
@@ -729,7 +744,7 @@ pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_a
     design_metastream: &[u8],
     extra_entries: &[(&str, &[u8])],
 ) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let proteins = properties
         .iter()
         .map(|properties| protein_asset(properties))
@@ -782,12 +797,10 @@ pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_a
     zip.finish().unwrap().into_inner()
 }
 
-/// Assemble a synthetic `.f3d` ZIP with a manifest, a BREP `.smbh`, a `.smb`
-/// snapshot, and a few side entries, mirroring the spec's naming families.
 pub(crate) fn synthetic_f3d(include_smbh: bool) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
 
     let folder = "FusionAssetName[Active]";
     write_synthetic_manifests(&mut zip, stored);
@@ -798,10 +811,9 @@ pub(crate) fn synthetic_f3d(include_smbh: bool) -> Vec<u8> {
         zip.write_all(&synthetic_smbh()).unwrap();
     }
 
-    // A history-less .smb (header only, no history partition).
     let mut smb = synthetic_smbh();
     smb[39..47].copy_from_slice(&2u64.to_le_bytes());
-    smb.truncate(60); // header prefix only, no history partition
+    smb.truncate(60);
     zip.start_file(format!("{folder}/Breps.BlobParts/Body1.smb"), stored)
         .unwrap();
     zip.write_all(&smb).unwrap();
@@ -825,8 +837,6 @@ pub(crate) fn synthetic_multi_asset_f3d(include_design_brep: bool) -> Vec<u8> {
     multi_asset_f3d(include_design_brep, "")
 }
 
-/// [`synthetic_multi_asset_f3d`] with a model BREP, whose Design asset is a
-/// board asset: its manifest stores the subtype `PCBAssetSubType`.
 pub(crate) fn synthetic_board_asset_f3d() -> Vec<u8> {
     multi_asset_f3d(true, "PCBAssetSubType")
 }
@@ -837,7 +847,7 @@ fn multi_asset_f3d(include_design_brep: bool, design_subtype: &str) -> Vec<u8> {
     const SECONDARY_GUID: &str = "30000000-0000-4000-8000-000000000003";
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     zip.start_file("Manifest.dat", stored).unwrap();
     zip.write_all(
         &crate::manifest::encode_top_level(DESIGN_GUID, &["Simulation", "DesignAsset"]).unwrap(),
@@ -899,7 +909,6 @@ fn multi_asset_f3d(include_design_brep: bool, design_subtype: &str) -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchAnnotationCase {
     Valid,
-    /// The points are 5e-6 mm further apart than the dimension states.
     Residual,
     Ambiguous,
     UnknownOperand,
@@ -910,11 +919,24 @@ pub(crate) fn f3d_with_generated_sketch_annotation(case: SketchAnnotationCase) -
     f3d_with_generated_sketch_annotation_and_tolerance(case, 1.0e-6)
 }
 
-/// [`f3d_with_generated_sketch_annotation`] with `resabs`, in cm, as the linear
-/// tolerance of the kernel.
 pub(crate) fn f3d_with_generated_sketch_annotation_and_tolerance(
     case: SketchAnnotationCase,
     resabs: f64,
+) -> Vec<u8> {
+    f3d_with_sketch_annotation_records(case, resabs, &[AnnotationRecord::Frame])
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnnotationRecord {
+    Frame,
+    Parameter,
+    Position,
+}
+
+pub(crate) fn f3d_with_sketch_annotation_records(
+    case: SketchAnnotationCase,
+    resabs: f64,
+    order: &[AnnotationRecord],
 ) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_sketch_dimension_bulkstream();
     let offset = |index| {
@@ -989,8 +1011,43 @@ pub(crate) fn f3d_with_generated_sketch_annotation_and_tolerance(
     frame.extend_from_slice(&[0; 8]);
     crate::test_support::push_marked_reference(&mut frame, 277);
     frame.resize(paired + 59, 0);
-    insert_frame_in_preceding_companion(&mut bulk, &mut records, &frame);
-    let meta = generated_design_sketch_dimension_metastream(&records);
+    let mut types = generated_design_types(GeneratedDesignMetastreamVariant::SketchDimension);
+    let start = offset(1202) + 58;
+    let mut inserted = Vec::new();
+    let mut position_at = None;
+    for record in order {
+        match record {
+            AnnotationRecord::Frame => inserted.extend_from_slice(&frame),
+            AnnotationRecord::Parameter => {
+                inserted.extend(crate::design::test_support::parameter_record(
+                    None,
+                    "1 mm",
+                    "User Parameter",
+                    Some("mm"),
+                    "width",
+                    0.1,
+                ));
+            }
+            AnnotationRecord::Position => {
+                position_at = Some(u64::try_from(start + inserted.len()).unwrap());
+                let class = (types.len() + 256).to_string();
+                inserted.extend(crate::test_support::position::without_references(
+                    class.as_bytes().try_into().unwrap(),
+                ));
+                types.push((
+                    crate::design::decode::scopes::position::TYPE_GUID,
+                    "",
+                    6,
+                    "Fusion",
+                    &[500],
+                ));
+            }
+        }
+    }
+    insert_frame_in_preceding_companion(&mut bulk, &mut records, &inserted);
+    records.extend(position_at.map(|at| (500, at)));
+    records.sort_by_key(|(_, offset)| *offset);
+    let meta = design_metastream_with_records(&types, &records);
     let mut smbh = synthetic_geometry_smbh();
     let stated = smbh
         .windows(8)
@@ -1039,9 +1096,6 @@ fn insert_frame_in_preceding_companion(
     }
 }
 
-/// An archive whose preceding companion holds a two-point presentation frame.
-/// The frame's class tags are the type-table ordinals of `primary` and `paired`,
-/// and neither type lists an entity.
 pub(crate) fn f3d_with_generated_sketch_presentation(
     primary: &'static str,
     paired: &'static str,
@@ -1240,4 +1294,35 @@ pub(crate) fn f3d_with_work_axis(
     bulk.extend_from_slice(&companion);
     let meta = design_metastream_with_records(&types, &records);
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(smbh, &[], &bulk, &meta)
+}
+
+pub(crate) fn registered_archive(bulk: &[u8], entities: Option<&[u64]>) -> Vec<u8> {
+    let types = entities
+        .map(|ids| {
+            vec![(
+                crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
+                "",
+                18,
+                "CommonData",
+                ids,
+            )]
+        })
+        .unwrap_or_default();
+    let meta = crate::test_support::streams_fixture::design_metastream(&types);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(
+        "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
+        stored,
+    )
+    .unwrap();
+    zip.write_all(bulk).unwrap();
+    zip.start_file(
+        "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat",
+        stored,
+    )
+    .unwrap();
+    zip.write_all(&meta).unwrap();
+    zip.finish().unwrap().into_inner()
 }

@@ -7,16 +7,16 @@
 //! back to itself, and a design expression's references are design
 //! references by type, so those two rules hold by construction.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 
-use super::parameters::{node_references, references};
 use super::records::DesignRecords;
 use super::records::MemberKey;
 use super::selections::check_path;
-use super::walk::{Collect, ExpressionPlace, Walk};
+use super::walk::Expressions;
 use crate::design::configuration::ParameterOverride;
 use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
 use crate::design::edit::{check_types, kind_type, ExpressionSite, Type};
@@ -27,29 +27,18 @@ use crate::design::parameter::{ParameterDefinition, ParameterOwner};
 use crate::design::program::{ProgramBody, Statement};
 use crate::design::selection::{Anchor, Picks, StepRef};
 use crate::design::units::ValueKind;
+use crate::design::walk::{ExpressionPlace, Walk};
 use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
 use crate::report::check::Finding;
-use crate::validate::cycles::cycles;
 
-/// Where one expression occurs.
 #[derive(Clone, Copy)]
 pub(super) struct Site<'a> {
-    /// The record that holds the expression.
     pub(super) entity: &'a str,
-    /// The kind the root has, where the site states one.
     pub(super) kind: Option<&'a ValueKind>,
-    /// Whether the expression is a feature-owned parameter's, whose measures
-    /// may be anchored `Input`.
     pub(super) feature_owned: bool,
-    /// The variables in scope.
     pub(super) variables: ExpressionSite,
-    /// The definition whose design holds the expression, from which a
-    /// `through` path resolves; `None` where the holder states none.
     pub(super) scope: Option<&'a str>,
-    /// Whether the expression states a design parameter's value: its
-    /// definition, or a configuration's, an arrangement's, or an
-    /// occurrence's override of it.
     pub(super) parameter_value: bool,
 }
 
@@ -129,9 +118,9 @@ pub(super) fn check_expressions(
             scope: None,
             parameter_value: false,
         };
-        let mut walked = Collect::new(ctx);
-        rule.walk(&mut walked)?;
-        for (place, expression) in walked.expressions {
+        let mut walked = Expressions::default();
+        rule.walk(ctx, &mut walked)?;
+        for (place, expression) in walked.0 {
             let expected = place_kind(place);
             let site = Site {
                 kind: expected.as_ref(),
@@ -189,15 +178,13 @@ fn check_kindless(site: Site<'_>, expression: &Expression, findings: &mut Vec<Fi
     }
 }
 
-/// Every rule of part 10 on one expression: its references, its tokens, its
-/// type, and its measures.
 pub(super) fn check_expression(
     index: &DesignRecords<'_>,
     site: Site<'_>,
     expression: &Expression,
     findings: &mut Vec<Finding>,
 ) {
-    for reference in references(expression) {
+    for reference in expression.references() {
         check_reference(index, site, reference, findings);
     }
     if let Expression::Neutral(neutral) = expression {
@@ -222,7 +209,7 @@ fn check_external_place(site: Site<'_>, root: &Node<ParameterRef>, findings: &mu
     let external =
         |reference: &ParameterRef| matches!(reference.target, RefTarget::External { .. });
     let whole = matches!(root, Node::Reference(reference) if external(reference));
-    let placed = node_references(root).into_iter().any(external);
+    let placed = root.references().into_iter().any(external);
     if placed && !(whole && site.parameter_value) {
         super::error(
             findings,
@@ -232,9 +219,6 @@ fn check_external_place(site: Site<'_>, root: &Node<ParameterRef>, findings: &mu
     }
 }
 
-/// `Source` tokens hold at least one `Text` token. An empty token list, a
-/// parameter whose value and text the decoder did not read, is left
-/// unchecked (interim, gap 20261119-X3-1).
 fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut Vec<Finding>) {
     if !tokens.is_empty()
         && !tokens
@@ -252,8 +236,6 @@ fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut V
     }
 }
 
-/// A reference whose place in the text is not read is stated once, and not
-/// beside a token that places it.
 fn check_unplaced<R: PartialEq>(
     entity: &str,
     tokens: &[ExpressionToken<R>],
@@ -279,8 +261,6 @@ fn check_unplaced<R: PartialEq>(
     }
 }
 
-/// The type of a design parameter reference: its parameter's kind, unknown
-/// where the parameter is not in the document.
 fn design_type(index: &DesignRecords<'_>, reference: &ParameterRef) -> Result<Type, String> {
     match &reference.target {
         RefTarget::Parameter(target) => match index.parameters.get(target.as_str()) {
@@ -300,8 +280,6 @@ fn design_type(index: &DesignRecords<'_>, reference: &ParameterRef) -> Result<Ty
     }
 }
 
-/// A design neutral tree type-checks, its root has the site's kind, and its
-/// measures are anchored and sized as their kinds take.
 fn check_tree(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -316,9 +294,6 @@ fn check_tree(
     );
 }
 
-/// A neutral tree type-checks with `type_of` giving each reference's type,
-/// its root has the site's kind (a number for a law), and its measures are
-/// anchored and sized as their kinds take.
 fn check_typed_tree<R>(
     site: Site<'_>,
     root: &Node<R>,
@@ -375,36 +350,13 @@ fn check_typed_tree<R>(
     }
 }
 
-/// The measures of a neutral tree, walked without recursion.
 pub(super) fn measures<R>(root: &Node<R>) -> Vec<&Measure> {
-    let mut found = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Measure(measure) => found.push(&**measure),
-            Node::Unary { .. }
-            | Node::Binary { .. }
-            | Node::Sum { .. }
-            | Node::Product { .. }
-            | Node::All(_)
-            | Node::Any(_)
-            | Node::Call { .. }
-            | Node::If { .. } => pending.extend(node.operands()),
-            Node::Number { .. }
-            | Node::Constant(_)
-            | Node::Boolean(_)
-            | Node::Text(_)
-            | Node::Reference(_)
-            | Node::LawParameter
-            | Node::Bend(_) => {}
-        }
-    }
-    found
+    root.picked(|node| match node {
+        Node::Measure(measure) => Some(&**measure),
+        _ => None,
+    })
 }
 
-/// A measure's selection is anchored `Pinned`, `Current`, or, in a
-/// feature-owned parameter's expression, `Input`; `Distance` and `Angle`
-/// select two picks, the others one or more.
 fn check_measure(site: Site<'_>, measure: &Measure, findings: &mut Vec<Finding>) {
     let entity = site.entity;
     let two = matches!(measure.kind, MeasureKind::Distance | MeasureKind::Angle);
@@ -472,8 +424,6 @@ fn check_measure(site: Site<'_>, measure: &Measure, findings: &mut Vec<Finding>)
     }
 }
 
-/// A program's statements: each `Assign` value has its target's kind, and
-/// each condition is Boolean.
 fn check_statements(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -518,15 +468,12 @@ fn check_neutral(
     root: &Node<ParameterRef>,
     findings: &mut Vec<Finding>,
 ) {
-    for reference in node_references(root) {
+    for reference in root.references() {
         check_reference(index, site, reference, findings);
     }
     check_tree(index, site, root, findings);
 }
 
-/// A reference resolves: a `Parameter` exists, an `External` definition
-/// exists, and a `through` path names occurrences of the model and ends at a
-/// prototype that is the target's scope.
 pub(super) fn check_reference(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -590,18 +537,16 @@ pub(super) fn check_reference(
     }
 }
 
-/// Every expression a feature's operation holds: its laws, its bend
-/// allowances, and its pattern instances' seed expressions.
 fn check_feature_expressions(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
     feature: &Feature,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    let mut walked = Collect::new(ctx);
-    feature.definition.operation.walk(&mut walked)?;
+    let mut walked = Expressions::default();
+    feature.definition.operation.walk(ctx, &mut walked)?;
     let entity = feature.id.as_str();
-    for (place, expression) in walked.expressions {
+    for (place, expression) in walked.0 {
         let expected = place_kind(place);
         let base = Site {
             entity,
@@ -638,8 +583,6 @@ fn check_feature_expressions(
     Ok(())
 }
 
-/// The kind of the value an expression's place takes: a law's quantity, and
-/// the quantity a bend equation's `yields` states (part 10).
 fn place_kind(place: ExpressionPlace<'_>) -> Option<ValueKind> {
     match place {
         ExpressionPlace::Law(quantity) | ExpressionPlace::BendAllowance(quantity) => {
@@ -649,10 +592,6 @@ fn place_kind(place: ExpressionPlace<'_>) -> Option<ValueKind> {
     }
 }
 
-/// A process parameter with no kind holds a `Number` and has a `Source`
-/// expression, no neutral tree references it, a stated value follows a stated
-/// kind, each reference of its expression resolves, and a neutral expression
-/// type-checks with a root of the stated kind.
 pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &index.ir.process;
     let kinds: BTreeMap<&str, Option<&ValueKind>> = process
@@ -702,7 +641,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                         ),
                     );
                 }
-                for reference in node_references(&neutral.0) {
+                for reference in neutral.0.references() {
                     if let ParamRef::Design(ParameterRef {
                         target: RefTarget::External { .. },
                         ..
@@ -739,17 +678,11 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                     parameter_value: false,
                 };
                 check_typed_tree(site, &neutral.0, &type_of, findings);
-                node_references(&neutral.0)
+                neutral.0.references()
             }
             Expression::Source { tokens, .. } => {
                 check_tokens(entity, tokens, findings);
-                tokens
-                    .iter()
-                    .filter_map(|token| match token {
-                        ExpressionToken::Reference(reference) => Some(reference),
-                        ExpressionToken::Text(_) => None,
-                    })
-                    .collect()
+                expression.references()
             }
         };
         for reference in refs {
@@ -823,23 +756,21 @@ fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
     }
 }
 
-/// Parameter reference cycles through the parameters' own expressions are
-/// Warnings (D6).
 fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (&id, parameter) in &index.parameters {
-        let targets = graph.entry(id).or_default();
-        if let ParameterDefinition::Expression(expression) = &parameter.definition {
-            for reference in references(expression) {
-                if let RefTarget::Parameter(target) = &reference.target {
-                    if let Some((&target, _)) = index.parameters.get_key_value(target.as_str()) {
-                        targets.insert(target);
-                    }
-                }
-            }
-        }
-    }
-    for cycle in cycles(&graph) {
+    let graph = index.parameters.iter().map(|(&id, parameter)| {
+        let named = match &parameter.definition {
+            ParameterDefinition::Expression(expression) => expression.references(),
+            _ => Vec::new(),
+        };
+        let parameters = named
+            .into_iter()
+            .filter_map(|reference| match &reference.target {
+                RefTarget::Parameter(target) => Some(target.as_str()),
+                RefTarget::External { .. } => None,
+            });
+        (id, parameters)
+    });
+    for cycle in keyed_cycles(graph).sets {
         super::warning(
             findings,
             cycle[0],

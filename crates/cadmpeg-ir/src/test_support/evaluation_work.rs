@@ -4,9 +4,6 @@
 
 use std::cell::Cell;
 
-/// A line, then `levels` tolerant intersections. Each intersection reads
-/// two axis revolutions of the curve below, so a point of the top curve
-/// reads the bottom line `2^levels` times.
 pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
     use crate::geometry::intersection_curves::{
         TolerantIntersectionConstruction, TolerantIntersectionParameterization,
@@ -110,13 +107,9 @@ pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveI
 }
 
 thread_local! {
-    /// The work slice of one evaluation of each validation pass that this
-    /// thread starts, where a test sets one.
     pub(crate) static EVALUATION_CAP: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-/// Runs `run` with `cap` as the work slice of one evaluation of each
-/// validation pass it starts.
 pub(crate) fn with_evaluation_cap<T>(cap: usize, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<usize>);
     impl Drop for Restore {

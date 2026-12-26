@@ -16,6 +16,10 @@ pub(crate) fn record(root: View<'_>) {
     });
 }
 
+pub(crate) fn active() -> bool {
+    SCANS.with(|slot| slot.borrow().is_some())
+}
+
 pub(crate) fn track<T>(work: impl FnOnce() -> T) -> (T, Vec<String>) {
     struct Restore(Option<Vec<String>>);
     impl Drop for Restore {

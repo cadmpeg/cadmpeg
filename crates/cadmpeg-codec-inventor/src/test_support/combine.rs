@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::reference_list::push_reference_list;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -15,31 +16,17 @@ fn guid(value: &str) -> [u8; 16] {
         .into_inner()
 }
 
-fn list(bytes: &mut Vec<u8>, references: &[u32]) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
-    let count = u32::try_from(references.len()).expect("synthetic list count");
-    push_u32(bytes, count);
-    if count != 0 {
-        push_u32(bytes, count);
-        push_u32(bytes, 0);
-    }
-    for reference in references {
-        push_u32(bytes, *reference);
-    }
-}
-
 pub(crate) fn document(operation: u16, keep_tools: bool) -> Vec<u8> {
     let mut feature = content(0);
     push_u32(&mut feature, 0);
     push_u32(&mut feature, 0);
-    list(&mut feature, &[2, 3, 4, 5]);
+    push_reference_list(&mut feature, &[2, 3, 4, 5]);
     push_u32(&mut feature, 0);
 
     let mut target = content(1);
-    list(&mut target, &[0x8000_0006]);
+    push_reference_list(&mut target, &[0x8000_0006]);
     let mut tools = content(2);
-    list(&mut tools, &[7]);
+    push_reference_list(&mut tools, &[7]);
     let mut enumeration = content(3);
     push_u16(&mut enumeration, 5);
     push_u16(&mut enumeration, operation);
@@ -58,7 +45,7 @@ pub(crate) fn document(operation: u16, keep_tools: bool) -> Vec<u8> {
     for value in [0, 0, 1, 0, 0, 1] {
         push_u32(&mut label, value);
     }
-    list(&mut label, &[]);
+    push_reference_list(&mut label, &[]);
     push_utf16(&mut label, "");
     label.extend(guid("336723c07e40eacb2eff669e9add87f8"));
 

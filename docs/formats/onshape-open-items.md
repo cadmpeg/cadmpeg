@@ -10,7 +10,7 @@ Need: The numeric-slot unit encoding and its relation to expression text.
 
 Conflict: An omitted quantity unit permits several scales.
 
-Note: Unresolved quantities retain their feature as Native with `history.not-supported`.
+Note: A fillet, chamfer, shell or hole with a missing or out-of-range quantity is unresolved with `history.design-operation-unresolved`. A fillet or chamfer size, a hole diameter or a thread depth whose expression has no value keeps its parameter and charges `parameter.expression-text`. Another feature with an unresolved quantity stays Native with `history.not-supported`.
 
 ## ONSHAPE-003 — Exact next-face coverage
 
@@ -46,7 +46,7 @@ Need: The omission rules and the source encodings for each hole standard family.
 
 Conflict: Opposite hands and alternate depth references change the construction.
 
-Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required unresolved construction facts retain the hole as Native with `history.not-supported`.
+Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. Another blind drill point without `depthToTip` also reads the depth to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required construction facts that do not resolve leave the hole unresolved with `history.design-operation-unresolved`.
 
 ## ONSHAPE-006 — Negative revolve quantities
 
@@ -291,6 +291,18 @@ Known: Rollback body-detail responses store `origin` and `normal` for `PLANE`, a
 Need: Save a part with planar faces, cylinders, and circular edges rotated to align with each world axis, and compare rollback surface/curve records and exported STEP axis placements.
 
 Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.
+
+## ONSHAPE-4408 — Hem fold placement for the outer alignment
+
+Question: Where does the fold of a `sheetMetalHem` with `hemAlignment` `OUTER` lie relative to the selected edge?
+
+Known: `sheetMetalHem` selects `edges` and stores `hemAlignment` with the value `OUTER` or `IN_PLACE`. No parameter of the feature states a fold offset from the selected edge.
+
+Need: Save one hem on the same edge with `hemAlignment` `OUTER` and `IN_PLACE` for each `hemType`. Compare the fold faces and the part extent in the final shape with the selected edge in the rollback state before the hem.
+
+Conflict: A placement at the selected edge can disagree with the final shape that Onshape stores.
+
+Note: The decoder reads the fold as starting at the selected edge and charges `sheet-metal.hem-placement-assumed`.
 
 ## ONSHAPE-044 — Legacy symmetric extrusion cap evidence
 

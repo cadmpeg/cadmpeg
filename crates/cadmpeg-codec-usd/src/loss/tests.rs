@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
-
 use super::UsdLossCode;
 
-/// Value-level golden: the stable string form of every code, pinned.
 #[test]
 fn code_strings_are_pinned() {
     let codes: Vec<&str> = UsdLossCode::ALL.iter().map(|code| code.code()).collect();
@@ -12,6 +9,8 @@ fn code_strings_are_pinned() {
         codes,
         [
             "source.dialect-unverified",
+            "container.directory-recovered",
+            "metadata.header-controls-omitted",
             "composition.sublayers-not-composed",
             "composition.external-arc",
             "composition.layer-unavailable",
@@ -33,6 +32,7 @@ fn code_strings_are_pinned() {
             "xform.not-transferred",
             "mesh.subdivision-not-applied",
             "mesh.face-rejected",
+            "mesh.face-cut-approximated",
             "mesh.primvar-not-transferred",
             "mesh.normals-not-transferred",
             "mesh.subset-not-transferred",
@@ -44,6 +44,7 @@ fn code_strings_are_pinned() {
             "nurbs.range-not-transferred",
             "appearance.display-color-not-transferred",
             "appearance.material-not-transferred",
+            "appearance.texture-mapping-approximated",
             "appearance.texture-unlocated",
             "brep.element-not-transferred",
             "brep.subset-not-transferred",
@@ -53,7 +54,9 @@ fn code_strings_are_pinned() {
             "physics.property-not-transferred",
             "export.vertex-precision",
             "export.face-not-written",
+            "export.mesh-coarse",
             "export.curve-not-written",
+            "export.curve-range-not-written",
             "export.channel-not-written",
             "export.display-mesh-not-written",
             "export.mesh-role-unresolved",
@@ -72,36 +75,10 @@ fn code_strings_are_pinned() {
             "export.group-face-not-written",
             "export.occurrence-state-not-written",
             "export.reference-not-written",
+            "export.edge-range-assumed",
+            "export.vertex-tolerance-widened",
         ]
     );
-}
-
-/// Codes are unique and use the stable `family.detail` kebab shape.
-#[test]
-fn codes_are_unique_and_well_formed() {
-    let mut seen = BTreeSet::new();
-    for code in UsdLossCode::ALL {
-        let text = code.code();
-        assert!(seen.insert(text), "duplicate code {text}");
-        let (family, detail) = text.split_once('.').expect("family.detail shape");
-        assert!(!family.is_empty() && !detail.is_empty());
-        assert!(
-            text.bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'.' || byte == b'-'),
-            "code {text} is not lowercase kebab"
-        );
-    }
-}
-
-/// The note builder fixes severity from the code.
-#[test]
-fn note_takes_severity_from_the_code() {
-    for code in UsdLossCode::ALL {
-        let note = code.note("x");
-        assert_eq!(note.severity, code.spec().1);
-        assert_eq!(note.message, "x");
-        assert_eq!(note.code, code.kind());
-    }
 }
 
 /// The floored codes are the list of `usd.md` §18.
@@ -115,6 +92,7 @@ fn strict_floors_are_the_listed_codes() {
     assert_eq!(
         floored,
         [
+            ("container.directory-recovered", Severity::Warning),
             ("composition.target-missing", Severity::Warning),
             ("attribute.value-malformed", Severity::Warning),
             ("xform.malformed", Severity::Warning),

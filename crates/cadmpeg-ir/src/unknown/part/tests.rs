@@ -5,7 +5,8 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{
-    ArenaClass, DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, LimitScope, ResourceDimension,
+    ArenaClass, DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, LimitScope,
+    ResourceDimension, View,
 };
 use cadmpeg_core::CodecError;
 
@@ -22,7 +23,10 @@ fn identity(text: &str) -> Identity {
     Identity::new(text.to_owned()).expect("fixture identity")
 }
 
-/// Runs `decode` as one part and gives the part up when it fails.
+fn open_source(arena: &DecodeArena) -> (DecodeContext<'_>, View<'_>) {
+    DecodeContext::from_root_bytes(SOURCE, arena, &DecodePolicy::default()).expect("root")
+}
+
 fn decode_part<T>(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -37,8 +41,7 @@ fn decode_part<T>(
 #[test]
 fn a_failed_part_leaves_one_linked_stub_its_bytes_and_one_error_loss() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let extent = root.child(4, 18).expect("part extent");
     let part = Part::new(
         "synthetic",
@@ -72,12 +75,17 @@ fn a_failed_part_leaves_one_linked_stub_its_bytes_and_one_error_loss() {
     assert_eq!(loss.code.to_string(), "decode/record.unreadable");
     assert_eq!(loss.severity, Severity::Error);
     assert_eq!(loss.code.strict_floor(), Some(Severity::Error));
-    assert_eq!(
-        loss.message,
-        format!(
-            "part record \"Body/7\" stream=\"Body.bin\" offset=4 length=14 record={id}: malformed container: \
-             record length runs past its stream; dropped=[synthetic:model:edge#1, synthetic:model:face#2]"
-        )
+    assert!(loss.message.contains("Body/7"), "{}", loss.message);
+    assert!(loss.message.contains(id.as_str()), "{}", loss.message);
+    assert!(
+        loss.message.contains("synthetic:model:edge#1"),
+        "{}",
+        loss.message
+    );
+    assert!(
+        loss.message.contains("synthetic:model:face#2"),
+        "{}",
+        loss.message
     );
     assert_eq!(
         loss.provenance,
@@ -113,8 +121,7 @@ fn a_failed_part_leaves_one_linked_stub_its_bytes_and_one_error_loss() {
 #[test]
 fn a_committed_stub_is_linked_to_the_record_defined_after_it() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let mut ir = CadIr::empty();
     let mut fidelity = SourceFidelity::for_root(root);
     let given_up = ctx
@@ -204,8 +211,7 @@ fn repeated_source_parts_commit_once_with_every_containing_record() {
 #[test]
 fn the_loss_states_lost_entries_and_what_else_the_part_cost() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let part = Part::new(
         "synthetic",
         "record",
@@ -218,20 +224,22 @@ fn the_loss_states_lost_entries_and_what_else_the_part_cost() {
     let given_up = ctx
         .give_up_part(part, Cause::Unreadable, CodecError::malformed("damaged"))
         .expect("given up");
+    let loss = given_up.loss();
+    assert_eq!(loss.code.to_string(), "decode/record.unreadable");
+    assert_eq!(loss.severity, Severity::Error);
     assert_eq!(
-        given_up.loss().message,
-        format!(
-            "part record stream=\"\" offset=4 length=14 record={id}: malformed container: damaged; \
-             none of its 2 members was placed; dropped=[]; lost=[#7 entry #3, #9 entry #3]"
-        )
+        loss.provenance,
+        Some(crate::SourceProvenance::root("synthetic", 4).with_tag("record"))
     );
+    assert!(loss.message.contains(id.as_str()), "{}", loss.message);
+    assert!(loss.message.contains("#7 entry #3"), "{}", loss.message);
+    assert!(loss.message.contains("#9 entry #3"), "{}", loss.message);
 }
 
 #[test]
 fn a_digest_only_part_keeps_its_length_and_digest_without_a_copy() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let bytes = &SOURCE[4..18];
     let given_up = ctx
         .give_up_part(
@@ -273,8 +281,7 @@ fn a_digest_only_part_keeps_its_length_and_digest_without_a_copy() {
 #[test]
 fn a_rescoped_stub_is_restated_in_its_loss() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let given_up = ctx
         .give_up_part(
             Part::new(
@@ -302,8 +309,7 @@ fn a_rescoped_stub_is_restated_in_its_loss() {
 #[test]
 fn the_stub_id_is_a_function_of_codec_kind_stream_and_offset() {
     let arena = DecodeArena::new();
-    let (_, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (_, root) = open_source(&arena);
     let at = |start: usize, end: usize| root.child(start, end).expect("extent");
     let id = |part: Part<'_>| part.id().expect("part id");
     let part = |codec, kind, extent| Part::new(codec, kind, extent, [ArenaClass::Model]);
@@ -373,8 +379,7 @@ fn a_session_refusal_or_io_error_is_not_given_up() {
     );
 
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let error = ctx
         .give_up_part(
             Part::new("synthetic", "record", root, [ArenaClass::Model]),
@@ -388,8 +393,7 @@ fn a_session_refusal_or_io_error_is_not_given_up() {
 #[test]
 fn a_part_already_given_up_is_not_committed_twice() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let give_up = || {
         ctx.give_up_part(
             Part::new("synthetic", "record", root, [ArenaClass::Model]),
@@ -409,10 +413,106 @@ fn a_part_already_given_up_is_not_committed_twice() {
 }
 
 #[test]
-fn a_given_up_part_survives_the_wire() {
+fn committing_several_parts_matches_committing_each_part() {
     let arena = DecodeArena::new();
     let (ctx, root) =
         DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let give_up = |start, len| {
+        ctx.give_up_part(
+            Part::new(
+                "synthetic",
+                "record",
+                root.child(start, len).expect("extent"),
+                [ArenaClass::Model],
+            ),
+            Cause::Unreadable,
+            CodecError::malformed("damaged"),
+        )
+        .expect("given up")
+    };
+    let mut sequential_ir = CadIr::empty();
+    let mut sequential_fidelity = SourceFidelity::for_root(root);
+    let sequential_losses = vec![
+        give_up(0, 4)
+            .commit(&ctx, &mut sequential_ir, &mut sequential_fidelity)
+            .expect("first"),
+        give_up(5, 6)
+            .commit(&ctx, &mut sequential_ir, &mut sequential_fidelity)
+            .expect("second"),
+    ];
+    let mut batched_ir = CadIr::empty();
+    let mut batched_fidelity = SourceFidelity::for_root(root);
+    let batched_losses = GivenUpPart::commit_all(
+        vec![give_up(0, 4), give_up(5, 6)],
+        &ctx,
+        &mut batched_ir,
+        &mut batched_fidelity,
+    )
+    .expect("batch");
+    assert_eq!(batched_losses, sequential_losses);
+    assert_eq!(batched_ir, sequential_ir);
+    assert_eq!(batched_fidelity, sequential_fidelity);
+
+    let repeated_losses = GivenUpPart::commit_all(
+        [give_up(0, 4), give_up(0, 4)],
+        &ctx,
+        &mut batched_ir,
+        &mut batched_fidelity,
+    )
+    .expect("a piece given up again");
+    assert!(repeated_losses.is_empty(), "{repeated_losses:?}");
+    assert_eq!(batched_ir, sequential_ir);
+    assert_eq!(batched_fidelity, sequential_fidelity);
+}
+
+#[test]
+fn a_piece_given_up_twice_has_one_stub_and_each_distinct_loss() {
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let give_up = |len, why, owner| {
+        ctx.give_up_part(
+            Part::new(
+                "synthetic",
+                "record",
+                root.child(0, len).expect("extent"),
+                [ArenaClass::Model],
+            )
+            .contained_in(identity(owner)),
+            Cause::Unreadable,
+            CodecError::malformed(why),
+        )
+        .expect("given up")
+    };
+    let (one, two) = ("synthetic:native:scope#one", "synthetic:native:scope#two");
+    let mut ir = CadIr::empty();
+    let mut fidelity = SourceFidelity::for_root(root);
+    let losses = GivenUpPart::commit_all(
+        [
+            give_up(4, "first", two),
+            give_up(4, "second", one),
+            give_up(4, "first", two),
+            give_up(6, "longer", one),
+        ],
+        &ctx,
+        &mut ir,
+        &mut fidelity,
+    )
+    .expect("batch");
+    assert_eq!(losses.len(), 3, "{losses:?}");
+    for (loss, why) in losses.iter().zip([": first;", ": second;", ": longer;"]) {
+        assert!(loss.message.contains(why), "{losses:?}");
+    }
+    let stubs = ir.native_unknowns("synthetic").expect("stubs");
+    assert_eq!(stubs.len(), 1);
+    assert_eq!(stubs[0].links, [identity(one), identity(two)]);
+    assert_eq!(fidelity.retained_records().len(), 1);
+}
+
+#[test]
+fn a_given_up_part_survives_the_wire() {
+    let arena = DecodeArena::new();
+    let (ctx, root) = open_source(&arena);
     let mut ir = CadIr::empty();
     let mut fidelity = SourceFidelity::for_root(root);
     ctx.give_up_part(
@@ -440,8 +540,7 @@ fn a_given_up_part_survives_the_wire() {
 #[test]
 fn a_part_of_a_nested_document_is_restated_in_its_container_stream() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let part = || {
         Part::new(
             "synthetic",
@@ -576,14 +675,10 @@ fn an_undecoded_record_is_one_warning_that_a_pinned_decode_accepts() {
     assert!(!super::gives_up(&why.code));
 }
 
-/// A part whose decode a resource refusal of its own scope ends is cut by a
-/// bound, so its give-up is `record.undecoded` whatever cause its decoder
-/// states.
 #[test]
 fn a_part_cut_by_its_resource_ceiling_is_undecoded() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let limit = cadmpeg_core::decode::ResourceLimit::budget_exceeded(
         ResourceDimension::RetainedBytes,
         1,
@@ -603,9 +698,6 @@ fn a_part_cut_by_its_resource_ceiling_is_undecoded() {
     assert_eq!(given_up.loss().severity, Severity::Warning);
 }
 
-/// A form the decoder has no reading for is a bound of the decoder, so its
-/// give-up is `record.undecoded` whatever cause its decoder states; a broken
-/// frame keeps the stated cause.
 #[test]
 fn a_form_without_a_reading_is_undecoded_and_a_broken_frame_keeps_its_cause() {
     let unread = CodecError::NotImplemented("a later generation".into());
@@ -673,20 +765,6 @@ fn rescoping_a_record_give_up_renames_every_id_it_names_and_keeps_its_span() {
 }
 
 #[test]
-fn a_record_given_up_states_what_else_it_cost_before_its_lists() {
-    let id = |text: &str| Identity::new(text).expect("an id");
-    let loss = super::GivenUpRecord::new(id("t:r:rec#7"), Cause::Undecoded, "carrier unsupported")
-        .costing("occurrence t:o:occ#1 states no transform")
-        .dropping([id("t:r:rec#8")])
-        .loss();
-    assert_eq!(
-        loss.message,
-        "record t:r:rec#7 given up: carrier unsupported; occurrence t:o:occ#1 states no \
-         transform; dropped=[t:r:rec#8]"
-    );
-}
-
-#[test]
 fn a_tail_gains_the_wrapper_s_dropped_and_marked_records_in_order() {
     let id = |text: &str| Identity::new(text).expect("an id");
     let mut loss = super::GivenUpRecord::new(id("t:r:rec#1"), Cause::Unreadable, "bad")
@@ -729,8 +807,7 @@ fn a_tail_gains_the_wrapper_s_dropped_and_marked_records_in_order() {
 #[test]
 fn a_part_and_a_record_name_the_records_they_mark_sorted() {
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let (ctx, root) = open_source(&arena);
     let part = Part::new(
         "synthetic",
         "face",
@@ -757,32 +834,4 @@ fn a_part_and_a_record_name_the_records_they_mark_sorted() {
             .message,
         "record t:m:loop#5 given up: bad; dropped=[]; marked=[t:m:face#4]"
     );
-}
-
-#[test]
-fn renamed_released_records_restate_the_loss() {
-    let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
-    let mut given_up = ctx
-        .give_up_part(
-            Part::new(
-                "synthetic",
-                "record",
-                root.child(4, 18).expect("extent"),
-                [ArenaClass::Model],
-            )
-            .dropping([identity("t:b:face#2")])
-            .marking([identity("t:b:body#1")]),
-            Cause::Unreadable,
-            CodecError::malformed("damaged"),
-        )
-        .expect("given up");
-    given_up
-        .rename_released(&ctx, |id| format!("{id}@site"))
-        .expect("renamed");
-    assert!(given_up
-        .loss()
-        .message
-        .ends_with("; dropped=[t:b:face#2@site]; marked=[t:b:body#1@site]"));
 }

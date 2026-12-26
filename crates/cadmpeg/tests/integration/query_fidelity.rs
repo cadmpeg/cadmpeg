@@ -7,7 +7,7 @@ use std::fs;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{cadmpeg, forced_overwrite, success_stdout};
 use crate::query_support::write;
 
 const CADIR_DOC: &str = r#"{
@@ -91,19 +91,17 @@ fn fidelity_extracts_a_contiguous_stream_byte_exactly() {
         .stderr(predicate::str::contains("wrote 6 bytes from 2 record(s)"));
     assert_eq!(fs::read(&out).unwrap(), b"ABCDEF");
 
-    let stdout = cadmpeg()
-        .args([
+    assert_eq!(
+        success_stdout(cadmpeg().args([
             "query",
             "fidelity",
             sidecar.to_str().unwrap(),
             "--stream",
             "Contents/Config-0",
             "--binary-stdout",
-        ])
-        .output()
-        .unwrap();
-    assert!(stdout.status.success());
-    assert_eq!(stdout.stdout, b"ABCDEF");
+        ])),
+        b"ABCDEF"
+    );
 }
 
 #[test]
@@ -163,10 +161,8 @@ fn fidelity_refuses_to_overwrite_without_force() {
     let dir = tempdir().unwrap();
     let sidecar = write(dir.path(), "m.fidelity.json", FIDELITY_SIDECAR);
     let out = dir.path().join("existing.bin");
-    fs::write(&out, b"precious").unwrap();
-
-    cadmpeg()
-        .args([
+    let forced = forced_overwrite(
+        &[
             "query",
             "fidelity",
             sidecar.to_str().unwrap(),
@@ -174,28 +170,11 @@ fn fidelity_refuses_to_overwrite_without_force() {
             "Contents/Config-0",
             "-o",
             out.to_str().unwrap(),
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "exists; pass --force to overwrite",
-        ));
-    assert_eq!(fs::read(&out).unwrap(), b"precious");
-
-    cadmpeg()
-        .args([
-            "query",
-            "fidelity",
-            sidecar.to_str().unwrap(),
-            "--stream",
-            "Contents/Config-0",
-            "-o",
-            out.to_str().unwrap(),
-            "--force",
-        ])
-        .assert()
-        .success();
-    assert_eq!(fs::read(&out).unwrap(), b"ABCDEF");
+        ],
+        &out,
+        "exists; pass --force to overwrite",
+    );
+    assert_eq!(forced, b"ABCDEF");
 }
 
 #[test]
@@ -204,7 +183,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     let sidecar = write(dir.path(), "m.fidelity.json", FIDELITY_SIDECAR);
     let path = sidecar.to_str().unwrap();
 
-    // No -o and no --binary-stdout: the house binary-stdout guard.
     let guard = cadmpeg()
         .args(["query", "fidelity", path, "--stream", "Contents/Config-0"])
         .output()
@@ -212,7 +190,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     assert_eq!(guard.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&guard.stderr).contains("--binary-stdout"));
 
-    // Unknown stream lists the real ones.
     let miss = cadmpeg()
         .args([
             "query",
@@ -228,7 +205,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     let stderr = String::from_utf8_lossy(&miss.stderr);
     assert!(stderr.contains("Contents/Config-0"), "{stderr}");
 
-    // Extent-only retention is a named refusal, not a silent empty file.
     let nodata = cadmpeg()
         .args([
             "query",
@@ -243,7 +219,6 @@ fn fidelity_extraction_teaches_on_every_failure_shape() {
     assert_eq!(nodata.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&nodata.stderr).contains("without bytes"));
 
-    // A gap between extents refuses the concat instead of splicing bytes.
     let gapped = FIDELITY_SIDECAR.replace("\"offset\": 4", "\"offset\": 8");
     let gap_file = write(dir.path(), "gap.fidelity.json", &gapped);
     let gap = cadmpeg()

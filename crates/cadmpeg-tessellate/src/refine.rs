@@ -18,46 +18,23 @@ use crate::face::Refusal;
 use crate::plane::{centroid3, cross2, distance, dot, mid3, midpoint, sub, Uv};
 use crate::surface::Carrier;
 
-/// Ratio of a triangle's parameter area to the domain area below which it
-/// is not refined.
 const SMALLEST_AREA_RATIO: f64 = 1e-14;
-/// Passes of the edge-flip sweep.
 const FLIP_PASSES: usize = 32;
-/// Sine of the angle by which two opposite angles must pass a half turn
-/// before their edge flips. The angle is `1e-9` radians, whose sine rounds
-/// to the same `f64`.
 const FLIP_SLACK_SINE: f64 = 1e-9;
-/// Triangles one point-location walk crosses before it scans the mesh.
 const WALK_STEPS: usize = 4096;
-/// Flips one inserted vertex may cause.
 const LEGALIZE_STEPS: usize = 4096;
-/// Samples per parameter of the curvature that sets a face's anisotropy.
 const ANISOTROPY_SAMPLES: u8 = 2;
-/// Ratio of a partial derivative's smallest length on a face to its
-/// largest above which the face's parameterization is regular.
 const ANISOTROPY_REGULAR_RATIO: f64 = 1e-2;
-/// Twice a triangle's area, as a share of its longest side squared, at or
-/// below which its corners span no area in space.
 const COLLAPSED_RATIO: f64 = 1e-9;
-/// Smallest ratio of one metric scale to the other.
 const METRIC_FLOOR: f64 = 1e-6;
 
-/// A triangulated domain.
 #[derive(Clone)]
 pub(crate) struct Mesh {
     pub(crate) uv: Vec<Uv>,
     pub(crate) points: Vec<Point3>,
-    /// Unit surface normals, where the surface has one.
     pub(crate) normals: Vec<Option<Vector3>>,
-    /// The lengths of the two partial derivatives at each vertex: the
-    /// metric in which flips judge angles.
     pub(crate) scales: Vec<[f64; 2]>,
     pub(crate) triangles: Vec<Tri>,
-    /// The reciprocal of the length a triangle may span along each
-    /// parameter within the chord and angle limits, relative to the
-    /// shorter span. Flips judge angles in the surface metric stretched by
-    /// it, so a direction the surface does not bend along keeps long
-    /// triangles.
     pub(crate) anisotropy: [f64; 2],
 }
 
@@ -68,7 +45,6 @@ fn key(a: usize, b: usize) -> (usize, usize) {
 const OPEN: u32 = u32::MAX;
 const NON_MANIFOLD: u32 = OPEN - 1;
 
-/// A side addresses the oriented edge v[k] -> v[k+1] of its triangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Side(u32);
 
@@ -198,8 +174,6 @@ fn dist_sq(a: Point3, b: Point3) -> f64 {
     dot(d, d)
 }
 
-/// The cosine and the absolute sine of the angle at `at` between the rays
-/// toward `from` and `to`, each times the product of the ray lengths.
 fn corner([at, from, to]: [Uv; 3]) -> (f64, f64) {
     let first = [from[0] - at[0], from[1] - at[1]];
     let second = [to[0] - at[0], to[1] - at[1]];
@@ -209,14 +183,6 @@ fn corner([at, from, to]: [Uv; 3]) -> (f64, f64) {
     )
 }
 
-/// Whether the angles at the first corners of `first` and `second`, each
-/// in `[0, π]`, sum past `π + FLIP_SLACK`. With `c` and `s` the scaled
-/// cosines and sines of the two angles, the scaled sine of the sum is
-/// `n = c₁s₂ + s₁c₂` and its scaled cosine is `c₁c₂ - s₁s₂`, both against
-/// the squared scale `(c₁² + s₁²)(c₂² + s₂²)`. A sum in `(π + slack, 3π/2]`
-/// has `n < 0` and `n²` past the squared sine of the slack times that
-/// scale; a sum in `(3π/2, 2π)` has `n < 0` and a positive cosine; a sum of
-/// `2π` is two straight angles.
 fn opposite_angles_pass_half_turn(first: [Uv; 3], second: [Uv; 3]) -> bool {
     let (c1, s1) = corner(first);
     let (c2, s2) = corner(second);
@@ -232,8 +198,6 @@ fn opposite_angles_pass_half_turn(first: [Uv; 3], second: [Uv; 3]) -> bool {
             > FLIP_SLACK_SINE * FLIP_SLACK_SINE * (c1 * c1 + s1 * s1) * (c2 * c2 + s2 * s2)
 }
 
-/// Which of two interior edges is longer. Lengths that agree within
-/// [`crate::count::SPLIT_RATIO`] pick the lower vertex-id pair.
 fn longer_edge(
     points: &[Point3],
     first: (usize, usize),
@@ -246,8 +210,6 @@ fn longer_edge(
     }
 }
 
-/// The lengths of the partial derivatives at `uv`, each kept above a share
-/// of the other so that a pole does not collapse the metric.
 pub(crate) fn scales(partials: cadmpeg_ir::eval::SurfacePartials) -> [f64; 2] {
     let (u, v) = (
         crate::plane::length(partials.du),
@@ -260,7 +222,6 @@ pub(crate) fn scales(partials: cadmpeg_ir::eval::SurfacePartials) -> [f64; 2] {
     [u.max(floor), v.max(floor)]
 }
 
-/// The limits of one refinement.
 pub(crate) struct Limits {
     pub(crate) chord: f64,
     pub(crate) angle: f64,
@@ -285,8 +246,6 @@ impl Mesh {
         (delta[0] * delta[0] + delta[1] * delta[1]).sqrt()
     }
 
-    /// The squared length of the parameter run from `a` to `b` at the
-    /// surface's speed, in the surface metric.
     fn run_sq(&self, (a, b): (usize, usize)) -> f64 {
         let delta = [0, 1].map(|i| {
             (self.uv[b][i] - self.uv[a][i]) * (0.5 * (self.scales[a][i] + self.scales[b][i]))
@@ -340,14 +299,6 @@ impl Mesh {
                     ) <= limit_sq
                 }))
             };
-            // A triangle with every side within the chord limit sags less
-            // than it on a smooth surface, and an error past the limit comes
-            // from corners off the surface, which no split removes. A normal
-            // that still turns past the angle limit across so short a side
-            // comes from a crease or singular point. Corners that meet in
-            // space across a seam can still span the surface between them:
-            // a side that runs farther at the surface's speed needs the
-            // triangle's centre on the surface.
             let near = sides
                 .iter()
                 .all(|&(from, to)| dist_sq(self.points[from], self.points[to]) <= chord_sq);
@@ -378,9 +329,6 @@ impl Mesh {
                     }
                 }
             }
-            // A short triangle that faces away is only repaired: a flip or
-            // a split of a pole diameter. Splitting it further cannot unfold
-            // a fold of the surface's own parameterization.
             let within = short || (missing == 0 && !near && centred(self)?);
             if within {
                 if !self.faces_away([a, b, c]) {
@@ -404,7 +352,6 @@ impl Mesh {
                 };
                 missing = 1 << k;
             } else if !self.stretched() {
-                // In the surface metric the longest edge avoids slivers.
                 missing = 0;
             }
             if self.uv.len() >= limits.max_vertices {
@@ -445,9 +392,6 @@ impl Mesh {
         Ok(exhausted)
     }
 
-    /// A triangle with a pole as one corner and a diameter across
-    /// the other two runs edge-on through the axis. Bisect the diameter
-    /// when the two neighbouring facets cannot be retriangulated.
     fn pole_diameter(&self, tri: Tri) -> Option<usize> {
         let v = tri.corners();
         (0..3).find(|&k| {
@@ -508,8 +452,6 @@ impl Mesh {
         let [va, vb, vc] = left.rotated(side);
         let vd = right.v[twin.prev().slot()];
         let [a, b, c, d] = [va, vb, vc, vd].map(|v| usize::try_from(v).unwrap_or_default());
-        // Angles in the parameter plane stretched by the surface metric of
-        // the four corners.
         let mut metric = [0.0; 2];
         for vertex in [a, b, c, d] {
             for (axis, value) in metric.iter_mut().enumerate() {
@@ -615,8 +557,6 @@ impl Mesh {
         for old in std::iter::once(side).chain(twin) {
             let tri = self.triangles[old.at()];
             let corners = tri.corners();
-            // A triangle whose corners meet in space, as across a seam, has
-            // no side of the surface to keep.
             if tri.fixed == 0 || self.faces_away(corners) || self.collapsed(corners) {
                 continue;
             }
@@ -629,8 +569,6 @@ impl Mesh {
                     sub(self.points[second], self.points[first]),
                     sub(sample.point, self.points[first]),
                 );
-                // Near a curved trim, a point on the surface can put the
-                // triangle almost edge-on to the tangent plane.
                 let min_projection = 0.5 * crate::plane::length(facing);
                 if [self.normals[first], self.normals[second], sample.normal]
                     .into_iter()
@@ -701,14 +639,7 @@ impl Mesh {
         if carrier.planar() || self.uv.is_empty() {
             return Ok(None);
         }
-        let mut low = [f64::INFINITY; 2];
-        let mut high = [f64::NEG_INFINITY; 2];
-        for uv in &self.uv {
-            for axis in 0..2 {
-                low[axis] = low[axis].min(uv[axis]);
-                high[axis] = high[axis].max(uv[axis]);
-            }
-        }
+        let [low, high] = cadmpeg_ir::math::planar::bounds(&self.uv);
         let span_within = |curvature: f64, extent: f64| {
             if curvature > 0.0 {
                 (8.0 * limits.chord / curvature)
@@ -750,8 +681,6 @@ impl Mesh {
                 }
             }
         }
-        // A pole or apex collapses a partial derivative, and a face that
-        // reaches toward one keeps the surface metric.
         let regular = speed
             .iter()
             .all(|[slowest, fastest]| *slowest > ANISOTROPY_REGULAR_RATIO * fastest);
@@ -764,11 +693,6 @@ impl Mesh {
         {
             self.anisotropy = allowed.map(|span| (shorter / span).max(1e-4));
         }
-        // Each sample needs the lines that its own speed and curvature ask
-        // for, and the grid takes the most that any sample needs. The fastest
-        // speed and the highest curvature of different samples together
-        // would seed an unevenly parameterized face far past its limits.
-        // A diagonal consumes both directions' error budgets.
         let diagonal = if self.stretched() && needed.iter().all(|&count| count > 1.0) {
             std::f64::consts::SQRT_2
         } else {
@@ -820,7 +744,6 @@ impl Mesh {
                 };
                 hint = at;
                 let [a, b, c] = self.triangles[at].corners();
-                // Keep half a step from the triangle's corners.
                 let near = [a, b, c].into_iter().any(|corner| {
                     let du = (self.uv[corner][0] - uv[0]) / step[0];
                     let dv = (self.uv[corner][1] - uv[1]) / step[1];
@@ -865,7 +788,6 @@ impl Mesh {
         self.triangles.iter().position(|tri| exit(*tri).is_none())
     }
 
-    /// Whether the corners of a triangle span no area in space.
     fn collapsed(&self, [a, b, c]: [usize; 3]) -> bool {
         let (pa, pb, pc) = (self.points[a], self.points[b], self.points[c]);
         let longest = dist_sq(pa, pb).max(dist_sq(pb, pc)).max(dist_sq(pc, pa));
@@ -873,22 +795,16 @@ impl Mesh {
             <= COLLAPSED_RATIO * longest
     }
 
-    /// Whether flips judge angles in a metric stretched along one
-    /// parameter.
     pub(crate) fn stretched(&self) -> bool {
         self.anisotropy != [1.0, 1.0]
     }
 
-    /// Whether a triangle faces against the surface normal at one of its
-    /// corners: the mesh folds over itself there.
     pub(crate) fn folded(&self) -> bool {
         self.triangles
             .iter()
             .any(|tri| self.faces_away(tri.corners()))
     }
 
-    /// The share of the mesh's model area in triangles that face away from
-    /// the surface normal at one of their corners.
     pub(crate) fn folded_share(&self) -> f64 {
         let mut total = 0.0;
         let mut away = 0.0;
@@ -911,15 +827,11 @@ impl Mesh {
         }
     }
 
-    /// Whether the triangle `corners` faces away from the surface normal at
-    /// one of its corners.
     fn faces_away(&self, [a, b, c]: [usize; 3]) -> bool {
         let facing = crate::plane::cross(
             crate::plane::sub(self.points[b], self.points[a]),
             crate::plane::sub(self.points[c], self.points[a]),
         );
-        // At a pole, an edge spanning opposite meridians can face
-        // exactly sideways. Its winding is lost at display precision.
         let edge_on = f64::from(f32::EPSILON) * crate::plane::length(facing);
         [a, b, c]
             .into_iter()

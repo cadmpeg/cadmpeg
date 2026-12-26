@@ -13,6 +13,7 @@ rust-version.workspace = true
 proc-macro = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::Sense;
 
-use super::{rational_line, Slope, UnitArc};
+use super::{face_sides, rational_line, turn_arc, LoopSpan, Slope};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 
-/// Bound on the distance of an image angle from the parameter line.
 const ON_LINE: f64 = 1.0e-9;
 
-/// The angle of the point at arc parameter `parameter`.
-fn angle(arc: &UnitArc, parameter: f64) -> f64 {
-    let [start, end] = arc.span(parameter).expect("a parameter on the arc");
+fn angle(arc: &RationalArc, parameter: f64) -> f64 {
+    let [start, end] = arc.span_at(parameter);
     let sweep = end - start;
     let fraction = (parameter - start) / sweep;
     let half = (2.0 * fraction - 1.0) * (0.25 * sweep).tan();
@@ -23,8 +24,8 @@ fn angle(arc: &UnitArc, parameter: f64) -> f64 {
 
 #[test]
 fn the_image_of_a_parameter_line_of_whole_slope_stays_on_the_line() {
-    let u_arc = UnitArc::new([0.0, 2.5]).expect("a u arc");
-    let v_arc = UnitArc::new([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
+    let u_arc = turn_arc([0.0, 2.5]).expect("a u arc");
+    let v_arc = turn_arc([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
@@ -64,8 +65,8 @@ fn the_image_of_a_parameter_line_of_whole_slope_stays_on_the_line() {
 
 #[test]
 fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece_middles() {
-    let u_arc = UnitArc::new([0.0, 2.5]).expect("a u arc");
-    let v_arc = UnitArc::new([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
+    let u_arc = turn_arc([0.0, 2.5]).expect("a u arc");
+    let v_arc = turn_arc([-FRAC_PI_2, FRAC_PI_2]).expect("a v arc");
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
@@ -109,9 +110,8 @@ fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece
 #[test]
 fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
     use cadmpeg_ir::eval::decode::surface_point_solved;
-    use cadmpeg_ir::geometry::analytic::TorusSurface;
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
     let standard = TorusSurface::try_new(
         Point3::new(1.0, -2.0, 0.5),
@@ -128,8 +128,7 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
         standard.minor_radius(),
         true,
     ));
-    let form = super::Revolved::of(&reversed).expect("a revolved form");
-    assert!(form.orientation() < 0.0);
+    let form = RevolvedForm::of(&reversed).expect("a revolved form");
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
@@ -137,10 +136,94 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
         let point = surface_point_solved(&ctx, &reversed, u, v)
             .expect("a point on the torus")
             .get();
-        let read = form.parameters(point).expect("the point is off the axis");
+        let height = point.vector_from(form.origin).dot(form.z);
+        let center = form.origin + form.z.scale(height);
+        let radial = point.vector_from(center);
+        let parallel = SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                center,
+                form.z,
+                radial.unit().expect("a point off the axis"),
+                radial.norm(),
+            )
+            .expect("the parallel of the point"),
+        );
+        let image = form.image(&parallel, 0.0).expect("a parameter line");
+        let PcurveGeometry::Line(line) = image.pcurve else {
+            panic!("{:?} is not a line", image.pcurve);
+        };
+        let read = line.origin().get();
         assert!(
             (read.u - u).abs() <= ON_LINE && (read.v - v).abs() <= ON_LINE,
             "({u}, {v}) reads as {read:?}"
+        );
+    }
+}
+
+fn circular_form(offset: f64, radius: f64) -> RevolvedForm {
+    RevolvedForm {
+        origin: Point3::new(1.0, -2.0, 0.5),
+        x: Vector3::new(1.0, 0.0, 0.0),
+        y: Vector3::new(0.0, 1.0, 0.0),
+        z: Vector3::new(0.0, 0.0, 1.0),
+        profile: RevolvedProfile::Circular { offset, radius },
+    }
+}
+
+fn parallel_loop(turn: i32, v: f64) -> LoopSpan {
+    LoopSpan {
+        winding: [turn, 0],
+        extent: [[0.0, TAU], [v, v]],
+    }
+}
+
+#[test]
+fn a_cap_reaches_the_pole_that_the_sense_of_its_face_states() {
+    for radius in [5.0, -5.0] {
+        let form = circular_form(0.0, radius);
+        for (sense, turn, pole) in [
+            (Sense::Forward, 1, FRAC_PI_2),
+            (Sense::Forward, -1, -FRAC_PI_2),
+            (Sense::Reversed, 1, -FRAC_PI_2),
+            (Sense::Reversed, -1, FRAC_PI_2),
+        ] {
+            let (_, reach) =
+                face_sides(&form, sense, &[parallel_loop(turn, 0.3)]).expect("one cap");
+            assert_eq!(
+                reach,
+                [vec![], vec![pole]],
+                "radius {radius}, {sense:?}, turn {turn}"
+            );
+        }
+    }
+}
+
+#[test]
+fn two_loops_of_a_torus_at_one_height_bound_the_whole_tube() {
+    let form = circular_form(20.0, 5.0);
+    for rise in [0.0, 1e-12, -1e-12] {
+        let loops = [parallel_loop(1, 0.5), parallel_loop(-1, 0.5 + rise)];
+        let (shifts, _) = face_sides(&form, Sense::Forward, &loops).expect("one band");
+        assert_eq!(
+            shifts,
+            [Point2::new(0.0, 0.0), Point2::new(0.0, TAU)],
+            "rise {rise}"
+        );
+    }
+}
+
+#[test]
+fn a_band_on_a_torus_lies_between_its_loops_for_either_parameter_frame() {
+    for offset in [20.0, -20.0] {
+        let form = circular_form(offset, 5.0);
+        let loops = [parallel_loop(1, 0.5), parallel_loop(-1, 1.5)];
+        let (shifts, _) = face_sides(&form, Sense::Forward, &loops).expect("one band");
+        assert_eq!(shifts, [Point2::new(0.0, 0.0); 2], "offset {offset}");
+        let (shifts, _) = face_sides(&form, Sense::Reversed, &loops).expect("one band");
+        assert_eq!(
+            shifts,
+            [Point2::new(0.0, TAU), Point2::new(0.0, 0.0)],
+            "offset {offset}"
         );
     }
 }

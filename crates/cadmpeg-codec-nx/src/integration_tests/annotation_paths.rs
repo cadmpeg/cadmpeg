@@ -2,6 +2,7 @@
 //! The exactness of a model feature, parameter or configuration that a design
 //! record restates names the fields of the design record (§10).
 
+use cadmpeg_core::bytes::find;
 use cadmpeg_ir::Exactness;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -20,8 +21,6 @@ fn fields(result: &EditableDecodeResult, id: &str) -> (Exactness, Vec<(String, E
     (note.entity(), fields)
 }
 
-/// The native expression reference supplies the source-table position.
-/// The declared unit feeds `kind`, `unit`, `definition` and `value`.
 #[test]
 fn a_restated_expression_names_the_fields_of_its_design_parameter() {
     let result = super::decode(prt_with_named_payloads(&[(
@@ -44,10 +43,6 @@ fn a_restated_expression_names_the_fields_of_its_design_parameter() {
     );
 }
 
-/// A part with inline geometry keeps the marks of the expressions and
-/// arrangements its design records restate: the arrangement's `name` and
-/// `native_ref` are derived from the arrangement table, and the expression's
-/// fields as on a part with no geometry.
 #[test]
 fn a_part_with_geometry_restates_the_marks_of_its_design_records() {
     let arrangements = super::decode(prt_with_arrangements());
@@ -79,10 +74,6 @@ fn a_part_with_geometry_restates_the_marks_of_its_design_records() {
     );
 }
 
-/// The shared XT decode keeps the provenance that the NX host notes for a
-/// record its design layer states later: each arrangement keeps the
-/// container offset of its `Arrangement` element, and the indexed expression
-/// keeps its `Number` record.
 #[test]
 fn a_design_record_keeps_the_provenance_the_host_notes() {
     let bytes = prt_with_arrangements();
@@ -98,10 +89,7 @@ fn a_design_record_keeps_the_provenance_the_host_notes() {
             br#"<Arrangement Default="NO""#.as_slice(),
         ),
     ] {
-        let offset = bytes
-            .windows(element.len())
-            .position(|window| window == element)
-            .expect("arrangement element");
+        let offset = find(&bytes, element).expect("arrangement element");
         let note = provenance.get(arrangement).expect(arrangement);
         assert_eq!(note.stream(), "nx:container", "{arrangement}");
         assert_eq!(note.offset, u64::try_from(offset).ok(), "{arrangement}");

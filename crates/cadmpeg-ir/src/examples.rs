@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand-built documents for examples and tests.
 
-use std::collections::HashMap;
-
 use crate::document::CadIr;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
@@ -65,7 +63,6 @@ macro_rules! v2_id {
     };
 }
 
-/// Face input used to construct [`unit_cube`].
 type FaceDef = (
     IdentityKey,
     (f64, f64, f64),
@@ -89,7 +86,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         (0.0, s, s),
     ];
 
-    // (from_corner, to_corner) for each of the 12 edges.
     let edge_defs = [
         (0, 1),
         (1, 2),
@@ -105,13 +101,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         (3, 7),
     ];
 
-    // Each face: name, outward normal, surface origin, and its loop as an
-    // ordered ring of (edge_index, forward) pairs. `forward` means the coedge
-    // traverses the edge in the edge's own start→end direction. Each ring runs
-    // counterclockwise about the outward normal, as every outer loop does about
-    // its face's oriented normal. Every edge appears exactly twice across all
-    // faces, once in each direction, so the two coedges of an edge always have
-    // opposite sense.
     let face_defs: [FaceDef; 6] = [
         (
             crate::identity_key!("bottom"),
@@ -153,7 +142,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
 
     let mut ir = CadIr::empty();
 
-    // Points + vertices.
     for (i, (x, y, z)) in corners.iter().enumerate() {
         let position = FinitePoint3::new(Point3::new(*x, *y, *z))
             .ok_or(Point::NON_FINITE_POSITION)
@@ -168,7 +156,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         });
     }
 
-    // Edges + their line curves.
     for (i, (a, b)) in edge_defs.iter().enumerate() {
         let (ax, ay, az) = corners[*a];
         let (bx, by, bz) = corners[*b];
@@ -199,8 +186,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         });
     }
 
-    // Faces, surfaces, loops, coedges.
-    let mut edge_to_coedges: HashMap<usize, Vec<CoedgeId>> = HashMap::new();
     for (name, normal, origin, ring) in &face_defs {
         let surf_id = cube_id!(SurfaceId, "surface", name.clone());
         ir.geometry.surfaces.push(Surface {
@@ -235,10 +220,6 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 pcurves: Vec::new(),
                 use_curve: None,
             });
-            edge_to_coedges
-                .entry(*edge_index)
-                .or_default()
-                .push(coedge_ids[i].clone());
         }
 
         ir.geometry.loops.push(Loop {
@@ -261,24 +242,8 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         });
     }
 
-    // Pair coedges: each edge has exactly two, which partner each other.
-    let partner_of: HashMap<String, CoedgeId> = edge_to_coedges
-        .values()
-        .filter(|v| v.len() == 2)
-        .flat_map(|v| {
-            [
-                (v[0].as_str().to_owned(), v[1].clone()),
-                (v[1].as_str().to_owned(), v[0].clone()),
-            ]
-        })
-        .collect();
-    for ce in &mut ir.geometry.coedges {
-        if let Some(p) = partner_of.get(ce.id.as_str()) {
-            ce.radial_next = p.clone();
-        }
-    }
+    crate::topology::radial_rings::link(&mut ir.geometry.coedges);
 
-    // Shell, region, body.
     ir.geometry.shells.push(Shell::new(
         cube_id!(ShellId, "shell", 0_usize),
         cube_id!(RegionId, "region", 0_usize),
@@ -322,14 +287,7 @@ pub fn add_document_root(ir: &mut CadIr) {
         .model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|entry| &entry.bodies),
-            )
-        })
+        .flat_map(ProductDefinition::listed_bodies)
         .collect();
     let mut root = ProductDefinition::root(
         crate::ids::ProductDefinitionId::compose(

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::{decode, decode_container, strict_rejection};
 
 use super::{
     code_count, point_file_with_field, report_code_count, resolve_global_fields, strict_options,
@@ -11,7 +9,6 @@ use super::{
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
-use crate::IgesCodec;
 
 const DELEGATED_LENGTH_SYMBOLS: [(&str, f64); 25] = [
     ("A", 0.000_000_1_f64),
@@ -184,29 +181,22 @@ fn trailing_decimal_recovery_requires_an_exponent_prefix() {
 #[test]
 fn recovered_global_real_is_strictly_reported_as_noncanonical() {
     let bytes = point_file_with_field(18, "2e-06.");
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
 
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalNumericSyntaxRecovered),
         1
     );
-    let error = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::GlobalNumericSyntaxRecovered
-                .kind()
-                .to_string()
-        ),
-        other => panic!("expected a shared-gate strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(
+        bytes,
+        &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
+    );
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::GlobalNumericSyntaxRecovered
+            .kind()
+            .to_string()
+    );
 }
 
 #[test]
@@ -215,9 +205,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,3,7Hfurlong,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;",
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["native_units"],
         "furlong"
@@ -248,29 +236,16 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
         cadmpeg_ir::report::Severity::Blocking
     );
 
-    let error = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.clone()),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::GlobalLengthUnitUnresolved.kind().to_string()
-        ),
-        other => panic!("expected a shared-gate strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(
+        bytes.clone(),
+        &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
+    );
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::GlobalLengthUnitUnresolved.kind().to_string()
+    );
 
-    let container = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container = decode_container(bytes);
     assert_eq!(
         report_code_count(container.report(), IgesLossCode::GlobalLengthUnitUnresolved),
         1
@@ -282,9 +257,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
 fn a_zero_model_scale_suppresses_geometry_and_charges_one_length_loss() {
     let bytes = point_file_with_field(12, "0.0");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalLengthUnitUnresolved),
@@ -293,17 +266,52 @@ fn a_zero_model_scale_suppresses_geometry_and_charges_one_length_loss() {
         result.report().losses
     );
 
-    let container = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container = decode_container(bytes);
     assert_eq!(
         report_code_count(container.report(), IgesLossCode::GlobalLengthUnitUnresolved),
         1
     );
+}
+
+#[test]
+fn solidworks_states_its_minimum_resolution_in_metres() {
+    let system = "15HSolidWorks 2023";
+    let fields = |system: &str, unit: [&str; 2], resolution: &str, maximum: &str| {
+        let mut fields = valid_global_fields();
+        for (index, value) in [
+            (4, system),
+            (13, unit[0]),
+            (14, unit[1]),
+            (18, resolution),
+            (19, maximum),
+        ] {
+            fields[index] = value.into();
+        }
+        fields
+    };
+    let millimetres = ["2", "2HMM"];
+    let inches = ["1", "2HIN"];
+
+    for (unit, maximum) in [(millimetres, "499990."), (inches, "19684.6456692913")] {
+        let (parsed, losses) = resolve_global_fields(&fields(system, unit, "1E-008", maximum));
+        let resolution = parsed.length_context().unwrap().minimum_resolution_mm();
+        assert!((resolution - 1e-5).abs() < 1e-18, "{unit:?}: {resolution}");
+        assert_eq!(losses.len(), 1, "{unit:?}: {losses:#?}");
+        assert_eq!(
+            code_count(&losses, IgesLossCode::GlobalResolutionUnitAssumed),
+            1
+        );
+    }
+
+    for (system, unit, resolution, maximum, expected) in [
+        ("7Hcadmpeg", millimetres, "1E-008", "499990.", 1e-8),
+        (system, millimetres, "1E-007", "499990.", 1e-7),
+        (system, millimetres, "1E-008", "499991.", 1e-8),
+        (system, inches, "1E-008", "499990.", 25.4e-8),
+    ] {
+        let (parsed, losses) = resolve_global_fields(&fields(system, unit, resolution, maximum));
+        let stated = parsed.length_context().unwrap().minimum_resolution_mm();
+        assert!((stated - expected).abs() < 1e-18, "{maximum}: {stated}");
+        assert!(losses.is_empty(), "{losses:#?}");
+    }
 }

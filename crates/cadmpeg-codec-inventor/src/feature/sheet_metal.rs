@@ -4,21 +4,21 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
-    property, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, PropertyParser,
+    parse_property, property, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PropertyParser,
 };
-use crate::pmdc::{
-    content_header, reference_list, state_content_header, type_id_string, Cursor, PmDcReference,
-};
+use crate::pmdc::{reference_list, state_content_header, type_id_string, PmDcReference};
+use crate::reader::Cursor;
 
 pub(crate) mod contour;
 pub(crate) mod corner;
 pub(crate) mod flange;
 pub(crate) mod fold;
 pub(super) mod inputs;
+mod open_history;
 pub(crate) mod operands;
 pub(super) mod plate_inputs;
 pub(crate) mod projection;
@@ -65,15 +65,12 @@ const CORNER_FORM_TYPE: [u8; 16] = [
 const TRANSITION_FORM_TYPE: [u8; 16] = [
     0x07, 0xa6, 0x61, 0x30, 0xd4, 0x11, 0x88, 0x95, 0x60, 0x00, 0x53, 0xaa, 0x9d, 0xcc, 0xef, 0xb0,
 ];
-/// The slot-4 reference list of an Unfold or Refold.
 pub(crate) const FOLD_LIST_TYPE: [u8; 16] = [
     0x39, 0xaa, 0x15, 0x7e, 0x54, 0x41, 0xb3, 0xcb, 0x7c, 0xea, 0xb7, 0x87, 0x51, 0x94, 0xc3, 0x8a,
 ];
-/// The slot-7 enumeration of an Unfold.
 pub(crate) const UNFOLD_MODE_TYPE: [u8; 16] = [
     0xa3, 0xeb, 0x88, 0x46, 0x22, 0x42, 0x22, 0x5c, 0x48, 0x11, 0x51, 0xb1, 0x2e, 0xf4, 0xb0, 0x63,
 ];
-/// The slot-7 enumeration of a Refold.
 pub(crate) const REFOLD_MODE_TYPE: [u8; 16] = [
     0x6e, 0x3d, 0xb2, 0xeb, 0x41, 0x49, 0xfe, 0x4f, 0x20, 0xfb, 0x6c, 0x81, 0x1f, 0x21, 0x10, 0xb4,
 ];
@@ -90,37 +87,12 @@ pub(crate) enum SheetMetalProperty {
         minimum_remnant: PmDcReference,
         options: [PmDcReference; 2],
     },
-    Attachment {
-        control: PmDcReference,
-        thickness: PmDcReference,
-        first_mode: PmDcReference,
-        directions: [PmDcReference; 2],
-        radius: PmDcReference,
-        second_mode: PmDcReference,
-        relief_width: PmDcReference,
-        minimum_remnant: PmDcReference,
-        first_option: PmDcReference,
-        states: NativeBytes<[u8; 3]>,
-        second_option: PmDcReference,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        extension: Option<PmDcReference>,
-    },
-    /// The attachment control of a contour flange: the attachment fields, an
-    /// optional extension reference, and one raw byte.
+    Attachment(Attachment),
+    /// The attachment control of a contour flange: the attachment fields and
+    /// one raw byte.
     ContourAttachment {
-        control: PmDcReference,
-        thickness: PmDcReference,
-        first_mode: PmDcReference,
-        directions: [PmDcReference; 2],
-        radius: PmDcReference,
-        second_mode: PmDcReference,
-        relief_width: PmDcReference,
-        minimum_remnant: PmDcReference,
-        first_option: PmDcReference,
-        states: NativeBytes<[u8; 3]>,
-        second_option: PmDcReference,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        extension: Option<PmDcReference>,
+        #[serde(flatten)]
+        attachment: Attachment,
         value: u8,
     },
     Corner {
@@ -221,23 +193,42 @@ fn parse_attachment_state(
     ))
 }
 
-/// The attachment fields from `control` through `second_option`.
-struct AttachmentFields {
-    control: PmDcReference,
-    thickness: PmDcReference,
-    first_mode: PmDcReference,
-    directions: [PmDcReference; 2],
-    radius: PmDcReference,
-    second_mode: PmDcReference,
-    relief_width: PmDcReference,
-    minimum_remnant: PmDcReference,
-    first_option: PmDcReference,
-    states: NativeBytes<[u8; 3]>,
-    second_option: PmDcReference,
+/// The attachment control of a plate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Attachment {
+    pub(crate) control: PmDcReference,
+    pub(crate) thickness: PmDcReference,
+    pub(crate) first_mode: PmDcReference,
+    pub(crate) directions: [PmDcReference; 2],
+    pub(crate) radius: PmDcReference,
+    pub(crate) second_mode: PmDcReference,
+    pub(crate) relief_width: PmDcReference,
+    pub(crate) minimum_remnant: PmDcReference,
+    pub(crate) first_option: PmDcReference,
+    pub(crate) states: NativeBytes<[u8; 3]>,
+    pub(crate) second_option: PmDcReference,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_attachment_extension"
+    )]
+    pub(crate) extension: Option<PmDcReference>,
 }
 
-fn attachment_fields(cursor: &mut Cursor<'_>) -> Result<AttachmentFields, CodecError> {
-    Ok(AttachmentFields {
+cadmpeg_core::named_optional_field!(deserialize_attachment_extension, PmDcReference, "extension");
+
+impl Attachment {
+    fn reference_types(&self) -> &'static [[u8; 16]] {
+        if self.extension.is_some() {
+            &ATTACHMENT_EXTENDED_REFERENCES
+        } else {
+            &ATTACHMENT_REFERENCES
+        }
+    }
+}
+
+fn attachment_fields(cursor: &mut Cursor<'_>, tail: usize) -> Result<Attachment, CodecError> {
+    Ok(Attachment {
         control: cursor.reference("attachment control")?,
         thickness: cursor.reference("attachment thickness")?,
         first_mode: cursor.reference("attachment first mode")?,
@@ -256,6 +247,22 @@ fn attachment_fields(cursor: &mut Cursor<'_>) -> Result<AttachmentFields, CodecE
             cursor.u8("attachment third state")?,
         ]),
         second_option: cursor.reference("attachment second option")?,
+        extension: (cursor.remaining() == tail + 4)
+            .then(|| cursor.reference("attachment extension"))
+            .transpose()?,
+    })
+}
+
+fn sheet_metal_property(
+    source: View<'_>,
+    version: u8,
+    record: &str,
+    definition: impl FnOnce(&mut Cursor<'_>) -> Result<SheetMetalProperty, CodecError>,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_property(source, version, record, |cursor| {
+        Ok(PmDcFeaturePropertyKind::SheetMetal {
+            definition: definition(cursor)?,
+        })
     })
 }
 
@@ -264,47 +271,11 @@ fn parse_attachment(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let AttachmentFields {
-        control,
-        thickness,
-        first_mode,
-        directions,
-        radius,
-        second_mode,
-        relief_width,
-        minimum_remnant,
-        first_option,
-        states,
-        second_option,
-    } = attachment_fields(&mut cursor)?;
-    let extension = if cursor.remaining() == 4 {
-        Some(cursor.reference("attachment extension")?)
-    } else {
-        None
-    };
-    cursor.finish("sheet-metal attachment")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Attachment {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                states,
-                second_option,
-                extension,
-            },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal attachment", |cursor| {
+        Ok(SheetMetalProperty::Attachment(attachment_fields(
+            cursor, 0,
+        )?))
+    })
 }
 
 fn parse_contour_attachment(
@@ -312,49 +283,17 @@ fn parse_contour_attachment(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let AttachmentFields {
-        control,
-        thickness,
-        first_mode,
-        directions,
-        radius,
-        second_mode,
-        relief_width,
-        minimum_remnant,
-        first_option,
-        states,
-        second_option,
-    } = attachment_fields(&mut cursor)?;
-    let extension = if cursor.remaining() == 5 {
-        Some(cursor.reference("contour attachment extension")?)
-    } else {
-        None
-    };
-    let value = cursor.u8("contour attachment value")?;
-    cursor.finish("sheet-metal contour attachment")?;
-    Ok(property(
+    sheet_metal_property(
+        source,
         version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::ContourAttachment {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                states,
-                second_option,
-                extension,
-                value,
-            },
+        "sheet-metal contour attachment",
+        |cursor| {
+            Ok(SheetMetalProperty::ContourAttachment {
+                attachment: attachment_fields(cursor, 1)?,
+                value: cursor.u8("contour attachment value")?,
+            })
         },
-    ))
+    )
 }
 
 fn parse_corner(
@@ -362,35 +301,28 @@ fn parse_corner(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let control = cursor.reference("sheet-metal corner control")?;
-    let gap = cursor.reference("sheet-metal corner gap")?;
-    let size = cursor.reference("sheet-metal corner size")?;
-    let relief_form = cursor.reference("sheet-metal corner relief_form")?;
-    let corner_form = cursor.reference("sheet-metal corner corner_form")?;
-    let secondary_form = cursor.reference("sheet-metal corner secondary_form")?;
-    let jacobi_radius = cursor.reference("sheet-metal corner jacobi_radius")?;
-    let value = cursor.u32("sheet-metal corner value")?;
-    let option = cursor.reference("sheet-metal corner option")?;
-    cursor.finish("sheet-metal corner")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Corner {
-                control,
-                gap,
-                size,
-                relief_form,
-                corner_form,
-                secondary_form,
-                jacobi_radius,
-                value,
-                option,
-            },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal corner", |cursor| {
+        let control = cursor.reference("sheet-metal corner control")?;
+        let gap = cursor.reference("sheet-metal corner gap")?;
+        let size = cursor.reference("sheet-metal corner size")?;
+        let relief_form = cursor.reference("sheet-metal corner relief_form")?;
+        let corner_form = cursor.reference("sheet-metal corner corner_form")?;
+        let secondary_form = cursor.reference("sheet-metal corner secondary_form")?;
+        let jacobi_radius = cursor.reference("sheet-metal corner jacobi_radius")?;
+        let value = cursor.u32("sheet-metal corner value")?;
+        let option = cursor.reference("sheet-metal corner option")?;
+        Ok(SheetMetalProperty::Corner {
+            control,
+            gap,
+            size,
+            relief_form,
+            corner_form,
+            secondary_form,
+            jacobi_radius,
+            value,
+            option,
+        })
+    })
 }
 
 fn parse_relief(
@@ -398,29 +330,22 @@ fn parse_relief(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let control = cursor.reference("sheet-metal relief control")?;
-    let width = cursor.reference("sheet-metal relief width")?;
-    let depth = cursor.reference("sheet-metal relief depth")?;
-    let form = cursor.reference("sheet-metal relief form")?;
-    let minimum_remnant = cursor.reference("sheet-metal relief minimum_remnant")?;
-    let seam_gap = cursor.reference("sheet-metal relief seam_gap")?;
-    cursor.finish("sheet-metal relief")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Relief {
-                control,
-                width,
-                depth,
-                form,
-                minimum_remnant,
-                seam_gap,
-            },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal relief", |cursor| {
+        let control = cursor.reference("sheet-metal relief control")?;
+        let width = cursor.reference("sheet-metal relief width")?;
+        let depth = cursor.reference("sheet-metal relief depth")?;
+        let form = cursor.reference("sheet-metal relief form")?;
+        let minimum_remnant = cursor.reference("sheet-metal relief minimum_remnant")?;
+        let seam_gap = cursor.reference("sheet-metal relief seam_gap")?;
+        Ok(SheetMetalProperty::Relief {
+            control,
+            width,
+            depth,
+            form,
+            minimum_remnant,
+            seam_gap,
+        })
+    })
 }
 
 fn parse_transition(
@@ -428,23 +353,16 @@ fn parse_transition(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let form = cursor.reference("sheet-metal transition form")?;
-    let control = cursor.reference("sheet-metal transition control")?;
-    let radius = cursor.reference("sheet-metal transition radius")?;
-    cursor.finish("sheet-metal transition")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Transition {
-                form,
-                control,
-                radius,
-            },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal transition", |cursor| {
+        let form = cursor.reference("sheet-metal transition form")?;
+        let control = cursor.reference("sheet-metal transition control")?;
+        let radius = cursor.reference("sheet-metal transition radius")?;
+        Ok(SheetMetalProperty::Transition {
+            form,
+            control,
+            radius,
+        })
+    })
 }
 
 fn parse_edge_selection(
@@ -452,17 +370,10 @@ fn parse_edge_selection(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let edges = cursor.reference("sheet-metal edge_selection edges")?;
-    cursor.finish("sheet-metal edge_selection")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::EdgeSelection { edges },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal edge_selection", |cursor| {
+        let edges = cursor.reference("sheet-metal edge_selection edges")?;
+        Ok(SheetMetalProperty::EdgeSelection { edges })
+    })
 }
 
 fn parse_plate_control(
@@ -470,17 +381,10 @@ fn parse_plate_control(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let value = cursor.u32("sheet-metal plate_control value")?;
-    cursor.finish("sheet-metal plate_control")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::PlateControl { value },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal plate_control", |cursor| {
+        let value = cursor.u32("sheet-metal plate_control value")?;
+        Ok(SheetMetalProperty::PlateControl { value })
+    })
 }
 
 fn parse_bend_control(
@@ -488,22 +392,15 @@ fn parse_bend_control(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let value = cursor.u32("sheet-metal bend_control value")?;
-    let state = if cursor.remaining() == 1 {
-        Some(cursor.u8("sheet-metal bend_control state")?)
-    } else {
-        None
-    };
-    cursor.finish("sheet-metal bend_control")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::BendControl { value, state },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal bend_control", |cursor| {
+        let value = cursor.u32("sheet-metal bend_control value")?;
+        let state = if cursor.remaining() == 1 {
+            Some(cursor.u8("sheet-metal bend_control state")?)
+        } else {
+            None
+        };
+        Ok(SheetMetalProperty::BendControl { value, state })
+    })
 }
 
 fn parse_enumeration(
@@ -511,23 +408,16 @@ fn parse_enumeration(
     version: u8,
     expected: &[i16],
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let type_value = cursor.i16("sheet-metal enumeration type_value")?;
-    if !expected.contains(&type_value) {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor sheet-metal enumeration type {type_value} is outside {expected:?}"
-        )));
-    }
-    let value = cursor.u16("sheet-metal enumeration value")?;
-    cursor.finish("sheet-metal enumeration")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
-            definition: SheetMetalProperty::Enumeration { type_value, value },
-        },
-    ))
+    sheet_metal_property(source, version, "sheet-metal enumeration", |cursor| {
+        let type_value = cursor.i16("sheet-metal enumeration type_value")?;
+        if !expected.contains(&type_value) {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor sheet-metal enumeration type {type_value} is outside {expected:?}"
+            )));
+        }
+        let value = cursor.u16("sheet-metal enumeration value")?;
+        Ok(SheetMetalProperty::Enumeration { type_value, value })
+    })
 }
 
 macro_rules! enumeration_parser {
@@ -571,18 +461,18 @@ fn parse_attachment_selections(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let items = reference_list(&mut cursor, 2, "sheet-metal attachment selections")?;
-    cursor.finish("sheet-metal attachment selections")?;
-    Ok(property(
+    parse_property(
+        source,
         version,
-        header,
-        PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-            items,
+        "sheet-metal attachment selections",
+        |cursor| {
+            let items = reference_list(cursor, 2, "sheet-metal attachment selections")?;
+            Ok(PmDcFeaturePropertyKind::References {
+                family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
+                items,
+            })
         },
-    ))
+    )
 }
 
 impl SheetMetalProperty {
@@ -605,64 +495,21 @@ impl SheetMetalProperty {
                 options[0],
                 options[1],
             ],
-            Self::Attachment {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                second_option,
-                extension,
-                ..
-            } => {
+            Self::Attachment(attachment) | Self::ContourAttachment { attachment, .. } => {
                 let mut refs = vec![
-                    *control,
-                    *thickness,
-                    *first_mode,
-                    directions[0],
-                    directions[1],
-                    *radius,
-                    *second_mode,
-                    *relief_width,
-                    *minimum_remnant,
-                    *first_option,
-                    *second_option,
+                    attachment.control,
+                    attachment.thickness,
+                    attachment.first_mode,
+                    attachment.directions[0],
+                    attachment.directions[1],
+                    attachment.radius,
+                    attachment.second_mode,
+                    attachment.relief_width,
+                    attachment.minimum_remnant,
+                    attachment.first_option,
+                    attachment.second_option,
                 ];
-                refs.extend(extension);
-                refs
-            }
-            Self::ContourAttachment {
-                control,
-                thickness,
-                first_mode,
-                directions,
-                radius,
-                second_mode,
-                relief_width,
-                minimum_remnant,
-                first_option,
-                second_option,
-                extension,
-                ..
-            } => {
-                let mut refs = vec![
-                    *control,
-                    *thickness,
-                    *first_mode,
-                    directions[0],
-                    directions[1],
-                    *radius,
-                    *second_mode,
-                    *relief_width,
-                    *minimum_remnant,
-                    *first_option,
-                    *second_option,
-                ];
-                refs.extend(extension);
+                refs.extend(attachment.extension);
                 refs
             }
             Self::Corner {
@@ -731,22 +578,12 @@ pub(crate) fn valid_references<'a>(
         SheetMetalProperty::AttachmentState { .. } => {
             (ATTACHMENT_STATE_TYPE, &ATTACHMENT_STATE_REFERENCES)
         }
-        SheetMetalProperty::Attachment { extension, .. } => (
-            ATTACHMENT_TYPE,
-            if extension.is_some() {
-                &ATTACHMENT_EXTENDED_REFERENCES
-            } else {
-                &ATTACHMENT_REFERENCES
-            },
-        ),
-        SheetMetalProperty::ContourAttachment { extension, .. } => (
-            CONTOUR_ATTACHMENT_TYPE,
-            if extension.is_some() {
-                &ATTACHMENT_EXTENDED_REFERENCES
-            } else {
-                &ATTACHMENT_REFERENCES
-            },
-        ),
+        SheetMetalProperty::Attachment(attachment) => {
+            (ATTACHMENT_TYPE, attachment.reference_types())
+        }
+        SheetMetalProperty::ContourAttachment { attachment, .. } => {
+            (CONTOUR_ATTACHMENT_TYPE, attachment.reference_types())
+        }
         SheetMetalProperty::Corner { .. } => (CORNER_TYPE, &CORNER_REFERENCES),
         SheetMetalProperty::Relief { .. } => (RELIEF_TYPE, &RELIEF_REFERENCES),
         SheetMetalProperty::Transition { .. } => (TRANSITION_TYPE, &TRANSITION_REFERENCES),
@@ -900,16 +737,14 @@ pub(crate) fn native_kind_losses(
     losses
 }
 
-/// One note for each sheet-metal face plate without a bend that stays native,
-/// with the first refused check.
 pub(crate) fn face_losses(
-    refusals: &std::collections::BTreeMap<String, &'static str>,
+    refusals: &std::collections::BTreeMap<String, refusal::PlateRefusal>,
     nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     nodes
         .native()
         .filter_map(|(node, _)| {
-            let detail = refusals.get(node.record.as_str())?;
+            let detail = refusals.get(node.record.as_str())?.detail();
             Some(
                 crate::loss::InventorLossCode::FeatureSheetMetalFaceRefused.note(format!(
                     "Retained {} as native: the first refused face-plate check is {detail}.",
@@ -920,9 +755,6 @@ pub(crate) fn face_losses(
         .collect()
 }
 
-/// The stage that keeps a native sheet-metal plate, bend, or corner native
-/// when no other sheet-metal note covers it. `refused` tells whether a
-/// source record has an attached-plate, face, or contour-flange refusal.
 pub(crate) fn unexplained_losses(
     inventory: &super::FeatureInventory,
     nodes: super::node::Nodes<'_>,
@@ -996,16 +828,7 @@ pub(crate) fn unexplained_losses(
                         continue;
                     }
                     "contour"
-                } else if class == BEND_CLASS
-                    || super::PLATE_BEND_SLOTS.iter().any(|slot| {
-                        source
-                            .properties
-                            .references()
-                            .get(*slot)
-                            .is_some_and(|reference| reference.index() != 0)
-                    })
-                {
-                    // Counted by the attachment and bend control notes.
+                } else if class == BEND_CLASS || super::is_bent_plate(source) {
                     continue;
                 } else {
                     "face"
@@ -1023,20 +846,15 @@ pub(crate) fn unexplained_losses(
     losses
 }
 
-/// The edge-inventory note of a document with sheet-metal flanges or plates
-/// that select edges, when the joins have no archive records.
 fn edge_inventory_loss(
     inventory: &super::FeatureInventory,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let reason = inventory.edge_inputs.unavailable?;
     let selects = !inventory.sheet_metal_flanges.is_empty()
-        || inventory.features.iter().any(|source| {
-            source
-                .properties
-                .references()
-                .get(12)
-                .is_some_and(|reference| reference.index() != 0)
-        });
+        || inventory
+            .features
+            .iter()
+            .any(|source| source.slot_is_set(12));
     selects.then(|| {
         crate::loss::InventorLossCode::FeatureEdgeInventoryUnavailable.note(format!(
             "The edge-naming and stored-edge joins have no archive records: {}.",
@@ -1066,7 +884,6 @@ pub(crate) fn native_kind_counts(
     let mut bends = 0;
     let mut corner_rounds = 0;
     for feature in &inventory.features {
-        // A native contour-flange child has the contour-flange refusal note.
         if !native.contains(feature.id().as_str())
             || contour::is_child(&inventory.sheet_metal_flanges, feature)
         {
@@ -1078,15 +895,7 @@ pub(crate) fn native_kind_counts(
         )) else {
             continue;
         };
-        if label.class_id() == super::PLATE_CLASS_ID
-            && super::PLATE_BEND_SLOTS.iter().any(|slot| {
-                feature
-                    .properties
-                    .references()
-                    .get(*slot)
-                    .is_some_and(|reference| reference.index() != 0)
-            })
-        {
+        if label.class_id() == super::PLATE_CLASS_ID && super::is_bent_plate(feature) {
             plates += 1;
         }
         if label.class_id().0.into_inner() == BEND_CLASS_ID {
@@ -1103,7 +912,6 @@ pub(super) const BEND_CLASS: super::ClassId = super::ClassId(NativeBytes::new(BE
 pub(super) const CORNER_CLASS: super::ClassId = super::ClassId(NativeBytes::new([
     0x7f, 0x58, 0x80, 0x68, 0xb7, 0x43, 0x78, 0xa0, 0x55, 0x95, 0x15, 0x94, 0x6f, 0x7a, 0x1c, 0x12,
 ]));
-/// The feature-label class bytes of the hem (section 13.5).
 pub(super) const HEM_CLASS_BYTES: [u8; 16] = [
     0x85, 0x2f, 0x6b, 0xb0, 0xd4, 0x11, 0xdb, 0x6f, 0x60, 0x00, 0x4d, 0xaa, 0x9d, 0xcc, 0xef, 0xb0,
 ];
@@ -1111,9 +919,6 @@ pub(super) const HEM_CLASS_BYTES: [u8; 16] = [
 const BEND_CLASS_ID: [u8; 16] = [
     0xf2, 0x58, 0xf7, 0x4c, 0xd3, 0x11, 0x4f, 0x24, 0x60, 0x00, 0x47, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
-
-#[cfg(test)]
-mod tests;
 
 pub(crate) fn retained_control_losses(
     nodes: super::node::Nodes<'_>,
@@ -1140,9 +945,14 @@ pub(crate) fn retained_control_losses(
                 }
                 return losses;
             }
-            Operation::BendWithUnreadLine { .. } => {
+            Operation::BendWithUnreadLine { controls, .. } => {
+                let (read, forms) = if controls.is_some() {
+                    ("inside radius and relief and transition lengths", "relief form, transition form")
+                } else {
+                    ("inside radius", "relief, transition")
+                };
                 return vec![InventorLossCode::FeatureSheetMetalBendLineUnresolved.note(format!(
-                    "Projected {} with its inside radius; the developed line, angle, fixed side, relief, transition, and attachment controls remain in native records.", node.id
+                    "Projected {} with its {read}; the developed line, angle, fixed side, {forms}, and attachment controls remain in native records.", node.id
                 ))];
             }
             Operation::AttachedPlate { .. } => (
@@ -1153,7 +963,7 @@ pub(crate) fn retained_control_losses(
                 InventorLossCode::FeatureSheetMetalBendControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, bend scalar and state, slot-10 Boolean, relief Boolean, and transition Boolean",
             ),
-            Operation::Contour { profile, attachment, .. } => {
+            Operation::Contour { profile, attachment, side, .. } => {
                 let mut losses = vec![
                     InventorLossCode::FeatureSheetMetalContourControlsRetained.note(format!(
                         "Projected {} with the type-9 attachment modes, second attachment direction, attachment Booleans and state bytes, relief, transition, corner control, plate-side enumeration, and the bend and corner records retained in its native records; the neutral factor stays unresolved.",
@@ -1164,6 +974,11 @@ pub(crate) fn retained_control_losses(
                         node.id
                     )),
                 ];
+                if *side == super::operation::operands::PlateSide::Reverse {
+                    losses.push(InventorLossCode::FeatureSheetMetalContourSideAssumed.note(format!(
+                        "Projected {} with plate-side enumeration 2:1, which the reading takes as the wall side opposite to 2:0.", node.id
+                    )));
+                }
                 if attachment.is_some() {
                     losses.push(
                         InventorLossCode::FeatureSheetMetalContourPositionUnresolved.note(format!(
@@ -1203,8 +1018,6 @@ pub(crate) fn retained_control_losses(
             _ => return Vec::new(),
         };
         let mut losses = vec![code.note(format!("Projected {} with {controls} retained in its native records.", node.id))];
-        // A bend record reads the radius of its relief and transition only, so
-        // both forms are the style's.
         if matches!(operation, Operation::Bend(_)) {
             losses.push(InventorLossCode::FeatureSheetMetalStyleFormsNative.note(format!(
                 "Projected {} with relief or transition set to StyleDefault; the form definitions remain in the native document style.", node.id
@@ -1221,7 +1034,10 @@ pub(crate) fn relief_form_losses(
     nodes.stated().filter_map(|(node, operation)| {
         let mut losses = Vec::new();
         let (attachment, relief) = match operation {
-            super::operation::Operation::Bend(_) => (3, 4),
+            super::operation::Operation::Bend(_)
+            | super::operation::Operation::BendWithUnreadLine {
+                controls: Some(_), ..
+            } => (3, 4),
             super::operation::Operation::Contour { .. } => (4, 10),
             _ => return None,
         };
@@ -1238,7 +1054,7 @@ pub(crate) fn relief_form_losses(
         if local != default { losses.push(crate::loss::InventorLossCode::FeatureSheetMetalReliefStyleAssumed.note(format!(
             "Projected {} with relief form {}:{} as document style {}:{} (style_default); the local relief shape is assumed to follow the document style, and its stored width, depth, minimum remnant, and seam gap are retained.", node.id, local.0, local.1, default.0, default.1
         ))); }
-        if let Some(SheetMetalProperty::Attachment { relief_width, .. } | SheetMetalProperty::ContourAttachment { relief_width, .. }) = source.properties.references().get(attachment).and_then(|r| property(*r)).and_then(operands::sheet) {
+        if let Some(SheetMetalProperty::Attachment(Attachment { relief_width, .. }) | SheetMetalProperty::ContourAttachment { attachment: Attachment { relief_width, .. }, .. }) = source.properties.references().get(attachment).and_then(|r| property(*r)).and_then(operands::sheet) {
             if !operands::same(*width, *relief_width) && operands::same(*seam_gap, *relief_width) {
                 losses.push(crate::loss::InventorLossCode::FeatureSheetMetalReliefWidthAssumed.note(format!(
                     "Projected {} with the relief width of its relief record; the attachment width operand names the seam gap.", node.id

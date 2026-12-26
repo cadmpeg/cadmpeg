@@ -3,19 +3,17 @@
 //! its `design` records, and written as SLDPRT: the output is the one the
 //! decoded part writes with the same edit.
 
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use std::io::Cursor;
-use std::num::NonZeroI8;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
+use cadmpeg_test_support::design::millimetres;
 
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::native::sldprt_native;
@@ -25,7 +23,6 @@ use crate::SldprtCodec;
 
 const EPS_COORD: f64 = 1.0e-9;
 
-/// A part whose history holds one extrusion with a 12 mm depth.
 fn part() -> Vec<u8> {
     part_with_history(&triangle_body())
 }
@@ -55,7 +52,6 @@ fn saved(ir: &CadIr) -> CadIr {
     CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back")
 }
 
-/// The bytes, losses and notes `ir` writes with `fidelity`.
 fn report(ir: &CadIr, fidelity: &SourceFidelity) -> (Vec<u8>, Vec<LossNote>, Vec<String>) {
     let plan = SldprtCodec
         .plan(EncodeInput::new(ir, Some(fidelity)))
@@ -65,7 +61,6 @@ fn report(ir: &CadIr, fidelity: &SourceFidelity) -> (Vec<u8>, Vec<LossNote>, Vec
     (bytes, report.losses, report.notes)
 }
 
-/// The bytes `ir` writes with the decode's sidecar, or why it refuses.
 fn written(ir: &CadIr, decoded: &DecodeResult) -> Result<Vec<u8>, String> {
     let plan = SldprtCodec
         .plan(EncodeInput::new(ir, Some(decoded.source_fidelity())))
@@ -76,7 +71,6 @@ fn written(ir: &CadIr, decoded: &DecodeResult) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The messages of the losses of `code` in `losses`.
 fn messages(losses: &[LossNote], code: &str) -> Vec<String> {
     losses
         .iter()
@@ -100,16 +94,6 @@ fn depth(ir: &CadIr) -> ParameterId {
         .expect("design parameter")
         .id
         .clone()
-}
-
-fn millimetres(value: f64) -> Literal {
-    Literal::Number {
-        value: FiniteReal::new(value).expect("finite"),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: NonZeroI8::new(1).expect("power"),
-        }]),
-    }
 }
 
 #[test]
@@ -176,7 +160,9 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
     use cadmpeg_ir::units::FinitePoint3;
 
     let mut body = triangle_body();
-    body.extend(crate::test_support::parasolid::edge_use(40, 999));
+    body.extend(cadmpeg_parasolid::test_support::parasolid::edge_use(
+        40, 999,
+    ));
     let source = part_with_history(&body);
     let decoded = decode(source.clone());
     let mut ir = decoded.ir().clone();
@@ -233,8 +219,6 @@ fn a_saved_part_writes_an_edited_suppression_as_its_decode_does() {
     assert_eq!(written(&read, &decoded), written(&direct, &decoded));
 }
 
-/// A parameter comment has no field in the feature history: the part is
-/// written with the dimension edit beside it, and the loss names the comment.
 #[test]
 fn a_design_edit_the_history_cannot_state_is_left_out_and_named() {
     let decoded = decode(part());
@@ -260,8 +244,6 @@ fn a_design_edit_the_history_cannot_state_is_left_out_and_named() {
     );
 }
 
-/// A compound-file part whose only edit the history cannot state is the
-/// part its decode states, so it replays, and the loss names the edit.
 #[test]
 fn an_edited_saved_compound_file_part_keeps_its_stored_part() {
     let source = cadmpeg_test_support::compound::compound_fixture();
@@ -282,8 +264,6 @@ fn an_edited_saved_compound_file_part_keeps_its_stored_part() {
     );
 }
 
-/// A part whose display-face header states two triangles over a table of
-/// one, which the decode refuses.
 fn undecodable() -> Vec<u8> {
     let mut payload = display_list_payload();
     let marker = b"uoTempFaceTessData_c";
@@ -293,13 +273,9 @@ fn undecodable() -> Vec<u8> {
         .expect("face tessellation class")
         + marker.len();
     payload[header..header + 4].copy_from_slice(&2_u32.to_le_bytes());
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
-    source
+    sldprt_with_body_and_display_payload(&triangle_body(), &payload)
 }
 
-/// A retained source that does not decode restores no history: the edited
-/// part is written as the stored part, and `export:edit.dropped` names it.
 #[test]
 fn a_saved_part_whose_source_does_not_decode_is_written_as_stored() {
     let decoded = decode(part());

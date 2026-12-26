@@ -2,11 +2,11 @@
 
 use super::super::*;
 use crate::pmdc::{PmDcListMetadata, PmDcReference};
-use crate::test_support::sketch_curves::{edit_entity, open_cubic_bytes, open_cubic_entities};
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::ops::sketch::{Operand, PlanarCurve, SketchRelation};
+use crate::test_support::sketch_curves::open_cubic_entities;
 
-fn index(entities: &[PmDcSketchEntity]) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
+pub(super) fn index(
+    entities: &[PmDcSketchEntity],
+) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
     cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
         (
             (
@@ -18,43 +18,16 @@ fn index(entities: &[PmDcSketchEntity]) -> HashMap<(&str, u32), Option<&PmDcSket
     }))
 }
 
-fn mutate_spline(entities: &mut [PmDcSketchEntity], change: impl FnOnce(&mut SplineRecord)) {
-    edit_entity(&mut entities[2], |payload| {
+pub(super) fn mutate_spline(
+    entities: &mut [PmDcSketchEntity],
+    change: impl FnOnce(&mut SplineRecord),
+) {
+    entities[2].edit(|payload| {
         let PmDcSketchEntityKind::Spline { data } = &mut payload.kind else {
             panic!("synthetic spline");
         };
         change(data);
     });
-}
-
-#[test]
-fn endpoint_bound_open_cubic_projects_its_exact_arrays_and_units() {
-    let entities = open_cubic_entities();
-    let sources = index(&entities);
-    let curve = resolved_curve(&entities[2], &sources).expect("open cubic");
-    assert_eq!(curve.degree(), 3);
-    assert!(!curve.periodic());
-    assert!(curve.weights().is_none());
-    assert_eq!(curve.knots().as_slice(), &[0., 0., 0., 0., 1., 1., 1., 1.]);
-    assert_eq!(curve.control_points()[1].get(), Point2::new(0.0, 2.0));
-    let geometry = crate::sketch::read_geometry(&entities[2], &sources).expect("neutral curve");
-    let Some(PlanarCurve::Nurbs(curve)) = &geometry.planar else {
-        panic!("neutral NURBS");
-    };
-    assert_eq!(curve.control_points()[1].get(), Point2::new(0.0, 20.0));
-    assert_eq!(
-        crate::sketch::entity_endpoint_refs(&entities[2], &sources),
-        vec![
-            "inventor:pmdc:sketch-entity#generated-3".to_owned(),
-            "inventor:pmdc:sketch-entity#generated-4".to_owned(),
-        ]
-    );
-    assert!(crate::sketch::curve::native_losses(&entities).is_empty());
-    let wire = json::to_value(&entities[2]).expect("spline wire");
-    assert_eq!(
-        json::from_value::<PmDcSketchEntity>(wire).expect("restored spline"),
-        entities[2]
-    );
 }
 
 #[test]
@@ -81,7 +54,8 @@ fn every_open_cubic_control_is_checked() {
         |s| s.primary.tolerance = FiniteReal::ZERO,
         |s| s.primary.pole_tolerance = FiniteReal::ZERO,
         |s| s.primary.values[1] = 0,
-        |s| s.primary.knot_values[0] = 1,
+        |s| s.primary.weights.push(FiniteReal::ONE),
+        |s| s.primary.weight_value = 1,
         |s| s.primary.knot_value = 7,
         |s| s.primary.pole_value = 4,
         |s| s.primary.terminal_value = FiniteReal::ONE,
@@ -157,7 +131,7 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
     for mode in [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12] {
         let mut entities = open_cubic_entities();
         match mode {
-            0 => edit_entity(&mut entities[0], |payload| {
+            0 => entities[0].edit(|payload| {
                 payload.sketch = PmDcReference::from_packed(9);
             }),
             1 => entities[0].identity.segment_token = cadmpeg_ir::identity_key!("other"),
@@ -169,11 +143,11 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
                 entities.remove(0);
             }
             4 => entities.swap(0, 1),
-            6 => edit_entity(&mut entities[2], |payload| payload.save_version_major = 25),
-            7 => edit_entity(&mut entities[2], |payload| {
+            6 => entities[2].edit(|payload| payload.save_version_major = 25),
+            7 => entities[2].edit(|payload| {
                 payload.sketch = PmDcReference::from_packed(0);
             }),
-            8 => edit_entity(&mut entities[0], |payload| payload.save_version_major = 25),
+            8 => entities[0].edit(|payload| payload.save_version_major = 25),
             9 => entities.push(entities[0].clone()),
             10 => mutate_spline(&mut entities, |data| {
                 data.points = PmDcReferenceList::new(
@@ -197,7 +171,7 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
             }),
         }
         if mode == 4 {
-            edit_entity(&mut entities[0], |payload| {
+            entities[0].edit(|payload| {
                 let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
                     panic!("point");
                 };
@@ -218,20 +192,6 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
         assert!(retained.native_kind.is_some());
         assert_eq!(crate::sketch::curve::native_losses(&entities).len(), 1);
     }
-}
-
-#[test]
-fn open_cubic_payload_refuses_every_truncation_and_suffix() {
-    let mut bytes = open_cubic_bytes();
-    for end in 0..bytes.len() {
-        crate::test_support::test_fixtures::parse(&bytes[..end], |ctx, source| {
-            assert!(parse(ctx, source, 23).is_err());
-        });
-    }
-    bytes.push(0);
-    crate::test_support::test_fixtures::parse(&bytes, |ctx, source| {
-        assert!(parse(ctx, source, 23).is_err());
-    });
 }
 
 #[test]
@@ -278,91 +238,4 @@ fn open_cubic_endpoint_knots_have_exactly_four_repeats() {
             crate::loss::InventorLossCode::SketchSplineCurveNative.code()
         );
     }
-}
-
-#[test]
-fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
-    let entities = open_cubic_entities();
-    let sources = index(&entities);
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("inventor:design:sketch#generated-2")
-        .expect("sketch");
-    let reads = entities
-        .iter()
-        .map(|source| crate::sketch::read::ReadEntity {
-            id: crate::sketch::entity_id(source).expect("entity"),
-            sketch: sketch.clone(),
-            curve: crate::sketch::read_geometry(source, &sources).expect("geometry"),
-            construction: false,
-            native_ref: Some(source.id()),
-            endpoint_refs: Vec::new(),
-        })
-        .collect::<Vec<_>>();
-    let by_record = entities
-        .iter()
-        .zip(&reads)
-        .map(|(source, read)| {
-            (
-                (
-                    source.identity.segment_token.as_str(),
-                    source.identity.record_ordinal,
-                ),
-                read,
-            )
-        })
-        .collect();
-    let constraint = crate::test_support::sketch_curves::spline_midpoint();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let projected = crate::sketch::project_constraint(
-        &ctx,
-        &constraint,
-        &by_record,
-        &HashMap::new(),
-        &std::collections::HashSet::new(),
-    )
-    .unwrap()
-    .unwrap();
-    let design = crate::sketch::read::design_constraint(
-        &projected.relation,
-        &reads,
-        &std::collections::BTreeMap::new(),
-        &std::collections::BTreeMap::new(),
-    );
-    let SketchRelation::Native { kind, operands, .. } = &design.design.relation else {
-        panic!("native midpoint")
-    };
-    assert_eq!(kind.as_str(), "inventor:midpoint");
-    assert_eq!(
-        operands,
-        &[
-            Operand::Entity(reads[2].id.clone()),
-            Operand::Entity(reads[0].id.clone())
-        ]
-    );
-    let inventory = crate::sketch::SketchInventory {
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
-        sketches: Vec::new(),
-        entities,
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: vec![constraint],
-        text_members: Vec::new(),
-        issues: Vec::new(),
-    };
-    let losses = crate::sketch::curve::relation_losses(&inventory);
-    assert_eq!(losses.len(), 1);
-    let loss = &losses[0];
-    assert_eq!(loss.code.namespace(), "inventor");
-    assert_eq!(
-        loss.code.local_code(),
-        crate::loss::InventorLossCode::SketchMidpointCurveNative.code()
-    );
-    assert!(loss.message.contains("curve locus semantics"));
 }

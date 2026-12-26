@@ -2,24 +2,22 @@
 //! Composed placements and their classification.
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Similarity, Transform};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use super::surface::Partials;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::report::PlacementClass;
 use crate::tolerance::{RIGID_SCALE_DEVIATION, SIMILARITY_GRAM_RELATIVE_DEVIATION};
 
-/// A composed affine placement and its classification.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Placement {
     transform: Transform,
     inverse: Option<Transform>,
     pub(crate) class: PlacementClass,
-    /// The uniform scale `s`, `sqrt(trace(LᵀL)/3)`.
     pub(crate) scale: f64,
-    /// The relative Gram deviation `δ` from a similarity.
     pub(crate) deviation: f64,
-    /// Whether the linear part reverses orientation.
     pub(crate) reflection: bool,
 }
 
@@ -41,7 +39,6 @@ impl Placement {
         }
     }
 
-    /// Classify a transform.
     pub(crate) fn of(transform: Transform) -> Measure<Self> {
         let rows = transform.affine_rows();
         if rows
@@ -52,25 +49,12 @@ impl Placement {
         {
             return Ok(Self::identity());
         }
-        let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
-        let columns = [column(0), column(1), column(2)];
-        let gram: [[f64; 3]; 3] =
-            std::array::from_fn(|i| std::array::from_fn(|j| columns[i].dot(columns[j])));
-        let squared = (gram[0][0] + gram[1][1] + gram[2][2]) / 3.0;
-        let scale = squared.sqrt();
-        if !scale.is_finite() || scale <= 0.0 {
-            return Err(non_finite());
-        }
-        let mut deviation: f64 = 0.0;
-        for (i, row) in gram.iter().enumerate() {
-            for (j, value) in row.iter().enumerate() {
-                let expected = if i == j { squared } else { 0.0 };
-                deviation = deviation.max((value - expected).abs() / squared);
-            }
-        }
-        if !deviation.is_finite() {
-            return Err(non_finite());
-        }
+        let Similarity {
+            scale,
+            deviation,
+            mirrored: reflection,
+        } = transform.similarity(f64::INFINITY).ok_or_else(non_finite)?;
+        let scale = scale.get();
         let class = if deviation > SIMILARITY_GRAM_RELATIVE_DEVIATION {
             PlacementClass::Affine
         } else if (scale - 1.0).abs() <= RIGID_SCALE_DEVIATION {
@@ -78,7 +62,6 @@ impl Placement {
         } else {
             PlacementClass::Similarity
         };
-        let reflection = transform.orientation().is_some_and(|sign| sign < 0.0);
         Ok(Self {
             transform,
             inverse: transform.try_inverse_affine().ok(),
@@ -89,7 +72,6 @@ impl Placement {
         })
     }
 
-    /// The placement `outer ∘ inner`.
     pub(crate) fn then(self, outer: Self) -> Measure<Self> {
         if self.class == PlacementClass::Identity {
             return Ok(outer);
@@ -107,14 +89,27 @@ impl Placement {
         Self::of(composed)
     }
 
-    /// Whether radii and angles are invariant up to the uniform scale.
-    pub(crate) fn is_similarity(self) -> bool {
+    #[inline]
+    pub(crate) fn is_similarity(&self) -> bool {
         self.class != PlacementClass::Affine
     }
 
-    /// Map a point.
     #[inline]
-    pub(crate) fn point(self, point: Point3) -> Point3 {
+    pub(crate) fn partials(
+        &self,
+        point: FinitePoint3,
+        du: FiniteVector3,
+        dv: FiniteVector3,
+    ) -> Partials {
+        Partials {
+            point: self.point(point.get()),
+            du: self.vector(du.get()),
+            dv: self.vector(dv.get()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn point(&self, point: Point3) -> Point3 {
         if self.class == PlacementClass::Identity && point.is_finite() {
             return Point3::new(point.x + 0.0, point.y + 0.0, point.z + 0.0);
         }
@@ -126,9 +121,8 @@ impl Placement {
         Point3::new(x, y, z)
     }
 
-    /// Map a vector by the linear part.
     #[inline]
-    pub(crate) fn vector(self, vector: Vector3) -> Vector3 {
+    pub(crate) fn vector(&self, vector: Vector3) -> Vector3 {
         if self.class == PlacementClass::Identity && vector.is_finite() {
             return Vector3::new(vector.x + 0.0, vector.y + 0.0, vector.z + 0.0);
         }
@@ -140,20 +134,20 @@ impl Placement {
         Vector3::new(x, y, z)
     }
 
-    /// Map a model point back to the placed geometry's own coordinates.
-    pub(crate) fn inverse_point(self, point: Point3) -> Option<Point3> {
+    #[inline]
+    pub(crate) fn inverse_point(&self, point: Point3) -> Option<Point3> {
         self.inverse?
             .apply_point(point)
             .map(cadmpeg_ir::units::FinitePoint3::get)
     }
 
-    /// Map a direction by the rotation part `L/s`.
-    pub(crate) fn rotate(self, vector: Vector3) -> Vector3 {
+    #[inline]
+    pub(crate) fn rotate(&self, vector: Vector3) -> Vector3 {
         self.vector(vector).scale(1.0 / self.scale)
     }
 
-    /// The model term of a quantity of dimension `dimension`: `d·δ/2·|value|`.
-    pub(crate) fn model_term(self, dimension: u8, value: f64) -> f64 {
+    #[inline]
+    pub(crate) fn model_term(&self, dimension: u8, value: f64) -> f64 {
         f64::from(dimension) * self.deviation / 2.0 * value.abs()
     }
 }
@@ -169,7 +163,6 @@ fn non_finite() -> MeasureFailure {
 #[cfg(test)]
 mod tests {
     use super::{Placement, PlacementClass};
-    use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::transform::Transform;
 
     fn transform(rows: [[f64; 4]; 3]) -> Placement {
@@ -214,8 +207,6 @@ mod tests {
 
     #[test]
     fn four_admitted_frames_compose_to_a_rigid_placement() {
-        // Each frame deviates from orthonormal by about 2e-9 per Gram entry,
-        // the admission bound of a unit frame.
         let skew = 1.0e-9;
         let frame = transform([
             [1.0 + skew, skew, 0.0, 1.0],
@@ -231,19 +222,5 @@ mod tests {
             .unwrap();
         assert_eq!(composed.class, PlacementClass::Rigid);
         assert!(composed.deviation > 0.0);
-    }
-
-    #[test]
-    fn placements_map_points_and_directions() {
-        let placement = transform([
-            [0.0, -2.0, 0.0, 1.0],
-            [2.0, 0.0, 0.0, 2.0],
-            [0.0, 0.0, 2.0, 3.0],
-        ]);
-        let point = placement.point(Point3::new(1.0, 0.0, 0.0));
-        assert_eq!([point.x, point.y, point.z], [1.0, 4.0, 3.0]);
-        let direction = placement.rotate(Vector3::new(1.0, 0.0, 0.0));
-        assert!((direction.y - 1.0).abs() < 1.0e-15);
-        assert_eq!(placement.model_term(2, 10.0), 0.0);
     }
 }

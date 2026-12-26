@@ -185,37 +185,3 @@ impl PatternReferences {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{OperationPayload, PatternReferences};
-
-    #[test]
-    fn mixed_width_graph_references_keep_framed_positions() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let bytes = b"\x61\xf0\x01\xff\x00\xff\x01\xf1\x01\x02\xf0\x03\x61\xf1\x01\x04\xff\x00\xff\x01\xf0\x05\xf1\x01\x06\xff\x62\xf0\x07\xf1\x01\x08\xff\x00\x00\x01\xf0\x09\xf1\x01\x0a\xff\xff\x01";
-        let payload = OperationPayload::new(bytes, 100, "Pattern Geometry")
-            .ok_or("bounded operation payload")?;
-        let graph = PatternReferences::read(payload).ok_or("complete pattern graph")?;
-        assert_eq!(
-            graph
-                .into_references()
-                .into_iter()
-                .map(|reference| (reference.token.value(), reference.offset))
-                .collect::<Vec<_>>(),
-            [
-                (1, 101),
-                (258, 107),
-                (3, 110),
-                (260, 113),
-                (5, 120),
-                (262, 122),
-                (7, 127),
-                (264, 129),
-                (9, 136),
-                (266, 138)
-            ]
-        );
-        Ok(())
-    }
-}

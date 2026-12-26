@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::FeatureExtractFaceConstructionEnvelope;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 fn wire() -> serde_json::Value {
@@ -16,7 +17,6 @@ fn extract_face_wire_requires_complete_bounded_lanes_tokens_and_utf8_span() {
     let wire = wire();
     let envelope: FeatureExtractFaceConstructionEnvelope = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(&envelope).unwrap(), wire);
-    cadmpeg_test_support::native_serialization::assert_native_limit(&envelope, wire.clone());
     for (field, value) in [
         ("parameter_class_index", cadmpeg_core::json!(0)),
         ("lanes", cadmpeg_core::json!([[]])),
@@ -28,9 +28,12 @@ fn extract_face_wire_requires_complete_bounded_lanes_tokens_and_utf8_span() {
             cadmpeg_core::json!({"object_index":0,"raw_object_index":"f000"}),
         ),
     ] {
-        let mut invalid = wire.clone();
-        invalid[field] = value;
-        assert!(json::from_value::<FeatureExtractFaceConstructionEnvelope>(invalid).is_err());
+        assert!(
+            json::from_value::<FeatureExtractFaceConstructionEnvelope>(with_member(
+                &wire, field, value
+            ))
+            .is_err()
+        );
     }
     let member = cadmpeg_core::json!({"key":0,"left":{"object_index":0,"raw_object_index":"00"},"right":{"object_index":0,"raw_object_index":"00"}});
     let mut largest = wire.clone();

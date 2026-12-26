@@ -1,182 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Differences of two designs, and the check of the written part.
+//! The check of the written part.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::serde_erase::to_json_value;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::edits::{identity, Comparison};
 use cadmpeg_ir::document::Design;
 use serde_json::{Map, Value};
 
 use super::Edit;
 use crate::history::literals::dimension_display;
 
-/// The wire form of `design`.
 pub(super) fn json(design: &Design) -> Result<Value, CodecError> {
     to_json_value(design).map_err(|error| {
         CodecError::malformed(format_args!("a design record does not serialize: {error}"))
     })
 }
 
-/// The member of a design's wire form, and how its records are told apart.
-fn identity(record: &Value) -> Option<&str> {
-    record
-        .get("id")
-        .or_else(|| record.pointer("/value/id"))
-        .or_else(|| record.get("definition"))
-        .and_then(Value::as_str)
-}
-
-/// The records of an arena by id; `None` where the member is no arena.
-fn records(arena: &Value) -> Option<BTreeMap<&str, &Value>> {
-    arena
-        .as_array()?
-        .iter()
-        .map(|record| Some((identity(record)?, record)))
-        .collect()
-}
-
-/// How two wire values are compared.
-#[derive(Clone, Copy)]
-pub(super) struct Comparison {
-    /// The relative difference up to which two numbers are one value.
-    tolerance: f64,
-    /// The fields that hold what the rest of their design derives.
-    derived: &'static [&'static str],
-}
-
-/// A document with its source: the edits derive the status of a state.
-pub(super) const DOCUMENT: Comparison = Comparison {
-    tolerance: 0.0,
-    derived: &["status"],
-};
-
-/// The relative difference by which the write and the decode of a number
-/// round it.
 const WRITE_ROUNDING: f64 = 1.0e-9;
 
-/// A written part with the document it is written from: a change of unit and
-/// of a frame's coordinates rounds a number, and the decode derives the order
-/// of a timeline's members from their dependencies.
 const READ_BACK: Comparison = Comparison {
     tolerance: WRITE_ROUNDING,
     derived: &["members", "resolved", "resolved_in", "status"],
 };
 
-/// The path of each difference of `read` from `stored`, with what it is
-/// where the path does not say it. A value that `replayed` holds is none.
-pub(super) fn residue(
-    comparison: Comparison,
-    read: &Value,
-    stored: &Value,
-    replayed: &Value,
-) -> Vec<(String, Option<String>)> {
-    let mut found = Vec::new();
-    let absent = Value::Null;
-    let arenas = [read, stored]
-        .into_iter()
-        .filter_map(Value::as_object)
-        .flat_map(Map::keys)
-        .collect::<BTreeSet<_>>();
-    for arena in arenas {
-        let [read, stored, replayed] =
-            [read, stored, replayed].map(|design| design.get(arena).unwrap_or(&absent));
-        let path = format!("design.{arena}");
-        let (Some(read_records), Some(stored_records), Some(replayed_records)) =
-            (records(read), records(stored), records(replayed))
-        else {
-            comparison.differences(&path, [read, stored, replayed], &mut found);
-            continue;
-        };
-        let ids = read_records
-            .keys()
-            .chain(stored_records.keys())
-            .collect::<BTreeSet<_>>();
-        for id in ids {
-            let path = format!("{path}[{id}]");
-            let replayed = replayed_records.get(id);
-            match (read_records.get(id), stored_records.get(id)) {
-                (Some(read), Some(stored)) => {
-                    let replayed = replayed.unwrap_or(stored);
-                    comparison.differences(&path, [read, stored, replayed], &mut found);
-                }
-                (Some(read), None) if !replayed.is_some_and(|made| comparison.same(read, made)) => {
-                    found.push((path, Some("added".to_owned())));
-                }
-                (None, Some(_)) if replayed.is_some() => {
-                    found.push((path, Some("removed".to_owned())));
-                }
-                _ => {}
-            }
-        }
-    }
-    found
-}
-
-impl Comparison {
-    /// Whether two wire values are one value.
-    fn same(self, left: &Value, right: &Value) -> bool {
-        match (left, right) {
-            (Value::Number(left), Value::Number(right)) => match (left.as_f64(), right.as_f64()) {
-                (Some(left), Some(right)) => {
-                    let scale = left.abs().max(right.abs()).max(1.0);
-                    (left - right).abs() <= self.tolerance * scale
-                }
-                _ => left == right,
-            },
-            (Value::Array(left), Value::Array(right)) => {
-                left.len() == right.len()
-                    && left
-                        .iter()
-                        .zip(right)
-                        .all(|(left, right)| self.same(left, right))
-            }
-            (Value::Object(left), Value::Object(right)) => {
-                let counts = |key: &str| !self.derived.contains(&key);
-                left.iter()
-                    .filter(|(key, _)| counts(key))
-                    .all(|(key, left)| right.get(key).is_some_and(|right| self.same(left, right)))
-                    && right
-                        .keys()
-                        .filter(|key| counts(key))
-                        .all(|key| left.contains_key(key))
-            }
-            (left, right) => left == right,
-        }
-    }
-
-    /// The path of each field where the first of `values` is neither of the
-    /// others.
-    fn differences(
-        self,
-        path: &str,
-        values: [&Value; 3],
-        found: &mut Vec<(String, Option<String>)>,
-    ) {
-        let [read, stored, replayed] = values;
-        if self.same(read, stored) || self.same(read, replayed) {
-            return;
-        }
-        let (Value::Object(read), Value::Object(stored)) = (read, stored) else {
-            found.push((path.to_owned(), None));
-            return;
-        };
-        let absent = Value::Null;
-        for key in read.keys().chain(stored.keys()).collect::<BTreeSet<_>>() {
-            if self.derived.contains(&key.as_str()) {
-                continue;
-            }
-            let values = [
-                read.get(key).unwrap_or(&absent),
-                stored.get(key).unwrap_or(&absent),
-                replayed.get(key).unwrap_or(&absent),
-            ];
-            self.differences(&format!("{path}.{key}"), values, found);
-        }
-    }
-}
-
-/// The arenas a written part is compared in.
 const COMPARED: [&str; 10] = [
     "configurations",
     "containers",
@@ -190,8 +38,6 @@ const COMPARED: [&str; 10] = [
     "spatial_sketches",
 ];
 
-/// Removes from `design` the value of each parameter that `replayed` states
-/// none of: the edit cleared the cache, and the decode computes it.
 fn without_cleared_values(design: &mut Value, replayed: &Value) {
     let parameters = |design: &Value| design["parameters"].as_array().map_or(0, Vec::len);
     for place in 0..parameters(design).min(parameters(replayed)) {
@@ -203,8 +49,6 @@ fn without_cleared_values(design: &mut Value, replayed: &Value) {
     }
 }
 
-/// The features that own a parameter whose value differs between `stored` and
-/// `replayed`, by their place.
 fn resized(stored: &Value, replayed: &Value) -> Vec<String> {
     let parameters = [stored, replayed].map(|design| design["parameters"].as_array());
     let [stored, replayed] = parameters.map(|records| records.into_iter().flatten());
@@ -219,8 +63,6 @@ fn resized(stored: &Value, replayed: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Removes from `design` the distance of each offset plane of `features`: a
-/// plane states its dimension's length with the sign of its side.
 fn without_offsets(design: &mut Value, features: &[String]) {
     for place in features {
         let pointer = format!("/features/{place}/definition/operation/value/element/value/inputs");
@@ -233,24 +75,16 @@ fn without_offsets(design: &mut Value, features: &[String]) {
     }
 }
 
-/// What a written part reads back as.
 pub(crate) struct Expected {
     stored: Value,
     replayed: Value,
-    /// The arena, record and field of each written edit, by the record's
-    /// place in its arena.
     edits: Vec<(&'static str, usize, &'static str)>,
-    /// What the decode derives again from the edits: the start of each such
-    /// path, and the field it holds.
     derived: Vec<(String, String)>,
-    /// The features that own a parameter whose value the edits change.
     resized: Vec<String>,
-    /// Whether nothing but the written edits differs.
     strict: bool,
 }
 
 impl Expected {
-    /// `stored` with `edits` written, which make it `replayed`.
     pub(super) fn new(stored: &Value, replayed: &Value, edits: &[Edit], strict: bool) -> Self {
         let (mut stored, places) = canonical(stored);
         let (mut replayed, _) = canonical(replayed);
@@ -297,13 +131,12 @@ impl Expected {
         }
     }
 
-    /// Why `design`, the design of the written part, is not the expected one.
     pub(crate) fn unmet(&self, design: &Design) -> Result<Vec<String>, CodecError> {
         let (mut read, _) = canonical(&json(design)?);
         without_offsets(&mut read, &self.resized);
         without_cleared_values(&mut read, &self.replayed);
         let mut found = if self.strict {
-            residue(READ_BACK, &read, &self.stored, &self.replayed)
+            READ_BACK.residue(&read, &self.stored, &self.replayed)
         } else {
             Vec::new()
         };
@@ -312,32 +145,28 @@ impl Expected {
             let pointer = format!("/{arena}/{place}{field}");
             let [read, replayed] =
                 [&read, &self.replayed].map(|design| design.pointer(&pointer).unwrap_or(&absent));
-            let path = format!("design.{arena}[{arena}#{place}]{}", field.replace('/', "."));
-            READ_BACK.differences(&path, [read, replayed, replayed], &mut found);
+            READ_BACK.differences(
+                arena,
+                Some(&format!("{arena}#{place}")),
+                &field.replace('/', "."),
+                [read, replayed, replayed],
+                &mut found,
+            );
         }
         found.sort();
         found.dedup();
-        found.retain(|(path, _)| {
+        found.retain(|edit| {
+            let path = edit.path();
             !self.derived.iter().any(|(start, field)| {
                 path.strip_prefix(start.as_str())
                     .is_some_and(|rest| rest.contains(field))
             })
         });
-        Ok(found
-            .into_iter()
-            .map(|(path, why)| match why {
-                Some(why) => format!("{path} ({why})"),
-                None => path,
-            })
-            .collect())
+        Ok(found.iter().map(ToString::to_string).collect())
     }
 }
 
-/// What the decode derives again from `edits`: the start of each such path,
-/// and the field it holds. The write keeps the stored solid and curves, which
-/// an edited value can contradict.
 fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, String)> {
-    /// What a feature states of its operation.
     const OPERATION: [&str; 2] = [".definition.operation", ".unstated"];
     let configurations = || "design.configurations[".to_owned();
     let mut derived = Vec::new();
@@ -353,7 +182,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
                     ));
                 }
             }
-            // Whether a body is there to join.
             Edit::Suppressed(_) => {
                 let boolean = || ".output.boolean".to_owned();
                 derived.extend([
@@ -361,7 +189,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
                     (configurations(), boolean()),
                 ]);
             }
-            // What a dimension of the stored curves measures.
             Edit::Parameter(_)
             | Edit::ConfigurationValue(..)
             | Edit::EntityGeometry(_)
@@ -375,9 +202,6 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
     derived
 }
 
-/// The start of each path to what the stored solid settles of the resized
-/// feature at `place` of `stored`: its direction or axis, the span of a
-/// revolve, and whether an operand of it stays unread.
 fn held_by_solid(stored: &Value, place: &str) -> Vec<(String, String)> {
     let feature = format!("design.features[features#{place}]");
     let operation = format!("{feature}.definition.operation.value");
@@ -396,16 +220,10 @@ fn held_by_solid(stored: &Value, place: &str) -> Vec<(String, String)> {
     held
 }
 
-/// The field of a configuration that holds the operation it states of the
-/// feature at `place`.
 fn overridden(place: &str) -> String {
     format!(".overrides.features.features#{place}.definition.operation")
 }
 
-/// `design` in the arenas a written part is compared in, with the place each
-/// record has in its arena. An id holds the offset of its record's block, so
-/// each id is replaced by the place of its record, and each other name of a
-/// native record is removed.
 fn canonical(design: &Value) -> (Value, HashMap<String, usize>) {
     let mut places = HashMap::new();
     let mut names = HashMap::new();
@@ -430,7 +248,6 @@ fn canonical(design: &Value) -> (Value, HashMap<String, usize>) {
     (canonical, places)
 }
 
-/// The runs of `id`, its numbers by value.
 fn ordered(id: &str) -> Vec<(u64, String)> {
     let mut runs = Vec::new();
     let mut rest = id;
@@ -449,8 +266,6 @@ fn ordered(id: &str) -> Vec<(u64, String)> {
     runs
 }
 
-/// Whether the wire form of an expression is a literal's: neutral text with
-/// no reference, or the text of a dimension with its display sign.
 fn literal(expression: &Value) -> bool {
     let Some(stated) = expression.get("value") else {
         return false;
@@ -486,8 +301,6 @@ fn rename(value: &mut Value, names: &HashMap<String, String>) {
         }
         Value::Array(values) => values.iter_mut().for_each(|value| rename(value, names)),
         Value::Object(fields) => {
-            // A literal's text states a value the parameter holds, in a unit
-            // and with a display sign the stored text need not keep.
             if fields.contains_key("value") {
                 fields.retain(|field, stated| match field.as_str() {
                     "definition" => !stated.get("value").is_some_and(literal),
@@ -509,6 +322,3 @@ fn rename(value: &mut Value, names: &HashMap<String, String>) {
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
-
-#[cfg(test)]
-mod tests;

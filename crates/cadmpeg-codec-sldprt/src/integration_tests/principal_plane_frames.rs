@@ -6,7 +6,9 @@ use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
 use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
 use crate::resolved_features::holes::coplanar_plane_frames;
-use crate::test_support::datums::{frame, history, placed, plane_record};
+use crate::test_support::datums::{frame, placed, plane_record};
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::history;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 fn front_offset_pair(distance: f64) {
@@ -15,20 +17,7 @@ fn front_offset_pair(distance: f64) {
     let offset = plane_record("sldprt:history:feature#0:offset", 7, 1, Some(&d1));
     let histories = [history(vec![principal, offset])];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     for explicit_reference in [false, true] {
         let plane = Plane {
@@ -101,7 +90,6 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
         let histories = [history(vec![front, offset, top, right])];
         let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
         let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic support frame");
-        // The stored source frame is the Top frame the reference names.
         assert!(matches!(
             &nodes[1].role,
             Role::Plane(NodePlane::Offset {
@@ -111,20 +99,7 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
             }) if actual.get() == distance && feature == &nodes[2].id
         ));
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let frames = lane_sketch_plane_frames(&nodes, &histories, &lane);
         let result = frames
@@ -146,8 +121,6 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
     }
 }
 
-/// The distance of an offset plane at `D1 = 6mm` after the three principal
-/// planes, whose object stores `plane`, and the codes of the losses it states.
 fn offset_plane_stating(plane: Plane) -> (f64, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let histories = [history(vec![
         plane_record("sldprt:history:feature#0:front", 2, 0, None),
@@ -171,8 +144,6 @@ fn offset_plane_stating(plane: Plane) -> (f64, Vec<cadmpeg_ir::report::loss::Los
     )
 }
 
-/// A plane that names the Front plane and stores a frame parallel to it at
-/// `origin`.
 fn offset_from_front(origin: [f64; 3]) -> Plane {
     Plane {
         frame: Some(frame(origin, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])),
@@ -181,8 +152,6 @@ fn offset_from_front(origin: [f64; 3]) -> Plane {
     }
 }
 
-/// An offset plane whose only stored frame is its source plane's frame states
-/// no side: the projection keeps its `D1` and reports the assumption.
 #[test]
 fn offset_plane_without_a_side_stating_frame_reports_its_side() {
     let (distance, codes) = offset_plane_stating(offset_from_front([0.0, 0.0, 0.0]));
@@ -195,9 +164,6 @@ fn offset_plane_without_a_side_stating_frame_reports_its_side() {
     );
 }
 
-/// An offset plane from a legacy face alias whose face plane the decoder does
-/// not read states no side, whatever side its plane-data point lies on: the
-/// projection keeps its `D1` and reports the assumption.
 #[test]
 fn offset_plane_from_a_face_with_an_unread_plane_reports_its_side() {
     let (distance, codes) = offset_plane_stating(Plane {
@@ -221,9 +187,6 @@ fn offset_plane_from_a_face_with_an_unread_plane_reports_its_side() {
     );
 }
 
-/// An offset plane whose stored frame lies parallel to its source plane at
-/// another distance than `D1` keeps its `D1`, and the projection names the
-/// disagreement instead of a side assumption.
 #[test]
 fn offset_plane_whose_stored_frame_contradicts_it_reports_the_conflict() {
     let (distance, codes) = offset_plane_stating(offset_from_front([0.0, 0.0, 9.0]));
@@ -238,8 +201,6 @@ fn offset_plane_whose_stored_frame_contradicts_it_reports_the_conflict() {
     assert!(!codes.contains(&side), "{codes:?}");
 }
 
-/// A stored frame parallel to the source plane at `D1` states the side even
-/// when its origin lies elsewhere in the offset plane: the plane is the same.
 #[test]
 fn offset_plane_frame_displaced_within_its_plane_states_the_side() {
     let (distance, codes) = offset_plane_stating(offset_from_front([3.0, -2.0, -6.0]));
@@ -252,8 +213,6 @@ fn offset_plane_frame_displaced_within_its_plane_states_the_side() {
     }
 }
 
-/// A plane whose distance is the `D1` display is named under
-/// `feature.offset-plane-distance-displayed`.
 #[test]
 fn offset_plane_with_a_displayed_distance_names_it() {
     let (distance, codes) = offset_plane_stating(Plane {

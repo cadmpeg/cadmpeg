@@ -118,7 +118,6 @@ impl ExtractFaceEnvelope {
             return None;
         }
         let bytes = record.payload();
-        // Maximum: two 254-member lanes of seven-byte triples and 253 UTF-8 bytes.
         let parameter_class_index = bytes.first().copied().and_then(NonZeroU8::new)?;
         if bytes.get(1..5) != Some(&[0, 0, 1, 0]) {
             return None;
@@ -170,6 +169,3 @@ impl ExtractFaceEnvelope {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

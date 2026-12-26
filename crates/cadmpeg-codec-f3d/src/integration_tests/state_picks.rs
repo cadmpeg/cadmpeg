@@ -164,9 +164,6 @@ fn controller_design_resolves_brep_picks_across_feature_families() {
     assert!(shell_bodies >= 1, "shell_bodies={shell_bodies}");
     assert!(split_bodies >= 1, "split_bodies={split_bodies}");
 
-    // Each face-bounded Extrude extent resolves. A face carries the witness of
-    // its input state. Two termination recipes bind two complete boundaries,
-    // and the every-name reading selects one of them.
     assert_eq!(extent_picks.len(), 7, "{extent_picks:#?}");
     for pick in &extent_picks {
         let resolved = pick.resolved.as_deref().unwrap_or_default();
@@ -192,7 +189,6 @@ fn controller_design_resolves_brep_picks_across_feature_families() {
     );
 }
 
-/// The picks of the start faces and the geometry limits of `extrude`.
 fn extrude_extent_picks(extrude: &Extrude) -> Vec<&Picked> {
     let mut selections = Vec::new();
     if let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude.origin {

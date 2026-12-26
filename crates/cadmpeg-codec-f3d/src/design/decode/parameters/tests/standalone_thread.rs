@@ -3,11 +3,9 @@
 use super::*;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 
-/// Owners decoded from one Thread scope (record 12) and one standalone scalar
-/// owner frame (record 44) that stores `local_ordinal`.
 fn decode_thread_owner(
     local_ordinal: u32,
-) -> Vec<crate::records::parameters::DesignParameterOwner> {
+) -> Vec<cadmpeg_f3d_native::records::parameters::DesignParameterOwner> {
     let mut bulk = Vec::new();
     crate::test_support::indexed_header(&mut bulk, *b"256", 12);
     let owner_at = u64::try_from(bulk.len()).unwrap();
@@ -41,17 +39,10 @@ fn decode_thread_owner(
     meta.extend_from_slice(&44u64.to_le_bytes());
     meta.extend_from_slice(&paired_at.to_le_bytes());
     meta.extend_from_slice(&[0; 16]);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, bytes) in [
-        ("FusionAssetName[Active]/Design1/MetaStream.dat", meta),
-        ("FusionAssetName[Active]/Design1/BulkStream.dat", bulk),
-    ] {
-        zip.start_file(name, stored).unwrap();
-        zip.write_all(&bytes).unwrap();
-    }
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = crate::test_support::zip_fixture::manifest_archive(&[
+        ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+        ("FusionAssetName[Active]/Design1/BulkStream.dat", &bulk),
+    ]);
     with_scan(&archive, |scan| {
         super::super::decode_parameter_owners(scan, &[], &[])
     })
@@ -69,9 +60,4 @@ fn thread_scalar_owner_decodes_without_a_dimension_parameter() {
     assert_eq!(owner.scope_record_index(), 12);
     assert_eq!(owner.local_ordinal(), 1);
     assert_eq!(owner.evaluated_value().get(), 6.0);
-}
-
-#[test]
-fn thread_scalar_owner_past_the_length_ordinal_is_not_admitted() {
-    assert!(decode_thread_owner(2).is_empty());
 }

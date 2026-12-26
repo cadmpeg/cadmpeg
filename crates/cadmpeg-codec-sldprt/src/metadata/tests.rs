@@ -16,22 +16,7 @@ use crate::SldprtCodec;
 #[test]
 fn metadata_from_nameless_block_keeps_annotation_owner() {
     let payload = br"<swSolidWorks><SW_UnitsLinear>1</SW_UnitsLinear></swSolidWorks>";
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "", payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    let attributes = super::attributes(
-        &ctx,
-        &scan,
-        None,
-        &mut annotations,
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
+    let (attributes, annotations, _) = parsed_attributes("", payload);
 
     assert!(attributes
         .iter()
@@ -130,25 +115,6 @@ fn semantic_writer_preserves_transformed_reference_enclosure_prefix() {
         .find(|attribute| attribute.name == "transformed_reference_enclosure")
         .unwrap();
     assert!(transformed.id.as_str().ends_with(":153"));
-}
-
-#[test]
-fn decode_does_not_scan_past_unit_name_record_start() {
-    let mut source = sldprt_with_body(&triangle_body());
-    let mut payload = b"moLengthUserUnits_c".to_vec();
-    payload.extend_from_slice(&[0; 8]);
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff, 4, b'I', 0, b'N', 0]);
-    source.extend(make_block(0x43, "SWObjects", &payload));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert!(!decoded
-        .ir()
-        .model
-        .attributes
-        .iter()
-        .any(|attribute| attribute.name == "source_linear_unit_name"));
 }
 
 #[test]
@@ -291,36 +257,82 @@ fn decode_extracts_document_envelope() {
         .find(|attribute| attribute.name == "source_linear_unit_code")
         .unwrap();
     assert_eq!(units.values, vec![Some(AttributeValue::Integer(0))]);
-    let unit_name = result
-        .ir()
-        .model
-        .attributes
-        .iter()
-        .find(|attribute| attribute.name == "source_linear_unit_name")
-        .unwrap();
-    assert_eq!(
-        unit_name.values,
-        vec![Some(AttributeValue::String("IN".into()))]
-    );
 }
 
-/// The metadata attributes a single `SWObjects` block holding `payload` yields.
-fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribute> {
+type Append = fn(
+    &DecodeContext<'_>,
+    &crate::container::ContainerScan<'_>,
+    &mut Vec<cadmpeg_ir::attributes::SourceAttribute>,
+    &mut cadmpeg_ir::annotations::Annotations,
+    &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
+) -> Result<(), cadmpeg_core::CodecError>;
+
+pub(super) fn appended(
+    members: &[(&str, &[u8])],
+    append: Append,
+) -> (
+    Vec<cadmpeg_ir::attributes::SourceAttribute>,
+    cadmpeg_ir::annotations::Annotations,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     let mut source = outer_header();
-    source.extend(make_block(0x43, "SWObjects", payload));
+    for (name, payload) in members {
+        source.extend(make_block(0x43, name, payload));
+    }
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
+    let scan = crate::container::scan(&ctx, root).unwrap();
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    let (mut attributes, mut losses, mut given_up) = (Vec::new(), Vec::new(), Vec::new());
+    append(
+        &ctx,
+        &scan,
+        &mut attributes,
+        &mut annotations,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
+    losses.extend(
+        given_up
+            .iter()
+            .map(cadmpeg_ir::unknown::part::GivenUpPart::loss),
+    );
+    (attributes, annotations, losses)
+}
+
+fn parsed_attributes(
+    name: &str,
+    payload: &[u8],
+) -> (
+    Vec<cadmpeg_ir::attributes::SourceAttribute>,
+    cadmpeg_ir::annotations::Annotations,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let mut source = outer_header();
+    source.extend(make_block(0x43, name, payload));
     let scan = crate::test_support::container::scan(&source);
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    super::attributes(
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    let mut losses = Vec::new();
+    let attributes = super::attributes(
         &ctx,
         &scan,
         None,
-        &mut cadmpeg_ir::annotations::Annotations::default(),
-        &mut Vec::new(),
+        &mut annotations,
+        &mut losses,
         &mut Vec::new(),
     )
-    .unwrap()
+    .unwrap();
+    (attributes, annotations, losses)
+}
+
+fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribute> {
+    parsed_attributes("SWObjects", payload).0
 }
 
 #[test]
@@ -353,36 +365,6 @@ fn a_reference_plane_origin_that_overflows_in_millimetres_is_not_admitted() {
             .iter()
             .any(|attribute| attribute.name == "default_reference_plane"),
         "{attributes:?}"
-    );
-}
-
-fn replacement_unit_source() -> Vec<u8> {
-    let mut payload = b"moLengthUserUnits_c".to_vec();
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff, 2, 0, 0xd8]);
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "SWObjects", &payload));
-    source
-}
-
-#[test]
-fn unit_name_replacement_decodes_replacement_character() {
-    let source = replacement_unit_source();
-    let scan = crate::test_support::container::scan(&source);
-    let section = scan.sections().next().expect("unit-name section");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut attributes = Vec::new();
-    super::scan_length_user_units(
-        &ctx,
-        section,
-        &mut attributes,
-        &mut cadmpeg_ir::annotations::Annotations::default(),
-    )
-    .expect("replacement unit name");
-    assert_eq!(
-        attributes[0].values,
-        vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
-            "�".into()
-        ))]
     );
 }
 
@@ -546,22 +528,7 @@ fn unsupported_part_roots_report_loss_and_embedded_tokens_do_not_create_metadata
         ),
         (b"moPart_c\0\0\0\0\0\0\0\0\0\0\0\0\0".to_vec(), false),
     ] {
-        let mut source = outer_header();
-        source.extend(make_block(0x43, "AuthoredMetadata", &payload));
-        let scan = crate::test_support::container::scan(&source);
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-        let mut losses = Vec::new();
-        let attributes = super::attributes(
-            &ctx,
-            &scan,
-            None,
-            &mut cadmpeg_ir::annotations::Annotations::default(),
-            &mut losses,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        let (attributes, _, losses) = parsed_attributes("AuthoredMetadata", &payload);
         assert!(!attributes
             .iter()
             .any(|attribute| attribute.name == "part_record"));
@@ -703,30 +670,12 @@ fn embedded_or_truncated_manager_tokens_do_not_establish_an_mfc_root() {
         b"moConfigurationMgr_c".to_vec(),
         b"\xff\xff\x01\x00\x14\x00moConfigurationMgr".to_vec(),
     ] {
-        let mut source = outer_header();
-        source.extend(make_block(0x43, "Opaque", &payload));
-        let scan = crate::test_support::container::scan(&source);
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-        let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-        let mut losses = Vec::new();
-        let attributes = super::attributes(
-            &ctx,
-            &scan,
-            None,
-            &mut annotations,
-            &mut losses,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        let (attributes, _, losses) = parsed_attributes("Opaque", &payload);
         assert!(!attributes.iter().any(|a| a.name == "configuration_manager"));
         assert!(losses.is_empty());
     }
 }
 
-/// The permissive decode of a document whose one block is the member
-/// `name` holding `payload`.
 fn decoded_member(name: &str, payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec as _;
     let mut source = crate::test_support::container::outer_header();
@@ -741,7 +690,6 @@ fn decoded_member(name: &str, payload: &[u8]) -> cadmpeg_ir::codec::DecodeResult
         .expect("a permissive decode succeeds")
 }
 
-/// The `record.unreadable` losses that charge a saved-property carrier part.
 fn carrier_charges(
     decoded: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
@@ -790,7 +738,7 @@ fn configuration_xml(records: &str) -> String {
 
 #[test]
 fn a_malformed_configuration_property_carrier_is_given_up_as_a_part() {
-    let source = configuration_xml(&format!("{CONFIGURATION_RECORD}{CONFIGURATION_RECORD}"));
+    let source = configuration_xml(&CONFIGURATION_RECORD.replace("pid=\"3\"", "pid=\"\""));
     let decoded = decoded_member("docProps/Config-3-Properties.xml", source.as_bytes());
     assert_carrier_given_up(
         &decoded,

@@ -4,6 +4,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -18,9 +19,6 @@ use crate::value::{Quantity, Reading};
 const RADIUS: f64 = 5.0;
 const LENGTH: f64 = 10.0;
 
-/// Two quarter-sphere lunes on separate surface records closed by a disk in
-/// the plane `y = 0`. `flip` swaps the loop direction of both lunes, which
-/// makes each lune's declared reading the rest of the sphere.
 fn split_half_ball(flip: bool) -> CadIr {
     let mut builder = Builder::new();
     let south = builder.vertex([0.0, 0.0, -RADIUS]);
@@ -179,9 +177,7 @@ fn everything() -> Selection {
     }
 }
 
-/// A cylinder of radius 5 from `z = 0` to `z = 10` closed by two
-/// hemispheres; the top dome has `top` as its sense.
-pub(super) fn capsule(top: Sense) -> CadIr {
+pub(super) fn domed_cylinder(top: Sense) -> (Builder, EdgeId) {
     let mut builder = Builder::new();
     let low = builder.vertex([RADIUS, 0.0, 0.0]);
     let high = builder.vertex([RADIUS, 0.0, LENGTH]);
@@ -205,6 +201,11 @@ pub(super) fn capsule(top: Sense) -> CadIr {
     );
     let upper = builder.sphere(Frame::z_up([0.0, 0.0, LENGTH]), RADIUS);
     builder.face(&upper, top, &[vec![(rim, Sense::Forward)]], true);
+    (builder, bottom)
+}
+
+pub(super) fn capsule(top: Sense) -> CadIr {
+    let (mut builder, bottom) = domed_cylinder(top);
     let lower = builder.sphere(Frame::z_up([0.0; 3]), RADIUS);
     builder.face(
         &lower,

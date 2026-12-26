@@ -1,0 +1,253 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "10401",
+        "crc32": "a3756a41",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 52008,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 4126
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10459",
+        "crc32": "b766d625",
+        "data_offset": "4217",
+        "header_offset": "4168"
+      },
+      "expanded": 11666,
+      "kind": "deflate",
+      "name": "MultiBody.Shape.brp",
+      "role": "brep",
+      "stored": 1162
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10524",
+        "crc32": "65b890c7",
+        "data_offset": "5432",
+        "header_offset": "5379"
+      },
+      "expanded": 1390,
+      "kind": "deflate",
+      "name": "MultiBody.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 441
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10593",
+        "crc32": "00000000",
+        "data_offset": "5932",
+        "header_offset": "5873"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "MultiSketch.InternalShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10668",
+        "crc32": "269aa001",
+        "data_offset": "5985",
+        "header_offset": "5934"
+      },
+      "expanded": 1246,
+      "kind": "deflate",
+      "name": "MultiSketch.Shape.brp",
+      "role": "brep",
+      "stored": 351
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10735",
+        "crc32": "c69233ae",
+        "data_offset": "6391",
+        "header_offset": "6336"
+      },
+      "expanded": 219,
+      "kind": "deflate",
+      "name": "MultiSketch.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 129
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10806",
+        "crc32": "682ef518",
+        "data_offset": "6575",
+        "header_offset": "6520"
+      },
+      "expanded": 8717,
+      "kind": "deflate",
+      "name": "MultiSeed.AddSubShape.brp",
+      "role": "brep",
+      "stored": 746
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10877",
+        "crc32": "6fc75892",
+        "data_offset": "7370",
+        "header_offset": "7321"
+      },
+      "expanded": 8943,
+      "kind": "deflate",
+      "name": "MultiSeed.Shape.brp",
+      "role": "brep",
+      "stored": 770
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10942",
+        "crc32": "00000000",
+        "data_offset": "8199",
+        "header_offset": "8140"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "MultiSeed.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11017",
+        "crc32": "00000000",
+        "data_offset": "8251",
+        "header_offset": "8201"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "MultiStage.Shape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11083",
+        "crc32": "e0708a00",
+        "data_offset": "8297",
+        "header_offset": "8253"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11143",
+        "crc32": "e0708a00",
+        "data_offset": "8347",
+        "header_offset": "8302"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern2",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11204",
+        "crc32": "af12c5a0",
+        "data_offset": "8390",
+        "header_offset": "8352"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "Spacings",
+      "role": "auxiliary",
+      "stored": 7
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11258",
+        "crc32": "00000000",
+        "data_offset": "8457",
+        "header_offset": "8397"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "MultiStage.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11334",
+        "crc32": "9a00922a",
+        "data_offset": "8504",
+        "header_offset": "8459"
+      },
+      "expanded": 13601,
+      "kind": "deflate",
+      "name": "Multi.Shape.brp",
+      "role": "brep",
+      "stored": 1361
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11395",
+        "crc32": "0edd4af7",
+        "data_offset": "9914",
+        "header_offset": "9865"
+      },
+      "expanded": 1366,
+      "kind": "deflate",
+      "name": "Multi.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 430
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11460",
+        "crc32": "00000000",
+        "data_offset": "10399",
+        "header_offset": "10344"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "Multi.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=14",
+    "physical ledger spans=120 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

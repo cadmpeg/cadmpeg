@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The bodies that each output state of one history changes.
+
+use crate::history::body_closures::{
+    bodies_touching, changed_topology_family_refs, WalkedClosures,
+};
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
+use cadmpeg_f3d_native::history_records::chain::checkpoint_spacing;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
+};
+
+type StateOutput = (i64, Vec<i64>);
+
+#[derive(Clone, Copy)]
+struct OutputOrder<'a> {
+    order: &'a [usize],
+    by_node: &'a FastMap<i64, usize>,
+    output_states: &'a FastSet<i64>,
+}
+
+impl OutputOrder<'_> {
+    fn is_output(&self, history: &AsmHistory, position: usize) -> bool {
+        self.order.get(position).is_some_and(|&index| {
+            self.output_states
+                .contains(&history.states()[index].state_id)
+        })
+    }
+
+    fn link<'h>(
+        &self,
+        history: &'h AsmHistory,
+        index: usize,
+    ) -> Option<(Option<usize>, &'h AsmHistoricalTransition)> {
+        let state = &history.states()[index];
+        let previous = match state.next_ref {
+            Some(node) => Some(*self.by_node.get(&node)?),
+            None => None,
+        };
+        let transition = state.transition.as_ref()?;
+        (transition.previous_state_id == previous.map(|index| history.states()[index].state_id))
+            .then_some((previous, transition))
+    }
+}
+
+struct OutputWalk<'a> {
+    states: OutputOrder<'a>,
+    closures: WalkedClosures,
+    losing: Option<(usize, Option<Vec<i64>>)>,
+}
+
+impl<'a> OutputWalk<'a> {
+    fn new(states: OutputOrder<'a>) -> Self {
+        Self {
+            states,
+            closures: WalkedClosures::default(),
+            losing: None,
+        }
+    }
+
+    fn losing_bodies(
+        &mut self,
+        history: &AsmHistory,
+        position: usize,
+        held: Option<&(usize, AsmHistoricalTopology)>,
+    ) -> Option<Vec<i64>> {
+        let losing = self.losing.take();
+        if !self.states.is_output(history, position) {
+            return None;
+        }
+        let (previous, transition) = self.states.link(history, self.states.order[position])?;
+        let previous = previous?;
+        if let Some((_, bodies)) = losing.filter(|(before, _)| *before == previous) {
+            return bodies;
+        }
+        let deleted = changed_topology_family_refs(&transition.topology, true);
+        self.closures
+            .held(previous)
+            .and_then(|closures| closures.bodies_touching(&[&deleted]))
+            .or_else(|| {
+                held.filter(|(at, _)| *at == previous)
+                    .and_then(|(_, topology)| bodies_touching(topology, &[&deleted]))
+            })
+            .or_else(|| {
+                bodies_touching(
+                    &*history.topology(&history.states()[previous])?,
+                    &[&deleted],
+                )
+            })
+            .and_then(|touched| touched.into_iter().next())
+    }
+
+    fn pass(
+        &mut self,
+        previous: Option<usize>,
+        index: usize,
+        transition: &AsmHistoricalTransition,
+        topology: &AsmHistoricalTopology,
+    ) {
+        self.losing = None;
+        self.closures.pass(previous, index, transition, topology);
+    }
+
+    fn step(
+        &mut self,
+        history: &AsmHistory,
+        position: usize,
+        losing: Option<Vec<i64>>,
+        topology: &AsmHistoricalTopology,
+    ) -> Option<StateOutput> {
+        let index = self.states.order[position];
+        let (previous, transition) = self.states.link(history, index)?;
+        self.pass(previous, index, transition, topology);
+        self.closures.hold(index, topology);
+        if !self.states.is_output(history, position) {
+            return None;
+        }
+        let deleted_next = self
+            .states
+            .order
+            .get(position + 1)
+            .map(|&next| &history.states()[next])
+            .filter(|next| {
+                next.next_ref
+                    .and_then(|node| self.states.by_node.get(&node))
+                    == Some(&index)
+            })
+            .and_then(|next| next.transition.as_ref())
+            .map(|next| changed_topology_family_refs(&next.topology, true))
+            .unwrap_or_default();
+        let changed = changed_topology_family_refs(&transition.topology, false);
+        let queries: [&[i64]; 2] = [&changed, &deleted_next];
+        let touched = self
+            .closures
+            .bodies_touching(index, topology, &queries)
+            .and_then(|touched| <[_; 2]>::try_from(touched).ok());
+        let Some([mut bodies, losing_next]) = touched else {
+            self.losing = Some((index, None));
+            return None;
+        };
+        self.losing = Some((index, Some(losing_next)));
+        if previous.is_some() {
+            bodies.extend(losing?);
+            bodies.sort_unstable();
+            bodies.dedup();
+        }
+        Some((history.states()[index].state_id, bodies))
+    }
+}
+
+pub(super) fn output_bodies(
+    history: &mut AsmHistory,
+    output_states: &FastSet<i64>,
+    workers: usize,
+) -> Vec<StateOutput> {
+    let by_node = history
+        .states()
+        .iter()
+        .enumerate()
+        .map(|(index, state)| (state.node_index, index))
+        .collect::<FastMap<_, _>>();
+    if by_node.len() != history.states().len() {
+        return Vec::new();
+    }
+    let order = history
+        .states_oldest_first()
+        .unwrap_or_else(|| (0..history.states().len()).collect());
+    let states = OutputOrder {
+        order: &order,
+        by_node: &by_node,
+        output_states,
+    };
+    if order.len() >= 64 && workers > 1 {
+        chunked_outputs(history, states, workers)
+    } else {
+        serial_outputs(history, states)
+    }
+}
+
+fn serial_outputs(history: &mut AsmHistory, states: OutputOrder<'_>) -> Vec<StateOutput> {
+    let keep_materialized = history.states().len() <= KEEP_MATERIALIZED_MAX_STATES;
+    let mut walk = OutputWalk::new(states);
+    let mut outputs = Vec::new();
+    for (position, &index) in states.order.iter().enumerate() {
+        let losing = walk.losing_bodies(history, position, None);
+        history.advance_topology(index);
+        outputs.extend(
+            history
+                .topology(&history.states()[index])
+                .and_then(|topology| walk.step(history, position, losing, &topology)),
+        );
+        if !keep_materialized {
+            history.retain_topology_and_checkpoints(index, position);
+        }
+    }
+    outputs
+}
+
+fn chunked_outputs(
+    history: &AsmHistory,
+    states: OutputOrder<'_>,
+    workers: usize,
+) -> Vec<StateOutput> {
+    let len = states.order.len();
+    let chunk_count = workers.min(12).min(len / 16).max(1);
+    let chunk_len = len.div_ceil(chunk_count);
+    let spacing = checkpoint_spacing(history.states().len());
+    history.with_checkpoints(len - 1, |checkpoints| {
+        let chunks = Schedule::at_once(cadmpeg_core::parallelism()).map(chunk_count, |chunk| {
+            let start = chunk * chunk_len;
+            let end = ((chunk + 1) * chunk_len).min(len);
+            if start >= end {
+                return Vec::new();
+            }
+            checkpoints.wait(start / spacing.max(1));
+            chunk_outputs(history, states, start..end)
+        });
+        chunks.into_iter().flatten().collect()
+    })
+}
+
+fn chunk_outputs(
+    history: &AsmHistory,
+    states: OutputOrder<'_>,
+    positions: std::ops::Range<usize>,
+) -> Vec<StateOutput> {
+    let retained_only = history.topology_scope == AsmTopologyScope::Retained;
+    let mut walk = OutputWalk::new(states);
+    let mut held: Option<(usize, AsmHistoricalTopology)> = None;
+    let mut outputs = Vec::new();
+    for position in positions {
+        let index = states.order[position];
+        let losing = walk.losing_bodies(history, position, held.as_ref());
+        let link = states.link(history, index);
+        let advanced = match (&mut held, link) {
+            (Some((at, topology)), Some((previous, transition))) if previous == Some(*at) => {
+                let advanced = transition
+                    .apply_topology_for_body_closures(topology, retained_only)
+                    .is_ok();
+                if advanced {
+                    *at = index;
+                }
+                advanced
+            }
+            _ => false,
+        };
+        if !states.is_output(history, position) && !states.is_output(history, position + 1) {
+            match (&held, link) {
+                (Some((_, topology)), Some((previous, transition))) if advanced => {
+                    walk.pass(previous, index, transition, topology);
+                }
+                _ => {
+                    held = None;
+                    walk = OutputWalk::new(states);
+                }
+            }
+            continue;
+        }
+        if link.is_none() {
+            continue;
+        }
+        if !advanced {
+            held = history
+                .topology(&history.states()[index])
+                .map(|topology| (index, (*topology).clone()));
+        }
+        outputs.extend(
+            held.as_ref()
+                .filter(|(_, topology)| !retained_only || topology.has_retained_rows())
+                .and_then(|(_, topology)| walk.step(history, position, losing, topology)),
+        );
+    }
+    outputs
+}

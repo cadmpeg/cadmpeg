@@ -4,8 +4,6 @@
 
 use crate::test_support::design_facts::{feature, operation, pick_records, rows, wire};
 
-/// The design operation of `Combine1` and the decode loss codes of a corpus
-/// file.
 fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String>) {
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
@@ -38,7 +36,8 @@ fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String
     let target = stored.target_body_node.expect("target body node");
     assert!(native.design_body_bindings.iter().any(|binding| {
         binding.entity_suffix == u64::from(target.body_entity_suffix)
-            && crate::ids::native_stream(binding.id()) == crate::ids::native_stream(&scope.id)
+            && cadmpeg_f3d_native::ids::native_stream(binding.id())
+                == cadmpeg_f3d_native::ids::native_stream(&scope.id)
             && binding.body.as_ref().is_some_and(|id| {
                 result
                     .ir()
@@ -60,8 +59,8 @@ fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String
             .iter()
             .find(|candidate| {
                 candidate.record_index == node.creating_scope_record_index
-                    && crate::ids::native_stream(&candidate.id)
-                        == crate::ids::native_stream(&scope.id)
+                    && cadmpeg_f3d_native::ids::native_stream(&candidate.id)
+                        == cadmpeg_f3d_native::ids::native_stream(&scope.id)
             })
             .expect("tool producer");
         let id = crate::record_ids::neutral_feature_id(producer);
@@ -90,7 +89,6 @@ fn each_pattern_copy_is_one_tool_of_the_combine() {
 
 #[test]
 fn a_repeated_seed_tool_is_a_tool_record_of_its_own() {
-    // Fusion takes the tools Seed, Copy1, Copy2 and Seed.
     let (combine, codes, generators) = combine_operands(include_bytes!(
         "../../../../corpus/f3d/combine_pattern_seed_repeated.f3d"
     ));

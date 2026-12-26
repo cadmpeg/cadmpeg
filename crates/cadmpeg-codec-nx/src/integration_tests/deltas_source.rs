@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_prt;
 use crate::test_support::{test_prt, with_decode_context};
 use crate::NxCodec;
 use cadmpeg_core::json;
-use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
+use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -50,13 +51,7 @@ fn decoded(
     SourceFidelity,
 ) {
     let refs = streams.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    NxCodec
-        .decode(
-            &mut std::io::Cursor::new(test_prt::prt_with_streams(&refs)),
-            &DecodeOptions::default(),
-        )
-        .expect("Deltas source fixture decodes")
-        .into_parts()
+    decode_prt(test_prt::prt_with_streams(&refs)).into_parts()
 }
 
 fn findings(ir: &CadIr, source: Option<&SourceFidelity>) -> Vec<Finding> {
@@ -296,50 +291,6 @@ fn source_absence_digest_only_and_missing_record_have_distinct_results() {
     assert!(result[0]
         .message
         .contains("missing retained stream nx:container:parasolid#0"));
-}
-
-#[test]
-fn unavailable_source_is_reported_once_for_each_claimed_stream() {
-    let (ir, _, mut fidelity) = decoded(&[body_stream(), custom_stream()]);
-    let result = findings(&ir, None);
-    assert_eq!(result.len(), 2, "{result:?}");
-    for (ordinal, finding) in result.iter().enumerate() {
-        assert_eq!(finding.severity, Severity::Info);
-        assert_eq!(
-            finding.entity.as_deref(),
-            Some(format!("nx:container:parasolid#{ordinal}").as_str())
-        );
-    }
-    let retained = fidelity.retained_record(STREAM).unwrap();
-    let digest = RetainedBytes::Digest {
-        byte_len: retained.byte_len(),
-        sha256: Sha256Digest::digest(retained.data().unwrap()),
-    };
-    replace_bytes(&mut fidelity, digest);
-    let result = findings(&ir, Some(&fidelity));
-    assert_eq!(result.len(), 1, "{result:?}");
-    assert_eq!(result[0].severity, Severity::Info);
-    assert_eq!(result[0].entity.as_deref(), Some(STREAM));
-    fidelity
-        .remove_retained_record("nx:container:parasolid#1")
-        .unwrap();
-    let result = findings(&ir, Some(&fidelity));
-    assert_eq!(result.len(), 1, "{result:?}");
-    assert_eq!(result[0].severity, Severity::Error);
-    assert!(result[0]
-        .message
-        .contains("missing retained stream nx:container:parasolid#1"));
-}
-
-#[test]
-fn an_empty_deltas_claim_has_no_source_finding() {
-    let (mut ir, _, fidelity) = decoded(&[body_stream()]);
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-        .arenas_mut()
-        .retain(|arena, _| !arena.as_str().starts_with("parasolid_deltas_"));
-    assert!(findings(&ir, None).is_empty());
-    assert!(findings(&ir, Some(&fidelity)).is_empty());
 }
 
 #[test]

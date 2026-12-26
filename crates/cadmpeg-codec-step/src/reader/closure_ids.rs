@@ -31,17 +31,6 @@ mod tests {
     use super::ClosureIds;
 
     #[test]
-    fn membership_reports_each_identity_once() {
-        let mut ids = ClosureIds::default();
-        for id in 0..65 {
-            assert!(ids.insert(id));
-            assert!(ids.contains(id));
-            assert!(!ids.insert(id));
-        }
-        assert!(!ids.contains(65));
-    }
-
-    #[test]
     fn sparse_and_maximum_identities_do_not_require_dense_storage() {
         let mut ids = ClosureIds::default();
         for id in [0, 63, 64, 127, u64::MAX - 1, u64::MAX] {

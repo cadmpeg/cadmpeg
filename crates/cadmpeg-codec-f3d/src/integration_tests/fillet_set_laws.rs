@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The sizes and the settings that a design states for the sets of a Fillet.
+
+use std::io::Cursor;
+
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{Codec, DecodeOptions};
+use serde_json::Value;
+
+use crate::loss::F3dLossCode;
+use crate::test_support::design_facts::{rows, scalar, wire};
+use crate::test_support::fillet_set_fixture::{
+    f3d_with_clear_run_flag, f3d_with_fillet, f3d_with_fillet_edge_past_a_position, Law, Set,
+};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::F3dCodec;
+
+fn fillet(sets: &[Set]) -> (Value, Vec<Value>) {
+    let (ir, stated, assumed) = decoded(sets);
+    assert_eq!(assumed, 0);
+    (ir, stated)
+}
+
+fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
+    let (ir, stated, losses) = read(&f3d_with_fillet(&synthetic_geometry_smbh(), sets));
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureFilletSetFlagAssumed.kind())
+        .count();
+    (ir, stated, assumed)
+}
+
+fn read(bytes: &[u8]) -> (Value, Vec<Value>, Vec<LossNote>) {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the generated design");
+    let ir = wire(result.ir());
+    assert!(
+        !rows(&ir["design"]["features"]).is_empty(),
+        "the generated design states no feature: {:#?}",
+        result.report().losses
+    );
+    let mut fillets = rows(&ir["design"]["features"])
+        .iter()
+        .map(|feature| &feature["definition"]["operation"])
+        .filter(|operation| operation["kind"] == "fillet");
+    let fillet = fillets
+        .next()
+        .unwrap_or_else(|| panic!("a fillet: {}", ir["design"]["features"]));
+    assert!(fillets.next().is_none(), "one fillet");
+    let stated = rows(&fillet["value"]["sets"]).to_vec();
+    (ir, stated, result.report().losses.clone())
+}
+
+#[test]
+fn an_edge_recipe_that_a_position_divides_is_read_with_the_assumption_reported() {
+    let sets = [Set::new(Law::Radius(0.2))];
+    let read = |bytes: &[u8]| {
+        let result = crate::test_support::native_fixture::decode_full(bytes);
+        let native = crate::test_support::native_fixture::f3d_native(result.ir());
+        let code = F3dLossCode::FeatureEdgeOperandIntervalAssumed.kind();
+        let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
+        let losses = &result.report().losses;
+        assert!(losses.iter().all(|loss| loss.code != unplaced));
+        (
+            native
+                .design_edge_operands
+                .iter()
+                .map(cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand::record_index)
+                .collect::<Vec<_>>(),
+            losses.iter().filter(|loss| loss.code == code).count(),
+        )
+    };
+    let smbh = synthetic_geometry_smbh();
+    assert_eq!(read(&f3d_with_fillet(&smbh, &sets)), (Vec::new(), 0));
+    assert_eq!(
+        read(&f3d_with_fillet_edge_past_a_position(&smbh, &sets)),
+        (vec![1505], 1)
+    );
+}
+
+fn assert_set(ir: &Value, set: &Value, kind: &str, sizes: &[f64], profile: Option<&str>) {
+    let section = &set["section"];
+    let size = &section["size"];
+    assert_eq!(size["kind"], kind, "{set}");
+    let stated = match kind {
+        "offsets" => ["first", "second"]
+            .map(|side| scalar(ir, &size["value"][side]))
+            .to_vec(),
+        "variable" => rows(&size["value"]["points"])
+            .iter()
+            .map(|point| scalar(ir, &point["value"]))
+            .collect(),
+        _ => vec![scalar(ir, &size["value"])],
+    };
+    assert_eq!(stated.len(), sizes.len(), "{set}");
+    for (stated, expected) in stated.iter().zip(sizes) {
+        assert!((stated - expected).abs() < 1e-9, "{stated}: {set}");
+    }
+    assert_eq!(section["profile"]["kind"].as_str(), profile, "{set}");
+}
+
+fn propagation(set: &Value) -> &Value {
+    &set["edges"]["picks"]["value"]["terms"][0]["propagation"]["kind"]
+}
+
+fn offsets(reversed: bool) -> Set {
+    Set {
+        reversed,
+        curvature_continuity: true,
+        ..Set::new(Law::Offsets([0.2, 0.4]))
+    }
+}
+
+#[test]
+fn the_flags_of_every_law_but_two_offsets_are_stated_without_a_loss() {
+    let variable = || Law::Variable {
+        ends: [0.1, 0.2],
+        middle: Vec::new(),
+    };
+    for (law, kind, sizes) in [
+        (Law::Radius(0.1), "radius", &[1.0][..]),
+        (Law::Chord(0.2), "chord", &[2.0]),
+        (variable(), "variable", &[1.0, 2.0]),
+    ] {
+        let (ir, sets) = fillet(&[Set {
+            curvature_continuity: true,
+            tangent_chain: false,
+            ..Set::new(law)
+        }]);
+        assert_set(&ir, &sets[0], kind, sizes, Some("curvature_continuous"));
+        assert_eq!(propagation(&sets[0]), "off", "{kind}");
+    }
+}
+
+#[test]
+fn a_two_offset_set_charges_either_continuity_and_states_its_tangent_chain() {
+    for curvature_continuity in [false, true] {
+        for (tangent_chain, stated) in [(false, "off"), (true, "connected")] {
+            let (ir, sets, assumed) = decoded(&[Set {
+                curvature_continuity,
+                tangent_chain,
+                ..offsets(false)
+            }]);
+            assert_set(&ir, &sets[0], "offsets", &[2.0, 4.0], None);
+            assert_eq!(propagation(&sets[0]), stated);
+            assert_eq!(assumed, 1);
+        }
+    }
+}
+
+#[test]
+fn one_fillet_states_the_law_of_each_of_its_sets() {
+    let (ir, sets, assumed) = decoded(&[
+        Set::new(Law::Radius(0.1)),
+        Set::new(Law::Chord(0.2)),
+        Set::new(Law::Variable {
+            ends: [0.1, 0.2],
+            middle: Vec::new(),
+        }),
+        offsets(true),
+    ]);
+    assert_eq!(assumed, 1);
+    let [radius, chord, variable, reversed] = sets.as_slice() else {
+        panic!("four sets: {sets:?}")
+    };
+    assert_set(&ir, radius, "radius", &[1.0], Some("circular"));
+    assert_set(&ir, chord, "chord", &[2.0], Some("circular"));
+    assert_set(&ir, variable, "variable", &[1.0, 2.0], Some("circular"));
+    assert_set(&ir, reversed, "offsets", &[4.0, 2.0], None);
+}
+
+#[test]
+fn a_clear_run_flag_is_a_loss_and_the_sets_are_still_read() {
+    let sets = [Set::new(Law::Radius(0.1)), Set::new(Law::Chord(0.2))];
+    let unread = |losses: &[LossNote]| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureFilletRunFlagUnread.kind())
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let (ir, stated, losses) = read(&f3d_with_clear_run_flag(&synthetic_geometry_smbh(), &sets));
+    let messages = unread(&losses);
+    assert_eq!(messages.len(), 1, "{losses:#?}");
+    assert!(
+        messages[0].contains(":design-parameter-scope#"),
+        "{}",
+        messages[0]
+    );
+    let [radius, chord] = stated.as_slice() else {
+        panic!("two sets: {stated:?}")
+    };
+    assert_set(&ir, radius, "radius", &[1.0], Some("circular"));
+    assert_set(&ir, chord, "chord", &[2.0], Some("circular"));
+
+    let (_, _, losses) = read(&f3d_with_fillet(&synthetic_geometry_smbh(), &sets));
+    assert!(unread(&losses).is_empty(), "{losses:#?}");
+}

@@ -3,7 +3,6 @@
 
 use super::{Attribute, Dim, Holder, Unit, Value};
 
-/// The carried schemas and the kind of prim that each applies to.
 pub(super) const HOLDERS: &[(&str, Holder)] = &[
     ("NewtonArticulationRootAPI", Holder::Articulation),
     ("NewtonJointAPI", Holder::Joint),
@@ -24,8 +23,6 @@ const ANGULAR_STIFFNESS: Dim = Dim::new(2, 1, -1, -2, true);
 const LINEAR_DAMPING: Dim = Dim::new(0, 1, 0, -1, false);
 const ANGULAR_DAMPING: Dim = Dim::new(2, 1, -1, -1, true);
 
-/// A scalar joint attribute whose unit is `linear` on a linear degree of
-/// freedom and `angular` on an angular one.
 const fn joint(schema: &'static str, name: &'static str, linear: Dim, angular: Dim) -> Attribute {
     Attribute {
         schema,
@@ -37,7 +34,6 @@ const fn joint(schema: &'static str, name: &'static str, linear: Dim, angular: D
     }
 }
 
-/// An attribute with no unit.
 const fn plain(
     schema: &'static str,
     name: &'static str,
@@ -55,7 +51,6 @@ const fn plain(
     }
 }
 
-/// The attributes of the carried schemas.
 pub(super) const ATTRIBUTES: &[Attribute] = &[
     plain(
         "NewtonSceneAPI",

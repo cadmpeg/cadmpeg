@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-aware transfer of exact-shape topology into neutral CADIR.
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::index::FastBuildHasher;
 type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 mod locations;
-mod ring_order;
 use crate::brep::location_identity::LocationIdentityError;
 use locations::{Located, Locations};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, snap_to_domain};
+use cadmpeg_ir::geometry::analytic::ParabolaCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
@@ -30,17 +32,18 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
+use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, ShellMember, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, PcurveUse,
+    Point, Region, Sense, Shell, ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::NonzeroPoint2;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::brep::{
@@ -55,7 +58,7 @@ use cadmpeg_ir::report::loss::LossNote;
 const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
 
 const EPS_TOPOLOGY_TRANSFER_GEOMETRY: f64 = 1.0e-9;
-const EPS_TOPOLOGY_TRANSFER_DEGENERATE: f64 = 1.0e-10;
+const EPS_LOCATION_SIMILARITY: f64 = 2.0e-10;
 const EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY: f64 = 1.0e-12;
 const EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT: f64 = 1.0e-12;
 
@@ -65,11 +68,6 @@ struct IndexedPolygon {
 }
 
 impl IndexedPolygon {
-    /// Pair the polygon's two native lanes into sample rows.
-    ///
-    /// `FreeCAD` states nodes and parameters as two properties, so the codec
-    /// pairs them here and refuses a polygon whose lanes disagree. The IR
-    /// carries the rows only.
     fn try_new(
         nodes: Vec<FinitePoint3>,
         parameters: Option<Vec<FiniteReal>>,
@@ -106,9 +104,6 @@ impl IndexedPolygon {
 }
 type FacePcurve = (PcurveId, Option<[FiniteReal; 2]>);
 
-/// One parameter curve of an edge representation: the 1-based index of the
-/// edge `TShape`, the representation index, and whether it is the second curve
-/// of a pair.
 type PcurveRepresentation = (usize, usize, bool);
 
 pub(crate) struct TopologyOccurrence {
@@ -118,7 +113,6 @@ pub(crate) struct TopologyOccurrence {
     pub(crate) topology_id: String,
 }
 
-/// Transfer text or binary shape-set topology with placements applied once.
 pub(crate) fn transfer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -160,7 +154,7 @@ pub(crate) fn transfer(
         losses,
     );
     let coedges = &mut ir.geometry.coedges[starts.coedges..];
-    close_radial_rings(coedges);
+    radial_rings::link(coedges);
     let referenced_pcurves = referenced_pcurve_ids(coedges);
     retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
         referenced_pcurves.contains(&pcurve.id)
@@ -180,8 +174,6 @@ fn retain_suffix<T>(items: &mut Vec<T>, start: usize, mut keep: impl FnMut(&T) -
     }
     items.truncate(dest);
 }
-/// The lengths of the topology arenas whose ids a repeated shape listing can
-/// restate, before one payload is transferred.
 struct RepeatableStarts {
     regions: usize,
     shells: usize,
@@ -337,7 +329,6 @@ impl SourceOccurrenceKey {
     }
 }
 
-/// An edge occurrence and its start and end vertex occurrences.
 #[derive(Clone)]
 struct PlacedEdge {
     id: EdgeId,
@@ -346,7 +337,6 @@ struct PlacedEdge {
 }
 
 impl PlacedEdge {
-    /// The vertices a use of this edge runs from and to.
     fn oriented_ends(&self, sense: Sense) -> (&VertexId, &VertexId) {
         match sense {
             Sense::Forward => (&self.start, &self.end),
@@ -355,7 +345,6 @@ impl PlacedEdge {
     }
 }
 
-/// Positions of curve, surface, and procedural curve arena entries by identity.
 #[derive(Default)]
 struct ArenaPositions {
     curves: Positions<CurveId>,
@@ -392,7 +381,6 @@ impl ArenaPositions {
     }
 }
 
-/// The first position of each identity in an append-only arena.
 struct Positions<I> {
     indexed: usize,
     first: HashMap<I, usize>,
@@ -429,7 +417,6 @@ struct Builder<'a, 'c, 'r, 'p> {
     emitted_curves: HashSet<CurveId>,
     emitted_surfaces: HashSet<SurfaceId>,
     emitted_triangulations: HashSet<usize>,
-    /// The parameter range of each parameter curve that reached the model.
     pcurve_ranges: HashMap<PcurveRepresentation, Option<[FiniteReal; 2]>>,
     body_scope: Located,
     locations: Locations,
@@ -486,15 +473,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     }
 
     fn source_association(&self) -> Result<SourceObjectAssociation, CodecError> {
-        Ok(SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("fcstd"),
-            object_id: cadmpeg_core::text::NonBlankString::new(
-                self.source_object.as_str().to_owned(),
-            )
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-            instance_path: Vec::new(),
-        })
+        crate::application_geometry::association(self.source_object.as_str())
     }
 
     fn bind_topology(
@@ -608,7 +587,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         index.to_string(),
                     ))
                     .map_err(|error| CodecError::malformed(error.to_string()))?,
-                    cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+                    TessellationMesh::from_checked_list_lanes(
                         triangulation.nodes().to_vec(),
                         triangulation.triangles().to_vec(),
                         triangulation.normals().map(<[_]>::to_vec),
@@ -782,12 +761,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .iter()
                 .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Shell)
             {
-                let added = self.append_shell(ctx, ir, &region_id, child, transform, reversed)?;
+                let added = self.append_shell(ir, &region_id, child, transform, reversed)?;
                 shells.extend(added);
             }
         } else {
             let added =
-                self.append_shell_shape(ctx, ir, &region_id, shape_index, transform, reversed)?;
+                self.append_shell_shape(ir, &region_id, shape_index, transform, reversed)?;
             shells.extend(added);
         }
         if !shells.is_empty() {
@@ -809,7 +788,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shell_use: &TextShapeUse,
@@ -818,7 +796,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     ) -> Result<Vec<ShellId>, CodecError> {
         let transform = self.compose(parent, self.location(shell_use.location)?)?;
         self.append_shell_shape(
-            ctx,
             ir,
             region,
             shell_use.shape,
@@ -829,7 +806,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell_shape(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shape_index: usize,
@@ -850,39 +826,42 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 self.note_zero_area_face(child, transform)?;
                 face_uses.push(child);
             }
-            let components = self.face_components(ctx, &face_uses, transform)?;
+            let components = self.face_components(&face_uses, transform)?;
             let mut shell_ids = Vec::new();
+            let mut states_member = false;
             for (component_index, component) in components.iter().enumerate() {
                 let component_id = if component_index == 0 {
                     shell_id.clone()
                 } else {
                     self.shell_component_id(&key, component_index)?
                 };
-                let mut faces = Vec::new();
                 let mut wire_edges = Vec::new();
+                let mut unstated = None;
                 let coedge_start = ir.geometry.coedges.len();
                 for &face_index in component {
-                    if let Some(face) = self.append_face(
+                    let face = self.append_face(
                         ir,
                         &component_id,
                         face_uses[face_index],
                         transform,
                         reversed,
                         &mut wire_edges,
-                    )? {
-                        faces.push(face);
+                    )?;
+                    match face {
+                        Some(_) => states_member = true,
+                        None => unstated = Some(Unstated::Members),
                     }
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
-                if faces.is_empty() && wire_edges.is_empty() {
-                    return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
-                }
-                ir.geometry.shells.push(Shell::with_members(
+                states_member |= !wire_edges.is_empty();
+                let mut shell = Shell::with_members(
                     component_id.clone(),
                     region.clone(),
                     wire_edges,
                     Vec::new(),
-                ));
+                );
+                shell.unstated = unstated;
+                ir.geometry.shells.push(shell);
                 self.bind_topology(
                     TextShapeKind::Shell,
                     shape_index,
@@ -890,6 +869,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     component_id.as_str(),
                 )?;
                 shell_ids.push(component_id);
+            }
+            if !states_member {
+                return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
             }
             return Ok(shell_ids);
         }
@@ -971,18 +953,16 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn face_components(
         &self,
-        ctx: &DecodeContext<'_>,
         face_uses: &[&TextShapeUse],
         parent: Located,
     ) -> Result<Vec<Vec<usize>>, CodecError> {
         if face_uses.is_empty() {
             return Ok(vec![Vec::new()]);
         }
-        let mut connectivity = Vec::new();
-        for face_use in face_uses {
+        let mut shared = Vec::new();
+        for (position, face_use) in face_uses.iter().enumerate() {
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
             let face = self.shape(face_use.shape)?;
-            let mut keys = HashSet::default();
             for wire_use in face
                 .children
                 .iter()
@@ -1000,8 +980,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         edge_use.shape,
                         self.compose(self.body_scope, edge_transform)?,
                     );
-                    let key = format!("edge:{}", edge_key.0);
-                    keys.insert(key);
+                    shared.push((position, edge_key));
                     let edge = self.shape(edge_use.shape)?;
                     for vertex_use in edge.children.iter().filter(|child| {
                         self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Vertex
@@ -1012,15 +991,13 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             vertex_use.shape,
                             self.compose(self.body_scope, vertex_transform)?,
                         );
-                        let key = format!("vertex:{}", vertex_key.0);
-                        keys.insert(key);
+                        shared.push((position, vertex_key));
                     }
                 }
             }
-            connectivity.push(keys);
         }
-
-        connected_components(ctx, &connectivity)
+        let labels = disjoint_set::labels(face_uses.len(), shared);
+        Ok(disjoint_set::groups(&labels))
     }
 
     fn append_face(
@@ -1056,18 +1033,31 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map(|index| {
                 let triangulation = index.resolve(self.tables.triangulations)?;
                 let index = index.index();
-                let mut vertices = Vec::new();
-                for point in triangulation.nodes() {
-                    vertices.push(face_transform.transform.apply_point(point.get()).ok_or_else(|| {
+                let mesh = TessellationMesh::from_checked_list_lanes(
+                    triangulation.nodes().to_vec(),
+                    triangulation.triangles().to_vec(),
+                    triangulation.normals().map(<[_]>::to_vec),
+                )?;
+                let id = TessellationId::mint(crate::native::model_id(
+                    "tessellation",
+                    &self.payload.id,
+                    format!("{index}@{face_key}"),
+                ))
+                .map_err(CodecError::malformed)?;
+                let mesh = Tessellation::from_parts(id, mesh, Vec::new())
+                    .map_err(|error| {
+                        CodecError::malformed(format_args!("invalid triangulation: {error}"))
+                    })?
+                    .with_admitted_chordal_deflection(Some(triangulation.deflection))
+                    .placed(face_transform.transform)
+                    .map_err(|error| {
                         CodecError::malformed(format_args!(
-                            "placed triangulation node for face {} contains a non-finite coordinate",
+                            "triangulation of face {}: {error}",
                             face_use.shape
                         ))
-                    })?);
-                }
-                let triangles = triangulation.triangles().to_vec();
+                    })?;
                 let scale = uniform_scale(face_transform.transform)?;
-                Ok::<_, CodecError>((index, triangulation, vertices, triangles, scale))
+                Ok::<_, CodecError>((index, triangulation, mesh, scale))
             })
             .transpose()?;
         // A left-handed OCCT frame turns the neutral surface normal around, so
@@ -1087,8 +1077,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 trimmed_layers,
                 surface_transform.transform,
             )?
-        } else if let Some((index, triangulation, vertices, triangles, deflection_scale)) =
-            &located_triangulation
+        } else if let Some((index, triangulation, mesh, deflection_scale)) = &located_triangulation
         {
             let key = format!("triangulation:{index}@{occurrence_key}");
             let id = SurfaceId::mint(crate::native::model_id("surface", &self.payload.id, &key))
@@ -1103,8 +1092,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     id: SurfaceId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
                     geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
                         PolygonalSurface::from_admitted_scaled_deflection(
-                            vertices.clone(),
-                            triangles.clone(),
+                            mesh.vertices(),
+                            triangulation.triangles().to_vec(),
                             triangulation.deflection,
                             *deflection_scale,
                         )
@@ -1115,58 +1104,25 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             id
         } else {
+            self.losses.push(FreecadLossCode::TopologyFaceSurfaceUnstated.note(format!(
+                "payload {} face shape {} states no surface and no triangulation: the face is not stated",
+                self.payload.id, face_use.shape,
+            )));
             return Ok(None);
         };
-        if let Some((index, triangulation, vertices, triangles, deflection_scale)) =
-            located_triangulation
-        {
+        if let Some((index, _, mesh, _)) = located_triangulation {
             self.emitted_triangulations.insert(index);
-            let tessellation_key = format!("{index}@{face_key}");
             let faces =
                 vec![FaceId::mint(face_id.as_str().to_owned()).map_err(CodecError::malformed)?];
-            // An unshaded mesh is stated by absence, not by an empty lane.
-            let normals = if let Some(native_normals) = triangulation.normals() {
-                let mut normals = Vec::new();
-                for normal in native_normals {
-                    normals.push(transform_normalized_vector(face_transform.transform, normal.get()).ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "placed triangulation normal for face {face_key} contains a non-finite component"
-                        ))
-                    })?);
-                }
-                Some(normals)
-            } else {
-                None
-            };
             ir.model.tessellations.push(
-                Tessellation::from_parts(
-                    cadmpeg_ir::tessellation::TessellationId::mint(crate::native::model_id("tessellation", &self.payload.id, &tessellation_key))
-                        .map_err(|error| CodecError::malformed(error.to_string()))?,
-                    cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
-                        vertices, triangles, normals,
-                    )?,
-                    Vec::new(),
-                )
-                .map_err(|error| {
-                    CodecError::malformed(format_args!("invalid triangulation: {error}"))
-                })?
-                .with_of(match self.current_body.as_ref() {
+                mesh.with_of(match self.current_body.as_ref() {
                     Some(body) => Meshed::Body {
-                        body: BodyId::mint(body.as_str().to_owned()).map_err(CodecError::malformed)?,
+                        body: BodyId::mint(body.as_str().to_owned())
+                            .map_err(CodecError::malformed)?,
                         faces,
                     },
                     None => Meshed::Unresolved,
                 })
-                .with_admitted_chordal_deflection(Some(
-                    triangulation
-                        .deflection
-                        .scaled(deflection_scale)
-                        .ok_or_else(|| {
-                            CodecError::malformed(format_args!(
-                                "invalid triangulation deflection: chordal_deflection must be finite and non-negative"
-                            ))
-                        })?,
-                ))
                 .with_source_object(Some(self.source_association()?)),
             );
         }
@@ -1241,25 +1197,29 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     use_curve: None,
                     pcurves: pcurve
                         .into_iter()
-                        .map(|(pcurve, parameter_range)| {
-                            Ok(cadmpeg_ir::topology::PcurveUse {
+                        .map(|(pcurve, edge_interval)| match edge_interval {
+                            Some(interval) => PcurveUse::over(
+                                pcurve,
+                                interval.map(FiniteReal::get),
+                                use_sense == Sense::Reversed,
+                            )
+                            .map_err(CodecError::malformed),
+                            None => Ok(PcurveUse {
                                 pcurve,
                                 isoparametric: None,
-                                parameter_range: (parameter_range)
-                                    .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::from_finite_endpoints)
-                                    .transpose()
-                                    .map_err(CodecError::malformed)?,
-                            })
+                                parameter_range: None,
+                            }),
                         })
                         .collect::<Result<Vec<_>, CodecError>>()?,
-                    });
+                });
                 placed_uses.push((edge, use_sense));
             }
             let ends = placed_uses
                 .iter()
                 .map(|(edge, use_sense)| edge.oriented_ends(*use_sense))
                 .collect::<Vec<_>>();
-            let ring = ring_order::traversal_order(&ends)
+            let ring = loop_order(&ends)
+                .unwrap_or_else(|_| (0..ends.len()).collect())
                 .into_iter()
                 .map(|position| coedge_ids[position].clone())
                 .collect();
@@ -1330,13 +1290,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(Some(face_id))
     }
 
-    /// The key of a face listed at `occurrence` under `shell` with sense
-    /// `reversed`, and whether it is the occurrence's first use. A face shape
-    /// listed again at one location identity under another shell, or with
-    /// the other sense, is another face, as the two sides of a face that two
-    /// solids share: its key appends `~use<n>`, `n` numbering the distinct
-    /// uses in listing order from 2. A listing that repeats an earlier use
-    /// restates that use's face. Only the first use binds the element name.
     fn face_use_key(
         &mut self,
         occurrence: &str,
@@ -1447,8 +1400,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             None => curve
                 .as_ref()
                 .and_then(|curve| self.positions.curve(ir, curve))
+                .and_then(|curve| curve.geometry.solved())
                 .map_or(param_range, |curve| {
-                    normalize_occt_curve_range(curve.geometry.solved()?, param_range)
+                    normalize_occt_curve_range(curve, param_range)
                 }),
         };
         let placed = PlacedEdge {
@@ -1630,8 +1584,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map_err(CodecError::malformed)?;
         let vertex_id = VertexId::mint(crate::native::model_id("vertex", &self.payload.id, &label))
             .map_err(CodecError::malformed)?;
-        // A finite point and a finite location still multiply and add to a
-        // non-finite coordinate, which states no position.
         let Some(position) = transform.transform.apply_point(point.get()) else {
             return Err(CodecError::malformed(format_args!(
                 "placed vertex {} position contains a non-finite coordinate",
@@ -1691,7 +1643,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 &cadmpeg_ir::identity_namespace!("fcstd", "model", "curve"),
                 id.key().colon(cadmpeg_ir::identity_key!("construction")),
             );
-            // A base with no solved geometry is placed as a replica of it.
             let placed = transform_curve(&base.geometry, transform)?;
             let unsolved = placed.is_none();
             let geometry = placed.unwrap_or_else(|| CurveGeometry::Procedural {
@@ -1813,7 +1764,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(id)
     }
 
-    /// Charge the loss for a face that encloses no (u, v) area.
     fn note_zero_area_face(
         &mut self,
         face_use: &TextShapeUse,
@@ -1839,8 +1789,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(())
     }
 
-    /// Whether each boundary wire of a face uses one edge forward and reversed,
-    /// and both uses read the same parameter-space curve on the face surface.
     fn encloses_no_area(
         &self,
         face: &TextTShape,
@@ -1914,9 +1862,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             return Ok(None);
         };
         let TextTShapeGeometry::Edge {
-            degenerated,
-            representations,
-            ..
+            representations, ..
         } = &self.tables.tshapes[edge_use.shape - 1].geometry
         else {
             return Ok(None);
@@ -1947,23 +1893,16 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             TextEdgeRepresentation::PcurvePair { .. } => reversed,
             _ => return Ok(None),
         };
-        // A curve that did not reach the model has its loss from the emission.
         let Some(&parameter_range) = self.pcurve_ranges.get(&(edge_use.shape, index, secondary))
         else {
             return Ok(None);
         };
         Ok(Some((
             self.pcurve_id(edge_use.shape, index, secondary)?,
-            bounded_pcurve_range(*degenerated, parameter_range),
+            bounded_pcurve_range(parameter_range),
         )))
     }
 
-    /// The kind of the topology under `index`: a solid whose shells are all
-    /// closed is `Solid`, a solid with an open shell is `Sheet`, and a solid
-    /// with no shell or a non-shell child is `General`. A compound or compsolid
-    /// has the kind its member shapes share, or `General` when they differ.
-    /// `None` for a container with no members. Each distinct shape is visited
-    /// once.
     fn body_kind(&self, index: usize) -> Result<Option<BodyKind>, CodecError> {
         let mut shared = None;
         let mut pending = vec![(index, Located::identity())];
@@ -1974,8 +1913,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             let shape = self.shape(index)?;
             let kind = match shape.kind() {
-                // A solid bounds a volume only when every shell it owns is
-                // closed; an open one leaves a sheet.
                 TextShapeKind::Solid => {
                     let mut kind = (!shape.children.is_empty()).then_some(BodyKind::Solid);
                     for child in &shape.children {
@@ -1990,9 +1927,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     }
                     kind.unwrap_or(BodyKind::General)
                 }
-                TextShapeKind::Wire | TextShapeKind::Edge => BodyKind::Wire,
+                TextShapeKind::Wire | TextShapeKind::Edge | TextShapeKind::Vertex => BodyKind::Wire,
                 TextShapeKind::Shell | TextShapeKind::Face => BodyKind::Sheet,
-                TextShapeKind::Vertex => BodyKind::General,
                 TextShapeKind::Compound | TextShapeKind::CompSolid => {
                     for child in &shape.children {
                         pending.push((
@@ -2012,14 +1948,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(shared)
     }
 
-    /// Whether the shell under `index` is closed: every non-degenerate edge
-    /// occurrence of its faces' wires is used as often forward as reversed,
-    /// in the orientation its face and wire give it. An edge where two parts
-    /// of the boundary touch bounds four faces, two each way.
-    /// An occurrence is an edge shape at its composed face, wire, and edge
-    /// location, so one shape placed at two locations is two edges.
     fn shell_closed(&self, index: usize, shell: Located) -> Result<bool, CodecError> {
-        let mut uses = HashMap::<OccurrenceKey, [u32; 2]>::default();
+        let mut uses = EdgeBalance::default();
         for face_use in &self.shape(index)?.children {
             let face_transform = self.compose(shell, self.location(face_use.location)?)?;
             let face_reversed = is_reversed(face_use.orientation);
@@ -2042,21 +1972,20 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     {
                         let edge_transform =
                             self.compose(wire_transform, self.location(edge_use.location)?)?;
-                        let sense = usize::from(is_reversed(edge_use.orientation) ^ wire_reversed);
-                        let count = &mut uses
-                            .entry(OccurrenceKey::new(edge_use.shape, edge_transform))
-                            .or_default()[sense];
-                        *count = count.checked_add(1).ok_or_else(|| {
-                            CodecError::malformed("shell edge use count overflows u32")
-                        })?;
+                        let reversed = is_reversed(edge_use.orientation) ^ wire_reversed;
+                        uses.add(
+                            OccurrenceKey::new(edge_use.shape, edge_transform),
+                            if reversed {
+                                Sense::Reversed
+                            } else {
+                                Sense::Forward
+                            },
+                        );
                     }
                 }
             }
         }
-        Ok(!uses.is_empty()
-            && uses
-                .values()
-                .all(|&[forward, reversed]| forward > 0 && forward == reversed))
+        Ok(uses.closes() == Some(true))
     }
 
     fn shape(&self, index: usize) -> Result<&TextTShape, CodecError> {
@@ -2079,35 +2008,28 @@ fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     surface
 }
 
-fn bounded_pcurve_range(
-    degenerated: bool,
-    range: Option<[FiniteReal; 2]>,
-) -> Option<[FiniteReal; 2]> {
-    (!degenerated)
-        .then_some(range)
-        .flatten()
-        .filter(|range| range[0] < range[1])
+fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2]> {
+    range.filter(|range| range[0] < range[1])
 }
 
 fn normalize_pcurve_parameter_range(
     geometry: &PcurveGeometry,
     range: Option<[FiniteReal; 2]>,
 ) -> Option<[FiniteReal; 2]> {
-    let mut range = range?;
+    let range = range?;
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => return Some(range),
-        PcurveGeometry::Nurbs { nurbs } => {
-            let degree = usize::try_from(nurbs.degree()).ok()?;
-            [
-                *nurbs.knots().get(degree)?,
-                *nurbs
-                    .knots()
-                    .get(nurbs.knots().len().checked_sub(degree + 1)?)?,
-            ]
-        }
+        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+            nurbs.degree(),
+            nurbs.knots(),
+            nurbs.pole_rows().count(),
+        )?,
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            parameter_range.endpoints()
+            let stated = trimmed_pcurve.parameter_range().endpoints();
+            let Some(domain) = IncreasingParameterInterval::new(stated) else {
+                return Some(range);
+            };
+            domain
         }
         PcurveGeometry::Offset(offset_pcurve) => {
             let basis = offset_pcurve.basis();
@@ -2121,92 +2043,15 @@ fn normalize_pcurve_parameter_range(
     let scale = range
         .into_iter()
         .map(FiniteReal::get)
-        .chain(domain)
+        .chain(domain.endpoints())
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    // Snap neighborhoods must not overlap, even on a small or translated domain.
-    let tolerance =
-        (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min((0.25 * domain[1] - 0.25 * domain[0]).abs());
-    for value in &mut range {
-        if (domain[0]..=domain[1]).contains(&value.get()) {
-            continue;
-        }
-        let lower_distance = (value.get() - domain[0]).abs();
-        let upper_distance = (value.get() - domain[1]).abs();
-        if lower_distance < upper_distance && lower_distance <= tolerance {
-            *value = FiniteReal::new(domain[0])?;
-        } else if upper_distance < lower_distance && upper_distance <= tolerance {
-            *value = FiniteReal::new(domain[1])?;
-        }
-    }
-    Some(range)
+    let neighborhood = 0.25 * domain.upper() - 0.25 * domain.lower();
+    let tolerance = (scale * EPS_TOPOLOGY_TRANSFER_GEOMETRY).min(neighborhood);
+    let [start, end] =
+        range.map(|parameter| snap_to_domain(parameter.get(), domain, [tolerance; 2]));
+    Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
 }
 
-/// Partition faces into the classes of the transitive "shares a key" relation.
-///
-/// Components are ordered by their lowest face index, and each lists its faces
-/// in ascending order.
-fn connected_components(
-    ctx: &DecodeContext<'_>,
-    connectivity: &[HashSet<String>],
-) -> Result<Vec<Vec<usize>>, CodecError> {
-    let mut parent = ctx.alloc_filled(
-        connectivity.len(),
-        0_usize,
-        "freecad connected-component parent",
-    )?;
-    for (face, slot) in parent.iter_mut().enumerate() {
-        *slot = face;
-    }
-    let mut first_face_by_key = HashMap::<&str, usize>::default();
-    for (face, keys) in connectivity.iter().enumerate() {
-        for key in keys {
-            match first_face_by_key.entry(key.as_str()) {
-                std::collections::hash_map::Entry::Occupied(first) => {
-                    let left = component_root(&mut parent, *first.get());
-                    let right = component_root(&mut parent, face);
-                    parent[left.max(right)] = left.min(right);
-                }
-                std::collections::hash_map::Entry::Vacant(first) => {
-                    first.insert(face);
-                }
-            }
-        }
-    }
-    let mut component_by_root = ctx.alloc_filled(
-        connectivity.len(),
-        None::<usize>,
-        "freecad connected-component index",
-    )?;
-    let mut components = Vec::<Vec<usize>>::new();
-    for face in 0..connectivity.len() {
-        let root = component_root(&mut parent, face);
-        let component = if let Some(component) = component_by_root[root] {
-            component
-        } else {
-            let component = components.len();
-            components.push(Vec::new());
-            component_by_root[root] = Some(component);
-            component
-        };
-        components[component].push(face);
-    }
-    Ok(components)
-}
-
-/// Root of `face` in a union-find forest, halving the path on the way.
-fn component_root(parent: &mut [usize], mut face: usize) -> usize {
-    while parent[face] != face {
-        parent[face] = parent[parent[face]];
-        face = parent[face];
-    }
-    face
-}
-
-/// The pcurve placed onto its support's parameter frame.
-///
-/// The affine coefficients come off the document, so a scale or offset that
-/// drives one non-finite is a source the transform carrier refuses; `None`
-/// then states that the placement is not representable, rather than panicking.
 fn transformed_pcurve_geometry(
     geometry: PcurveGeometry,
     affine: Option<SurfaceParameterAffine>,
@@ -2292,9 +2137,6 @@ impl From<PcurveGeometryError> for CodecError {
     }
 }
 
-/// Read a 2D curve record into neutral geometry. `Ok(None)` states a record
-/// the neutral model cannot carry; `Err` states a B-spline record whose lanes
-/// the carrier refuses.
 pub(crate) fn pcurve_geometry(
     ctx: &DecodeContext<'_>,
     curve: &TextCurve2d,
@@ -2439,44 +2281,20 @@ pub(crate) fn pcurve_geometry(
     })
 }
 
-fn ensure_similarity(transform: Transform) -> Result<(), CodecError> {
-    uniform_scale(transform).map(|_| ())
-}
-
 fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveReal, CodecError> {
-    let columns = transform.linear_columns();
-    let scale = cadmpeg_ir::scalar::PositiveReal::new(columns[0].norm()).ok_or_else(|| {
-        CodecError::Malformed("B-rep location is not a finite similarity transform".into())
-    })?;
-    let lengths = columns.map(|column| column.norm());
-    let units = columns.map(cadmpeg_ir::units::FiniteVector3::unit_nonzero);
-    if lengths.iter().any(|length| {
-        !length.is_finite()
-            || (*length / scale.get() - 1.0).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE
-    }) || units.iter().any(Option::is_none)
-        || units[0]
-            .zip(units[1])
-            .is_some_and(|(a, b)| a.dot(b).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE)
-        || units[0]
-            .zip(units[2])
-            .is_some_and(|(a, b)| a.dot(b).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE)
-        || units[1]
-            .zip(units[2])
-            .is_some_and(|(a, b)| a.dot(b).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE)
-    {
-        return Err(CodecError::Malformed(
-            "B-rep location is not a finite similarity transform".into(),
-        ));
-    }
-    Ok(scale)
+    transform
+        .similarity(EPS_LOCATION_SIMILARITY)
+        .map(|similarity| similarity.scale)
+        .ok_or_else(|| {
+            CodecError::Malformed("B-rep location is not a finite similarity transform".into())
+        })
 }
 
-/// `geometry` placed by `transform`. `None` when it has no solved geometry.
 fn transform_curve(
     geometry: &CurveGeometry,
     transform: Transform,
 ) -> Result<Option<CurveGeometry>, CodecError> {
-    ensure_similarity(transform)?;
+    uniform_scale(transform)?;
     let Some(basis) = geometry.solved().cloned() else {
         return Ok(None);
     };
@@ -2492,19 +2310,18 @@ fn transform_surface(
     geometry: &SurfaceGeometry,
     transform: Transform,
 ) -> Result<SurfaceGeometry, CodecError> {
-    ensure_similarity(transform)?;
-    let solved = geometry.solved().ok_or_else(|| {
-        cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
-    })?;
-    let basis = solved.clone();
+    uniform_scale(transform)?;
+    let Some(basis) = geometry.solved().cloned() else {
+        return Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: None,
+        }));
+    };
     Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
         cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
             .map_err(cadmpeg_core::CodecError::malformed)?,
     )))
 }
 
-/// Places every polyline sample, refusing a sample the transform sends out of
-/// the finite range.
 fn place_polyline_samples(
     samples: &mut PolylineSamples<FiniteReal, FinitePoint3>,
     transform: Transform,
@@ -2516,10 +2333,6 @@ fn place_polyline_samples(
         )),
     })?;
     Ok(())
-}
-
-fn transform_normalized_vector(transform: Transform, vector: Vector3) -> Option<FiniteVector3> {
-    UnitVector3::normalized_nonzero(transform.apply_vector(vector)?).map(FiniteVector3::from)
 }
 
 fn occurrence_label(shape: usize, transform: Located) -> String {
@@ -2800,25 +2613,6 @@ fn sense(reversed: bool) -> Sense {
     }
 }
 
-fn close_radial_rings(coedges: &mut [Coedge]) {
-    let mut by_edge: HashMap<EdgeId, Vec<usize>> = HashMap::default();
-    for (index, coedge) in coedges.iter().enumerate() {
-        if !by_edge.contains_key(&coedge.edge) {
-            let key = coedge.edge.clone();
-            by_edge.insert(key, Vec::new());
-        }
-        if let Some(indices) = by_edge.get_mut(&coedge.edge) {
-            indices.push(index);
-        }
-    }
-    for indices in by_edge.values() {
-        if let [first, second] = indices.as_slice() {
-            coedges[*first].radial_next = coedges[*second].id.clone();
-            coedges[*second].radial_next = coedges[*first].id.clone();
-        }
-    }
-}
-
 fn edge_endpoint_uses(
     edge: usize,
     children: &[TextShapeUse],
@@ -3003,9 +2797,10 @@ fn occt_subset_local_range(
     let source = positions
         .curve(ir, subset.source())
         .and_then(|source| source.geometry.solved());
-    let period = source.and_then(occt_curve_period);
-    // The subset's range is on the source's own parameter, which is not the
-    // file's for a parabola.
+    let period = source
+        .and_then(SolvedCurveGeometry::period)
+        .map(|period| period.upper() - period.lower())
+        .filter(|period| period.is_finite());
     let range = match source {
         Some(source) if is_parabola(source) => normalize_occt_curve_range(source, Some(range))?,
         _ => range,
@@ -3059,18 +2854,13 @@ fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
     }
 }
 
-fn occt_curve_period(geometry: &SolvedCurveGeometry) -> Option<f64> {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some(std::f64::consts::TAU)
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            let [lower, upper] = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
-            Some(upper - lower).filter(|period| period.is_finite() && *period > 0.0)
-        }
-        SolvedCurveGeometry::Transformed(placed) => occt_curve_period(placed.basis()),
-        _ => None,
-    }
+/// The OCCT parameters `u = 2ft` of the neutral `range` of `parabola`, whose
+/// focal distance is `f`. [`normalize_occt_curve_range`] is the inverse.
+pub(crate) fn occt_parabola_range(parabola: &ParabolaCurve, range: [f64; 2]) -> Option<[f64; 2]> {
+    let focal_distance = parabola.focal_distance().get();
+    let [start, end] =
+        range.map(|t| cadmpeg_ir::math::product_quotient([2.0, focal_distance, t], []));
+    Some([start?.get(), end?.get()])
 }
 
 pub(crate) fn normalize_occt_curve_range(
@@ -3079,23 +2869,12 @@ pub(crate) fn normalize_occt_curve_range(
 ) -> Option<[FiniteReal; 2]> {
     match geometry {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            let [start, end] = range?;
-            let sweep = end.get() - start.get();
-            let tau = std::f64::consts::TAU;
-            if !sweep.is_finite() || (sweep - tau).abs() <= EPS_TOPOLOGY_TRANSFER_GEOMETRY {
-                return Some([start, end]);
-            }
-            let canonical_start = start.get().rem_euclid(tau);
-            let canonical_start =
-                if (tau - canonical_start).abs() <= EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY {
-                    0.0
-                } else {
-                    canonical_start
-                };
-            Some([
-                FiniteReal::new(canonical_start)?,
-                FiniteReal::new(canonical_start + sweep)?,
-            ])
+            let range = range?;
+            let seam = EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY;
+            let Some([start, end]) = canonical_conic_range(range.map(FiniteReal::get), seam) else {
+                return Some(range);
+            };
+            Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
         }
         SolvedCurveGeometry::Parabola(parabola_curve) => {
             let focal_distance = parabola_curve.focal_distance().magnitude();
@@ -3112,26 +2891,14 @@ pub(crate) fn normalize_occt_curve_range(
             let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
                 return range;
             };
-            let domain = domain.endpoints();
-            let mut range = range?;
-            let neighborhood = (0.25 * domain[1] - 0.25 * domain[0]).abs();
-            for parameter in &mut range {
-                let value = parameter.get();
-                if (domain[0]..=domain[1]).contains(&value) {
-                    continue;
-                }
-                let boundary = if value < domain[0] {
-                    domain[0]
-                } else {
-                    domain[1]
-                };
-                let tolerance = (EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0))
-                    .min(neighborhood);
-                if (value - boundary).abs() <= tolerance {
-                    *parameter = FiniteReal::new(boundary)?;
-                }
-            }
-            Some(range)
+            let [lower, upper] = domain.endpoints();
+            let neighborhood = 0.25 * upper - 0.25 * lower;
+            let allowances = [lower, upper].map(|boundary| {
+                (EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0)).min(neighborhood)
+            });
+            let [start, end] =
+                range?.map(|parameter| snap_to_domain(parameter.get(), domain, allowances));
+            Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
         }
         _ => range,
     }
@@ -3139,12 +2906,6 @@ pub(crate) fn normalize_occt_curve_range(
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-#[cfg(test)]
-mod admission_tests;
-
-#[cfg(test)]
-mod face_connectivity_tests;
 
 #[cfg(test)]
 mod numerical_range_tests;
@@ -3163,3 +2924,6 @@ mod trimmed_curve_tests;
 
 #[cfg(test)]
 mod trimmed_support_tests;
+
+#[cfg(test)]
+mod unstated_face_tests;

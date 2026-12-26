@@ -24,8 +24,6 @@ use crate::parameter::{Token, TokenValue};
 use super::{DirectoryColor, Entity, Presentation, Synthesis};
 use crate::entities::geometry::SourceObjectId;
 
-/// Native arenas whose records the semantic writer states from the neutral
-/// model, each record following the entity it belongs to.
 const REGENERATED_NATIVE_ARENAS: &[&str] = &[
     "boundary_vertex_sewing",
     "cards",
@@ -40,8 +38,6 @@ const REGENERATED_NATIVE_ARENAS: &[&str] = &[
     "transformations",
 ];
 
-/// The arenas whose records each name the entity they belong to in
-/// `source_entity`.
 const ENTITY_VIEW_ARENAS: &[&str] = &[
     "boundary_vertex_sewing",
     "colors",
@@ -53,8 +49,6 @@ const ENTITY_VIEW_ARENAS: &[&str] = &[
     "transformations",
 ];
 
-/// Native arenas the semantic writer does not regenerate, with the reason the
-/// loss gives.
 const DROPPED_NATIVE_ARENAS: &[(&str, &str)] = &[(
     "product_occurrence_expansion",
     "which the bounded semantic writer does not regenerate",
@@ -112,8 +106,6 @@ const SHEET_TOPOLOGY: &str = "that are vertex or edge lists of shells the semant
                               writes as trimmed surfaces, whose boundaries state no vertex or \
                               edge list";
 
-/// The colour and blank status the Directory entry of a written entity
-/// states, and the body and the face whose colour it states.
 pub(super) struct Presented {
     color: Option<Color>,
     visible: bool,
@@ -138,22 +130,16 @@ impl Presented {
     }
 }
 
-/// The colour a Directory entry states for `color`: its red, green, and blue,
-/// with no opacity.
 pub(super) fn opaque(color: Color) -> Option<Color> {
     Color::new(color.r(), color.g(), color.b(), 1.0)
 }
 
-/// The Directory sequence of the source Type 314 whose appearance is `id`.
 pub(super) fn color_definition_sequence(id: &str) -> Option<u32> {
     let sequence = id.strip_prefix("iges:appearance:color#D")?.parse().ok()?;
     (crate::ids::appearance_color(&crate::ids::Stem::directory(sequence)).as_str() == id)
         .then_some(sequence)
 }
 
-/// What the semantic writer does with each native arena and record, from the
-/// entities it emitted. An arena this declares nothing for is dropped, and
-/// the export wrapper charges every dropped record.
 pub(super) fn native_dispositions(
     token: NativeToken,
     ir: &CadIr,
@@ -234,23 +220,13 @@ pub(super) fn native_dispositions(
     native
 }
 
-/// The native entity records of the source, and the neutral records
-/// projected from them.
 struct Sources<'a> {
-    /// Each native entity record, by Directory sequence.
     records: BTreeMap<u32, &'a NativeRecord>,
-    /// The type and Parameter Data of each entity whose pointers the
-    /// resolver walks: boundaries, trimmed surfaces, loops, and analytic
-    /// surfaces.
     pointers: BTreeMap<u32, (i64, Vec<Token>)>,
     /// The Type 110 lines whose two endpoints are the same point.
     degenerate_lines: BTreeSet<u32>,
-    /// The native entity records that state no Directory sequence.
     unsequenced: Vec<&'a NativeRecord>,
-    /// The source sequence of each neutral curve, surface, and point that
-    /// states an IGES source object.
     objects: BTreeMap<&'a str, u32>,
-    /// The owners of each source name property the writer can state.
     name_properties: BTreeMap<u32, BTreeSet<u32>>,
 }
 
@@ -314,8 +290,6 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// The Directory sequence of the source entity the neutral record `id`
-    /// was decoded from.
     fn resolve(&self, id: &str) -> Option<u32> {
         if let Some(sequence) = self.objects.get(id) {
             return Some(*sequence);
@@ -357,14 +331,11 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// The entities the analytic surface at `sequence` names.
     fn analytic_pointers(&self, sequence: u32) -> Option<AnalyticPointers> {
         let (entity_type, parameters) = self.pointers.get(&sequence)?;
         analytic_surface_pointers(*entity_type, parameters)
     }
 
-    /// Boundary `index` of the Type 143 or 144 at `face`, in the order the
-    /// decoder numbers its loops.
     fn boundary(&self, face: u32, index: usize) -> Option<u32> {
         let (entity_type, record) = self.pointers.get(&face)?;
         let parameter = match entity_type {
@@ -379,21 +350,13 @@ impl<'a> Sources<'a> {
         pointer(record, parameter)
     }
 
-    /// Parameter curve `index` of segment `segment` of the Type 141 or 142
-    /// at `boundary`.
     fn boundary_pcurve(&self, boundary: u32, segment: usize, index: usize) -> Option<u32> {
         let (entity_type, record) = self.pointers.get(&boundary)?;
         match entity_type {
             141 => {
-                let mut parameter = 5_usize;
-                for _ in 0..segment {
-                    let count =
-                        usize::try_from(integer(record, parameter.checked_add(2)?)?).ok()?;
-                    parameter = parameter.checked_add(3)?.checked_add(count)?;
-                }
-                let count = usize::try_from(integer(record, parameter.checked_add(2)?)?).ok()?;
+                let (first, count) = nested_list(record, 5, segment, 2, 1)?;
                 (index < count)
-                    .then(|| pointer(record, parameter.checked_add(3)?.checked_add(index)?))
+                    .then(|| pointer(record, first.checked_add(index)?))
                     .flatten()
             }
             142 if segment == 0 && index == 0 => pointer(record, 3),
@@ -401,36 +364,22 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// Parameter curve `index` of edge use `use_` of the Type 508 at
-    /// `loop_`.
     fn loop_pcurve(&self, loop_: u32, use_: usize, index: usize) -> Option<u32> {
         let (508, record) = self.pointers.get(&loop_)? else {
             return None;
         };
-        let mut parameter = 2_usize;
-        for _ in 0..use_ {
-            let count = usize::try_from(integer(record, parameter.checked_add(4)?)?).ok()?;
-            parameter = parameter
-                .checked_add(5)?
-                .checked_add(count.checked_mul(2)?)?;
-        }
-        let count = usize::try_from(integer(record, parameter.checked_add(4)?)?).ok()?;
+        let (first, count) = nested_list(record, 2, use_, 4, 2)?;
         (index < count)
             .then(|| {
                 pointer(
                     record,
-                    parameter
-                        .checked_add(6)?
-                        .checked_add(index.checked_mul(2)?)?,
+                    first.checked_add(1)?.checked_add(index.checked_mul(2)?)?,
                 )
             })
             .flatten()
     }
 }
 
-/// The decoder id `iges:model:{kind}#{key}` a neutral id restates. A writer
-/// copy `iges:writer:{kind}#{source}@{qualifier}` restates its source when
-/// the source is of the same kind.
 fn model_id(id: &str) -> Option<String> {
     let mut id = id.to_owned();
     loop {
@@ -453,11 +402,8 @@ fn model_id(id: &str) -> Option<String> {
     }
 }
 
-/// The key suffixes of the points and vertices the decoder derives at the
-/// ends of a curve. Such a record states the end, and not the curve.
 const ENDPOINT_SUFFIXES: [&str; 4] = ["-start", "-end", ":start", ":end"];
 
-/// The sequence a key piece `D{n}` names.
 fn sequence_piece(piece: &str) -> Option<u32> {
     SourceObjectId::parse(piece).map(SourceObjectId::sequence)
 }
@@ -485,7 +431,6 @@ fn last_sequence(key: &str) -> Option<u32> {
     found
 }
 
-/// Each source sequence, with the emitted entities that state it.
 struct Held(BTreeMap<u32, BTreeSet<usize>>);
 
 impl Held {
@@ -498,9 +443,6 @@ impl Held {
                 .filter_map(|id| sources.resolve(id))
                 .collect::<BTreeSet<_>>()
         };
-        // A vertex or edge list is stated again only by a written list of its
-        // type: a trimmed surface boundary states its curves with no list. A
-        // written Type 406 states only the names of the entity it names.
         for (index, entity) in entities.iter().enumerate() {
             if entity.type_code == 406 {
                 continue;
@@ -516,8 +458,6 @@ impl Held {
                 }
             }
         }
-        // A written analytic surface states its location and directions
-        // again when its emitted group holds a Type 116 or Type 123.
         let analytic = held
             .iter()
             .filter_map(|(sequence, indices)| {
@@ -544,8 +484,6 @@ impl Held {
                 }
             }
         }
-        // A written Type 406 Form 15 states each source name property of its
-        // owner whose value the decoder took as the owner's body or face name.
         for (index, entity) in entities.iter().enumerate() {
             if entity.type_code != 406 {
                 continue;
@@ -557,8 +495,6 @@ impl Held {
                 }
             }
         }
-        // A transformation is stated again as the placement of each written
-        // record that names it (§3.3: it drops with the records that use it).
         let mut pending = held.keys().copied().collect::<Vec<_>>();
         while let Some(sequence) = pending.pop() {
             let Some(record) = sources.records.get(&sequence) else {
@@ -589,16 +525,13 @@ impl Held {
     }
 }
 
-/// Why each entity the writer does not state is dropped.
 struct Reasons {
     curves: BTreeSet<u32>,
     surfaces: BTreeSet<u32>,
     points: BTreeSet<u32>,
     withheld_locations: BTreeSet<u32>,
     unwritten_locations: BTreeSet<u32>,
-    /// Whether the document holds a neutral face.
     faces: bool,
-    /// Whether the output writes faces as trimmed surfaces with no shell.
     shells_as_sheets: bool,
     /// The Type 110 lines whose two endpoints are the same point.
     degenerate_lines: BTreeSet<u32>,
@@ -660,8 +593,6 @@ impl Reasons {
         }
     }
 
-    /// Whether the entity at `sequence` is a Type 508 loop of more than one
-    /// edge use that the writer writes as one trimmed surface boundary.
     fn joins_edges(&self, sequence: u32, sources: &Sources<'_>) -> bool {
         self.shells_as_sheets
             && sources
@@ -726,14 +657,12 @@ impl Reasons {
     }
 }
 
-/// What the writer emitted, for the Directory display fields it writes.
 struct Written<'a> {
     entities: &'a [Entity],
     presented: &'a BTreeMap<usize, Presented>,
     version: crate::IgesVersion,
 }
 
-/// The display fields the writer writes in a Directory entry.
 struct Display {
     line_font: i64,
     color: Option<Color>,
@@ -741,7 +670,6 @@ struct Display {
 }
 
 impl Written<'_> {
-    /// The display fields of emitted entity `index`.
     fn display(&self, index: usize) -> Option<Display> {
         let entity = self.entities.get(index)?;
         let presented = self.presented.get(&index);
@@ -807,9 +735,6 @@ fn display_drops(
             .get(&sequence)
             .and_then(|record| entity_type(record));
         let stated = source_display(record, &colors);
-        // The entity that carries the body or face of a source entity states
-        // its display fields. The curves of its boundary state it with the
-        // display fields of a curve.
         let presenting = holders
             .iter()
             .filter(|index| written.presented.contains_key(index))
@@ -860,20 +785,14 @@ fn display_drops(
     dropped
 }
 
-/// The Directory display fields of a source display attribute record, each
-/// `None` where the writer cannot write it.
 struct Stated {
-    /// The line font number, when the level, the view, and the line weight
-    /// are 0.
     fields: Option<i64>,
     color: StatedColor,
     visible: Option<bool>,
 }
 
-/// The Directory colour of a source display attribute record.
 #[derive(PartialEq)]
 enum StatedColor {
-    /// No colour, a standard colour, or the colour of a colour definition.
     Writable(Option<Color>),
     Unwritable,
 }
@@ -913,11 +832,6 @@ fn source_display(record: &NativeRecord, colors: &BTreeMap<&str, &NativeRecord>)
     }
 }
 
-/// The physical cards the semantic writer does not write, each with its
-/// reason: the Start section, which it writes with its own text; each
-/// Directory and Parameter card of a dropped or untyped entity; and each line
-/// outside the five sections. The writer writes the Global section again
-/// from the source fields it restates and charges each field it does not.
 fn card_drops(
     namespace: &NativeNamespace,
     drops: &BTreeMap<String, &'static str>,
@@ -990,8 +904,6 @@ fn directory_sequence(record: &NativeRecord) -> Option<u32> {
         .and_then(|value| u32::try_from(value).ok())
 }
 
-/// Parameter `index` of a record's Parameter Data (the entity type is
-/// parameter 0), when it is an integer.
 fn integer(parameters: &[Token], index: usize) -> Option<i64> {
     match parameters.get(index)?.value {
         TokenValue::Integer(value) => Some(value),
@@ -999,23 +911,38 @@ fn integer(parameters: &[Token], index: usize) -> Option<i64> {
     }
 }
 
-/// Parameter `index` of a record's Parameter Data as a Directory pointer.
 fn pointer(parameters: &[Token], index: usize) -> Option<u32> {
     integer(parameters, index)
         .filter(|sequence| *sequence > 0)
         .and_then(|sequence| u32::try_from(sequence).ok())
 }
 
-/// The entities an analytic pointer surface (Types 190 to 198) names, read
-/// from its Parameter Data: the decoder records no reference edge for these
-/// pointers.
+fn nested_list(
+    parameters: &[Token],
+    start: usize,
+    item: usize,
+    count_offset: usize,
+    stride: usize,
+) -> Option<(usize, usize)> {
+    let list_at = |item_start: usize| {
+        let count_index = item_start.checked_add(count_offset)?;
+        let count = usize::try_from(integer(parameters, count_index)?).ok()?;
+        Some((count_index.checked_add(1)?, count))
+    };
+    let mut list = list_at(start)?;
+    for _ in 0..item {
+        let (first, count) = list;
+        list = list_at(first.checked_add(count.checked_mul(stride)?)?)?;
+    }
+    Some(list)
+}
+
 struct AnalyticPointers {
     location: Option<u32>,
     directions: Vec<u32>,
 }
 
 fn analytic_surface_pointers(entity_type: i64, record: &[Token]) -> Option<AnalyticPointers> {
-    // The parameter index of each Type 123 pointer.
     let directions: &[usize] = match entity_type {
         190 => &[2, 3],
         192 => &[2, 4],
@@ -1032,8 +959,6 @@ fn analytic_surface_pointers(entity_type: i64, record: &[Token]) -> Option<Analy
     })
 }
 
-/// The Type 124 sequences `record` names: its Directory transformation
-/// pointer and each resolved reference.
 fn transformations_named(record: &NativeRecord) -> Vec<u32> {
     let pointer = record
         .field("transform")
@@ -1049,7 +974,6 @@ fn transformations_named(record: &NativeRecord) -> Vec<u32> {
     pointer.into_iter().chain(references).collect()
 }
 
-/// The sequence of a native entity id `iges:entity:directory#{n}`.
 fn entity_sequence(id: &str) -> Option<u32> {
     id.strip_prefix("iges:entity:directory#")?.parse().ok()
 }
@@ -1058,8 +982,6 @@ fn is_name_form(record: &NativeRecord) -> bool {
     record.field("form").and_then(|value| value.as_i64()) == Some(15)
 }
 
-/// Whether a Type 106 record is a point form (Forms 1 to 3), whose tuples
-/// project to neutral points.
 fn is_point_form(record: &NativeRecord) -> bool {
     matches!(
         record.field("form").and_then(|value| value.as_i64()),
@@ -1067,8 +989,6 @@ fn is_point_form(record: &NativeRecord) -> bool {
     )
 }
 
-/// The owners of each source Type 406 Form 15 whose one value is a name the
-/// writer can state: printable ASCII text, the form it writes.
 fn name_property_owners(namespace: &NativeNamespace) -> BTreeMap<u32, BTreeSet<u32>> {
     let mut owners = BTreeMap::<u32, BTreeSet<u32>>::new();
     for arena in ["product_properties", "properties"] {
@@ -1116,9 +1036,6 @@ fn name_property_owners(namespace: &NativeNamespace) -> BTreeMap<u32, BTreeSet<u
     owners
 }
 
-/// The Parameter Data tokens of a native entity record, read from its
-/// `parameter_bytes` as the decoder read them under the source Global
-/// context. Empty when the record or the context does not tokenize.
 fn parameters(record: &NativeRecord, global: Option<&crate::global::ResolvedGlobal>) -> Vec<Token> {
     let Some(global) = global else {
         return Vec::new();
@@ -1130,7 +1047,6 @@ fn parameters(record: &NativeRecord, global: Option<&crate::global::ResolvedGlob
         .unwrap_or_default()
 }
 
-/// Whether the Type 110 `parameters` state two equal endpoints.
 fn degenerate_line(parameters: &[Token]) -> bool {
     let mut endpoints = [0.0; 6];
     for (slot, parameter) in parameters.iter().skip(1).take(6).enumerate() {

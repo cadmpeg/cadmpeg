@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{patch_framed_geometry, retained_plane_pcurve, GeometryEdits};
+use crate::writer::patch::tests::NO_EDITS;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_ir::transform::Transform;
 use std::collections::BTreeMap;
@@ -37,31 +38,8 @@ fn body_transform_reference_refuses_32_bit_wrap() {
         &mut bytes,
         &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
-            lines: &BTreeMap::new(),
-            conics: &BTreeMap::new(),
-            degenerate_curves: &BTreeMap::new(),
-            planes: &BTreeMap::new(),
-            spheres: &BTreeMap::new(),
-            tori: &BTreeMap::new(),
-            cones: &BTreeMap::new(),
             body_transforms: &transforms,
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
     )
     .expect("an unaddressable reference names no transform record");
@@ -73,8 +51,6 @@ fn an_edited_pcurve_moves_into_the_chart_of_its_retained_plane() {
     use cadmpeg_asm::nurbs::support_chart::NativeChart;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::Point2;
-    // Poles in the writer's unit chart: plane coordinates in internal
-    // centimetres.
     let unit = PcurveNurbs::from_lanes(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
@@ -93,9 +69,7 @@ fn an_edited_pcurve_moves_into_the_chart_of_its_retained_plane() {
         .into_iter()
         .map(cadmpeg_ir::units::FinitePoint2::get)
         .collect::<Vec<_>>();
-    // Coordinates in units of the half-length reference vector, v negated.
     assert_eq!(points, [Point2::new(2.0, -4.0), Point2::new(-6.0, -1.0)]);
-    // Both charts map the retained poles to the same plane points.
     for (unit_point, retained_point) in unit.control_points().into_iter().zip(&points) {
         let unit_chart = NativeChart::Plane {
             reverse_v: false,

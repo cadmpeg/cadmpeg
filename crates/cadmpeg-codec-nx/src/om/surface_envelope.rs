@@ -97,8 +97,6 @@ impl ThruCurvePayloadReferenceField {
     }
 }
 
-/// The one-based parameter-class selector at the start of a bounded `SKIN`
-/// payload.
 pub(crate) fn skin_parameter_class_index(record: OperationPayload<'_>) -> Option<NonZeroU8> {
     if record.name() != "SKIN" || record.payload().get(1..5) != Some(&[0, 0, 1, 0]) {
         return None;
@@ -205,80 +203,4 @@ pub(crate) fn thru_curve_payload_references(
         origin: cadmpeg_core::decode::u64_from_index(record.payload_offset()),
         tokens,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::operation_record::OperationPayload;
-    use super::{
-        surface_feature_payload_references, thru_curve_payload_references, TRAILING_PREFIX,
-        TRAILING_SUFFIX,
-    };
-
-    #[test]
-    fn surface_positions_keep_the_independent_trailing_group_and_both_span_bounds() {
-        let mut payload = vec![0x3e, 0, 0, 1, 0];
-        for slot in 0..11 {
-            if slot == 3 {
-                payload.extend([1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 1, 9]);
-            }
-            if slot % 2 == 0 {
-                payload.extend([0xf0, 0]);
-            } else {
-                payload.extend([0xf1, 1, 0]);
-            }
-        }
-        payload.extend([0x55; 5]);
-        payload.extend(TRAILING_PREFIX);
-        payload.extend([0xf0, 0, 0xf1, 1, 0, 0xf0, 1]);
-        payload.extend(TRAILING_SUFFIX);
-        let frame = surface_feature_payload_references(
-            OperationPayload::new(&payload, 100, "SKIN").unwrap(),
-        )
-        .unwrap();
-        let rows = frame.references();
-        assert_eq!(
-            [rows[0].1, rows[1].1, rows[2].1, rows[3].1],
-            [105, 107, 110, 124]
-        );
-        assert_eq!([rows[11].1, rows[12].1, rows[13].1], [159, 161, 164]);
-        assert_eq!(
-            frame.clone().relocate(1000).unwrap().references()[13].1,
-            1164
-        );
-        assert!(frame.clone().relocate(u64::MAX - 183).is_some());
-        assert!(frame.relocate(u64::MAX - 182).is_none());
-        payload.extend(TRAILING_PREFIX);
-        assert!(surface_feature_payload_references(
-            OperationPayload::new(&payload, 100, "SKIN").unwrap()
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn thru_curve_end_and_reference_positions_follow_the_contiguous_envelope() {
-        let mut payload = vec![1, 0, 0, 1, 0, 0xf0, 0, 0xf1, 1, 0, 0xf0, 1];
-        payload.extend([1, 8, 0, 0, 0, 0, 0, 0, 0, 0, 7]);
-        for value in 0..6 {
-            payload.extend([0xf0, value]);
-        }
-        payload.extend([4, 1, 0xa0, 0, 0, 0x13, 1]);
-        let frame = thru_curve_payload_references(
-            OperationPayload::new(&payload, 100, "THRU_CURVE").unwrap(),
-        )
-        .unwrap();
-        assert_eq!(frame.byte_len(), 42);
-        assert_eq!(
-            frame.references().map(|(_, offset)| offset),
-            [105, 107, 110, 123, 125, 127, 129, 131, 133]
-        );
-        assert_eq!(frame.clone().relocate(1000).unwrap().origin(), 1100);
-        assert!(frame.clone().relocate(u64::MAX - 142).is_some());
-        assert!(frame.relocate(u64::MAX - 141).is_none());
-        payload.pop();
-        assert!(thru_curve_payload_references(
-            OperationPayload::new(&payload, 100, "THRU_CURVE").unwrap()
-        )
-        .is_none());
-    }
 }

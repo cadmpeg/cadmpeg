@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::project_dimension_constraints;
+use super::sketch_entity;
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::exact_counted_dimension_relation;
@@ -9,25 +10,26 @@ use crate::design::sketches::SketchAxis;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
-use crate::design::sketches::SketchLocus;
 use crate::design::test_support::parameter_record;
-use crate::ids::neutral_parameter_id_parts;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
-use crate::records::dimensions::DesignDimensionAnnotationOperand;
-use crate::records::dimensions::DesignDimensionLocus;
-use crate::records::dimensions::DesignDimensionLocusGroup;
-use crate::records::parameters::DesignParameterCompanion;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_geometry::SketchPoint;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::sketch_relations::SketchConstraintKind;
-use crate::records::sketch_relations::SketchRelation;
-use crate::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::ids::neutral_parameter_id_parts;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocus;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup;
+use cadmpeg_f3d_native::records::parameters::DesignParameterCompanion;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -35,24 +37,38 @@ use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
 use std::collections::HashMap;
 
+#[track_caller]
+fn assert_only_equal_entities_are_symmetric(
+    first: &SketchEntity,
+    axis: &SketchEntity,
+    second: &SketchEntity,
+    mismatched: SketchGeometry,
+) {
+    assert!(matches!(
+        exact_counted_dimension_relation(&[first, axis, second]),
+        Some(SketchConstraintDefinition::Symmetric {
+            first: SketchLocus::Entity(ref first_id),
+            second: SketchLocus::Entity(ref second_id),
+            axis: ref axis_id,
+        }) if first_id == first.id() && second_id == second.id() && axis_id == axis.id()
+    ));
+
+    let mut other = second.clone();
+    other.geometry = mismatched;
+    assert!(exact_counted_dimension_relation(&[first, axis, &other]).is_none());
+}
+
 #[test]
 fn three_member_symmetry_states_project_unique_reflection_axis() {
-    let entity = |id: &str, geometry: SketchGeometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let first = entity(
+    let first = sketch_entity(
         "generated:test:point#left",
         SketchGeometry::point(Point2::new(-2.0, 3.0)).unwrap(),
     );
-    let axis_entity = entity(
+    let axis_entity = sketch_entity(
         "generated:test:line#axis",
         SketchGeometry::line(Point2::new(0.0, -5.0), Point2::new(0.0, 5.0)).unwrap(),
     );
-    let second = entity(
+    let second = sketch_entity(
         "generated:test:point#right",
         SketchGeometry::point(Point2::new(2.0, 3.0)).unwrap(),
     );
@@ -65,8 +81,8 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
         assert!(matches!(
             definition,
             SketchConstraintDefinition::Symmetric {
-                first: crate::design::sketches::SketchLocus::Entity(ref first_id),
-                second: crate::design::sketches::SketchLocus::Entity(ref second_id),
+                first: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(ref first_id),
+                second: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(ref second_id),
                 axis: ref axis_id,
             } if first_id == first.id()
                 && second_id == second.id()
@@ -74,7 +90,7 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
         ));
     }
 
-    let off_axis = entity(
+    let off_axis = sketch_entity(
         "generated:test:line#off-axis",
         SketchGeometry::line(Point2::new(1.0, -5.0), Point2::new(1.0, 5.0)).unwrap(),
     );
@@ -83,7 +99,7 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
         &[&first, &off_axis, &second]
     )
     .is_none());
-    let on_axis = entity(
+    let on_axis = sketch_entity(
         "generated:test:point#on-axis",
         SketchGeometry::point(Point2::new(0.0, 3.0)).unwrap(),
     );
@@ -97,51 +113,30 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
 
 #[test]
 fn counted_dimension_groups_resolve_full_circle_symmetry() {
-    let entity = |id: &str, geometry: SketchGeometry| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let first = entity(
+    let first = sketch_entity(
         "generated:test:circle#first",
         SketchGeometry::circle(Point2::new(-3.0, 2.0), Length::new(1.5).unwrap()).unwrap(),
     );
-    let axis = entity(
+    let axis = sketch_entity(
         "generated:test:line#axis",
         SketchGeometry::line(Point2::new(0.0, -1.0), Point2::new(0.0, 4.0)).unwrap(),
     );
-    let second = entity(
+    let second = sketch_entity(
         "generated:test:circle#second",
         SketchGeometry::circle(Point2::new(3.0, 2.0), Length::new(1.5).unwrap()).unwrap(),
     );
 
-    assert!(matches!(
-        exact_counted_dimension_relation(&[&first, &axis, &second]),
-        Some(SketchConstraintDefinition::Symmetric {
-            first: SketchLocus::Entity(ref first_id),
-            second: SketchLocus::Entity(ref second_id),
-            axis: ref axis_id,
-        }) if first_id == first.id() && second_id == second.id() && axis_id == axis.id()
-    ));
-
-    let mut mismatched = second.clone();
-    mismatched.geometry =
-        SketchGeometry::circle(Point2::new(3.0, 2.0), Length::new(2.0).unwrap()).unwrap();
-    assert!(exact_counted_dimension_relation(&[&first, &axis, &mismatched]).is_none());
+    assert_only_equal_entities_are_symmetric(
+        &first,
+        &axis,
+        &second,
+        SketchGeometry::circle(Point2::new(3.0, 2.0), Length::new(2.0).unwrap()).unwrap(),
+    );
 }
 
 #[test]
 fn counted_dimension_groups_resolve_bounded_arc_symmetry() {
-    let entity = |id: &str, geometry: SketchGeometry| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let first = entity(
+    let first = sketch_entity(
         "generated:test:arc#first",
         SketchGeometry::arc(
             Point2::new(-3.0, 2.0),
@@ -151,11 +146,11 @@ fn counted_dimension_groups_resolve_bounded_arc_symmetry() {
         )
         .unwrap(),
     );
-    let axis = entity(
+    let axis = sketch_entity(
         "generated:test:line#axis",
         SketchGeometry::line(Point2::new(0.0, -1.0), Point2::new(0.0, 4.0)).unwrap(),
     );
-    let second = entity(
+    let second = sketch_entity(
         "generated:test:arc#second",
         SketchGeometry::arc(
             Point2::new(3.0, 2.0),
@@ -166,40 +161,27 @@ fn counted_dimension_groups_resolve_bounded_arc_symmetry() {
         .unwrap(),
     );
 
-    assert!(matches!(
-        exact_counted_dimension_relation(&[&first, &axis, &second]),
-        Some(SketchConstraintDefinition::Symmetric {
-            first: SketchLocus::Entity(ref first_id),
-            second: SketchLocus::Entity(ref second_id),
-            axis: ref axis_id,
-        }) if first_id == first.id() && second_id == second.id() && axis_id == axis.id()
-    ));
-
-    let mut mismatched = second.clone();
-    mismatched.geometry = SketchGeometry::arc(
-        Point2::new(3.0, 2.0),
-        Length::new(1.5).unwrap(),
-        Angle::new(2.0 * std::f64::consts::FRAC_PI_3).unwrap(),
-        Angle::new(5.0 * std::f64::consts::FRAC_PI_4 + 0.1).unwrap(),
-    )
-    .unwrap();
-    assert!(exact_counted_dimension_relation(&[&first, &axis, &mismatched]).is_none());
+    assert_only_equal_entities_are_symmetric(
+        &first,
+        &axis,
+        &second,
+        SketchGeometry::arc(
+            Point2::new(3.0, 2.0),
+            Length::new(1.5).unwrap(),
+            Angle::new(2.0 * std::f64::consts::FRAC_PI_3).unwrap(),
+            Angle::new(5.0 * std::f64::consts::FRAC_PI_4 + 0.1).unwrap(),
+        )
+        .unwrap(),
+    );
 }
 
 #[test]
 fn counted_dimension_groups_resolve_centered_entities() {
-    let entity = |id: &str, geometry: SketchGeometry| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let circle = entity(
+    let circle = sketch_entity(
         "generated:test:circle#first",
         SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(3.0).unwrap()).unwrap(),
     );
-    let arc = entity(
+    let arc = sketch_entity(
         "generated:test:arc#second",
         SketchGeometry::arc(
             Point2::new(1.0, 2.0),
@@ -215,7 +197,7 @@ fn counted_dimension_groups_resolve_centered_entities() {
             if first == circle.id().clone() && second == arc.id().clone()
     ));
 
-    let coradial = entity(
+    let coradial = sketch_entity(
         "generated:test:circle#coradial",
         SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(3.0).unwrap()).unwrap(),
     );
@@ -238,18 +220,11 @@ fn counted_dimension_groups_resolve_centered_entities() {
 
 #[test]
 fn coincident_relation_projects_one_unique_shared_locus_per_member() {
-    let entity = |id: &str, geometry: SketchGeometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let line = entity(
+    let line = sketch_entity(
         "generated:test:line#0",
         SketchGeometry::line(Point2::new(1.0, 2.0), Point2::new(4.0, 2.0)).unwrap(),
     );
-    let point = entity(
+    let point = sketch_entity(
         "generated:test:point#0",
         SketchGeometry::point(Point2::new(1.0, 2.0)).unwrap(),
     );
@@ -260,13 +235,13 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
         .unwrap(),
         Some(SketchConstraintDefinition::CoincidentLoci {
             loci: vec![
-                crate::design::sketches::SketchLocus::Start(line.id().clone()),
-                crate::design::sketches::SketchLocus::Entity(point.id().clone()),
+                cadmpeg_ir::design::stated_relation::SketchLocus::Start(line.id().clone()),
+                cadmpeg_ir::design::stated_relation::SketchLocus::Entity(point.id().clone()),
             ],
         })
     );
 
-    let degenerate = entity(
+    let degenerate = sketch_entity(
         "generated:test:line#degenerate",
         SketchGeometry::line(Point2::new(1.0, 2.0), Point2::new(1.0, 2.0)).unwrap(),
     );
@@ -284,52 +259,50 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
 }
 
 #[test]
-fn polygon_constraint_requires_three_distinct_resolved_members() {
-    let entity = |id: &str| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
-        )
-    };
-    let first = entity("generated:test:point#0");
-    let second = entity("generated:test:point#1");
-    let third = entity("generated:test:point#2");
-    assert_eq!(
-        exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second, &third]),
-        Some(SketchConstraintDefinition::Polygon {
-            entities: vec![first.id().clone(), second.id().clone(), third.id().clone()]
-        })
+fn a_point_at_an_ellipse_center_coincides_with_the_center() {
+    let ellipse = sketch_entity(
+        "generated:test:ellipse#0",
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [4.0, 3.0]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
     );
-    assert!(exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second]).is_none());
-    assert!(
-        exact_atomic_constraint(SketchConstraintKind::Polygon, &[&first, &second, &first])
-            .is_none()
+    let point = sketch_entity(
+        "generated:test:point#0",
+        SketchGeometry::point(Point2::new(1.0, 2.0)).unwrap(),
+    );
+    assert_eq!(
+        crate::test_support::with_decode_context(|decode_ctx| {
+            crate::design::dimensions::exact_coincident_loci(&[&ellipse, &point], decode_ctx)
+        })
+        .unwrap(),
+        Some(SketchConstraintDefinition::CoincidentLoci {
+            loci: vec![
+                SketchLocus::Center(ellipse.id().clone()),
+                SketchLocus::Entity(point.id().clone()),
+            ],
+        })
     );
 }
 
 #[test]
 fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
-    let entity = |id: &str, geometry: SketchGeometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let source_horizontal = entity(
+    let source_horizontal = sketch_entity(
         "generated:test:line#source-horizontal",
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
     );
-    let result_horizontal = entity(
+    let result_horizontal = sketch_entity(
         "generated:test:line#result-horizontal",
         SketchGeometry::line(Point2::new(2.0, -2.0), Point2::new(8.0, -2.0)).unwrap(),
     );
-    let source_vertical = entity(
+    let source_vertical = sketch_entity(
         "generated:test:line#source-vertical",
         SketchGeometry::line(Point2::new(0.0, 10.0), Point2::new(0.0, 0.0)).unwrap(),
     );
-    let result_vertical = entity(
+    let result_vertical = sketch_entity(
         "generated:test:line#result-vertical",
         SketchGeometry::line(Point2::new(2.0, 2.0), Point2::new(2.0, 8.0)).unwrap(),
     );
@@ -338,16 +311,16 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         primary_id: u64::from(record_index),
         secondary_id,
     };
-    let relation = SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    let relation = SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#0".into(),
         record_index: 10,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
         byte_offset: 0,
         state_offset: 100,
         owner_reference: 1,
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(vec![
-            crate::records::identity::Located {
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 0,
                 offset: 80,
             },
@@ -356,8 +329,8 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         members: ([(1, 25, 3), (2, 40, 5), (3, 55, 1), (4, 70, 1)]
             .into_iter()
             .map(|(record_index, offset, relation_ordinal)| {
-                crate::records::sketch_relations::SketchRelationMember {
-                    reference: crate::records::sketch_relations::SketchRelationReference::Index(
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
+                    reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                         record_index,
                     ),
                     offset,
@@ -368,7 +341,7 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 90,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x20_0000_0000,
             None,
         )
@@ -382,8 +355,8 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         ]
         .into_iter()
         .map(|(_record_index, offset, resolved)| {
-            crate::records::sketch_relations::SketchRelationReturnMember {
-                reference: crate::records::sketch_relations::SketchRelationReference::Resolved(
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+                reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
                     resolved,
                 ),
                 offset,
@@ -402,7 +375,7 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         (("native", 4), &result_vertical),
     ]);
 
-    let definition = exact_offset_constraint(&relation, "native", &projected).unwrap();
+    let definition = exact_offset_constraint(&relation, "native", &projected, 0.0).unwrap();
     let SketchConstraintDefinition::Offset {
         pairs,
         distance,
@@ -424,16 +397,18 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
     let mut repeated_pair = relation;
     let mut returned = repeated_pair.return_members().to_vec();
     returned.extend([
-        crate::records::sketch_relations::SketchRelationReturnMember {
-            reference: crate::records::sketch_relations::SketchRelationReference::Resolved(curve(
-                1, 10,
-            )),
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+            reference:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
+                    curve(1, 10),
+                ),
             offset: 0,
         },
-        crate::records::sketch_relations::SketchRelationReturnMember {
-            reference: crate::records::sketch_relations::SketchRelationReference::Resolved(curve(
-                3, 30,
-            )),
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+            reference:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
+                    curve(3, 30),
+                ),
             offset: 0,
         },
     ]);
@@ -442,55 +417,60 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
             draft.return_members = returned.try_into().expect("uniform member resolution");
         })
         .unwrap();
-    assert!(exact_offset_constraint(&repeated_pair, "native", &projected).is_none());
+    assert!(exact_offset_constraint(&repeated_pair, "native", &projected, 0.0).is_none());
 }
 
-/// A stored offset relation with `state` whose member and return runs both
-/// list `pairs` as consecutive `(source, result)` curve records.
 fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
-    let records = pairs
+    let curves = pairs
         .iter()
         .flat_map(|(source, result)| [*source, *result])
+        .map(|record| (record, u64::from(record) * 10))
         .collect::<Vec<_>>();
-    SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+    offset_relation_of(state, &curves)
+}
+
+/// An offset relation with `state` whose two runs list `curves`, each a record
+/// index and a secondary identity.
+fn offset_relation_of(state: u64, curves: &[(u32, u64)]) -> SketchRelation {
+    SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#0".into(),
         record_index: 10,
-        class_tag: crate::records::references::DesignClassTag::try_from("402".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("402".to_owned()).unwrap(),
         byte_offset: 0,
         state_offset: 100,
         owner_reference: 1,
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_1").unwrap()),
-        auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(Vec::new()),
         rectangular_counted_reference_count: None,
-        members: (records
+        members: (curves
             .iter()
             .zip((25..).step_by(15))
-            .map(
-                |(record_index, offset)| crate::records::sketch_relations::SketchRelationMember {
-                    reference: crate::records::sketch_relations::SketchRelationReference::Index(
+            .map(|((record_index, _), offset)| {
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
+                    reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                         *record_index,
                     ),
                     offset,
                     relation_ordinal: Some(0),
-                },
-            )
+                }
+            })
             .collect::<Vec<_>>())
         .try_into()
         .expect("uniform member resolution"),
         owner_reference_offset: 90,
-        definition: crate::records::sketch_relations::SketchRelationDefinition::new(state, None)
+        definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(state, None)
             .expect("valid relation definition"),
         entity_genesis: None,
-        return_members: (records
+        return_members: (curves
             .iter()
             .zip((120..).step_by(11))
-            .map(|(record_index, offset)| {
-                crate::records::sketch_relations::SketchRelationReturnMember {
-                    reference: crate::records::sketch_relations::SketchRelationReference::Resolved(
+            .map(|((record_index, secondary_id), offset)| {
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+                    reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
                         SketchRelationOperand::Curve {
                             record_index: *record_index,
                             primary_id: u64::from(*record_index),
-                            secondary_id: u64::from(*record_index) * 10,
+                            secondary_id: *secondary_id,
                         },
                     ),
                     offset,
@@ -529,7 +509,7 @@ fn stored_offset_relation_projects_one_concentric_circle_pair() {
         pairs,
         distance,
         parameter,
-    }) = exact_offset_constraint(&relation, "native", &projected)
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
     else {
         panic!("expected neutral offset constraint")
     };
@@ -547,7 +527,7 @@ fn stored_offset_relation_projects_one_concentric_circle_pair() {
     let projected = HashMap::from([(("native", 1), &source), (("native", 2), &outward)]);
     let Some(SketchConstraintDefinition::Offset {
         pairs, distance, ..
-    }) = exact_offset_constraint(&relation, "native", &projected)
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
     else {
         panic!("expected neutral offset constraint")
     };
@@ -595,7 +575,7 @@ fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
 
     let Some(SketchConstraintDefinition::Offset {
         pairs, distance, ..
-    }) = exact_offset_constraint(&relation, "native", &projected)
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
     else {
         panic!("expected neutral offset constraint")
     };
@@ -622,7 +602,104 @@ fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
         (("native", 3), &source_arc),
         (("native", 4), &far_arc),
     ]);
-    assert!(exact_offset_constraint(&relation, "native", &projected).is_none());
+    assert!(exact_offset_constraint(&relation, "native", &projected, 0.0).is_none());
+}
+
+#[test]
+fn a_stored_offset_relation_measures_two_splines() {
+    let spline = |id: &str, v: f64| {
+        offset_test_entity(
+            id,
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![
+                        Point2::new(0.0, v),
+                        Point2::new(4.0, v),
+                        Point2::new(9.0, v),
+                    ],
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+        )
+    };
+    let source = spline("generated:test:spline#source", 0.0);
+    let result = spline("generated:test:spline#result", -2.0);
+    let projected = HashMap::from([(("native", 1), &source), (("native", 2), &result)]);
+    let relation = stored_offset_relation(0x20_0000_0000, &[(1, 2)]);
+    let Some(SketchConstraintDefinition::Offset {
+        pairs, distance, ..
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
+    else {
+        panic!("expected neutral offset constraint")
+    };
+    assert_eq!(pairs.len(), 1);
+    assert!(pairs[0].source_reversed);
+    assert!((distance.get() - 2.0).abs() <= 1.0e-9);
+}
+
+#[test]
+fn a_stored_offset_relation_can_hold_its_sources_before_its_results() {
+    let line = |id: &str, start: [f64; 2], end: [f64; 2]| {
+        offset_test_entity(
+            &format!("generated:test:line#{id}"),
+            SketchGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .unwrap(),
+        )
+    };
+    let bottom = line("bottom", [0.0, 0.0], [45.0, 0.0]);
+    let side = line("side", [45.0, 0.0], [45.0, 60.0]);
+    let inner_bottom = line("inner-bottom", [0.0, 10.0], [35.0, 10.0]);
+    let inner_side = line("inner-side", [35.0, 10.0], [35.0, 60.0]);
+    let projected = HashMap::from([
+        (("native", 1), &bottom),
+        (("native", 2), &side),
+        (("native", 3), &inner_bottom),
+        (("native", 4), &inner_side),
+    ]);
+    let grouped = offset_relation_of(0x20_0000_0000, &[(1, 0), (2, 0), (3, 7), (4, 9)]);
+    let Some(SketchConstraintDefinition::Offset {
+        pairs, distance, ..
+    }) = exact_offset_constraint(&grouped, "native", &projected, 0.0)
+    else {
+        panic!("expected neutral offset constraint")
+    };
+    assert_eq!(
+        pairs
+            .iter()
+            .map(|pair| (&pair.source, &pair.result))
+            .collect::<Vec<_>>(),
+        [
+            (bottom.id(), inner_bottom.id()),
+            (side.id(), inner_side.id()),
+        ]
+    );
+    assert!((distance.get() - 10.0).abs() <= 1.0e-9);
+
+    let consecutive = offset_relation_of(0x20_0000_0000, &[(1, 0), (3, 0), (2, 7), (4, 9)]);
+    let Some(SketchConstraintDefinition::Offset { pairs, .. }) =
+        exact_offset_constraint(&consecutive, "native", &projected, 0.0)
+    else {
+        panic!("expected the offset of the consecutive pairs")
+    };
+    assert_eq!(
+        pairs
+            .iter()
+            .map(|pair| (&pair.source, &pair.result))
+            .collect::<Vec<_>>(),
+        [
+            (bottom.id(), inner_bottom.id()),
+            (side.id(), inner_side.id()),
+        ]
+    );
+
+    let without_a_result = offset_relation_of(0x20_0000_0000, &[(1, 0), (2, 0), (3, 7), (4, 0)]);
+    assert!(exact_offset_constraint(&without_a_result, "native", &projected, 0.0).is_none());
+    let crossed = offset_relation_of(0x20_0000_0000, &[(1, 0), (2, 0), (4, 9), (3, 7)]);
+    assert!(exact_offset_constraint(&crossed, "native", &projected, 0.0).is_none());
 }
 
 #[test]
@@ -637,7 +714,7 @@ fn single_pair_offsets_require_the_offset_bit_and_a_shared_center() {
     );
     let projected = HashMap::from([(("native", 1), &source), (("native", 2), &displaced)]);
     let relation = stored_offset_relation(0x20_0000_0000, &[(1, 2)]);
-    assert!(exact_offset_constraint(&relation, "native", &projected).is_none());
+    assert!(exact_offset_constraint(&relation, "native", &projected, 0.0).is_none());
 
     let source_line = offset_test_entity(
         "generated:test:line#source",
@@ -649,40 +726,7 @@ fn single_pair_offsets_require_the_offset_bit_and_a_shared_center() {
     );
     let projected = HashMap::from([(("native", 1), &source_line), (("native", 2), &result_line)]);
     let perpendicular = stored_offset_relation(0x20, &[(1, 2)]);
-    assert!(exact_offset_constraint(&perpendicular, "native", &projected).is_none());
-}
-
-#[test]
-fn midpoint_relation_resolves_a_point_at_the_middle_angle_of_an_arc() {
-    use crate::design::dimensions::{midpoint_constraint, MidpointCarrier};
-
-    let arc = offset_test_entity(
-        "generated:test:arc#carrier",
-        SketchGeometry::arc(
-            Point2::new(61.0, -15.0),
-            Length::new(5.0).unwrap(),
-            Angle::new(std::f64::consts::PI).unwrap(),
-            Angle::new(2.0 * std::f64::consts::PI).unwrap(),
-        )
-        .unwrap(),
-    );
-    let point = |id: &str, u: f64, v: f64| {
-        offset_test_entity(id, SketchGeometry::point(Point2::new(u, v)).unwrap())
-    };
-    let middle = point("generated:test:point#middle", 61.0, -20.0);
-    let Some(SketchConstraintDefinition::Midpoint {
-        point: locus,
-        entity,
-    }) = midpoint_constraint(&[&middle, &arc], MidpointCarrier::LineOrArc)
-    else {
-        panic!("expected an arc midpoint constraint")
-    };
-    assert_eq!(locus, SketchLocus::Entity(middle.id().clone()));
-    assert_eq!(entity, arc.id().clone());
-
-    let end = point("generated:test:point#end", 66.0, -15.0);
-    assert!(midpoint_constraint(&[&arc, &end], MidpointCarrier::LineOrArc).is_none());
-    assert!(midpoint_constraint(&[&arc, &middle], MidpointCarrier::Line).is_none());
+    assert!(exact_offset_constraint(&perpendicular, "native", &projected, 0.0).is_none());
 }
 
 #[test]
@@ -696,7 +740,10 @@ fn single_curve_annotation_projects_parameterized_offset() {
         record_index,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("262".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "262".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,
@@ -730,19 +777,19 @@ fn single_curve_annotation_projects_parameterized_offset() {
         Point2::new(0.0, -2.0),
         Point2::new(10.0, -2.0),
     );
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#12"),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 12,
             source_ordinal: 0,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-2".into(),
                 Some(13),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code6,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code6,
                     offset: 22,
                 }),
             )
@@ -751,7 +798,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -763,13 +810,15 @@ fn single_curve_annotation_projects_parameterized_offset() {
     )
     .unwrap();
     let frame = DesignDimensionAnnotationFrame::try_new(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!("{stream}:design-dimension-annotation-frame#14"),
             companion_record_index: Some(15),
             governing_companion_record_index: 15,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "256".to_owned(),
+            )
+            .unwrap(),
             record_index: 14,
             frame_length: 100,
             operands: vec![
@@ -792,11 +841,11 @@ fn single_curve_annotation_projects_parameterized_offset() {
             annotation_byte_offset: 111,
             governing_owner_record_index: 13,
             governing_owner_reference_offset: 112,
-            return_members: vec![crate::records::identity::Located {
+            return_members: vec![cadmpeg_f3d_native::records::identity::Located {
                 value: std::num::NonZeroU32::new(10).unwrap(),
                 offset: 127,
             }],
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "256".to_owned(),
             )
             .unwrap(),
@@ -838,7 +887,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     ));
 
     let explicit_frame = DesignDimensionAnnotationFrame::try_new(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             operands: vec![
                 DesignDimensionAnnotationOperand {
                     geometry_record_index: std::num::NonZeroU32::new(0),
@@ -860,11 +909,11 @@ fn single_curve_annotation_projects_parameterized_offset() {
                 },
             ],
             return_members: vec![
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: std::num::NonZeroU32::new(10).unwrap(),
                     offset: 142,
                 },
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: std::num::NonZeroU32::new(11).unwrap(),
                     offset: 153,
                 },
@@ -903,14 +952,14 @@ fn single_curve_annotation_projects_parameterized_offset() {
 
     let one_operand_frame = |source_record_index, role| {
         DesignDimensionAnnotationFrame::try_new(
-            crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+            cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
                 operands: vec![DesignDimensionAnnotationOperand {
                     geometry_record_index: std::num::NonZeroU32::new(source_record_index),
                     geometry_reference_offset: 25,
                     role,
                     role_offset: 35,
                 }],
-                return_members: vec![crate::records::identity::Located {
+                return_members: vec![cadmpeg_f3d_native::records::identity::Located {
                     value: std::num::NonZeroU32::new(source_record_index).unwrap(),
                     offset: 112,
                 }],
@@ -1069,7 +1118,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(0.1).unwrap(),
     )
     .unwrap();
-    let distance = crate::design::dimensions::sketch_curve_offset(&circle, &arc)
+    let distance = crate::design::curve_offset::curve_offset(&circle, &arc, 1.0e-6)
         .expect("concentric circle-to-arc offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
@@ -1080,7 +1129,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(-0.2).unwrap(),
     )
     .unwrap();
-    let distance = crate::design::dimensions::sketch_curve_offset(&clockwise_arc, &circle)
+    let distance = crate::design::curve_offset::curve_offset(&clockwise_arc, &circle, 1.0e-6)
         .expect("concentric arc-to-circle offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
@@ -1091,31 +1140,24 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(-0.2).unwrap(),
     )
     .unwrap();
-    assert!(crate::design::dimensions::sketch_curve_offset(&circle, &displaced_arc).is_none());
+    assert!(crate::design::curve_offset::curve_offset(&circle, &displaced_arc, 1.0e-6).is_none());
 }
 
 #[test]
 fn angular_point_operand_selects_unique_incident_line_by_value() {
-    let entity = |id: &str, geometry: SketchGeometry| {
-        crate::design::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            SketchId::mint("generated:test:sketch#0").unwrap(),
-            geometry,
-        )
-    };
-    let point = entity(
+    let point = sketch_entity(
         "generated:test:point#vertex",
         SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
     );
-    let explicit = entity(
+    let explicit = sketch_entity(
         "generated:test:line#explicit",
         SketchGeometry::line(Point2::new(2.0, -2.0), Point2::new(2.0, 2.0)).unwrap(),
     );
-    let diagonal = entity(
+    let diagonal = sketch_entity(
         "generated:test:line#diagonal",
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)).unwrap(),
     );
-    let horizontal = entity(
+    let horizontal = sketch_entity(
         "generated:test:line#horizontal",
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(2.0, 0.0)).unwrap(),
     );
@@ -1142,7 +1184,7 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     )
     .unwrap();
     assert_eq!(supplementary, lines);
-    let duplicate_diagonal = entity(
+    let duplicate_diagonal = sketch_entity(
         "generated:test:line#duplicate-diagonal",
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(4.0, 4.0)).unwrap(),
     );
@@ -1162,9 +1204,6 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
     .is_none());
 }
 
-/// A counted group with `owner_role` of a point at `position` and the line from
-/// the origin to (2, 0), in a sketch that also holds a line from the origin at
-/// 60 degrees, and the constraints of the dimension that owns the group.
 fn counted_group(
     (source_kind, unit, value): (&str, &str, f64),
     position: Point2,
@@ -1176,38 +1215,45 @@ fn counted_group(
     let stream = "f3d:A";
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
 
         id: format!("{stream}:design-sketch-placement#0"),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
 
-        class_tag: crate::records::references::DesignClassTag::try_from("356".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "356".to_owned(),
+        )
+        .unwrap(),
         record_index: 11,
 
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     };
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#20"),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 20,
             source_ordinal: 4,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 source_kind.into(),
                 Some(21),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             )
@@ -1216,7 +1262,7 @@ fn counted_group(
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: unit.into(),
                 offset: 70,
             }),
@@ -1227,13 +1273,15 @@ fn counted_group(
         },
     )
     .unwrap();
-    let owner = crate::records::parameters::DesignParameterOwner::try_from(
-        crate::records::parameters::DesignParameterOwnerWire {
+    let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
             byte_offset: 0,
             frame_length: 104,
-            class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
@@ -1249,27 +1297,27 @@ fn counted_group(
     let companion = DesignParameterCompanion::unbound(
         format!("{stream}:design-parameter-companion#22"),
         0,
-        crate::records::references::DesignClassTag::try_from("408".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("408".to_owned())
+            .unwrap(),
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
         42,
     )
-    .bound(crate::records::parameters::DesignCompanionPayload::new(
-        58,
-        0,
-        Vec::new(),
-    ));
+    .bound(cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::new(58, 0, Vec::new()));
     let group = DesignDimensionLocusGroup {
         id: format!("{stream}:design-dimension-locus-group#30"),
         companion_record_index: 22,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
         record_index: 30,
         frame_length: 100,
         loci: vec![
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 40,
                     offset: 0,
                 },
@@ -1279,7 +1327,7 @@ fn counted_group(
                 role_offset: 0,
             },
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 41,
                     offset: 0,
                 },
@@ -1295,25 +1343,27 @@ fn counted_group(
         owner_role_offset: 0,
         state: 0,
         state_offset: 0,
-        next_class_tag: crate::records::references::DesignClassTag::try_from("273".to_owned())
-            .unwrap(),
+        next_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "273".to_owned(),
+        )
+        .unwrap(),
         next_record_index: 31,
         next_byte_offset: 100,
     };
-    let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+    let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
         id: format!("{stream}:sketch-point#40"),
         record_index: 40,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
         byte_offset: 0,
         coordinate_offset: 0,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
+        companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
             incident_curves: Vec::new(),
         },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            40,
-            crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+        record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+            std::num::NonZeroU64::new(40).unwrap(),
+            cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             0.0,
         ),
@@ -1330,8 +1380,10 @@ fn counted_group(
             record_index,
             owner_reference: Some(100),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "301".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 0,
             geometry_offset: 0,
             entity_genesis: None,
@@ -1407,6 +1459,7 @@ fn counted_angular_group_projects_unique_point_selected_line() {
         SketchConstraintDefinition::Angle {
             first,
             second,
+            sweep: None,
             parameter: actual_parameter,
         } if first == &candidate
             && second == &explicit

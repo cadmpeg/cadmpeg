@@ -18,20 +18,14 @@ use cadmpeg_measure::test_support::round_trip::{measured, measures_agree_with};
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
-/// Edge length of [`cadmpeg_ir::examples::unit_cube`] in millimeters.
 const CUBE_SIDE: f64 = 10.0;
 
-/// Rise of the center control point of the bulged top face above the cube.
 const BULGE_RISE: f64 = 3.0;
 
-/// Allowance of the measured volume against its expression beyond its
-/// numeric error, per unit of the expected volume.
 const VOLUME_FLOOR: f64 = 1.0e-9;
 
-/// Model-space deviation that each top-face pcurve states.
 const TOP_PCURVE_FIT: f64 = 1.0e-4;
 
-/// The unit cube with no face names, which the Rhino writer refuses.
 fn unnamed_cube() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     for face in &mut ir.geometry.faces {
@@ -40,7 +34,6 @@ fn unnamed_cube() -> CadIr {
     ir
 }
 
-/// `ir` written as each Rhino archive version and decoded again.
 fn round_trips(ir: &CadIr) -> Vec<(RhinoArchiveVersion, CadIr)> {
     [
         RhinoArchiveVersion::V5,
@@ -66,9 +59,6 @@ fn round_trips(ir: &CadIr) -> Vec<(RhinoArchiveVersion, CadIr)> {
     .collect()
 }
 
-/// The unit cube whose top face lies on a biquadratic NURBS surface. The
-/// surface keeps the four straight top edges, with `u = x` and `v = y` on
-/// them, and its center control point rises by [`BULGE_RISE`].
 fn bulged_cube() -> CadIr {
     let mut ir = unnamed_cube();
     let (s, half) = (CUBE_SIDE, CUBE_SIDE / 2.0);
@@ -190,9 +180,6 @@ fn planar_cube_round_trip_keeps_measured_geometry() {
     }
 }
 
-/// The bulge adds `rise × s² / 9` to the cube volume `s³`: the center
-/// basis function of a quadratic Bezier patch integrates to `1/9` of the
-/// patch area.
 #[test]
 fn bulged_cube_round_trip_keeps_measured_geometry() {
     let ir = bulged_cube();

@@ -3,10 +3,8 @@
 //! records satisfy the uniqueness rules of ISO 10303-41, -43, -47 and -101.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::report::export::ExportReport;
@@ -17,10 +15,13 @@ use serde_json::Value;
 use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value as Parameter};
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::assert_valid;
+use crate::test_support::exchange::decode_source;
+use crate::{StepSchema, StepWriteOptions};
 
 mod charges;
 mod components;
+mod notes;
 mod presentations;
 mod records;
 mod rules;
@@ -49,7 +50,6 @@ fn id(key: &str) -> String {
     format!("test:pmi:annotation#{}", key.replace(' ', "-"))
 }
 
-/// An annotation with the key and the name `key`.
 fn annotation(key: &str, targets: &Value, definition: &Value) -> PmiAnnotation {
     json::from_value(cadmpeg_core::json!({
         "id": id(key),
@@ -62,7 +62,6 @@ fn annotation(key: &str, targets: &Value, definition: &Value) -> PmiAnnotation {
     .unwrap_or_else(|error| panic!("{key}: {error}"))
 }
 
-/// The unit cube of 10 mm with `annotations`.
 fn cube(mut annotations: Vec<PmiAnnotation>) -> CadIr {
     annotations.sort_by(|left, right| left.id.cmp(&right.id));
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -71,8 +70,7 @@ fn cube(mut annotations: Vec<PmiAnnotation>) -> CadIr {
 }
 
 fn admitted(ir: &CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(ir);
 }
 
 fn write(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
@@ -85,15 +83,11 @@ fn write(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
 }
 
 fn read(text: &str) -> CadIr {
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    let result = decode_source(text);
+    assert_valid(result.ir());
     result.into_parts().0
 }
 
-/// The messages that the writer charges PMI with, by code.
 fn charged(report: &ExportReport) -> Vec<(StepLossCode, &str)> {
     [
         StepLossCode::PmiAnnotationNotWritten,
@@ -113,8 +107,6 @@ fn charged(report: &ExportReport) -> Vec<(StepLossCode, &str)> {
     .collect()
 }
 
-/// Asserts that `ir` is written without a charge and reads back equal in each
-/// edition that carries PMI.
 fn round_trips(ir: &CadIr) {
     admitted(ir);
     for schema in EDITIONS {
@@ -132,8 +124,6 @@ fn round_trips(ir: &CadIr) {
     }
 }
 
-/// The annotations of `ir` by name, or by kind and targets where they have
-/// none, with every reference as the geometry or the annotation that it names.
 fn canonical(ir: &CadIr) -> BTreeMap<String, Value> {
     let mut names = BTreeMap::<String, String>::new();
     let geometry = &ir.geometry;
@@ -277,7 +267,6 @@ fn references(value: &Parameter) -> Vec<u64> {
     }
 }
 
-/// Asserts the rules of the schema that the PMI entities of a file state.
 fn unique(text: &str) {
     let exchange = parse(text);
     rules::hold(&exchange, text);

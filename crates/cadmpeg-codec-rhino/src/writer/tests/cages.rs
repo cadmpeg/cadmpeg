@@ -4,11 +4,6 @@
 //! archive holds no `ON_SubD` object (§7.2.6); or, for a T-spline cage at
 //! archive version 50, as a mesh of the control net only.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::FinitePoint3;
@@ -16,28 +11,17 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::cages::{push_cage, push_cage_body, CageBody};
 
 use super::planar_tetrahedron;
+use super::write_and_decode;
 use crate::test_support::{start_sharpness_cage, two_quad_cage};
-use crate::{RhinoArchiveVersion, RhinoCodec};
+use crate::RhinoArchiveVersion;
 
 fn write(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr) {
     let (report, decoded, _) = write_and_read(ir, version);
     (report, decoded)
 }
 
-/// The export report, the decoded document, and the messages of the decode
-/// losses and notes.
 fn write_and_read(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr, Vec<String>) {
-    let mut bytes = Vec::new();
-    let report = RhinoCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("the write succeeds");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written archive decodes");
+    let (report, decoded) = write_and_decode(ir, version);
     let messages = decoded
         .report()
         .losses
@@ -103,8 +87,6 @@ fn an_archive_70_cage_reports_its_end_sharpness() {
     assert_eq!(decoded.geometry.bodies.len(), 2);
 }
 
-/// A cage body written as a mesh of the cage's control net, with a loss that
-/// names the cage and its body.
 fn assert_control_mesh(report: &ExportReport, decoded: &CadIr, cage: &CageBody) {
     assert!(
         report.losses.iter().any(|loss| {
@@ -153,8 +135,6 @@ fn an_archive_50_cage_body_is_written_as_a_subd_mesh_proxy() {
     );
 }
 
-/// A document of the planar tetrahedron and a T-spline cage body of
-/// `two_quad_cage`, named and colored.
 fn t_spline_cage_body() -> (CadIr, CageBody, Color) {
     let mut ir = planar_tetrahedron();
     let cage = push_cage(&mut ir, "rhino", two_quad_cage());

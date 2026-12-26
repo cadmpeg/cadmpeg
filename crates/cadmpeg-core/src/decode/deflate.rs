@@ -6,7 +6,8 @@ use crate::CodecError;
 use flate2::{Decompress, FlushDecompress, Status};
 
 impl DecodeContext<'_> {
-    /// Inflates one raw or zlib member up to `cap`. An oversized or malformed
+    /// Inflates the first `cap` bytes of one raw or zlib member, or the whole
+    /// of a shorter one. `source` can end inside the member. A malformed
     /// member supplies no evidence. Resource refusals remain typed.
     pub fn inflate_probe(
         &self,
@@ -36,14 +37,11 @@ impl DecodeContext<'_> {
             let produced = usize::try_from(decoder.total_out() - before_out)
                 .map_err(|_| CodecError::Malformed("DEFLATE probe output overflow".into()))?;
             offset += consumed;
-            if cap
-                .checked_sub(output.len())
-                .is_none_or(|remaining| produced > remaining)
+            output.extend_from_slice(&chunk[..produced.min(cap - output.len())]);
+            if output.len() == cap
+                || status == Status::StreamEnd
+                || (consumed == 0 && produced == 0)
             {
-                return Ok(None);
-            }
-            output.extend_from_slice(&chunk[..produced]);
-            if status == Status::StreamEnd || (consumed == 0 && produced == 0) {
                 return Ok(Some(output));
             }
         }

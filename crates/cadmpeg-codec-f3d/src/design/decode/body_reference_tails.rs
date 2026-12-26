@@ -4,19 +4,22 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::layout::body_reference_persistent_pair as persistent_pair;
 use crate::layout::body_reference_tail_prefix as fixed_prefix;
 use crate::layout::recipe_selection_v2_prefix as recipe_v2;
 use crate::layout::recipe_selection_v3_prefix as recipe_v3;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
-use crate::records::body_reference_tail::{
+use cadmpeg_f3d_native::bytes::{
+    is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
+};
+use cadmpeg_f3d_native::records::body_reference_tail::{
     BodyTailReference, DesignBodyReferenceTail, DesignBodyReferenceTailWire,
 };
-use crate::records::entity_header::SegmentTypeData;
-use crate::records::feature::combine::DesignCombineBodyNode;
-use crate::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 mod tail;
 
@@ -26,21 +29,27 @@ const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 
 pub(crate) struct DecodedTails {
     pub(crate) records: Vec<DesignBodyReferenceTail>,
-    pub(crate) unparsed: usize,
-    /// The body browser nodes that the second reference run of each tail
-    /// names, for tails whose every second reference names one.
+    /// The records without an admitted frame.
+    pub(crate) unparsed: NamedRecords,
     pub(crate) nodes: Vec<TailBodyNodes>,
     pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
 }
 
-/// The body browser nodes that the second reference run of one body-reference
-/// tail names, in run order. Node `n` is the record that the `n`th second
-/// reference of the tail targets.
+impl DecodedTails {
+    /// The loss of the records without an admitted frame.
+    pub(crate) fn untyped_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        (!self.unparsed.is_empty()).then(|| {
+            crate::loss::F3dLossCode::BodyReferenceTailUntyped.note_records(
+                &self.unparsed,
+                "whole-body reference tail(s) remain source-only because no complete standard reference-run frame was admitted.",
+            )
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TailBodyNodes {
-    /// Identity of the tail record.
     pub(crate) tail_id: String,
-    /// Record index of the tail.
     pub(crate) tail_record_index: u64,
     pub(crate) nodes: Vec<DesignCombineBodyNode>,
 }
@@ -68,7 +77,6 @@ fn uuid(view: &mut View<'_>, braced: bool) -> Option<()> {
     view.skip(end)
 }
 
-/// Skip the indexed header of `frame`, a record of the type at `type_ordinal`.
 fn indexed_header(
     view: &mut View<'_>,
     frame: PrimaryRecordFrame,
@@ -83,9 +91,6 @@ fn indexed_header(
     (u64::from(view.u32_le()?) == frame.entity_id).then_some(())
 }
 
-/// Skip the nested record reference, the asset and context UUIDs, and the
-/// words around them. The reference names a record that stands one of
-/// `distances` after the record of `frame`.
 fn context(
     view: &mut View<'_>,
     frame: PrimaryRecordFrame,
@@ -119,8 +124,6 @@ fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) ->
     Some(view)
 }
 
-/// The flag byte and the second reference run of a recipe selection of type
-/// version `version`.
 fn recipe_selection_nodes(
     mut view: View<'_>,
     frame: PrimaryRecordFrame,
@@ -178,7 +181,6 @@ fn references(
     Ok(values)
 }
 
-/// Whether `kind` is the type `guid` of the selection family.
 fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
     kind.type_guid.as_str().eq_ignore_ascii_case(guid)
         && kind
@@ -188,20 +190,14 @@ fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
         && kind.module == "Fusion"
 }
 
-/// Whether `kind` is the whole-body selection.
 pub(super) fn is_selection_type(kind: &SegmentTypeData) -> bool {
     is_selection(kind, TYPE_GUID) && kind.version == 1
 }
 
-/// Whether `kind` is a recipe selection of a version whose layout is known.
 fn is_recipe_selection_type(kind: &SegmentTypeData) -> bool {
     is_selection(kind, RECIPE_SELECTION_GUID) && matches!(kind.version, 2 | 3)
 }
 
-/// Visit each framed selection record of a type that `selects` admits with the
-/// flag byte of a recipe selection, which is false for a whole-body selection,
-/// and the local targets of its second reference run. A record outside this
-/// frame form is skipped.
 pub(super) fn for_each_selection(
     root: View<'_>,
     meta: &crate::metastream::MetaStream,
@@ -248,22 +244,18 @@ fn local_targets(root: View<'_>, span: tail::ReferenceRunSpan) -> Option<Vec<u64
     Some(targets)
 }
 
-/// The body browser nodes that a selection record names.
 pub(crate) struct SelectionNodes {
     pub(crate) nodes: Vec<DesignCombineBodyNode>,
-    /// The flag byte of a recipe selection.
     pub(crate) flag: bool,
 }
 
-/// Map each `9716F783` whole-body selection record and each `5662F619` recipe
-/// selection record in `meta`/`bulk` whose second reference run consists solely of body browser nodes to those nodes.
 pub(crate) fn decode_stream_selection_nodes(
     meta: &crate::metastream::MetaStream,
     bulk: &[u8],
 ) -> Result<std::collections::HashMap<u64, SelectionNodes>, CodecError> {
     let frames = primary_record_frames(meta, bulk.len())?;
     let nodes = super::body_consumers::entities_of(meta, |guid| {
-        crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let by_entity: std::collections::HashMap<_, _> = frames
         .into_iter()
@@ -305,7 +297,7 @@ pub(crate) fn decode(
 ) -> Result<DecodedTails, CodecError> {
     let mut result = DecodedTails {
         records: Vec::new(),
-        unparsed: 0,
+        unparsed: NamedRecords::default(),
         nodes: Vec::new(),
         given_up: Vec::new(),
     };
@@ -330,7 +322,8 @@ pub(crate) fn decode(
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
         let nodes = super::body_consumers::entities_of(&meta, |guid| {
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID
+                .eq_ignore_ascii_case(guid)
         });
         let by_entity: std::collections::HashMap<_, _> = frames
             .into_iter()
@@ -342,7 +335,9 @@ pub(crate) fn decode(
             }
             for entity in kind.entities.values() {
                 let Some(frame) = by_entity.get(entity).copied() else {
-                    result.unparsed += 1;
+                    result
+                        .unparsed
+                        .push(&format!("record {entity} of {bulk_name}"));
                     continue;
                 };
                 let fields = root
@@ -352,7 +347,9 @@ pub(crate) fn decode(
                         tail::parse(view, bulk_name.starts_with("SimGenerativeModelSubtype/"))
                     });
                 let Some(fields) = fields else {
-                    result.unparsed += 1;
+                    result
+                        .unparsed
+                        .push(&format!("record {entity} of {bulk_name}"));
                     continue;
                 };
                 let second_body_nodes = local_targets(root, fields.second)
@@ -421,6 +418,3 @@ pub(crate) fn decode(
     }
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests;

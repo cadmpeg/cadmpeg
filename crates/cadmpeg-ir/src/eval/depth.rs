@@ -21,16 +21,12 @@ pub(super) enum ModelEvaluationIdentity {
     Surface(*const Surface),
 }
 
-/// The carriers on the active evaluation path: one slot per frame, and the
-/// set of identities those slots bind.
 struct IdentityPath {
     frames: Vec<Option<ModelEvaluationIdentity>>,
     active: HashSet<ModelEvaluationIdentity, FastBuildHasher>,
 }
 
 impl IdentityPath {
-    /// Unbind and drop every frame from `base` on. An outer frame dropped
-    /// first has already removed this one.
     fn truncate(&mut self, base: usize) {
         if base >= self.frames.len() {
             return;
@@ -50,7 +46,6 @@ thread_local! {
     });
 }
 
-/// One carrier frame and the path length below it.
 pub(super) struct ModelEvaluationDepthGuard<'a> {
     base: usize,
     _depth: FrameDepth<'a>,
@@ -67,9 +62,6 @@ enum FrameDepth<'a> {
 }
 
 impl<'a> ModelEvaluationDepthGuard<'a> {
-    /// An admission that nests in its session nests in the decode context;
-    /// a work slice nests in its budget's recursion guard, and the standard
-    /// admission has a 256-frame ceiling.
     pub(super) fn enter(admission: EvaluationAdmission<'a, '_>) -> Result<Self, ResourceLimit> {
         let result = MODEL_EVALUATION_IDENTITIES.with(|path| {
             let mut path = path.borrow_mut();
@@ -124,7 +116,6 @@ impl<'a> ModelEvaluationDepthGuard<'a> {
         })
     }
 
-    /// A repeated carrier is a cycle, independent of the session depth limit.
     pub(super) fn bind(
         &self,
         identity: ModelEvaluationIdentity,
@@ -157,12 +148,10 @@ impl<'a> ModelEvaluationDepthGuard<'a> {
         !repeated
     }
 
-    /// Preserve the first resource refusal across evaluator fallback branches.
     pub(super) fn finish_sliced<T, R>(
         admission: EvaluationAdmission<'_, '_>,
         result: Result<T, EvaluationFailure<R>>,
     ) -> Result<T, EvaluationFailure<R>> {
-        // A session refusal can pass through an optional evaluator branch.
         if let Some(limit) = admission
             .context()
             .and_then(DecodeContext::resource_refusal)
@@ -234,7 +223,6 @@ mod tests {
 
     #[test]
     fn deep_identity_paths_enter_and_bind_in_linear_time() {
-        // Copying the path into each frame would move 2^31 identities.
         const DEPTH: usize = 1 << 16;
         let mut policy = DecodePolicy::service();
         policy.limits.max_recursion_depth = u64::try_from(DEPTH).unwrap();
@@ -258,7 +246,6 @@ mod tests {
         assert!(!top.bind(carrier(0), admission));
         assert!(top.bind(carrier(DEPTH), admission));
         drop(top);
-        // A dropped frame releases its carrier to the next frame.
         drop(guards.pop());
         let again = ModelEvaluationDepthGuard::enter(admission).unwrap();
         assert!(again.bind(carrier(DEPTH - 2), admission));

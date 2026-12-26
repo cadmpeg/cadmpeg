@@ -2,33 +2,24 @@
 //! Leaf sample values and the strict round trip that the operation tests
 //! share.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 
 use crate::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
     InputReference, InputRole, PlaneValue, PostStep, Relation, Subject,
 };
 use crate::design::dimension::Dimension;
-use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use crate::design::ids::ParameterId;
-use crate::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Solidify,
-};
-use crate::design::read;
+use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use crate::math::Point3;
 use crate::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, NonZeroLength,
-    PositiveLength, PositiveReal,
+    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
 };
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
@@ -69,16 +60,8 @@ pub(in crate::design::ops) fn nonnegative(value: f64) -> NonNegativeLength {
     NonNegativeLength::new(value).unwrap()
 }
 
-pub(in crate::design::ops) fn nonzero(value: f64) -> NonZeroLength {
-    NonZeroLength::new(value).unwrap()
-}
-
 pub(in crate::design::ops) fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).unwrap()
-}
-
-pub(in crate::design::ops) fn positive_real(value: f64) -> PositiveReal {
-    PositiveReal::new(value).unwrap()
 }
 
 pub(in crate::design::ops) fn nonnegative_real(value: f64) -> NonNegativeReal {
@@ -89,21 +72,11 @@ pub(in crate::design::ops) fn fraction(value: f64) -> Fraction {
     Fraction::new(value).unwrap()
 }
 
-fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
+pub(in crate::design::ops) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3 { x, y, z }).unwrap()
 }
 
-/// A named selection of one sketch entity.
-pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
-    let pick = Picked {
-        target: PickTarget::SketchEntity(id("sketch-entity", key)),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O> {
     Selection {
         at: Anchor::Input,
         picks: Picks::Named(Members::new(vec![pick]).unwrap()),
@@ -111,7 +84,18 @@ pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O
     }
 }
 
-/// A selection whose picks the decoder did not read.
+pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
+    named(Picked {
+        target: PickTarget::SketchEntity(id("sketch-entity", key)),
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    })
+}
+
 pub(in crate::design::ops) fn unread<O: MemberOrder>() -> Selection<O> {
     Selection {
         at: Anchor::Current,
@@ -120,7 +104,9 @@ pub(in crate::design::ops) fn unread<O: MemberOrder>() -> Selection<O> {
     }
 }
 
-fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> Construction<K> {
+pub(in crate::design::ops) fn construction<K: ConstructionKind>(
+    resolved: Option<K::Value>,
+) -> Construction<K> {
     let inputs = if resolved.is_some() {
         vec![ConstructionInput {
             role: Some(InputRole {
@@ -176,90 +162,9 @@ pub(in crate::design::ops) fn frame() -> Construction<kinds::Frame> {
     }))
 }
 
-pub(in crate::design::ops) fn curve() -> Construction<kinds::Curve> {
-    construction(None)
-}
-
 pub(in crate::design::ops) fn native_options() -> NativeOptions {
     NativeOptions::from([(
         crate::codec_name!("codec:option"),
         NativeOption::Bool(lit(true)),
     )])
-}
-
-pub(in crate::design::ops) fn sheet_output() -> SheetOutput {
-    SheetOutput {
-        solid: Some(Solidify::IfClosed),
-        boolean: Some(Boolean::Apply {
-            op: BooleanOp::Sew,
-            targets: None,
-        }),
-    }
-}
-
-pub(in crate::design::ops) fn solid_output() -> SolidOutput {
-    SolidOutput {
-        body: Some(BodyForm::Sheet {}),
-        boolean: Some(Boolean::NewBody {}),
-    }
-}
-
-pub(in crate::design::ops) fn expression() -> Expression {
-    Expression::Source {
-        dialect: ExpressionDialect::Inventor,
-        tokens: vec![ExpressionToken::Text("2 * μ".to_owned())],
-        unplaced: Vec::new(),
-    }
-}
-
-/// Writes `value`, reads it back strictly under the desktop ceilings, writes
-/// it again, and requires the same bytes and the same value.
-pub(in crate::design::ops) fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-    value: &T,
-) -> Result<(), String> {
-    let first = json::to_string(value).map_err(|error| error.to_string())?;
-    let back: T = read::from_str(&first, &ResourceLimits::desktop())
-        .map_err(|error| format!("{first}: {error}"))?;
-    let second = json::to_string(&back).map_err(|error| error.to_string())?;
-    if first != second {
-        return Err(format!("{first} wrote back as {second}"));
-    }
-    if &back != value {
-        return Err(format!("{first} read back as another value"));
-    }
-    Ok(())
-}
-
-pub(in crate::design::ops) fn to_value<T: Serialize>(value: &T) -> serde_json::Value {
-    json::to_value(value).unwrap()
-}
-
-/// Reads `text`, requires a refusal, and returns its message.
-pub(in crate::design::ops) fn refuses<T: DeserializeOwned + Debug>(text: &str) -> String {
-    match read::from_str::<T>(text, &ResourceLimits::desktop()) {
-        Ok(value) => panic!("{text} was read as {value:?}"),
-        Err(error) => error.to_string(),
-    }
-}
-
-/// The failures of a set of round trips.
-#[derive(Default)]
-pub(in crate::design::ops) struct Report {
-    pub(in crate::design::ops) failures: Vec<String>,
-}
-
-impl Report {
-    /// Round-trips every sample of one type.
-    pub(in crate::design::ops) fn check<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-        &mut self,
-        name: &str,
-        samples: Vec<T>,
-    ) {
-        assert!(!samples.is_empty(), "{name} has no sample");
-        for sample in samples {
-            if let Err(error) = round_trip(&sample) {
-                self.failures.push(format!("{name}: {error}"));
-            }
-        }
-    }
 }

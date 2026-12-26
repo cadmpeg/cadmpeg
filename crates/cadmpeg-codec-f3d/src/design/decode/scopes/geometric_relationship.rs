@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The constraints of a `GeometricRelationship` scope.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
 
@@ -13,32 +13,22 @@ use crate::layout::{
     geometric_relationship_selection_prefix as selection,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::geometric_relationship::{
+use cadmpeg_f3d_native::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide, ANGULAR_RELATION_TYPE, COMPONENT_TYPE,
     CONSTRAINT_COUNT_LIMIT, GROUP_TYPE, LINEAR_RELATION_TYPE, LOCATOR_TYPE, OWNER_TYPE, POINT_TYPE,
     SCOPE_TYPE, SELECTION_TYPE, TABLE_TYPE, TIMESTAMP_TYPE,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// Records of one constraint: the relation, its owner, and per side a group,
-/// a point-data record, and the selection of each.
 const CONSTRAINT_RECORDS: usize = 10;
-/// The relation codes of a linear relation record.
 const LINEAR_CODES: [u8; 3] = [3, 5, 6];
-/// The values of the flip word of a linear relation record.
 const FLIP_WORDS: [u32; 2] = [1, 2];
-/// The flip word of a flipped linear relation.
 const FLIPPED_WORD: u32 = 1;
-/// The identity flag of an operand locator.
 const IDENTITY_FLAG: u8 = 1;
-/// Length in bytes of a table entry: a marked scope reference, the zero
-/// flag byte, and a 4×4 matrix of f64 values.
 const ENTRY_LEN: usize = 11 + 1 + 16 * size_of::<f64>();
-/// The `direction` value of every point-data record of a constraint.
 const UNSET_DIRECTION: f64 = -1.0;
 
-/// Byte offsets of the references of a relation record.
 struct RelationOffsets {
     owner: usize,
     first_point: usize,
@@ -81,30 +71,21 @@ const ANGULAR: RelationOffsets = RelationOffsets {
 struct Reader<'a, 't> {
     source: View<'a>,
     records: &'t IndexedRecordOffsets,
-    types: &'t HashMap<u64, (&'t str, u32)>,
+    types: &'t crate::design::decode::meta::StreamTypes<'t>,
 }
 
-/// A point-data record read from its frame.
 struct PointRead {
     selection: u32,
-    /// The construction rule of the point.
     rule: u32,
-    /// The point in centimetres.
     position: [f64; 3],
-    /// The operation tables of the point's two locators.
     tables: [u32; 2],
-    /// The asset and context UUID bytes of the point's selection.
     identity: Vec<u8>,
 }
 
-/// One side of a constraint, with the tables its records name.
 struct Side {
     record: DesignGeometricSide,
-    /// The operation tables of the group's two locators and of the point's.
     group_tables: [u32; 2],
     point_tables: [u32; 2],
-    /// The asset and context UUID bytes of the group's selection and the
-    /// point's selection.
     group_identity: Vec<u8>,
     point_identity: Vec<u8>,
 }
@@ -112,20 +93,17 @@ struct Side {
 impl<'a> Reader<'a, '_> {
     fn has_type(&self, index: u32, guid: &str, version: u32) -> bool {
         self.types
-            .get(&u64::from(index))
+            .get(u64::from(index))
             .is_some_and(|(saved_guid, saved_version)| {
-                saved_guid.eq_ignore_ascii_case(guid) && *saved_version == version
+                saved_guid.eq_ignore_ascii_case(guid) && saved_version == version
             })
     }
 
-    /// The bytes of a record from its indexed header to its paired header.
     fn frame(&self, index: u32) -> Option<&'a [u8]> {
         let (start, paired) = self.records.frames(index).next()?;
         Some(self.source.child(start, paired)?.window())
     }
 
-    /// The bytes of a record that has no paired header, up to the next
-    /// indexed header.
     fn open_frame(&self, index: u32) -> Option<&'a [u8]> {
         let start = *self.records.offsets(index).first()?;
         let end = self
@@ -135,9 +113,8 @@ impl<'a> Reader<'a, '_> {
         Some(self.source.child(start, end)?.window())
     }
 
-    /// The operation table that an operand locator names.
     fn locator_table(&self, index: u32) -> Option<u32> {
-        let bytes = self.frame(index)?;
+        let bytes = self.open_frame(index)?;
         if !self.has_type(index, LOCATOR_TYPE, 5)
             || bytes.len() != locator::LEN
             || bytes.get(locator::IDENTITY_FLAG) != Some(&IDENTITY_FLAG)
@@ -148,7 +125,6 @@ impl<'a> Reader<'a, '_> {
         (table != 0 && self.has_type(table, TABLE_TYPE, 4)).then_some(table)
     }
 
-    /// The asset and context UUID bytes of a face-recipe selection.
     fn selection_identity(&self, index: u32) -> Option<Vec<u8>> {
         let bytes = self.frame(index)?;
         if !self.has_type(index, SELECTION_TYPE, 3) {
@@ -165,7 +141,6 @@ impl<'a> Reader<'a, '_> {
         Some([asset, context].concat())
     }
 
-    /// The selection and the two locator tables of a construction group.
     fn group(&self, index: u32) -> Option<(u32, [u32; 2], Vec<u8>)> {
         let bytes = self.frame(index)?;
         if !self.has_type(index, GROUP_TYPE, 1)
@@ -182,8 +157,6 @@ impl<'a> Reader<'a, '_> {
         Some((selection, tables, self.selection_identity(selection)?))
     }
 
-    /// The position, rule, selection, and locator tables of a point-data
-    /// record.
     fn point(&self, index: u32) -> Option<PointRead> {
         let bytes = self.frame(index)?;
         if !self.has_type(index, POINT_TYPE, 3)
@@ -236,7 +209,6 @@ impl<'a> Reader<'a, '_> {
         })
     }
 
-    /// One constraint, with the locators and tables of its two operands.
     fn constraint(
         &self,
         relation: u32,
@@ -305,7 +277,6 @@ impl<'a> Reader<'a, '_> {
         ))
     }
 
-    /// The pose that an operation table stores for `scope_index`.
     fn pose(&self, table: u32, scope_index: u32) -> Option<[[f64; 4]; 4]> {
         let bytes = self.open_frame(table)?;
         let mut found = None;
@@ -330,7 +301,7 @@ pub(super) fn read(
     source: View<'_>,
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignGeometricRelationship> {
     let reader = Reader {
         source,
@@ -370,7 +341,6 @@ pub(super) fn read(
     {
         return None;
     }
-    // The ten records of each constraint account for every table member once.
     let claimed = constraints
         .iter()
         .flat_map(|constraint| {

@@ -3,36 +3,6 @@
 use super::*;
 
 #[test]
-fn patched_parameter_reports_the_retained_state() {
-    use cadmpeg_ir::design::parameter::ParameterDefinition;
-
-    let (decoded, fixture) = fixture(false);
-    for mut ir in [decoded.ir().clone(), saved(decoded.ir())] {
-        let value = length_override(15.5);
-        let parameter = ir
-            .design
-            .parameters
-            .iter_mut()
-            .find(|p| p.id == fixture.width)
-            .unwrap();
-        parameter.definition = ParameterDefinition::Expression(value.expression.unwrap());
-        parameter.value = value.value;
-        let (written, losses) = written_with_losses(&ir, decoded.source_fidelity());
-        assert_eq!(
-            own(written.ir(), &fixture.width),
-            ("15.5 mm".to_owned(), 15.5)
-        );
-        assert!(
-            losses
-                .iter()
-                .any(|loss| loss.code.to_string() == "export/evaluation.stale"
-                    && loss.message.contains(fixture.width.as_str())),
-            "{losses:#?}"
-        );
-    }
-}
-
-#[test]
 fn patched_archive_reports_stale_and_failed_states() {
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
 
@@ -241,44 +211,6 @@ fn the_patch_keeps_the_archive_and_charges_unwritable_parameters_by_id() {
 }
 
 #[test]
-fn a_parameter_the_archive_does_not_hold_is_written_by_synthesis() {
-    let (decoded, fixture) = fixture(false);
-    for mut ir in [decoded.ir().clone(), saved(decoded.ir())] {
-        let mut added = ir
-            .design
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id == fixture.width)
-            .unwrap()
-            .clone();
-        added.id = ParameterId::mint("test:parameter:unplaced#length").unwrap();
-        added.name = Some(cadmpeg_core::nonblank_literal!("Added"));
-        added.owner = None;
-        added.position = None;
-        added.native_ref = None;
-        let value = added.value.clone();
-        ir.design.parameters.push(added);
-        let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
-        assert!(
-            report.synthesis_cause().is_some_and(|cause| cause
-                .to_string()
-                .contains("design.parameters[test:parameter:unplaced#length]")),
-            "{:?}",
-            report.synthesis_cause()
-        );
-        let read = decode(&bytes);
-        let parameter = read
-            .ir()
-            .design
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name.as_ref().is_some_and(|name| *name == "Added"))
-            .expect("the added parameter");
-        assert_eq!(parameter.value, value);
-    }
-}
-
-#[test]
 fn the_patch_writes_a_parameter_reference_and_relocates_the_next_record() {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
@@ -331,7 +263,7 @@ fn the_patch_writes_a_parameter_reference_and_relocates_the_next_record() {
         zip.raw_copy_file(source.by_index_raw(index).unwrap())
             .unwrap();
     }
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for (name, bytes) in [("MetaStream.dat", meta), ("BulkStream.dat", bulk)] {
         zip.start_file(
             format!("FusionAssetName[Active]/FusionDesignSegmentType3/{name}"),

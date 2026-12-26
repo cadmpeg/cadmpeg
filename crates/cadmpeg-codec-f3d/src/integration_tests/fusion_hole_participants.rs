@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A CC0 Fusion API save of a Hole whose participant bodies were changed after
+//! the Hole was made.
+
+use serde_json::Value;
+
+use crate::test_support::design_facts::{
+    feature, operation, pick_records, resolved_bodies, rows, wire,
+};
+
+fn owner<'a>(ir: &'a Value, list: &str, id: &Value, field: &str) -> &'a Value {
+    let record = rows(&ir["geometry"][list])
+        .iter()
+        .find(|record| record["id"] == *id)
+        .unwrap_or_else(|| panic!("{list} {id}"));
+    &record[field]
+}
+
+fn face_count(ir: &Value, body: &str) -> usize {
+    rows(&ir["geometry"]["faces"])
+        .iter()
+        .filter(|face| {
+            let region = owner(ir, "shells", &face["shell"], "region");
+            owner(ir, "regions", region, "body") == body
+        })
+        .count()
+}
+
+#[test]
+fn a_role_0x8_group_names_the_chosen_bodies_of_a_hole() {
+    let result = super::corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/hole_participants_edited.f3d"
+    ));
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let ir = wire(result.ir());
+    let targets = &operation(feature(&ir, "Hole1"), "hole")["targets"];
+    assert_eq!(targets["kind"], "selected", "{targets}");
+    assert_eq!(targets["at"]["kind"], "input", "{targets}");
+
+    let members = pick_records(targets);
+    let mut groups = native
+        .design_construction_operand_groups
+        .iter()
+        .filter(|group| {
+            let listed = group.members().iter().map(|member| u64::from(member.value));
+            listed.eq(members.iter().flatten().copied())
+        });
+    let group = groups.next().expect("the group of the targets");
+    assert!(groups.next().is_none(), "one group of the targets");
+    assert_eq!(
+        group.role(),
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B
+    );
+
+    let faces = resolved_bodies(targets)
+        .iter()
+        .map(|body| face_count(&ir, body))
+        .collect::<Vec<_>>();
+    assert_eq!(faces, [7, 8, 6]);
+}

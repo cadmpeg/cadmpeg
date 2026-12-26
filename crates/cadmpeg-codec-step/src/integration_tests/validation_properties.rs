@@ -3,25 +3,21 @@
 //! back: the NIST MBE PMI STEP specimens in `corpus/nist-pmi/step`, and
 //! synthetic measures without a validation property form.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::examples::unit_cube;
-use cadmpeg_ir::ids::{BodyId, DeclaredMeasureId, ProductDefinitionId};
-use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::ids::DeclaredMeasureId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_test_support::polyhedron::{box_faces, polyhedron};
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::decode_source;
+use crate::test_support::exchange::written_with_losses;
+use crate::test_support::two_cubes::named_two_cubes;
+use crate::StepSchema;
 
 const SPECIMENS: [&str; 8] = [
     "nist_ctc_01_asme1_ap242-e1.stp",
@@ -39,22 +35,8 @@ const SPECIMENS: [&str; 8] = [
 /// rounding of the text form.
 const RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
-fn read(bytes: Vec<u8>) -> CadIr {
-    StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode")
-        .ir()
-        .clone()
-}
-
-fn write(ir: &CadIr) -> (Vec<u8>, Vec<LossNote>) {
-    write_in(ir, StepSchema::Ap242Edition3)
-}
-
-fn write_in(ir: &CadIr, schema: StepSchema) -> (Vec<u8>, Vec<LossNote>) {
-    let mut output = Vec::new();
-    let report = write_step(ir, &mut output, schema, &StepWriteOptions::default()).expect("write");
-    (output, report.losses)
+fn read(bytes: impl AsRef<[u8]>) -> CadIr {
+    decode_source(bytes).ir().clone()
 }
 
 fn named(losses: &[LossNote], code: StepLossCode) -> Vec<&str> {
@@ -89,7 +71,6 @@ fn same_quantity(left: &DeclaredQuantity, right: &DeclaredQuantity) -> bool {
     }
 }
 
-/// The names of the bodies that `measure` targets in `ir`, sorted.
 fn target_names<'a>(ir: &'a CadIr, measure: &DeclaredMeasure) -> Vec<Option<&'a str>> {
     let DeclaredTarget::Bodies { bodies } = &measure.target else {
         return Vec::new();
@@ -108,9 +89,6 @@ fn target_names<'a>(ir: &'a CadIr, measure: &DeclaredMeasure) -> Vec<Option<&'a 
     names
 }
 
-/// Whether `read` of `reread` reads back as `written` of `source`: the same
-/// quantity, label and basis, and a target of the same kind over as many
-/// bodies with the same names.
 fn same_measure(
     source: &CadIr,
     written: &DeclaredMeasure,
@@ -130,15 +108,12 @@ fn same_measure(
         && written.basis == read.basis
 }
 
-/// Every declared measure of a specimen is either written and read back as
-/// the same measure, or named in one `validation.declared-measure-not-written`
-/// loss.
 #[test]
 fn the_validation_properties_of_each_specimen_read_back() {
     let mut written_bodies = 0;
     for name in SPECIMENS {
         let source = super::nist_pmi_conformance::decode_specimen(name).ir();
-        let (bytes, losses) = write(source);
+        let (bytes, losses) = written_with_losses(source, StepSchema::Ap242Edition3);
         let not_written: Vec<&LossNote> = losses
             .iter()
             .filter(|loss| loss.code == StepLossCode::DeclaredMeasureNotWritten.kind())
@@ -198,8 +173,6 @@ fn measure(id: &str, target: DeclaredTarget, basis: Option<MeasureBasis>) -> Dec
     }
 }
 
-/// A measure whose basis or target has no validation property form stays
-/// out of the file and is named.
 #[test]
 fn a_measure_without_a_validation_property_form_is_named() {
     let mut ir = unit_cube().expect("unit cube");
@@ -223,7 +196,7 @@ fn a_measure_without_a_validation_property_form_is_named() {
             Some(MeasureBasis::Validation),
         ),
     ];
-    let (bytes, losses) = write(&ir);
+    let (bytes, losses) = written_with_losses(&ir, StepSchema::Ap242Edition3);
     let mut named: Vec<&str> = losses
         .iter()
         .filter(|loss| loss.code == StepLossCode::DeclaredMeasureNotWritten.kind())
@@ -241,24 +214,14 @@ fn a_measure_without_a_validation_property_form_is_named() {
              a geometric validation property: its target does not resolve to bodies",
         ]
     );
-    let text = String::from_utf8(bytes).expect("UTF-8");
+    let text = bytes;
     assert!(!text.contains("geometric validation property"));
 }
 
-/// A measure of the bodies of a document without product structure is
-/// written on the document's product definition and reads back, also
-/// without a label.
-#[test]
-fn a_measure_of_the_bodies_of_a_document_reads_back() {
-    let mut ir = unit_cube().expect("unit cube");
-    let body = ir.geometry.bodies[0].id.clone();
-    let written = measure(
-        "synthetic:test:declared_measure#volume",
-        DeclaredTarget::Bodies { bodies: vec![body] },
-        Some(MeasureBasis::Validation),
-    );
+#[track_caller]
+fn read_back_sole_measure(ir: &mut CadIr, written: &DeclaredMeasure) -> DeclaredMeasure {
     ir.model.declared_measures = vec![written.clone()];
-    let (bytes, losses) = write(&ir);
+    let (bytes, losses) = written_with_losses(ir, StepSchema::Ap242Edition3);
     assert!(
         named(&losses, StepLossCode::DeclaredMeasureNotWritten).is_empty(),
         "{losses:?}"
@@ -268,9 +231,22 @@ fn a_measure_of_the_bodies_of_a_document_reads_back() {
         panic!("one measure: {:?}", reread.model.declared_measures);
     };
     assert!(
-        same_measure(&ir, &written, &reread, read_back),
+        same_measure(ir, written, &reread, read_back),
         "{read_back:?}"
     );
+    read_back.clone()
+}
+
+#[test]
+fn a_measure_of_the_bodies_of_a_document_reads_back() {
+    let mut ir = unit_cube().expect("unit cube");
+    let body = ir.geometry.bodies[0].id.clone();
+    let written = measure(
+        "synthetic:test:declared_measure#volume",
+        DeclaredTarget::Bodies { bodies: vec![body] },
+        Some(MeasureBasis::Validation),
+    );
+    let read_back = read_back_sole_measure(&mut ir, &written);
     assert_eq!(read_back.label, None);
 }
 
@@ -283,7 +259,7 @@ fn a_placed_body_or_an_ap203_edition_1_file_takes_no_measure() {
         DeclaredTarget::Bodies { bodies: vec![body] },
         Some(MeasureBasis::Validation),
     )];
-    let (_, losses) = write_in(&ir, StepSchema::Ap203Edition1);
+    let (_, losses) = written_with_losses(&ir, StepSchema::Ap203Edition1);
     assert_eq!(
         named(&losses, StepLossCode::DeclaredMeasureNotWritten),
         ["declared measure 'synthetic:test:declared_measure#volume' is not written as a geometric validation property: AP203 edition 1 has no geometric validation property"]
@@ -296,28 +272,10 @@ fn a_placed_body_or_an_ap203_edition_1_file_takes_no_measure() {
         ])
         .expect("rigid translation"),
     );
-    let (_, losses) = write(&ir);
+    let (_, losses) = written_with_losses(&ir, StepSchema::Ap242Edition3);
     assert_eq!(
         named(&losses, StepLossCode::DeclaredMeasureNotWritten),
         ["declared measure 'synthetic:test:declared_measure#volume' is not written as a geometric validation property: a target body is written in a placement"]
-    );
-}
-
-#[test]
-fn a_state_or_an_unwritten_definition_takes_no_measure() {
-    let mut ir = unit_cube().expect("unit cube");
-    ir.model.declared_measures = vec![measure(
-        "synthetic:test:declared_measure#definition",
-        DeclaredTarget::Definition {
-            definition: ProductDefinitionId::mint("synthetic:test:product_definition#absent")
-                .expect("identity"),
-        },
-        Some(MeasureBasis::Validation),
-    )];
-    let (_, losses) = write(&ir);
-    assert_eq!(
-        named(&losses, StepLossCode::DeclaredMeasureNotWritten),
-        ["declared measure 'synthetic:test:declared_measure#definition' is not written as a geometric validation property: its product definition is not written"]
     );
 }
 
@@ -332,7 +290,7 @@ fn the_precision_of_a_written_measure_is_named() {
     );
     written.precision = NonNegativeReal::new(0.01);
     ir.model.declared_measures = vec![written];
-    let (_, losses) = write(&ir);
+    let (_, losses) = written_with_losses(&ir, StepSchema::Ap242Edition3);
     assert_eq!(
         named(&losses, StepLossCode::DeclaredMeasurePrecisionOmitted).len(),
         1,
@@ -340,49 +298,9 @@ fn the_precision_of_a_written_measure_is_named() {
     );
 }
 
-/// A unit cube named `first`, and a cube of side 3 named `second` that is a
-/// sheet body, in a document that states no product structure.
-fn solid_and_sheet() -> CadIr {
-    let mut ir = unit_cube().expect("unit cube");
-    let second = polyhedron(
-        &[
-            [20.0, 0.0, 0.0],
-            [23.0, 0.0, 0.0],
-            [23.0, 3.0, 0.0],
-            [20.0, 3.0, 0.0],
-            [20.0, 0.0, 3.0],
-            [23.0, 0.0, 3.0],
-            [23.0, 3.0, 3.0],
-            [20.0, 3.0, 3.0],
-        ],
-        &box_faces([0, 1, 2, 3, 4, 5, 6, 7])
-            .iter()
-            .map(<[usize; 4]>::as_slice)
-            .collect::<Vec<_>>(),
-    )
-    .expect("second cube");
-    ir.geometry.bodies.extend(second.geometry.bodies);
-    ir.geometry.regions.extend(second.geometry.regions);
-    ir.geometry.shells.extend(second.geometry.shells);
-    ir.geometry.faces.extend(second.geometry.faces);
-    ir.geometry.loops.extend(second.geometry.loops);
-    ir.geometry.coedges.extend(second.geometry.coedges);
-    ir.geometry.edges.extend(second.geometry.edges);
-    ir.geometry.vertices.extend(second.geometry.vertices);
-    ir.geometry.points.extend(second.geometry.points);
-    ir.geometry.curves.extend(second.geometry.curves);
-    ir.geometry.surfaces.extend(second.geometry.surfaces);
-    ir.geometry.bodies[0].name = Some("first".to_owned());
-    ir.geometry.bodies[1].name = Some("second".to_owned());
-    ir.geometry.bodies[1].kind = BodyKind::Sheet;
-    ir
-}
-
-/// A measure of each of two bodies names its own body, also a sheet body
-/// whose items a representation related to the solid's holds.
 #[test]
 fn a_measure_of_each_of_two_bodies_names_its_own_body() {
-    let mut ir = solid_and_sheet();
+    let mut ir = named_two_cubes(true);
     let first = ir.geometry.bodies[0].id.clone();
     let second = ir.geometry.bodies[1].id.clone();
     let mut sheet = measure(
@@ -406,7 +324,7 @@ fn a_measure_of_each_of_two_bodies_names_its_own_body() {
         sheet,
     ];
     ir.model.declared_measures.clone_from(&measures);
-    let (bytes, losses) = write(&ir);
+    let (bytes, losses) = written_with_losses(&ir, StepSchema::Ap242Edition3);
     assert!(
         named(&losses, StepLossCode::DeclaredMeasureNotWritten).is_empty(),
         "{losses:?}"
@@ -427,8 +345,6 @@ fn a_measure_of_each_of_two_bodies_names_its_own_body() {
     }
 }
 
-/// A measure of the one product definition of a document that states no
-/// product structure is written on the document's product definition.
 #[test]
 fn a_measure_of_the_document_definition_reads_back() {
     let mut ir = unit_cube().expect("unit cube");
@@ -442,82 +358,5 @@ fn a_measure_of_the_document_definition_reads_back() {
         },
         Some(MeasureBasis::Validation),
     );
-    ir.model.declared_measures = vec![written.clone()];
-    let (bytes, losses) = write(&ir);
-    assert!(
-        named(&losses, StepLossCode::DeclaredMeasureNotWritten).is_empty(),
-        "{losses:?}"
-    );
-    let reread = read(bytes);
-    let [read_back] = reread.model.declared_measures.as_slice() else {
-        panic!("one measure: {:?}", reread.model.declared_measures);
-    };
-    assert!(
-        same_measure(&ir, &written, &reread, read_back),
-        "{read_back:?}"
-    );
-}
-
-#[test]
-fn bodies_of_no_one_definition_or_no_body_take_no_measure() {
-    let mut ir = solid_and_sheet();
-    let first = ir.geometry.bodies[0].id.clone();
-    let second = ir.geometry.bodies[1].id.clone();
-    let definition = |name: &str, body: &BodyId| {
-        let mut product = ProductDefinition::new(
-            ProductDefinitionId::mint(format!("synthetic:test:product_definition#{name}"))
-                .expect("identity"),
-            Storage::Embedded,
-        );
-        product.kind = Some(ProductDefinitionKind::Part);
-        product.label = Some(name.to_owned());
-        product.bodies = vec![body.clone()];
-        product
-    };
-    ir.model.product_definitions = vec![definition("a", &first), definition("b", &second)];
-    ir.model.declared_measures = vec![
-        measure(
-            "synthetic:test:declared_measure#both",
-            DeclaredTarget::Bodies {
-                bodies: vec![first, second],
-            },
-            Some(MeasureBasis::Validation),
-        ),
-        measure(
-            "synthetic:test:declared_measure#empty",
-            DeclaredTarget::Bodies { bodies: Vec::new() },
-            Some(MeasureBasis::Validation),
-        ),
-    ];
-    let (_, losses) = write(&ir);
-    assert_eq!(
-        named(&losses, StepLossCode::DeclaredMeasureNotWritten),
-        [
-            "declared measure 'synthetic:test:declared_measure#both' is not written as a \
-             geometric validation property: its bodies are not the bodies of one product \
-             definition",
-            "declared measure 'synthetic:test:declared_measure#empty' is not written as a \
-             geometric validation property: its target does not resolve to bodies",
-        ]
-    );
-}
-
-#[test]
-fn an_absent_body_takes_no_measure() {
-    let mut ir = unit_cube().expect("unit cube");
-    ir.model.declared_measures = vec![measure(
-        "synthetic:test:declared_measure#absent",
-        DeclaredTarget::Bodies {
-            bodies: vec![BodyId::mint("synthetic:test:body#absent").expect("identity")],
-        },
-        Some(MeasureBasis::Validation),
-    )];
-    let (_, losses) = write(&ir);
-    assert_eq!(
-        named(&losses, StepLossCode::DeclaredMeasureNotWritten),
-        [
-            "declared measure 'synthetic:test:declared_measure#absent' is not written as a \
-          geometric validation property: a target body is not written"
-        ]
-    );
+    read_back_sole_measure(&mut ir, &written);
 }

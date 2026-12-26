@@ -1,48 +1,35 @@
+use super::{local_sys_value, one_parameter_record};
 use crate::decode::surfaces::prototypes::prototype_local_frame;
-use crate::surface::{
-    SurfaceNamedParameter, SurfaceNamedValue, SurfacePrototypeFamily, SurfacePrototypeRecord,
-};
+use crate::surface::{SurfaceNamedValue, SurfacePrototypeFamily, SurfacePrototypeRecord};
 
 fn record(values: [f64; 12]) -> SurfacePrototypeRecord {
-    SurfacePrototypeRecord {
-        family: SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
-        parameters: vec![SurfaceNamedParameter {
-            name: "local_sys".to_string(),
-            value: SurfaceNamedValue::ScalarArray({
-                let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
-                    .expect("valid scalar array");
-                array
-                    .fill_values(values.into_iter().map(Some).collect())
-                    .expect("matching scalar extent");
-                array
-            }),
-            body: Vec::new(),
-            offset: 0,
-            value_offset: 0,
-        }],
-        offset: 0,
-    }
+    one_parameter_record(
+        SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
+        "local_sys",
+        local_sys_value(values.into_iter().map(Some).collect()),
+    )
 }
 
 fn tabulated_cylinder_record(values: Vec<Option<f64>>) -> SurfacePrototypeRecord {
-    SurfacePrototypeRecord {
-        family: SurfacePrototypeFamily::Extrusion(
-            crate::surface::ExtrusionLabel::TabulatedCylinder,
-        ),
-        parameters: vec![SurfaceNamedParameter {
-            name: "local_sys".to_string(),
-            value: SurfaceNamedValue::ScalarArray({
-                let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
-                    .expect("valid scalar array");
-                array.fill_values(values).expect("matching scalar extent");
-                array
-            }),
-            body: Vec::new(),
-            offset: 0,
-            value_offset: 0,
-        }],
-        offset: 0,
-    }
+    one_parameter_record(
+        SurfacePrototypeFamily::Extrusion(crate::surface::ExtrusionLabel::TabulatedCylinder),
+        "local_sys",
+        local_sys_value(values),
+    )
+}
+
+#[track_caller]
+fn assert_analytic_frame(
+    record: &SurfacePrototypeRecord,
+    expected: ([f64; 3], [f64; 3], [f64; 3]),
+) {
+    let mut losses = Vec::new();
+    let frame = crate::decode::with_service_context(|ctx| {
+        super::super::prototype_analytic_local_frame(ctx, record, 7, &mut losses)
+    })
+    .expect("bounded prototype frame");
+    assert_eq!(frame, Some(expected));
+    assert!(losses.is_empty());
 }
 
 #[test]
@@ -133,16 +120,10 @@ fn compact_cylinder_matrix_columns_override_generic_support_slot_guesses() {
     cylinder.parameters[0].body = vec![
         0xf9, 4, 3, 0x18, 0x10, 0x18, 0x0f, 0x18, 0xe6, 0x0f, 0x2f, 0, 0, 0x2f, 8, 0, 0x2f, 0x10, 0,
     ];
-    let mut losses = Vec::new();
-    let frame = crate::decode::with_service_context(|ctx| {
-        super::super::prototype_analytic_local_frame(ctx, &cylinder, 7, &mut losses)
-    })
-    .expect("bounded cylinder matrix");
-    assert_eq!(
-        frame,
-        Some(([2.0, 3.0, 4.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]))
+    assert_analytic_frame(
+        &cylinder,
+        ([2.0, 3.0, 4.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
     );
-    assert!(losses.is_empty());
 }
 
 #[test]
@@ -152,14 +133,44 @@ fn torus_general_rotation_matrix_uses_column_frame() {
     torus.parameters[0].body = vec![
         0xf9, 4, 3, 0x0f, 0x18, 0xe4, 0x18, 0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18,
     ];
-    let mut losses = Vec::new();
-    let frame = crate::decode::with_service_context(|ctx| {
-        super::super::prototype_analytic_local_frame(ctx, &torus, 7, &mut losses)
-    })
-    .expect("bounded torus matrix");
-    assert_eq!(
-        frame,
-        Some(([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]))
+    assert_analytic_frame(&torus, ([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn named_torus_prototype_decodes_positive_dict_head_local_system() {
+    let small = f64::from_be_bytes([0x3f, 0xc4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    let cos_s = (1.0 - small * small).sqrt();
+    let mut body = vec![0xf9, 4, 3];
+    let push_f64 = |out: &mut Vec<u8>, value: f64| {
+        if value == 1.0 {
+            out.push(0x0f);
+        } else {
+            let bytes = value.to_be_bytes();
+            let prefix = match bytes[0] {
+                0x3f => 0x28,
+                0x40 => 0x2d,
+                0xbf => 0x41,
+                other => panic!("unexpected test float high byte {other:#x}"),
+            };
+            out.push(prefix);
+            out.extend_from_slice(&bytes[1..]);
+        }
+    };
+    push_f64(&mut body, cos_s);
+    push_f64(&mut body, -small);
+    body.push(0x18);
+    body.extend_from_slice(&[0x52, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    push_f64(&mut body, cos_s);
+    body.extend_from_slice(&[0x18, 0x18, 0x18, 0x0f]);
+    push_f64(&mut body, 1.0);
+    push_f64(&mut body, 2.0);
+    push_f64(&mut body, 3.0);
+
+    let mut torus = record([0.0; 12]);
+    torus.parameters[0].value = SurfaceNamedValue::Opaque(Vec::new());
+    torus.parameters[0].body = body;
+    assert_analytic_frame(
+        &torus,
+        ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0], [cos_s, small, 0.0]),
     );
-    assert!(losses.is_empty());
 }

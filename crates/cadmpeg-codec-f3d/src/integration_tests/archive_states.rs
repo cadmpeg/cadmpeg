@@ -23,7 +23,6 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .expect("decode the fixture")
 }
 
-/// The Combine assumption losses of `result`.
 fn combine_assumptions(result: &DecodeResult) -> Vec<&LossNote> {
     let codes = [
         F3dLossCode::FeatureCombineKeptToolsJoinAssumed.kind(),
@@ -83,8 +82,6 @@ fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
     }
 }
 
-/// `features` with the entities each pick resolves to removed, since those
-/// are entities of the stored states.
 fn unbound(features: &[Feature]) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
         match value {
@@ -104,8 +101,6 @@ fn unbound(features: &[Feature]) -> serde_json::Value {
     value
 }
 
-/// Whether `bytes` decodes under `ceiling` decompressed bytes in total, with
-/// `decode`.
 fn decodes_within(
     bytes: &[u8],
     ceiling: u64,
@@ -123,9 +118,6 @@ fn decodes_within(
     }
 }
 
-/// The least total of decompressed bytes under which `bytes` decodes. The
-/// decode of the codec and of the archive session agree at that ceiling and
-/// below it.
 fn least_decompression(bytes: &[u8]) -> u64 {
     let codec =
         |reader: &mut Cursor<&[u8]>, options: &DecodeOptions| F3dCodec.decode(reader, options);
@@ -150,27 +142,40 @@ fn least_decompression(bytes: &[u8]) -> u64 {
     decoded
 }
 
-/// The open of the archive expands and scans the root, and the composition
-/// expands and scans it again for the walk of its states.
 #[test]
 fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
     let alone = least_decompression(document);
     let archived = least_decompression(&deflated_archive("root.f3d", &[("root.f3d", document)]));
-    let scanned = {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(document, &arena, &policy).unwrap();
-        charged_at(ResourceDimension::DecompressedBytes, "expand_write", || {
-            crate::container::scan_member(&ctx, root, "root.f3d").map(|_| ())
-        })
-        .1
-    };
+    let scan_cost =
+        |scan: &dyn Fn(&DecodeContext<'_>, &DecodeArena, cadmpeg_core::decode::View<'_>)| {
+            let arena = DecodeArena::new();
+            let expand_arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(document, &arena, &policy).unwrap();
+            charged_at(ResourceDimension::DecompressedBytes, "expand_write", || {
+                scan(&ctx, &expand_arena, root);
+            })
+            .1
+        };
+    let full_scanned = scan_cost(&|ctx, _, root| {
+        crate::container::scan_member(ctx, root, "root.f3d").unwrap();
+    });
+    let metadata_scanned = scan_cost(&|ctx, _, root| {
+        crate::container::scan_member_metadata(ctx, root, "root.f3d").unwrap();
+    });
+    let history_scanned = scan_cost(&|ctx, expand_arena, root| {
+        crate::container::scan_member_history_breps(ctx, expand_arena, root, "root.f3d", 1)
+            .unwrap();
+    });
     let expanded = u64::try_from(document.len()).unwrap();
-    assert!(scanned > 0);
+    assert!(full_scanned > 0);
+    assert!(metadata_scanned > 0);
+    assert!(history_scanned > 0);
+    let expected = alone - full_scanned + metadata_scanned + history_scanned + 2 * expanded;
     assert!(
-        archived >= alone + scanned + 2 * expanded,
-        "{archived} < {alone} + {scanned} + 2 * {expanded}"
+        archived >= expected,
+        "{archived} < {alone} - {full_scanned} + {metadata_scanned} + {history_scanned} + 2 * {expanded}"
     );
 }
 
@@ -227,8 +232,6 @@ fn an_archive_member_states_the_evaluation_chain_that_its_document_states_alone(
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
-/// The root component of a member is the definition that its archive states
-/// for the member, and owns the bodies that its timeline consumed.
 #[test]
 fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
     const MEMBER: &str = "ac2fc58b-0603-450c-92c1-0229de7d6590.f3d";
@@ -279,7 +282,6 @@ fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
         .any(|loss| loss.code == F3dLossCode::HistoryStateBodyOmitted.kind()));
 }
 
-/// `evaluation` as a JSON value, with its scope set to `definition`.
 fn evaluation_value(
     evaluation: &cadmpeg_ir::design::evaluation::Evaluation,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
@@ -289,15 +291,10 @@ fn evaluation_value(
     cadmpeg_core::serde_erase::json::to_value(&evaluation).expect("serialize the evaluation")
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `part.f3d`.
 fn prefixed(value: &serde_json::Value) -> serde_json::Value {
     in_member(value, "part.f3d", &[])
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `member`, or the identity that `stated` pairs
-/// with it.
 fn in_member(
     value: &serde_json::Value,
     member: &str,
@@ -324,4 +321,66 @@ fn in_member(
             .collect(),
         other => other.clone(),
     }
+}
+
+fn held(result: &DecodeResult) -> Vec<LossNote> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::HistoryStateHeld.kind())
+        .cloned()
+        .collect()
+}
+
+const PROVEN: &[u8] = include_bytes!("../../../../corpus/f3d/occurrence_creation_placements.f3d");
+const UNPROVEN: &[u8] = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
+
+/// The items of the first document before its first body start at a state that
+/// holds none. The items of the second one stay unproven.
+#[test]
+fn an_archive_proves_the_held_states_that_its_documents_prove_alone() {
+    let root = crate::test_support::assembly_fixture::f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[("part.f3d", crate::test_support::assembly_fixture::XREF_ROLE)],
+    );
+    for (document, losses) in [(PROVEN, 0), (UNPROVEN, 1)] {
+        let alone = held(&decode(document));
+        assert_eq!(alone.len(), losses, "{alone:#?}");
+        let archived = decode(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        assert_eq!(held(&archived), alone);
+        let placed = decode(&f3z_archive(
+            "root.f3d",
+            &[("root.f3d", &root), ("part.f3d", document)],
+        ));
+        assert!(!placed.ir().design.evaluations.is_empty());
+        assert_eq!(held(&placed).len(), losses);
+    }
+}
+
+/// A BREP entry whose header does not parse can hold a history with the same
+/// state ids.
+#[test]
+fn a_document_with_an_unread_history_proves_no_held_state() {
+    let mut archive = zip::ZipArchive::new(Cursor::new(PROVEN)).expect("the corpus archive");
+    let name = archive
+        .file_names()
+        .find(|name| name.ends_with(".smb"))
+        .expect("a snapshot blob")
+        .to_owned();
+    let mut bytes = Vec::new();
+    archive
+        .by_name(&name)
+        .expect("the blob")
+        .read_to_end(&mut bytes)
+        .expect("its bytes");
+    bytes[0] ^= 1;
+    let damaged = super::configuration_wire::replaced(PROVEN, &name, &bytes);
+    let (read, unread) = (decode(PROVEN), decode(&damaged));
+    assert_eq!(
+        read.ir().design.evaluations.len(),
+        unread.ir().design.evaluations.len()
+    );
+    assert_eq!((held(&read).len(), held(&unread).len()), (0, 1));
 }

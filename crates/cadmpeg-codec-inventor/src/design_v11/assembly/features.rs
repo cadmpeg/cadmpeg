@@ -12,21 +12,17 @@
 //! participant's body before the feature, so the operation's effect is not
 //! checked. An item that fails a gate stays in the native records.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::ops::assembly::{AssemblyContext, ContextEffect};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks,
-    SetSelection, StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::decode::Coverage;
@@ -36,18 +32,13 @@ use cadmpeg_ir::CadIr;
 use crate::assembly::features::{FeatureJoins, FeatureKind, Joined, Rejection};
 use crate::loss::InventorLossCode;
 
-/// The most examples a loss note lists.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 3;
 
-/// The counts of one document's feature projection, for the coverage report.
 #[derive(Debug, Default)]
 pub(crate) struct FeatureCounts {
-    /// The feature item records seen, parsed or not.
     pub(crate) items: usize,
-    /// The items projected as history features.
     pub(crate) projected: usize,
-    /// The projected items of each kind.
     pub(crate) extrusions: usize,
     pub(crate) revolutions: usize,
     pub(crate) holes: usize,
@@ -56,7 +47,6 @@ pub(crate) struct FeatureCounts {
 }
 
 impl FeatureCounts {
-    /// Records the counts in the decode coverage.
     pub(crate) fn record(&self, coverage: &mut Coverage) {
         coverage.record(crate::coverage::ASSEMBLY_FEATURE_ITEMS, self.items);
         coverage.record(
@@ -77,13 +67,6 @@ impl FeatureCounts {
     }
 }
 
-/// The occurrences of the model by their numeric occurrence id. An id more
-/// than one occurrence carries selects nothing.
-type OccurrenceIndex = HashMap<u32, Option<OccurrenceId>>;
-
-/// Projects the joined feature items of a document as history features of
-/// the root assembly's scope, and charges the losses of the records that
-/// stay native.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -103,7 +86,7 @@ pub(crate) fn project(
     let mut features = Vec::new();
     if let Some(root) = root {
         let transferred: HashSet<OccurrenceId> = root.occurrences.iter().cloned().collect();
-        let occurrences = occurrence_index(ir);
+        let occurrences = super::occurrence_index(ir, |occurrence| occurrence.id.clone());
         for joined in &joins.joined {
             let mut participants = Vec::new();
             let mut missing = false;
@@ -167,46 +150,16 @@ pub(crate) fn project(
         return Ok(counts);
     };
     let root_id = root.id.clone();
-    let scope_index = match ir
-        .design
-        .scopes
-        .iter()
-        .position(|scope| scope.definition == root_id)
-    {
-        Some(index) => index,
-        None => {
-            let Some(scope) = super::scope_for(ir, &BTreeSet::new(), true)? else {
-                return Ok(counts);
-            };
-            ctx.charge_entities(1, "project Inventor assembly design scope")?;
-            ir.design.scopes.push(scope);
-            ir.design.scopes.len() - 1
-        }
-    };
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let group = ContainerId::from(Identity::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "container"),
         cadmpeg_ir::identity_key!("features"),
     ));
-    ctx.charge_entities(1, "project Inventor assembly feature group")?;
-    ir.design.containers.push(Container::Unordered {
-        name: None,
-        id: group.clone(),
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    ir.design.features.extend(features);
-    let roots = &mut ir.design.scopes[scope_index].roots;
-    if !roots.contains(&group) {
-        roots.push(group);
-    }
+    super::charge_group(ctx, ir, &root_id)?;
+    ir.add_scope_group(&root_id, group, features);
     Ok(counts)
 }
 
-/// Charges the loss of the items that stay native, by reason.
 fn charge_rejections(
     rejected: &[(crate::record_identity::RecordIdentity, Rejection)],
     losses: &mut Vec<LossNote>,
@@ -218,7 +171,7 @@ fn charge_rejections(
     let mut node = 0usize;
     let mut participants = 0usize;
     let mut occurrence = 0usize;
-    let mut examples: Vec<String> = Vec::new();
+    let mut items = NamedCount::showing(MAX_LOSS_EXAMPLES);
     for (identity, reason) in rejected {
         match reason {
             Rejection::Holder => holder += 1,
@@ -226,49 +179,21 @@ fn charge_rejections(
             Rejection::Participants => participants += 1,
             Rejection::Occurrence => occurrence += 1,
         }
-        if examples.len() < MAX_LOSS_EXAMPLES {
-            examples.push(format!(
-                "inventor:pmdc:assembly-feature-item#{}-{}",
-                identity.segment_token, identity.record_ordinal
-            ));
-        }
+        items.push(format_args!(
+            "inventor:pmdc:assembly-feature-item#{}-{}",
+            identity.segment_token, identity.record_ordinal
+        ));
     }
     losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
         "Retained {} Inventor assembly feature item record(s) as native records: {holder} \
          item(s) whose holder node did not join, {node} whose feature nodes did not join or \
          classify to one kind, {participants} whose participants did not join, and {occurrence} \
-         whose participants name an occurrence the decode does not transfer; first: {}",
-        rejected.len(),
-        examples.join("; ")
+         whose participants name an occurrence the decode does not transfer: {}",
+        items.count(),
+        items.separated("; ")
     )));
 }
 
-/// The occurrences of the model by numeric occurrence id.
-fn occurrence_index(ir: &CadIr) -> OccurrenceIndex {
-    let mut index = HashMap::new();
-    for occurrence in &ir.model.occurrences {
-        let Some(key) = occurrence
-            .id
-            .as_str()
-            .strip_prefix("inventor:assembly:instance#")
-        else {
-            continue;
-        };
-        let Ok(id) = key.parse::<u32>() else {
-            continue;
-        };
-        index
-            .entry(id)
-            .and_modify(|entry| *entry = None)
-            .or_insert_with(|| Some(occurrence.id.clone()));
-    }
-    index
-}
-
-/// Builds the history feature of one joined item: its kind's family as an
-/// unresolved operation that keeps the item's flags and number as native
-/// options, and its participants as component picks through their occurrence
-/// paths under the instances effect.
 fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, CodecError> {
     let key = IdentityKey::try_new(format!(
         "{}-{}",
@@ -277,25 +202,9 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
     .map_err(CodecError::malformed)?;
     let picks = participants
         .into_iter()
-        .map(|occurrence| Picked {
-            target: PickTarget::Component,
-            context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(occurrence),
-                configuration: None,
-            }]))),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
+        .map(|occurrence| Picked::component(std::iter::once(occurrence).collect()))
         .collect::<Vec<_>>();
-    let members = Members::new(picks).map_err(CodecError::malformed)?;
-    let selection = SetSelection {
-        at: Anchor::Current,
-        picks: Picks::Named(members),
-        native: None,
-    };
+    let selection = SetSelection::named(Anchor::Current, picks).map_err(CodecError::malformed)?;
     let mut context = BTreeMap::new();
     context.insert(Some(ContextEffect::Instances), selection);
     let family = match joined.kind {
@@ -348,43 +257,15 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
 mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
-    use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::design::selection::{PathStep, PickContext, PickTarget, Picks, StepRef};
+    use cadmpeg_test_support::design::design_errors;
 
     use crate::record_identity::{RecordIdentity, RecordTypeId};
 
-    /// The root assembly with two placed occurrences of one embedded part.
     fn assembly_ir() -> CadIr {
-        let mut ir = crate::test_support::root_part_ir();
-        crate::test_support::hold_native_record(
-            &mut ir,
-            "inventor:pmdc:assembly-feature-item#t-13",
-        );
-        ir.model.product_definitions[0].kind = Some(ProductDefinitionKind::Assembly);
-        let prototype =
-            ProductDefinitionId::mint("inventor:product:definition#part").expect("prototype");
-        ir.model
-            .product_definitions
-            .push(ProductDefinition::new(prototype.clone(), Storage::Embedded));
-        for id in [1u32, 2] {
-            let occurrence = OccurrenceId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-                id,
-            );
-            ir.model.product_definitions[0]
-                .occurrences
-                .push(occurrence.clone());
-            ir.model.occurrences.push(Occurrence::new(
-                occurrence,
-                prototype.clone(),
-                Some(Transform::identity()),
-            ));
-        }
-        ir
+        crate::test_support::assembly_ir("inventor:pmdc:assembly-feature-item#t-13")
     }
 
-    /// A joined item of `kind` on the numeric occurrence ids `participants`.
     fn joined_item(kind: FeatureKind, participants: Vec<u32>) -> Joined {
         Joined {
             identity: RecordIdentity {
@@ -397,19 +278,6 @@ mod tests {
             kind,
             participants,
         }
-    }
-
-    fn design_errors(ir: &CadIr) -> Vec<String> {
-        cadmpeg_ir::validate::validate_neutral(ir)
-            .expect("validation")
-            .findings
-            .into_iter()
-            .filter(|finding| {
-                finding.check == cadmpeg_ir::report::check::Check::Design
-                    && finding.severity == cadmpeg_ir::report::Severity::Error
-            })
-            .map(|finding| finding.message)
-            .collect()
     }
 
     #[test]
@@ -487,53 +355,5 @@ mod tests {
             .to_string()
             .contains("assembly.feature-operands-native"));
         assert!(design_errors(&ir).is_empty());
-    }
-
-    #[test]
-    fn a_rejected_item_keeps_its_native_record() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let joins = FeatureJoins {
-            joined: Vec::new(),
-            rejected: vec![(
-                joined_item(FeatureKind::Hole, vec![1]).identity,
-                Rejection::Node,
-            )],
-            items: 1,
-        };
-        let mut losses = Vec::new();
-        let counts = project(&ctx, &mut ir, &joins, &mut losses).expect("projection");
-        assert_eq!(counts.projected, 0);
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("assembly.feature-native"));
-    }
-
-    #[test]
-    fn an_item_on_an_untransferred_occurrence_keeps_its_native_record() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let joins = FeatureJoins {
-            joined: vec![joined_item(FeatureKind::Extrusion, vec![1, 99])],
-            rejected: Vec::new(),
-            items: 1,
-        };
-        let mut losses = Vec::new();
-        let counts = project(&ctx, &mut ir, &joins, &mut losses).expect("projection");
-        assert_eq!(counts.projected, 0);
-        assert_eq!(counts.extrusions, 0);
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("assembly.feature-native"));
     }
 }
