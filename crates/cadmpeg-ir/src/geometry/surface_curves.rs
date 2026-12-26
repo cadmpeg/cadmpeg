@@ -328,7 +328,15 @@ impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
 
 /// Two terminating flags carried only by a parametric surface curve.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
