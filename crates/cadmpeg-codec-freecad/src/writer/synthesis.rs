@@ -215,6 +215,25 @@ pub(super) fn plan_every_body(
     }
 }
 
+/// Writes the evaluated bodies and the product structure together with the
+/// solid features of a history that the parametric plan refuses for `reason`.
+pub(super) fn plan_with_design(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+    reason: &str,
+) -> Result<ExportBody, CodecError> {
+    let mut body = plan(ctx, input)?;
+    let mut losses: Vec<_> = stale_current_geometry(input.ir, "FCStd")
+        .into_iter()
+        .collect();
+    losses.append(&mut body.losses);
+    body.losses = losses;
+    body.notes.push(format!(
+        "the parametric plan does not write this history: {reason}"
+    ));
+    Ok(body)
+}
+
 /// Writes the evaluated bodies and the product structure of a design whose
 /// history has no `FreeCAD` form for `reason`, and reports the history as lost.
 pub(super) fn plan_without_history(

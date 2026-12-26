@@ -36,6 +36,19 @@ pub(super) fn is_solid(operation: &FeatureOperation) -> bool {
     )
 }
 
+/// Whether the writer lowers the operation and the parametric plan has no form
+/// for it.
+pub(super) fn exceeds_parametric(operation: &FeatureOperation) -> bool {
+    match operation {
+        FeatureOperation::Revolve(_)
+        | FeatureOperation::Hole(_)
+        | FeatureOperation::Pattern(_)
+        | FeatureOperation::Chamfer(_) => true,
+        FeatureOperation::Fillet(fillet) => !fillet.sets.is_empty(),
+        _ => false,
+    }
+}
+
 /// The history state while the writer walks the timeline.
 #[derive(Default)]
 pub(super) struct History {

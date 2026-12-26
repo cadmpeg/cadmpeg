@@ -417,6 +417,14 @@ pub(super) fn applies(ir: &CadIr) -> bool {
         .any(|feature| features::is_solid(&feature.definition.operation))
 }
 
+/// Whether the writer lowers an operation of `ir` that the parametric plan has
+/// no form for.
+pub(super) fn exceeds_parametric(ir: &CadIr) -> bool {
+    applies(ir)
+        && (ir.design.features.iter())
+            .any(|feature| features::exceeds_parametric(&feature.definition.operation))
+}
+
 /// Write the design history of `ir`, when it has solid features.
 pub(super) fn write(
     ir: &CadIr,

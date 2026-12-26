@@ -111,19 +111,6 @@ const PATCH_DECLINED: &str =
     "the document changed after its decode in records that a patch of the retained Document.xml \
      does not write";
 
-/// Whether a `SolidWorks` design history takes the synthesis design writer.
-///
-/// The parametric plan admits a narrow resolved history. A `SolidWorks` part
-/// reads patterns, holes, and dress-ups that the design writer lowers, so its
-/// history is written by synthesis instead.
-pub(super) fn solidworks_design(ir: &CadIr) -> bool {
-    super::design::applies(ir)
-        && ir
-            .source
-            .as_ref()
-            .is_some_and(|source| source.format() == "sldprt")
-}
-
 /// Choose the retained graph, the design history, or neutral topology once.
 ///
 /// An input without a retained document is constructed. A retained document
@@ -193,14 +180,19 @@ fn states_model(ir: &CadIr) -> bool {
     super::parametric::has_history(ir) || !ir.geometry.bodies.is_empty()
 }
 
-/// Constructs a schema 4 document from the design history, or from the bodies
-/// and the product structure of a document whose history has no `FreeCAD` form.
+/// Constructs a schema 4 document from the design history. The parametric plan
+/// writes a history that it holds completely. The design writer writes one with
+/// a revolution, hole, pattern, fillet or chamfer beside the evaluated bodies. A history without
+/// either form leaves the bodies and the product structure.
 fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
-    if !super::parametric::has_history(ir) || solidworks_design(ir) {
+    if !super::parametric::has_history(ir) {
         return super::synthesis::plan(ctx, input);
     }
     match super::parametric::plan(ir) {
+        Err(CodecError::NotImplemented(reason)) if super::design::exceeds_parametric(ir) => {
+            super::synthesis::plan_with_design(ctx, input, &reason)
+        }
         Err(CodecError::NotImplemented(reason)) => {
             super::synthesis::plan_without_history(ctx, input, &reason)
         }

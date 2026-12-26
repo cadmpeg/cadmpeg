@@ -179,3 +179,36 @@ fn an_extruded_sketch_becomes_a_pad_bound_to_parameter_cells() {
         "the repeated vertical relation is reported"
     );
 }
+
+#[test]
+fn only_an_operation_without_a_parametric_form_takes_the_design_writer() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::{BlendControls, Fillet, FilletSet, RoundSide};
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let mut ir = rectangle_extrusion();
+    assert!(super::applies(&ir));
+    assert!(!super::exceeds_parametric(&ir));
+    let sketch = ir.design.sketches[0].id.clone();
+    let center = cadmpeg_test_support::design::picked(PickTarget::Sketch(sketch));
+    let mut fillet = ir.design.features[1].clone();
+    fillet.id = "test:model:feature#fillet"
+        .try_into()
+        .expect("a feature id");
+    fillet.definition.operation = FeatureOperation::Fillet(Box::new(Fillet {
+        sets: vec![FilletSet::FullRound {
+            first: RoundSide::Automatic {},
+            center,
+            second: RoundSide::Automatic {},
+        }],
+        controls: BlendControls::default(),
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+    }));
+    ir.design.features.push(fillet);
+    assert!(super::exceeds_parametric(&ir));
+    ir.design
+        .features
+        .retain(|feature| !super::features::is_solid(&feature.definition.operation));
+    assert!(!super::exceeds_parametric(&ir));
+}
