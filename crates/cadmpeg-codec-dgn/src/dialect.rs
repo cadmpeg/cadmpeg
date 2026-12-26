@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bentley MicroStation DGN source identity.
+//! Bentley `MicroStation` DGN source identity.
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::text::NonBlankString;

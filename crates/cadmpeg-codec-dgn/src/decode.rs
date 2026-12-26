@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Top-level dispatch for Bentley MicroStation DGN V7 and V8 codecs.
+//! Top-level dispatch for Bentley `MicroStation` DGN V7 and V8 codecs.
 
 use std::collections::BTreeMap;
 
@@ -77,18 +77,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         return decode_v8(ctx, root);
     }
     if let Some(tcb) = v7::parse_tcb(root) {
-        return decode_v7(ctx, root, &tcb);
+        return Ok(decode_v7(ctx, root, &tcb));
     }
     Err(CodecError::WrongFormat(
         "Bentley MicroStation DGN V7 or V8 signature is absent".into(),
     ))
 }
 
-fn decode_v7(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
-    tcb: &v7::V7Tcb,
-) -> Result<Decoded, CodecError> {
+fn decode_v7(ctx: &DecodeContext<'_>, root: View<'_>, tcb: &v7::V7Tcb) -> Decoded {
     let mut losses: Vec<LossNote> = Vec::new();
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     let mut declared: Vec<(NonBlankString, String)> = Vec::new();
@@ -208,11 +204,11 @@ fn decode_v7(
     let source_fidelity = SourceFidelity::for_root(root);
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     body.losses = losses;
-    Ok(Decoded {
+    Decoded {
         ir,
         body,
         source_fidelity,
-    })
+    }
 }
 
 fn decode_v8(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {

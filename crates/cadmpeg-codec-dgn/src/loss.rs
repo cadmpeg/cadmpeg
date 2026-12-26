@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Stable Bentley MicroStation DGN transfer-loss vocabulary.
+//! Stable Bentley `MicroStation` DGN transfer-loss vocabulary.
 
 use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
 

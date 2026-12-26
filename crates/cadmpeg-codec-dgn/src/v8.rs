@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bentley MicroStation DGN V8 (OLE2/CFB) detection, inspection, metadata, and preview reader.
+//! Bentley `MicroStation` DGN V8 (OLE2/CFB) detection, inspection, metadata, and preview reader.
 
 use std::collections::BTreeMap;
 
@@ -60,11 +60,17 @@ const PID_COMPANY: u32 = 15;
 const CF_BUILTIN_FORMAT: u32 = 0xFFFF_FFFF;
 const CF_DIB: u32 = 8;
 
+// resource-cap: MAX_HEADER_STREAM_BYTES = 2
 const MAX_HEADER_STREAM_BYTES: u64 = 1024 * 1024;
+// resource-cap: MAX_MODEL_HEADER_BYTES = 2
 const MAX_MODEL_HEADER_BYTES: u64 = 2 * 1024 * 1024;
+// resource-cap: MAX_PROPERTY_SET_BYTES = 2
 const MAX_PROPERTY_SET_BYTES: u64 = 8 * 1024 * 1024;
+// resource-cap: MAX_DECOMPRESSED_HEADER_BYTES = 2
 const MAX_DECOMPRESSED_HEADER_BYTES: u64 = 16 * 1024 * 1024;
+// resource-cap: MAX_MODEL_HEADERS = 2
 const MAX_MODEL_HEADERS: usize = 256;
+// resource-cap: MAX_PREVIEW_BYTES = 2
 const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 
 const COMPANION_MARKERS: [&str; 6] = [DGN_MF, DGN_MD, DGN_MH_ALT, DGN_S, DGN_NM, DGN_IX];
@@ -456,7 +462,7 @@ pub(crate) fn read_property_sets(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     attributes: &mut BTreeMap<NonBlankString, String>,
-    mut ir: Option<&mut CadIr>,
+    ir: Option<&mut CadIr>,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
     let mut preview_attached = false;
@@ -467,7 +473,7 @@ pub(crate) fn read_property_sets(
             entry,
             &SUMMARY_INFORMATION,
             attributes,
-            ir.as_deref_mut(),
+            ir,
             losses,
         )? {
             preview_attached |= attached;

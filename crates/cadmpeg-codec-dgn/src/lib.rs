@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only decoder for Bentley MicroStation DGN (`.dgn`) design files into
+//! Read-only decoder for Bentley `MicroStation` DGN (`.dgn`) design files into
 //! [`cadmpeg_ir::CadIr`].
 //!
 //! [`DgnCodec`] detects V7 Intergraph Standard File Format (ISFF) element
@@ -27,7 +27,7 @@ use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
-/// Read-only Bentley MicroStation DGN (`.dgn`) V7 and V8 codec.
+/// Read-only Bentley `MicroStation` DGN (`.dgn`) V7 and V8 codec.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DgnCodec;
 

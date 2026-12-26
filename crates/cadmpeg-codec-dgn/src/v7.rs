@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bentley MicroStation DGN V7 (ISFF) header, TCB, and element-stream reader.
+//! Bentley `MicroStation` DGN V7 (ISFF) header, TCB, and element-stream reader.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,10 +22,13 @@ const ELEMENT_TYPE_TCB: u8 = 9;
 /// Element type identifier for the level symbology / color table.
 const ELEMENT_TYPE_COLOR_TABLE: u8 = 5;
 /// Maximum recognized ISFF element type number during header validation.
+// resource-cap: MAX_KNOWN_ELEMENT_TYPE = 1
 const MAX_KNOWN_ELEMENT_TYPE: u8 = 111;
 /// Upper bound on element headers scanned during one decode.
+// resource-cap: MAX_V7_ELEMENTS = 4
 const MAX_V7_ELEMENTS: usize = 500_000;
 /// Upper bound on work units spent scanning V7 element framing.
+// resource-cap: MAX_V7_SCAN_WORK = 4
 const MAX_V7_SCAN_WORK: usize = 1_000_000;
 
 /// TCB offset of the `subunits_per_master` middle-endian 32-bit integer.
@@ -63,8 +66,6 @@ pub(crate) struct V7ScanSummary {
     pub(crate) deleted_count: usize,
     pub(crate) color_table_present: bool,
     pub(crate) has_eof_sentinel: bool,
-    pub(crate) truncated_tail: bool,
-    pub(crate) scan_capped: bool,
     pub(crate) element_types: BTreeSet<u8>,
 }
 
@@ -82,7 +83,7 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
     };
     let deleted = (w0 >> 15) & 1 != 0;
     let complex = (w0 >> 7) & 1 != 0;
-    let etype = ((w0 >> 8) & 0x7F) as u8;
+    let etype = w0.to_le_bytes()[1] & 0x7F;
     if etype != ELEMENT_TYPE_TCB || deleted || complex {
         return false;
     }
@@ -99,7 +100,7 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
         if next_w0 == EOF_SENTINEL {
             return true;
         }
-        let next_type = ((next_w0 >> 8) & 0x7F) as u8;
+        let next_type = next_w0.to_le_bytes()[1] & 0x7F;
         let Some(next_wtf) = View::u16_le_at(prefix, tcb_len + 2) else {
             return false;
         };
@@ -144,13 +145,13 @@ pub(crate) fn vax_d_float_to_f64(bytes: &[u8], offset: usize) -> Option<f64> {
         return if sign == 0 { Some(0.0) } else { None };
     }
     // VAX D-float represents (-1)^s * 0.1f * 2^(raw_exp - 128) = (-1)^s * 1.f * 2^(raw_exp - 129).
-    let ieee_exp = i32::from(raw_exp) - 129 + 1023;
+    let ieee_exp = u64::try_from(i32::from(raw_exp) - 129 + 1023).ok()?;
     let mant55 = (u64::from(w0 & 0x7F) << 48)
         | (u64::from(w1) << 32)
         | (u64::from(w2) << 16)
         | u64::from(w3);
     let mant52 = mant55 >> 3;
-    let bits = (sign << 63) | ((ieee_exp as u64) << 52) | mant52;
+    let bits = (sign << 63) | (ieee_exp << 52) | mant52;
     let value = f64::from_bits(bits);
     value.is_finite().then_some(value)
 }
@@ -178,7 +179,7 @@ pub(crate) fn parse_tcb(root: View<'_>) -> Option<V7Tcb> {
     let wtf = View::u16_le_at(bytes, 2)?;
     let element_len = element_byte_len(wtf)?;
     let tcb = bytes.get(..element_len)?;
-    let level = (w0 & 0x3F) as u8;
+    let level = w0.to_le_bytes()[0] & 0x3F;
     let dim_flags = *tcb.get(TCB_OFF_DIMENSION_FLAGS)?;
     let dimension = if dim_flags & 0x40 != 0 { 3 } else { 2 };
     let sub_per_master = read_me_u32(tcb, TCB_OFF_SUB_PER_MASTER).unwrap_or(0);
@@ -315,7 +316,7 @@ pub(crate) fn scan_elements(
         }
 
         let deleted = (w0 >> 15) & 1 != 0;
-        let etype = ((w0 >> 8) & 0x7F) as u8;
+        let etype = w0.to_le_bytes()[1] & 0x7F;
         element_count += 1;
         element_types.insert(etype);
         if deleted {
@@ -345,8 +346,6 @@ pub(crate) fn scan_elements(
         deleted_count,
         color_table_present,
         has_eof_sentinel,
-        truncated_tail,
-        scan_capped,
         element_types,
     }
 }
