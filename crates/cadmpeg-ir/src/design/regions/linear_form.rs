@@ -2,7 +2,6 @@
 //! The values that a linear function has on the curves of a sketch, such as
 //! the distance from an axis or the distance between two planes.
 
-use std::borrow::Borrow;
 use std::f64::consts::{PI, TAU};
 use std::ops::Sub;
 
@@ -45,6 +44,15 @@ impl Side {
             (false, true) => Self::Positive,
             (true, false) => Self::Negative,
             (true, true) => Self::Both,
+        }
+    }
+
+    /// Whether the one sign is positive. `None` for no sign and for both.
+    pub fn positive(self) -> Option<bool> {
+        match self {
+            Self::Positive => Some(true),
+            Self::Negative => Some(false),
+            Self::On | Self::Both => None,
         }
     }
 
@@ -202,22 +210,19 @@ impl LinearForm {
         (side != Side::Both || !matches!(curve, PlanarCurve::Nurbs(_))).then_some(side)
     }
 
-    /// The combined [`Side`] of `curves`, skipping points when `ignore_points`
-    /// is true and returning `None` if any non-skipped curve has no [`Self::side`].
-    pub fn side_over<C: Borrow<PlanarCurve>>(
+    /// The [`Self::side`] of `curves` together; a point bounds nothing. `None`
+    /// where a curve has no side.
+    pub fn side_over<'a>(
         self,
-        curves: impl IntoIterator<Item = C>,
+        curves: impl IntoIterator<Item = &'a PlanarCurve>,
         tolerance: f64,
-        ignore_points: bool,
     ) -> Option<Side> {
-        curves.into_iter().try_fold(Side::On, |side, curve| {
-            let curve = curve.borrow();
-            if ignore_points && matches!(curve, PlanarCurve::Point(_)) {
-                Some(side)
-            } else {
+        curves
+            .into_iter()
+            .filter(|curve| !matches!(curve, PlanarCurve::Point(_)))
+            .try_fold(Side::On, |side, curve| {
                 Some(side.and(self.side(curve, tolerance)?))
-            }
-        })
+            })
     }
 
     /// The least and the greatest value on `points`. `None` for no point.

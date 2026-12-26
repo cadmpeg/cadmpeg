@@ -808,23 +808,19 @@ impl Reader<'_> {
             .zip(sketch)
             .and_then(|(side, sketch)| self.first_travel(sketch, side));
         let [x, y, z] = named;
-        let against = match (UnitVector3::normalized(Vector3::new(x, y, z)), travel) {
-            (Some(named_unit), Some(travel))
-                if ExtrudeDirection::reversal_against_normal(named_unit, travel).is_some() =>
-            {
-                return side;
-            }
-            (Some(_), Some(travel))
-                if Vector3::new(x, y, z).dot(*travel.as_raw()).abs() > EPS_NAMED_DIRECTION_SIDE =>
-            {
-                Vector3::new(x, y, z).dot(*travel.as_raw()) < 0.0
-            }
-            (_, None) if side.is_none() => return None,
+        let vector = Vector3::new(x, y, z);
+        let parallel = UnitVector3::normalized(vector)
+            .zip(travel)
+            .and_then(|(named, travel)| ExtrudeDirection::reversal_against_normal(named, travel));
+        if parallel.is_some() {
+            return side;
+        }
+        let against = match travel.map(|travel| vector.dot(*travel.as_raw())) {
+            Some(cosine) if cosine.abs() > EPS_NAMED_DIRECTION_SIDE => cosine < 0.0,
+            None if side.is_none() => return None,
             _ => {
-                self.out
-                    .extrudes
-                    .direction_side
-                    .push(self.feature.id.clone());
+                let feature = self.feature.id.clone();
+                self.out.extrudes.direction_side.push(feature);
                 spec.reversed == Some(true)
             }
         };

@@ -1351,13 +1351,10 @@ fn profile_generated_surface_axis(
         ))?;
         axis.origin = projected_origin;
     }
-    let curves = profile.curves?;
-    if !curves.is_empty()
-        && !matches!(
-            form.side_over(curves.iter().copied(), LINE_TOLERANCE, true),
-            Some(Side::Positive | Side::Negative)
-        )
-    {
+    let side = profile
+        .curves
+        .and_then(|curves| form.side_over(curves.iter().copied(), LINE_TOLERANCE));
+    if side == Some(Side::Both) {
         return None;
     }
     let mut endpoint_ids = HashSet::new();

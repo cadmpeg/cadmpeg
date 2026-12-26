@@ -213,11 +213,7 @@ fn plane_is_ahead(
             let normal = *plane.normal.as_raw();
             (normal.dot(travel).abs() >= 1.0 - EPS_PLANE_PARALLEL).then(|| [offset.dot(travel); 2])
         })?;
-    match LimitSide::of(range, EPS_POINT_AHEAD) {
-        LimitSide::Positive => Some(true),
-        LimitSide::Negative => Some(false),
-        LimitSide::On | LimitSide::Both => None,
-    }
+    LimitSide::of(range, EPS_POINT_AHEAD).positive()
 }
 
 fn distance_to(plane: &PlaneFrame, frame: &FrameValue, travel: Vector3) -> Option<LinearForm> {

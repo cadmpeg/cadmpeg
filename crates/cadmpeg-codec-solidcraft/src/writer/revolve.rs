@@ -2,7 +2,7 @@
 //! Lower sketch revolutions.
 
 use super::lower::Lineage;
-use crate::history::PROFILE_ON_AXIS_MM;
+use crate::history::{self, PROFILE_ON_AXIS_MM};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{InputReference, PostStep};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -46,9 +46,7 @@ fn turns_from_normal(
     origin: Point3,
     axis: Vector3,
 ) -> Result<bool, CodecError> {
-    let toward_normal =
-        LinearForm::toward_normal_in_plane(frame(sketch)?, origin, axis, PROFILE_ON_AXIS_MM, None)
-            .ok_or_else(|| refuse("axis is not parallel to the sketch plane"))?;
+    let toward_normal = LinearForm::toward_normal(frame(sketch)?, origin, axis);
     let arrangement = Arrangement::new(&ir.design.sketch_entities, &sketch.id).map_err(refuse)?;
     let faces = arrangement.faces().map_err(refuse)?;
     let taken = if revolve.loops == Some(LoopNesting::EveryLevel) {
@@ -65,7 +63,7 @@ fn turns_from_normal(
         .rev()
         .map(|e| (&e.id, e))
         .collect();
-    let mut curves = Vec::new();
+    let mut ranges = Vec::new();
     for index in taken.into_iter().flatten() {
         let face = faces
             .faces()
@@ -82,20 +80,17 @@ fn turns_from_normal(
             let geometry = match &entity.definition {
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            }
-            .ok_or_else(|| refuse("profile curve geometry is missing"))?;
-            curves.push(geometry);
+            };
+            ranges.extend(geometry.and_then(|curve| toward_normal.range(curve)));
         }
     }
-    match toward_normal
-        .side_over(curves, PROFILE_ON_AXIS_MM, true)
-        .ok_or_else(|| refuse("profile side of the axis is not established"))?
+    if ranges
+        .iter()
+        .all(|range| Side::of(*range, PROFILE_ON_AXIS_MM) == Side::On)
     {
-        Side::Positive => Ok(false),
-        Side::Negative => Ok(true),
-        Side::Both => Err(refuse("profile crosses the revolution axis")),
-        Side::On => Err(refuse("profile has no usable point off the axis")),
+        return Err(refuse("profile has no usable point off the axis"));
     }
+    Ok(history::turns_from_normal(&ranges))
 }
 
 pub(super) fn record(

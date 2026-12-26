@@ -207,11 +207,8 @@ impl<'a, 'b> Heights<'a, 'b> {
         let offset = self.offset(side)?;
         Some([0.0, offset].map(|offset| {
             let moved = offset / along - self.start;
-            match Side::of([low + moved, high + moved], EPS_TRAVEL_MM) {
-                Side::Positive => Some(false),
-                Side::Negative => Some(true),
-                Side::On | Side::Both => None,
-            }
+            let side = Side::of([low + moved, high + moved], EPS_TRAVEL_MM);
+            side.positive().map(|above| !above)
         }))
     }
 

@@ -219,15 +219,16 @@ fn toward_normal_in_plane_and_side_over_reject_off_plane_axes_and_straddling_spl
     let left_point = PlanarCurve::Point(point(-5.0, 0.0));
     let straddling = spline(&[(1.0, 0.0), (-1.0, 5.0), (1.0, 10.0)], None);
     assert_eq!(
-        in_plane.side_over([&right_line, &left_point], 1.0e-6, true),
+        in_plane.side_over([&right_line, &left_point], 1.0e-6),
         Some(Side::Negative)
     );
+    let left_line = PlanarCurve::Line {
+        start: point(-5.0, 0.0),
+        end: point(-5.0, 10.0),
+    };
     assert_eq!(
-        in_plane.side_over([&right_line, &left_point], 1.0e-6, false),
+        in_plane.side_over([&right_line, &left_line], 1.0e-6),
         Some(Side::Both)
     );
-    assert_eq!(
-        in_plane.side_over([&right_line, &straddling], 1.0e-6, true),
-        None
-    );
+    assert_eq!(in_plane.side_over([&right_line, &straddling], 1.0e-6), None);
 }

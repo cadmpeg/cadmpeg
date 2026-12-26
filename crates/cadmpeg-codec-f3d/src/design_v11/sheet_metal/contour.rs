@@ -7,6 +7,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, RadiusSide, SheetMetalKind};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{
     NativeOption, NativeOptions, SymmetricMeasure, Thickness, WallSide,
 };
@@ -14,6 +15,7 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::{
     bend_radius, is_rule_thickness, length_option, positive, rule_bend_radius, rule_thickness,
@@ -28,8 +30,6 @@ use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourTravel,
 };
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignFlangeSide;
-
-const EPS_TRAVEL_COSINE: f64 = 1.0e-9;
 
 struct Profile<'a> {
     selection: Selection<Ordered>,
@@ -102,8 +102,11 @@ fn sense(
     };
     let sketch = current.profile_curves.first()?.sketch;
     let normal = source.read.sketch_normal(source.scope, sketch)?;
-    let cosine = direction.value.get().dot(normal);
-    ((cosine.abs() - 1.0).abs() <= EPS_TRAVEL_COSINE).then_some(cosine.signum())
+    let reversed = ExtrudeDirection::reversal_against_normal(
+        UnitVector3::normalized(direction.value.get())?,
+        UnitVector3::normalized(normal)?,
+    )?;
+    Some(if reversed { -1.0 } else { 1.0 })
 }
 
 fn extent(

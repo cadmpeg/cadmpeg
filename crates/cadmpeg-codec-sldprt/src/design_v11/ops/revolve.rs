@@ -423,15 +423,18 @@ impl<'a> Reader<'a> {
         let read = context.read;
         read.record_of_id(profile)
             .filter(|record| is_profile_feature_object(record))?;
-        let curves = profile_curves(sketch, context);
+        let full = self.angle().is_some_and(|(_, angle)| full_turn(angle));
+        let (surfaces, curves) = if full {
+            (context.surfaces, profile_curves(sketch, context))
+        } else {
+            (&[][..], None)
+        };
         let placed = PlacedProfile {
             record: profile,
             sketch,
             frame: context.stored.get(sketch)?.frame?,
             curves: curves.as_deref(),
         };
-        let full = self.angle().is_some_and(|(_, angle)| full_turn(angle));
-        let surfaces = if full { context.surfaces } else { &[] };
         let lanes = read.lanes.iter();
         let lanes = lanes.filter(|lane| !is_supplemental_config_lane(lane));
         let (axis, source) = profile_axis(lanes, &placed, surfaces)?;
@@ -699,7 +702,7 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         if !curves
             .iter()
             .any(|curve| line_on_axis(&frame, curve, line).is_some())
-            || distance.side_over(curves.iter().copied(), LINEAR_RESOLUTION_MM, true)? == Side::Both
+            || distance.side_over(curves.iter().copied(), LINEAR_RESOLUTION_MM)? == Side::Both
         {
             continue;
         }

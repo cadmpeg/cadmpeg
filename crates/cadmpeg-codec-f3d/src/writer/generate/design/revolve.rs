@@ -311,7 +311,7 @@ fn beside(
             Ok(curve)
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
-    if left.side_over(&curves, tolerance, false).ok_or(UNHELD)? == Side::Both {
+    if left.side_over(&curves, tolerance).ok_or(UNHELD)? == Side::Both {
         return Err("its profile crosses its axis");
     }
     Ok(on_axis)

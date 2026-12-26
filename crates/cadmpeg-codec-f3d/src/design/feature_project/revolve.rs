@@ -241,11 +241,7 @@ fn curve_side(
 }
 
 fn turns_against(side: Side, reversed: bool) -> Option<bool> {
-    match side {
-        Side::Positive => Some(reversed),
-        Side::Negative => Some(!reversed),
-        Side::On | Side::Both => None,
-    }
+    side.positive().map(|toward| toward == reversed)
 }
 
 pub(crate) fn leans_against<'a>(

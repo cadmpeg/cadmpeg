@@ -432,7 +432,7 @@ pub(crate) fn profile_crosses_axis<'a>(
             curves.push(entity(member)?.curve.planar.as_ref()?);
         }
     }
-    Some(distance.side_over(curves, EPS_AXIS_SIDE, false)? == Side::Both)
+    Some(distance.side_over(curves, EPS_AXIS_SIDE)? == Side::Both)
 }
 
 #[cfg(test)]

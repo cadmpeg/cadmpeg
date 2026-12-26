@@ -1532,6 +1532,10 @@ When a profile has points on both sides of the axis, the decoder assumes
 positive rotation for side `2` and negative rotation for side `1`, and charges
 `feature.revolve-sense-assumed`. A partial turn with such a profile stays
 unresolved. An edit from a full turn to a partial turn requires a side choice.
+A spline with poles on both sides of the axis can lie on one side of it. The
+decoder then reads the side from the other curves of the profile and charges
+`feature.revolve-sense-assumed`. Where no other curve lies off the axis, the
+rules for a profile on both sides apply.
 
 Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 `CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
