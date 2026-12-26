@@ -35,7 +35,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::features::{charge_legacy_operands, feature_id, holds_assumed_class};
-use crate::layout::{asm_pattern, asm_pattern_occurrence, assembly_reference};
+use crate::layout::{asm_pattern, asm_pattern_occurrence};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::sketch_layout;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -327,52 +327,6 @@ fn read_pattern(
         unstated,
         native_ref: None,
     })
-}
-
-/// The role byte of a copy's reference (§9.2).
-const COPY_ROLE: u8 = 0x40;
-
-/// The reference objects that are not occurrences (§9.14): the references with
-/// the copy role that no copy object, the first of its index in its pattern,
-/// names. A pattern whose layout does not read excludes no reference.
-pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
-    let mut live = BTreeSet::new();
-    let mut repeated = BTreeSet::new();
-    let mut complete = true;
-    for pattern in cluster
-        .objects()
-        .filter(|object| types.class_name(object.form, object.flags) == Some(PATTERN_CLASS))
-    {
-        let layout = pattern_layout(cluster, types, &pattern).ok();
-        complete &= layout.is_some();
-        let circular = matches!(layout, Some(PatternLayout::Circular(_)));
-        let Some(copies) = listed_copies(cluster, types, &pattern, circular) else {
-            complete = false;
-            continue;
-        };
-        for copy in copies {
-            match copy.read {
-                Ok((reference, _)) if layout.is_none() || copy.instance => live.insert(reference),
-                Ok((reference, _)) => repeated.insert(reference),
-                Err(_) => {
-                    complete = false;
-                    false
-                }
-            };
-        }
-    }
-    cluster
-        .objects()
-        .filter(|object| {
-            types
-                .class_name(object.form, object.flags)
-                .is_some_and(|name| super::REFERENCE_CLASSES.contains(&name))
-                && object.bytes.get(assembly_reference::ROLE) == Some(&COPY_ROLE)
-                && !live.contains(&object.id)
-                && (complete || repeated.contains(&object.id))
-        })
-        .map(|object| object.id)
-        .collect()
 }
 
 pub(super) fn project(
