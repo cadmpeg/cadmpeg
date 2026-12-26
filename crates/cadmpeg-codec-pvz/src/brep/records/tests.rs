@@ -266,9 +266,14 @@ fn unknown_bits_of_an_embedded_head_do_not_refuse_the_stream() {
             .u8(0)
             .u8(0);
         let payload = head
-            .u32(2).u32(4).scalars(&[0.0, 0.0, 1.0, 1.0])
-            .u32(2).u32(4).scalars(&[0.0, 0.0, 1.0, 1.0])
-            .u32(2).u32(2)
+            .u32(2)
+            .u32(4)
+            .scalars(&[0.0, 0.0, 1.0, 1.0])
+            .u32(2)
+            .u32(4)
+            .scalars(&[0.0, 0.0, 1.0, 1.0])
+            .u32(2)
+            .u32(2)
             .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0])
             .scalars(&[1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0])
             .bytes();
@@ -524,10 +529,7 @@ fn record_counts_cannot_exceed_their_payload() {
         assert!(matches!(parse(stream), Err(CodecError::Malformed(_))));
         let mut stream = plane_stream(false);
         stream.record(EXACT_PCURVE, &composite);
-        assert_eq!(
-            unread(stream),
-            [(RecordKind::Pcurve, 0, Cause::Unreadable)]
-        );
+        assert_eq!(unread(stream), [(RecordKind::Pcurve, 0, Cause::Unreadable)]);
         // Surface knots and surface poles.
         let surface_head = || Payload::new(false).u8(4).u8(0).u8(0).u8(0);
         for payload in [
@@ -715,7 +717,10 @@ fn a_record_without_a_type_byte_is_refused() {
     for tag in [EXACT_SURFACE, EXACT_EDGE_CURVE, EXACT_PCURVE] {
         let mut stream = plane_stream(true);
         stream.record(tag, &[]);
-        assert!(matches!(parse(stream), Err(CodecError::Malformed(_))), "{tag:#x}");
+        assert!(
+            matches!(parse(stream), Err(CodecError::Malformed(_))),
+            "{tag:#x}"
+        );
     }
 }
 
@@ -726,10 +731,7 @@ fn a_stream_in_which_no_surface_reads_is_refused_for_the_first_cause() {
     let record = spline_surface_record(&bounded, order, &clamped_knots(order));
     bounded.record(EXACT_SURFACE, &record);
     bounded.record(EXACT_SURFACE, &[5, 0, 0]);
-    assert!(matches!(
-        parse(bounded),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert!(matches!(parse(bounded), Err(CodecError::NotImplemented(_))));
     let mut broken = Stream::new(true);
     broken.record(EXACT_SURFACE, &[5, 0, 0]);
     assert!(matches!(parse(broken), Err(CodecError::Malformed(_))));

@@ -52,6 +52,15 @@ pub(crate) struct LoopTopology {
     pub(crate) polygon: Option<LoopPolygon>,
 }
 
+/// Origin of the winding of a face (§8.19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindingSource {
+    /// A whole outer loop or a periodic band gives it.
+    Loops,
+    /// A part of an outer loop gives it, or it is assumed.
+    Estimate,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FaceTopology {
     pub(crate) slot: Option<PcurveSlot>,
@@ -59,7 +68,7 @@ pub(crate) struct FaceTopology {
     pub(crate) loops: Vec<LoopTopology>,
     pub(crate) regions: Vec<RegionLoops>,
     pub(crate) winding: f64,
-    pub(crate) winding_read: bool,
+    pub(crate) winding_source: WindingSource,
     pub(crate) reversed: bool,
     pub(crate) side_derived: bool,
     pub(crate) nesting_exhausted: bool,
@@ -272,7 +281,11 @@ fn face_topology(model: &ExactModel, face: usize, budget: &WorkBudget) -> FaceTo
                 .find(|polygon| polygon.closes(periods))
                 .map(side_of)
         });
-    let winding_read = read.is_some();
+    let winding_source = if read.is_some() {
+        WindingSource::Loops
+    } else {
+        WindingSource::Estimate
+    };
     let winding = read
         .or_else(|| outers().find_map(|topology| partial_winding(model, topology, periods)))
         .unwrap_or(1.0);
@@ -282,7 +295,7 @@ fn face_topology(model: &ExactModel, face: usize, budget: &WorkBudget) -> FaceTo
         loops,
         regions,
         winding,
-        winding_read,
+        winding_source,
         reversed: false,
         side_derived: false,
         nesting_exhausted,
@@ -593,7 +606,8 @@ fn orient(
                 if !outward {
                     faces[*face].reversed = !faces[*face].reversed;
                 }
-                faces[*face].side_derived = faces[*face].winding_read;
+                faces[*face].side_derived =
+                    faces[*face].winding_source == WindingSource::Loops;
             }
         }
     }

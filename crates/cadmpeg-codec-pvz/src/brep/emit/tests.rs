@@ -513,11 +513,21 @@ fn face_side_of_an_open_sheet_is_a_gauge() {
 #[test]
 fn unknown_head_bits_are_named_and_the_face_is_kept() {
     let mut stream = square_face(&[0, 1, 2, 3]);
-    let surface = stream.payload().u8(5).u8(0x40).u8(0x02)
+    let surface = stream
+        .payload()
+        .u8(5)
+        .u8(0x40)
+        .u8(0x02)
         .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
-        .u8(0).bytes();
-    let pcurve = stream.payload().u8(5).u8(0x10)
-        .scalars(&[0.0, 0.01, 0.0, -0.01]).u8(0).bytes();
+        .u8(0)
+        .bytes();
+    let pcurve = stream
+        .payload()
+        .u8(5)
+        .u8(0x10)
+        .scalars(&[0.0, 0.01, 0.0, -0.01])
+        .u8(0)
+        .bytes();
     stream.replace_record(crate::layout::token::EXACT_SURFACE, 0, &surface);
     stream.replace_record(crate::layout::token::EXACT_PCURVE, 3, &pcurve);
     let (ir, losses, _) = emit_stream(stream);

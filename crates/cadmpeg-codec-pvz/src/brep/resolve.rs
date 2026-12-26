@@ -363,7 +363,7 @@ pub(crate) fn band_winding(
         let end = [first[0] + polygon.wrap[0], first[1] + polygon.wrap[1]];
         let ends = polygon.points.iter().skip(1).chain([&end]);
         for (a, b) in polygon.points.iter().zip(ends) {
-            area += (a[across] + b[across]) / 2.0 * (b[around] - a[around]);
+            area += f64::midpoint(a[across], b[across]) * (b[around] - a[around]);
             low = low.min(a[across]);
             high = high.max(a[across]);
         }
