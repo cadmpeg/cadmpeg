@@ -183,7 +183,7 @@ pub(super) fn logical_bytes<'a>(
 ) -> Result<Cow<'a, [u8]>, CodecError> {
     let logical = LogicalExtents::from_ranges(extents.iter().map(SourceExtent::range).collect())
         .ok_or_else(|| CodecError::malformed("CATIA roster source length overflow"))?;
-    logical.read_budgeted(ctx, data, "CATIA face roster source", false)
+    logical.read(ctx, data, "CATIA face roster source")
 }
 
 pub(super) fn legacy_body(group: &[ConsolidatedRecord], data: &[u8]) -> bool {

@@ -816,7 +816,7 @@ pub(crate) struct ContainerScan<'a> {
 
 #[derive(Debug)]
 pub(crate) struct E5RecordStream {
-    extents: Vec<Range<usize>>,
+    extents: LogicalExtents,
     content: E5Content,
 }
 
@@ -830,26 +830,18 @@ enum E5Content {
 
 impl E5RecordStream {
     pub(crate) fn bytes<'s>(&'s self, file: &'s [u8]) -> &'s [u8] {
-        match (&self.content, self.extents.as_slice()) {
-            (E5Content::Assembled(bytes), _) => bytes,
-            (E5Content::Early(records), _) => &records.bytes,
-            (E5Content::InFile, [range]) => file.get(range.clone()).unwrap_or_default(),
-            (E5Content::InFile, _) => &[],
+        match &self.content {
+            E5Content::Assembled(bytes) => bytes,
+            E5Content::Early(records) => &records.bytes,
+            E5Content::InFile => self.extents.borrowed(file).unwrap_or_default(),
         }
     }
 
     pub(crate) fn file_offset(&self, position: usize) -> Option<usize> {
-        let mut rest = match &self.content {
+        self.extents.physical(match &self.content {
             E5Content::Early(records) => records.source_offset(position)?,
             E5Content::InFile | E5Content::Assembled(_) => position,
-        };
-        for extent in &self.extents {
-            if rest < extent.len() {
-                return extent.start.checked_add(rest);
-            }
-            rest -= extent.len();
-        }
-        None
+        })
     }
 
     pub(crate) fn unread_early_records(&self) -> usize {
@@ -909,7 +901,7 @@ fn select_e5_records(
             continue;
         }
         let bytes = extents
-            .read_budgeted(ctx, data, "catia_e5_stream_bytes", false)?
+            .read(ctx, data, "catia_e5_stream_bytes")?
             .into_owned();
         let count = coherent_e5_record_count(&bytes);
         let best_count = best.as_ref().map_or(0, |(count, _)| *count);
@@ -920,7 +912,7 @@ fn select_e5_records(
         best = Some((
             count,
             E5RecordStream {
-                extents: extents.ranges,
+                extents,
                 content: E5Content::Assembled(bytes),
             },
         ));
@@ -930,10 +922,12 @@ fn select_e5_records(
         ctx.retain_bytes(u64_from_index(length), "catia_e5_stream_bytes")?;
         return Ok(Some(stream));
     }
-    Ok(Some(E5RecordStream {
-        extents: vec![range],
-        content: E5Content::InFile,
-    }))
+    Ok(
+        LogicalExtents::from_ranges(vec![range]).map(|extents| E5RecordStream {
+            extents,
+            content: E5Content::InFile,
+        }),
+    )
 }
 
 fn early_geometry_streams<'a>(
@@ -961,7 +955,7 @@ fn early_geometry_streams<'a>(
                     break;
                 }
             }
-            early_form::has_header(&head, extents.len()) && seen.insert(extents.ranges.clone())
+            early_form::has_header(&head, extents.len()) && seen.insert(extents.clone())
         })
 }
 
@@ -971,9 +965,9 @@ fn early_e5_records(
     data: &[u8],
     outer: Option<&InnerDir>,
 ) -> Result<Option<E5RecordStream>, CodecError> {
-    let mut best: Option<(Vec<Range<usize>>, EarlyRecords)> = None;
+    let mut best: Option<(LogicalExtents, EarlyRecords)> = None;
     for extents in early_geometry_streams(data, outer) {
-        let bytes = extents.read_budgeted(ctx, data, "catia_e5_stream_bytes", true)?;
+        let bytes = extents.read_retained(ctx, data, "catia_e5_stream_bytes")?;
         let Some(records) = early_form::read(&bytes) else {
             continue;
         };
@@ -981,7 +975,7 @@ fn early_e5_records(
             .as_ref()
             .is_none_or(|(_, longest)| records.bytes.len() > longest.bytes.len())
         {
-            best = Some((extents.ranges, records));
+            best = Some((extents, records));
         }
     }
     let Some((extents, records)) = best else {
@@ -1152,7 +1146,7 @@ pub(crate) fn logical_record_streams<'scan>(
         let stream = if let Some(bytes) = shared {
             Cow::Borrowed(bytes)
         } else if let Some(extents) = descriptor.logical_extents(directory.inner, scan.data.len()) {
-            extents.read_budgeted(ctx, &scan.data, "catia_logical_stream_bytes", true)?
+            extents.read_retained(ctx, &scan.data, "catia_logical_stream_bytes")?
         } else {
             continue;
         };
@@ -1180,7 +1174,7 @@ impl Descriptor {
 pub(crate) struct FragmentedStream {
     name: String,
     bytes: Vec<u8>,
-    extents: LogicalExtents,
+    pub(crate) extents: LogicalExtents,
 }
 
 impl FragmentedStream {
@@ -1219,14 +1213,6 @@ impl FragmentedStream {
 
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
-    }
-
-    pub(crate) fn physical(&self, logical: usize) -> Option<usize> {
-        self.extents.physical(logical)
-    }
-
-    pub(crate) fn logical(&self, physical: usize) -> Option<usize> {
-        self.extents.logical(physical)
     }
 }
 
@@ -2141,17 +2127,9 @@ fn brep_stream(
     };
     if let Some(extents) = surf.logical_extents(dir.inner, data.len()) {
         ctx.retain_bytes(u64_from_index(extents.len()), "catia_brep_surface_bytes")?;
-        let start = out.len();
-        out.try_reserve(extents.len()).map_err(|_| {
-            CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit::allocation_failed(
-                cadmpeg_core::decode::ResourceDimension::RetainedBytes,
-                ctx.policy().limits.max_retained_bytes,
-                u64_from_index(extents.len()),
-                "catia_brep_surface_bytes",
-            ))
-        })?;
-        out.resize(start + extents.len(), 0);
-        extents.copy_into(&mut out[start..], data);
+        for range in extents.ranges {
+            out.extend_from_slice(&data[range]);
+        }
     }
     Ok((Some(out), Some(MainDataStream::BrepPrefix(main_length))))
 }
@@ -2168,14 +2146,11 @@ fn main_data_stream(
     ) else {
         return Ok(None);
     };
-    let Some(extents) = main.logical_extents(dir.inner, data.len()) else {
-        ctx.retain_bytes(0, "catia_logical_stream_bytes")?;
-        return Ok(Some(Vec::new()));
-    };
-    ctx.retain_bytes(u64_from_index(extents.len()), "catia_logical_stream_bytes")?;
-    let mut out = ctx.alloc_filled(extents.len(), 0, "catia_logical_stream_bytes")?;
-    extents.copy_into(&mut out, data);
-    Ok(Some(out))
+    let extents = main.logical_extents(dir.inner, data.len());
+    let length = extents.as_ref().map_or(0, LogicalExtents::len);
+    ctx.retain_bytes(u64_from_index(length), "catia_logical_stream_bytes")?;
+    let bytes = extents.and_then(|extents| extents.read_all(data));
+    Ok(Some(bytes.map(Cow::into_owned).unwrap_or_default()))
 }
 
 fn unique_largest_descriptor<'a>(

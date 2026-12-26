@@ -77,7 +77,7 @@ pub(crate) fn shown(
     let Some(extents) = selection.logical_extents(directory.inner, scan.data.len()) else {
         return Ok(None);
     };
-    let bytes = extents.read_budgeted(ctx, &scan.data, "CATIA visible body list", false)?;
+    let bytes = extents.read(ctx, &scan.data, "CATIA visible body list")?;
     slots(ctx, &bytes)
 }
 

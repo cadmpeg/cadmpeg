@@ -8,8 +8,8 @@ use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
 #[cfg(test)]
 use crate::wire::records::consolidated_records;
 use crate::wire::records::{
-    family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
-    ConsolidatedRecord, SourceExtent,
+    family_frames_from_records, ConsolidatedFamily, ConsolidatedFrame, ConsolidatedRecord,
+    LogicalExtents, SourceExtent,
 };
 use crate::wire::tokens::object_ref;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -1836,39 +1836,13 @@ pub(in crate::families) fn a8_surfaces_in_sources(
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let mut surfaces = Vec::new();
     for source in sources {
-        let mut length = 0usize;
-        let mut contiguous = true;
-        let mut physical_end = None;
-        for extent in source {
-            let range = extent.range();
-            if data.get(range.clone()).is_none() {
-                return Err(CodecError::malformed(
-                    "A8 source extent is outside the image",
-                ));
-            }
-            contiguous &= physical_end.is_none_or(|end| end == range.start);
-            physical_end = Some(range.end);
-            length = length
-                .checked_add(range.len())
-                .ok_or_else(|| CodecError::malformed("A8 logical source length overflow"))?;
-        }
-        let Some(first) = source.first() else {
-            continue;
-        };
-        let physical = |offset: usize| physical_offset(source, offset).unwrap_or(offset);
-        let decoded = if contiguous {
-            a8_surfaces_located(
-                &data[first.range().start..physical_end.unwrap_or(first.range().start)],
-                &physical,
-                refusal,
-            )?
-        } else {
-            let mut bytes = Vec::new();
-            for extent in source {
-                bytes.extend_from_slice(&data[extent.range()]);
-            }
-            a8_surfaces_located(&bytes, &physical, refusal)?
-        };
+        let extents = LogicalExtents::from_ranges(source.iter().map(SourceExtent::range).collect())
+            .ok_or_else(|| CodecError::malformed("A8 logical source length overflow"))?;
+        let bytes = extents
+            .read_all(data)
+            .ok_or_else(|| CodecError::malformed("A8 source extent is outside the image"))?;
+        let physical = |offset: usize| extents.physical(offset).unwrap_or(offset);
+        let decoded = a8_surfaces_located(&bytes, &physical, refusal)?;
         for mut surface in decoded {
             surface.pos = physical(surface.pos);
             surfaces.push(surface);

@@ -144,7 +144,7 @@ impl<'a> RunStreams<'a> {
         let held = |opener| {
             self.fragmented
                 .iter()
-                .any(|stream| stream.logical(opener).is_some())
+                .any(|stream| stream.extents.logical(opener).is_some())
         };
         let mut from = 0;
         let mut runs = Vec::new();
@@ -203,7 +203,7 @@ impl<'a> StoredRun<'a> {
 
     fn physical(&self, offset: usize) -> Option<usize> {
         match self.stream {
-            Some(stream) => stream.physical(offset),
+            Some(stream) => stream.extents.physical(offset),
             None => Some(offset),
         }
     }
@@ -279,7 +279,7 @@ impl<'a> StoredRun<'a> {
         let Some(stream) = self.stream else {
             return Some(run);
         };
-        let run = run.placed(|offset| stream.physical(offset))?;
+        let run = run.placed(|offset| stream.extents.physical(offset))?;
         run.identities()
             .map(|identity| identity.offset)
             .chain([run.catalog_offset])

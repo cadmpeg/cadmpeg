@@ -841,9 +841,6 @@ impl LogicalExtents {
         let mut starts = Vec::with_capacity(ranges.len());
         let mut length = 0usize;
         for range in &ranges {
-            if range.start > range.end {
-                return None;
-            }
             starts.push(length);
             length = length.checked_add(range.len())?;
         }
@@ -877,9 +874,6 @@ impl LogicalExtents {
     }
 
     pub(crate) fn physical(&self, logical: usize) -> Option<usize> {
-        if logical >= self.length {
-            return None;
-        }
         let index = self.extent_at(logical);
         let range = self.ranges.get(index)?;
         let offset = range.start.checked_add(logical - self.starts[index])?;
@@ -897,47 +891,52 @@ impl LogicalExtents {
 
     pub(crate) fn read_all<'a>(&self, data: &'a [u8]) -> Option<Cow<'a, [u8]>> {
         if let Some(slice) = self.borrowed(data) {
-            return Some(Cow::Borrowed(slice?));
+            return Some(Cow::Borrowed(slice));
         }
-        let mut bytes = Vec::with_capacity(self.length);
+        let mut bytes = Vec::new();
         for range in &self.ranges {
             bytes.extend_from_slice(data.get(range.clone())?);
         }
         Some(Cow::Owned(bytes))
     }
 
-    pub(crate) fn read_budgeted<'a>(
+    /// The bytes of the stream, borrowed where they are one range of `data`.
+    pub(crate) fn read<'a>(
         &self,
         ctx: &DecodeContext<'_>,
         data: &'a [u8],
         operation: &'static str,
-        retain: bool,
     ) -> Result<Cow<'a, [u8]>, CodecError> {
-        if let Some(Some(slice)) = self.borrowed(data) {
+        if let Some(slice) = self.borrowed(data) {
             return Ok(Cow::Borrowed(slice));
         }
-        if retain {
-            ctx.retain_bytes(u64_from_index(self.length), operation)?;
-        }
         let mut bytes = ctx.alloc_filled(self.length, 0, operation)?;
-        self.copy_into(&mut bytes, data);
+        for (at, range) in self.starts.iter().zip(&self.ranges) {
+            bytes[*at..at + range.len()].copy_from_slice(&data[range.clone()]);
+        }
         Ok(Cow::Owned(bytes))
     }
 
-    fn borrowed<'a>(&self, data: &'a [u8]) -> Option<Option<&'a [u8]>> {
-        if self.ranges.is_empty() {
-            Some(Some(&[]))
-        } else {
-            self.contiguous_range().map(|range| data.get(range))
+    /// [`Self::read`] of bytes that the session keeps: it charges a copy
+    /// before it makes one.
+    pub(crate) fn read_retained<'a>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        data: &'a [u8],
+        operation: &'static str,
+    ) -> Result<Cow<'a, [u8]>, CodecError> {
+        if self.borrowed(data).is_none() {
+            ctx.retain_bytes(u64_from_index(self.length), operation)?;
         }
+        self.read(ctx, data, operation)
     }
 
-    pub(crate) fn copy_into(&self, dst: &mut [u8], data: &[u8]) {
-        let mut at = 0;
-        for range in &self.ranges {
-            let len = range.len();
-            dst[at..at + len].copy_from_slice(&data[range.clone()]);
-            at += len;
+    /// The stream as one range of `data`, where it is one.
+    pub(crate) fn borrowed<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
+        if self.ranges.is_empty() {
+            Some(&[])
+        } else {
+            data.get(self.contiguous_range()?)
         }
     }
 }
@@ -2098,7 +2097,7 @@ mod width_token_admission_tests {
         );
 
         let refused = crate::test_support::with_retained_limit(5, |ctx| {
-            fragmented.read_budgeted(ctx, data, "catia_logical_stream_bytes", true)
+            fragmented.read_retained(ctx, data, "catia_logical_stream_bytes")
         });
         assert!(matches!(
             refused,
@@ -2109,7 +2108,7 @@ mod width_token_admission_tests {
         let adjacent = super::LogicalExtents::from_ranges(vec![1..4, 4..7]).expect("adjacent");
         assert_eq!(adjacent.contiguous_range(), Some(1..7));
         let borrowed = crate::test_support::with_retained_limit(0, |ctx| {
-            adjacent.read_budgeted(ctx, data, "catia_logical_stream_bytes", true)
+            adjacent.read_retained(ctx, data, "catia_logical_stream_bytes")
         })
         .expect("contiguous multi-extent borrows");
         assert!(matches!(borrowed, std::borrow::Cow::Borrowed(b"123456")));
