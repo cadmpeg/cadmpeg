@@ -9,7 +9,8 @@ use cadmpeg_ir::ids::{BodyId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
-use cadmpeg_ir::topology::{Body, BodyOwners, Coedge, Edge, Face, Loop, Shell, Vertex};
+use cadmpeg_ir::topology::owners::BodyOwners;
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 
 pub(crate) enum IndexRef<'a, 'ir> {
@@ -175,6 +176,10 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     pub(crate) fn body(&self, id: &str) -> Option<&'ir Body> {
         self.index.bodies(id, StandardIndex)
+    }
+
+    pub(crate) fn region(&self, id: &str) -> Option<&'ir Region> {
+        self.index.regions(id, StandardIndex)
     }
 
     pub(crate) fn shell(&self, id: &str) -> Option<&'ir Shell> {
