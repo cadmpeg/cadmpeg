@@ -18,6 +18,7 @@ use super::{
 };
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side as LimitSide};
 use cadmpeg_ir::math::Vector3;
 
@@ -183,9 +184,7 @@ pub(super) fn work_point_plane(
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
     let ahead = point.origin.vector_from(profile_origin).dot(travel);
-    let reversed = cadmpeg_ir::design::ops::swept::ExtrudeDirection::reversal_against_normal(
-        *direction, normal,
-    )?;
+    let reversed = ExtrudeDirection::reversal_against_normal(*direction, normal)?;
     if ahead <= EPS_POINT_AHEAD {
         return None;
     }
@@ -454,7 +453,7 @@ pub(super) fn indexed_operands(
         }
         let axes = profile_axes(source, label, index)?;
         let normal = UnitVector3::normalized(axes.normal.get())?;
-        cadmpeg_ir::design::ops::swept::ExtrudeDirection::reversal_against_normal(direction, normal)
+        ExtrudeDirection::reversal_against_normal(direction, normal)
     })();
     Some(Operands {
         profile_normal,

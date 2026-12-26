@@ -297,20 +297,21 @@ fn beside(
     tolerance: f64,
 ) -> Result<BTreeSet<usize>, &'static str> {
     let left = LinearForm::left_of(Point2::new(line.start[0], line.start[1]), line.direction);
-    let mut side = Side::On;
     let mut on_axis = BTreeSet::new();
-    for entry in profile
+    let curves = profile
         .iter()
         .flat_map(|profile_loop| &profile_loop.entries)
-    {
-        let curve = sketch.planar_curve(entry.curve).ok_or(UNHELD)?;
-        let curve_side = left.side(&curve, tolerance).ok_or(UNHELD)?;
-        if curve_side == Side::On && matches!(curve, PlanarCurve::Line { .. }) {
-            on_axis.insert(entry.curve);
-        }
-        side = side.and(curve_side);
-    }
-    if side == Side::Both {
+        .map(|entry| {
+            let curve = sketch.planar_curve(entry.curve).ok_or(UNHELD)?;
+            if matches!(curve, PlanarCurve::Line { .. })
+                && left.side(&curve, tolerance) == Some(Side::On)
+            {
+                on_axis.insert(entry.curve);
+            }
+            Ok(curve)
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    if left.side_over(&curves, tolerance, false).ok_or(UNHELD)? == Side::Both {
         return Err("its profile crosses its axis");
     }
     Ok(on_axis)

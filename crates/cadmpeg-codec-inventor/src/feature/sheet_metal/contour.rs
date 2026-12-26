@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -250,8 +251,7 @@ pub(crate) fn operands<'a>(
         .refuse(PlateRefusal::Side)?;
     let travel = direction(slots[1]).refuse(PlateRefusal::Direction)?;
     require(
-        cadmpeg_ir::design::ops::swept::ExtrudeDirection::reversal_against_normal(travel, normal)
-            .is_some(),
+        ExtrudeDirection::reversal_against_normal(travel, normal).is_some(),
         PlateRefusal::TravelDirection,
     )?;
     let distance = length(slots[3])

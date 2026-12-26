@@ -265,10 +265,10 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         .param_literal(step, 2)
         .and_then(TypedValue::as_angle_rad)
         .and_then(Angle::new)
-        .and_then(|angle| {
+        .and_then(|a| {
             ExtrudeDraft::for_span(
                 span.as_ref(),
-                Some(Dimension::Literal(angle)),
+                Some(Dimension::Literal(a)),
                 None,
                 false,
                 None,

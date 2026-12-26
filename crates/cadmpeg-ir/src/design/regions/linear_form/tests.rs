@@ -166,3 +166,68 @@ fn the_gap_between_two_planes_is_the_difference_of_the_travels_to_them() {
     let along = (Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
     assert_eq!(to(along), None);
 }
+
+#[test]
+fn toward_normal_in_plane_and_side_over_reject_off_plane_axes_and_straddling_splines() {
+    let frame = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("point"),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    let in_plane = LinearForm::toward_normal_in_plane(
+        &frame,
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 2.0, 0.0),
+        1.0e-9,
+        Some(1.0e-6),
+    )
+    .expect("in-plane axis");
+    assert_eq!(
+        LinearForm::toward_normal_in_plane(
+            &frame,
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 1.0e-3),
+            1.0e-9,
+            Some(1.0e-6),
+        ),
+        None
+    );
+    assert_eq!(
+        LinearForm::toward_normal_in_plane(
+            &frame,
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            1.0e-9,
+            Some(1.0e-6),
+        ),
+        None
+    );
+    assert!(LinearForm::toward_normal_in_plane(
+        &frame,
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        1.0e-9,
+        None,
+    )
+    .is_some());
+
+    let right_line = PlanarCurve::Line {
+        start: point(5.0, 0.0),
+        end: point(5.0, 10.0),
+    };
+    let left_point = PlanarCurve::Point(point(-5.0, 0.0));
+    let straddling = spline(&[(1.0, 0.0), (-1.0, 5.0), (1.0, 10.0)], None);
+    assert_eq!(
+        in_plane.side_over([&right_line, &left_point], 1.0e-6, true),
+        Some(Side::Negative)
+    );
+    assert_eq!(
+        in_plane.side_over([&right_line, &left_point], 1.0e-6, false),
+        Some(Side::Both)
+    );
+    assert_eq!(
+        in_plane.side_over([&right_line, &straddling], 1.0e-6, true),
+        None
+    );
+}

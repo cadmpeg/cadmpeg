@@ -31,10 +31,7 @@ use crate::scalar::{
 use crate::topology::Sense;
 use crate::units::UnitVector3;
 
-/// Maximum sine of the angle between a fixed extrusion travel vector and the
-/// profile plane normal for the travel to lower as [`ExtrudeDirection::ProfileNormal`].
-/// Matches `1 - |cos(theta)| <= 1e-9`.
-pub const PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
+const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 
 /// An extrude: a profile swept along a direction over a span measured from
 /// an origin.
@@ -225,13 +222,13 @@ pub enum ExtrudeDirection {
 }
 
 impl ExtrudeDirection {
-    /// Whether a fixed 3D `travel` vector is parallel to `normal` within
-    /// [`PROFILE_NORMAL_SINE`]: `Some(false)` when aligned, `Some(true)` when
+    /// Whether a fixed 3D `travel` vector is parallel to `normal` within the
+    /// profile-normal cone: `Some(false)` when aligned, `Some(true)` when
     /// opposed, and `None` when oblique.
     #[must_use]
     pub fn reversal_against_normal(travel: UnitVector3, normal: UnitVector3) -> Option<bool> {
-        let sense = parallel::directions(normal, travel, PROFILE_NORMAL_SINE)?;
-        Some(sense == Sense::Reversed)
+        parallel::directions(normal, travel, EPS_PROFILE_NORMAL_SINE)
+            .map(|sense| sense == Sense::Reversed)
     }
 }
 
@@ -312,15 +309,8 @@ pub struct ExtrudeDraft {
 }
 
 impl ExtrudeDraft {
-    /// Construct an [`ExtrudeDraft`] matching `span`'s invariants:
-    ///
-    /// - Under [`Span::Symmetric`] or a [`Span::Between`] whose `start` is
-    ///   [`Limit::AtOrigin`], `start` is cleared to `None`.
-    /// - When `symmetric` is true and `span` is [`Span::Between`] with a
-    ///   non-`AtOrigin` `start` (such as symmetric through-all), `start`
-    ///   duplicates `end`.
-    /// - Returns `None` when neither side is stated or every stated side is a
-    ///   literal zero angle (§2.4).
+    /// Construct an [`ExtrudeDraft`] matching `span`'s invariants, omitting
+    /// all-zero literal drafts (§2.4).
     #[must_use]
     pub fn for_span(
         span: Option<&Span<Length>>,
@@ -330,22 +320,21 @@ impl ExtrudeDraft {
         neutral: Option<DraftNeutral>,
         holes: Option<HoleDraft>,
     ) -> Option<Self> {
-        let starts_at_origin = matches!(
-            span,
-            Some(Span::Between { start, .. }) if matches!(**start, Limit::AtOrigin)
-        );
-        let between_both = matches!(span, Some(Span::Between { .. })) && !starts_at_origin;
-        let start = if symmetric && between_both {
-            end.clone()
-        } else if matches!(span, Some(Span::Symmetric { .. })) || starts_at_origin {
-            None
-        } else {
-            start
+        let start = match span {
+            Some(Span::Between { start: limit, .. }) if !matches!(**limit, Limit::AtOrigin) => {
+                if symmetric {
+                    end.clone()
+                } else {
+                    start
+                }
+            }
+            Some(Span::Symmetric { .. } | Span::Between { .. }) => None,
+            None => start,
         };
         let drafted = [&end, &start]
             .into_iter()
             .flatten()
-            .any(|angle| !matches!(angle, Dimension::Literal(angle) if angle.get() == 0.0));
+            .any(|a| !matches!(a, Dimension::Literal(a) if a.get() == 0.0));
         drafted.then_some(Self {
             end,
             start,

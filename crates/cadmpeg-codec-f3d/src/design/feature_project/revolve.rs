@@ -177,8 +177,7 @@ pub(crate) fn runs_against(
         let entity = sketch_entities
             .iter()
             .find(|entity| entity.id() == entity_id)?;
-        let curve = curve_side(form, &entity.geometry, piece, linear_tolerance);
-        side = side.and(curve.unwrap_or(Side::On));
+        side = side.and(curve_side(form, &entity.geometry, piece, linear_tolerance)?);
     }
     turns_against(side, reversed)
 }
@@ -193,9 +192,7 @@ fn toward_normal(
 ) -> Option<LinearForm> {
     let frame = sketch.frame;
     let frame = FrameValue::from_normal_and_u_axis(frame.origin, frame.normal, frame.u_axis)?;
-    let direction = direction.unit()?;
-    (direction.dot(frame.z_axis.into()).abs() <= angular_tolerance)
-        .then(|| LinearForm::toward_normal(&frame, origin, direction))
+    LinearForm::toward_normal_in_plane(&frame, origin, direction, angular_tolerance, None)
 }
 
 fn curve_side(
@@ -491,4 +488,73 @@ pub(super) fn sketch_line_axis(
         origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
         direction: cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(direction)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::profiles::{NonEmpty, PlanarProfileRef};
+    use crate::design::sketches::{Sketch, SketchEntity, SketchFrame, SketchGeometry};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::math::Point2;
+
+    #[test]
+    fn runs_against_returns_none_when_a_profile_spline_straddles_the_axis() {
+        let sketch_id = SketchId::mint("f3d:test:sketch#1").expect("sketch id");
+        let line_id = SketchEntityId::mint("f3d:test:sketch-entity#1").expect("line id");
+        let spline_id = SketchEntityId::mint("f3d:test:sketch-entity#2").expect("spline id");
+        let sketch = Sketch {
+            id: sketch_id.clone(),
+            name: None,
+            visible: None,
+            frame: SketchFrame::new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("frame"),
+            origin: None,
+            profiles: Vec::new(),
+            native_ref: None,
+        };
+        let line = SketchEntity::new(
+            line_id.clone(),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(5.0, 0.0), Point2::new(5.0, 10.0)).expect("line"),
+        );
+        let nurbs = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(1.0, 0.0),
+                Point2::new(-1.0, 5.0),
+                Point2::new(1.0, 10.0),
+            ],
+            None,
+            false,
+        )
+        .expect("spline");
+        let spline = SketchEntity::new(
+            spline_id.clone(),
+            sketch_id.clone(),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(nurbs)),
+        );
+        let profile = PlanarProfileRef::SketchEntities {
+            sketch: sketch_id,
+            entities: NonEmpty::try_from(vec![line_id, spline_id]).expect("non-empty"),
+        };
+        assert_eq!(
+            runs_against(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                &sketch,
+                &profile,
+                &[line, spline],
+                false,
+                (1.0e-6, 1.0e-6),
+            ),
+            None
+        );
+    }
 }

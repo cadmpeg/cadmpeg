@@ -900,16 +900,17 @@ pub(crate) fn axis_length_at(
 }
 
 fn towards_normal(axis: &AxisValue, profile: &Profile, full_turn: bool) -> Result<f64, String> {
-    let sense = LinearForm::toward_normal(
+    let sense = LinearForm::toward_normal_in_plane(
         &profile.frame,
         axis.origin.get(),
         Vector3::from(axis.direction),
-    );
-    let side = profile
-        .curves
-        .iter()
-        .filter_map(|curve| sense.side(curve, EPS_ON_AXIS))
-        .fold(Side::On, Side::and);
+        EPS_LIMIT_PARALLEL,
+        None,
+    )
+    .ok_or_else(|| "the revolution axis is not parallel to the profile plane".to_owned())?;
+    let side = sense
+        .side_over(&profile.curves, EPS_ON_AXIS, true)
+        .ok_or_else(|| "the profile side of the axis is not established".to_owned())?;
     match side {
         Side::Positive => Ok(1.0),
         Side::Negative => Ok(-1.0),

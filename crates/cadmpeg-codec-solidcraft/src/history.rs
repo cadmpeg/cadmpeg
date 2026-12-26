@@ -53,7 +53,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
-use cadmpeg_ir::design::regions::linear_form::LinearForm;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
@@ -1455,13 +1455,59 @@ fn revolve(
     }
     let (origin, axis) = revolve_axis(record.get("axis")?, frame, body, points)?;
     let direction = make::unit3(axis)?;
-    let toward_normal = LinearForm::toward_normal(
+    let toward_normal = LinearForm::toward_normal_in_plane(
         &make::frame_value(frame)?,
         make::point3(origin)?.get(),
         *direction.as_raw(),
-    );
-    let ranges = profile_ranges(record, body, points, toward_normal)?;
-    let mut reversed = turns_from_normal(&ranges);
+        PROFILE_ON_AXIS_MM,
+        None,
+    )?;
+    let chosen = record
+        .pointer("/profiles/loops")
+        .and_then(Value::as_array)
+        .map(|loops| {
+            loops
+                .iter()
+                .filter_map(Value::as_array)
+                .flatten()
+                .filter_map(|c| c.get("curve").unwrap_or(c).as_str())
+                .collect::<BTreeSet<_>>()
+        });
+    let mut side = Side::On;
+    let mut any = false;
+    for curve in body
+        .get("curves")?
+        .as_array()?
+        .iter()
+        .filter(|c| match &chosen {
+            Some(chosen) => c
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| chosen.contains(id)),
+            None => !["construction", "centerline", "infinite"]
+                .iter()
+                .any(|k| c.get(k).and_then(Value::as_bool) == Some(true)),
+        })
+    {
+        any = true;
+        let curve_side = match sketch::curve_geometry(curve, points) {
+            Some(geometry) => toward_normal.side_over([&geometry], PROFILE_ON_AXIS_MM, true)?,
+            None => {
+                let pts = sketch::point_list(curve, points)?;
+                let s = Side::of(
+                    toward_normal.hull(pts.into_iter().map(|[u, v]| Point2 { u, v }))?,
+                    PROFILE_ON_AXIS_MM,
+                );
+                (s != Side::Both).then_some(s)?
+            }
+        };
+        side = side.and(curve_side);
+    }
+    let mut reversed = match any.then_some(side)? {
+        Side::Positive => false,
+        Side::Negative => true,
+        Side::On | Side::Both => return None,
+    };
     let mut angle = scope.eval_json(record.get("angle")?, Kind::Angle)?;
     let second = record.get("angle2").filter(|value| !value.is_null());
     if angle < 0.0 && second.is_none() {
@@ -1494,52 +1540,6 @@ fn revolve(
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
-}
-
-pub(crate) fn turns_from_normal(ranges: &[[f64; 2]]) -> bool {
-    ranges.iter().flatten().sum::<f64>() < -PROFILE_ON_AXIS_MM
-}
-
-fn profile_ranges(
-    record: &Value,
-    sketch: &Value,
-    points: &[Option<sketch::SketchPoint>],
-    form: LinearForm,
-) -> Option<Vec<[f64; 2]>> {
-    let loops = record.pointer("/profiles/loops").and_then(Value::as_array);
-    let chosen = loops.map(|loops| {
-        loops
-            .iter()
-            .filter_map(Value::as_array)
-            .flatten()
-            .filter_map(|curve| curve.get("curve").unwrap_or(curve).as_str())
-            .collect::<BTreeSet<_>>()
-    });
-    let bounds = |curve: &Value| {
-        let flag = |name: &str| curve.get(name).and_then(Value::as_bool) == Some(true);
-        match &chosen {
-            Some(chosen) => curve
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| chosen.contains(id)),
-            None => !flag("construction") && !flag("centerline") && !flag("infinite"),
-        }
-    };
-    let curves = sketch.get("curves")?.as_array()?;
-    let ranges = curves
-        .iter()
-        .filter(|curve| bounds(curve))
-        .filter_map(|curve| {
-            let geometry = sketch::curve_geometry(curve, points);
-            geometry
-                .and_then(|geometry| form.range(&geometry))
-                .or_else(|| {
-                    let points = sketch::point_list(curve, points)?;
-                    form.hull(points.into_iter().map(|[u, v]| Point2 { u, v }))
-                })
-        })
-        .collect::<Vec<_>>();
-    (!ranges.is_empty()).then_some(ranges)
 }
 
 fn placement(origin: V3, axis: V3) -> Option<FrameValue> {

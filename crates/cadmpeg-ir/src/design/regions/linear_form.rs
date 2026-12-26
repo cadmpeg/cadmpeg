@@ -2,6 +2,7 @@
 //! The values that a linear function has on the curves of a sketch, such as
 //! the distance from an axis or the distance between two planes.
 
+use std::borrow::Borrow;
 use std::f64::consts::{PI, TAU};
 use std::ops::Sub;
 
@@ -90,6 +91,23 @@ impl LinearForm {
         let gradient = Vector3::from(frame.z_axis).cross(direction);
         let offset = frame.origin.get().vector_from(origin);
         Self::on_plane(frame, gradient.dot(offset), gradient)
+    }
+
+    /// Like [`Self::toward_normal`], after normalizing `direction` and checking
+    /// orthogonality to `frame`'s normal (and optionally in-plane origin offset).
+    pub fn toward_normal_in_plane(
+        frame: &FrameValue,
+        origin: Point3,
+        direction: Vector3,
+        dir_tol: f64,
+        plane_tol: Option<f64>,
+    ) -> Option<Self> {
+        let direction = direction.unit()?;
+        let normal = Vector3::from(frame.z_axis);
+        let in_plane = plane_tol
+            .is_none_or(|tol| origin.vector_from(frame.origin.get()).dot(normal).abs() <= tol);
+        (direction.dot(normal).abs() <= dir_tol && in_plane)
+            .then(|| Self::toward_normal(frame, origin, direction))
     }
 
     /// The distance along `travel` from a point of the plane of `frame` to the
@@ -182,6 +200,24 @@ impl LinearForm {
     pub fn side(self, curve: &PlanarCurve, tolerance: f64) -> Option<Side> {
         let side = Side::of(self.range(curve)?, tolerance);
         (side != Side::Both || !matches!(curve, PlanarCurve::Nurbs(_))).then_some(side)
+    }
+
+    /// The combined [`Side`] of `curves`, skipping points when `ignore_points`
+    /// is true and returning `None` if any non-skipped curve has no [`Self::side`].
+    pub fn side_over<C: Borrow<PlanarCurve>>(
+        self,
+        curves: impl IntoIterator<Item = C>,
+        tolerance: f64,
+        ignore_points: bool,
+    ) -> Option<Side> {
+        curves.into_iter().try_fold(Side::On, |side, curve| {
+            let curve = curve.borrow();
+            if ignore_points && matches!(curve, PlanarCurve::Point(_)) {
+                Some(side)
+            } else {
+                Some(side.and(self.side(curve, tolerance)?))
+            }
+        })
     }
 
     /// The least and the greatest value on `points`. `None` for no point.

@@ -29,8 +29,10 @@ use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NamedCount;
-use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -42,7 +44,7 @@ const EPS_AXES_PROFILE_ROSTER_CONSTRUCTION_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9: f64 = 1e-9;
-const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
+pub(crate) const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
 
 pub(super) fn without_rounding(direction: UnitVector3) -> UnitVector3 {
     const EPS_ROUNDED_COMPONENT: f64 = 1.0e-12;
@@ -1164,6 +1166,7 @@ pub(crate) struct PlacedProfile<'a> {
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
+    pub(crate) curves: Option<&'a [&'a PlanarCurve]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1191,28 +1194,6 @@ pub(crate) fn profile_axis<'a>(
         }
     }
     Some((axis, source))
-}
-
-/// Whether the axis through `point` along `direction` lies in the plane through `origin` with
-/// normal `normal`: its direction within `1e-9` of the plane and its point
-/// within the linear resolution of it. `None` where the normal is degenerate.
-pub(crate) fn axis_in_plane(
-    point: Point3,
-    direction: Vector3,
-    origin: cadmpeg_ir::units::FinitePoint3,
-    normal: cadmpeg_ir::units::FiniteVector3,
-) -> Option<bool> {
-    let normal = normal.get();
-    let length = normal.norm();
-    if !length.is_finite() || length <= 0.0 {
-        return None;
-    }
-    let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
-    Some(
-        (direction.dot(normal) / length).abs() <= EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9
-            && (offset.dot(normal) / length).abs()
-                <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
-    )
 }
 
 fn profile_roster_construction_axis(
@@ -1348,22 +1329,16 @@ fn profile_generated_surface_axis(
     let (origin, normal, u_axis) = profile.frame;
 
     let mut axis = common_generated_surface_axis(surfaces)?;
-    let relative_origin = Vector3::new(
-        axis.origin.x - origin.x,
-        axis.origin.y - origin.y,
-        axis.origin.z - origin.z,
-    );
+    let frame = FrameValue::from_normal_and_u_axis(origin, normal, u_axis)?;
     let direction = *axis.direction.as_raw();
-    if direction.dot(normal.get()).abs() > EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9
-        || relative_origin.dot(normal.get()).abs() > LINE_TOLERANCE
-    {
-        return None;
-    }
-    let origin_offset = Vector3::new(
-        origin.x - axis.origin.x,
-        origin.y - axis.origin.y,
-        origin.z - axis.origin.z,
-    );
+    let form = LinearForm::toward_normal_in_plane(
+        &frame,
+        axis.origin.get(),
+        direction,
+        EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9,
+        Some(LINE_TOLERANCE),
+    )?;
+    let origin_offset = origin.get().vector_from(axis.origin.get());
     let perpendicular = origin_offset.cross(direction);
     if perpendicular.norm() <= LINE_TOLERANCE {
         axis.origin = origin;
@@ -1376,8 +1351,16 @@ fn profile_generated_surface_axis(
         ))?;
         axis.origin = projected_origin;
     }
+    let curves = profile.curves?;
+    if !curves.is_empty()
+        && !matches!(
+            form.side_over(curves.iter().copied(), LINE_TOLERANCE, true),
+            Some(Side::Positive | Side::Negative)
+        )
+    {
+        return None;
+    }
     let mut endpoint_ids = HashSet::new();
-    let v_axis = normal.cross(u_axis.get());
     let mut observed_one = false;
     let mut observed_two = false;
     let mut off_axis = false;
@@ -1408,17 +1391,7 @@ fn profile_generated_surface_axis(
             else {
                 return None;
             };
-            let point = Point3::new(
-                origin.x + u_cells * QUANTUM * u_axis.x + v_cells * QUANTUM * v_axis.x,
-                origin.y + u_cells * QUANTUM * u_axis.y + v_cells * QUANTUM * v_axis.y,
-                origin.z + u_cells * QUANTUM * u_axis.z + v_cells * QUANTUM * v_axis.z,
-            );
-            let relative = Vector3::new(
-                point.x - axis.origin.x,
-                point.y - axis.origin.y,
-                point.z - axis.origin.z,
-            );
-            let side = direction.cross(relative).dot(normal.get());
+            let side = form.at(Point2::new(u_cells * QUANTUM, v_cells * QUANTUM));
             observed_two |= observed_one;
             observed_one = true;
             off_axis |= side.abs() > LINE_TOLERANCE;
