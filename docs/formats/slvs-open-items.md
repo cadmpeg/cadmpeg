@@ -2,7 +2,7 @@
 
 # SolveSpace `.slvs` open items
 
-### SL-0001. Exact `Group`, `Request`, and `Constraint` numeric type catalogs
+### SL-5395. Exact `Group`, `Request`, and `Constraint` numeric type catalogs
 
 **Question.** Which numeric codes beyond the observed values occur for `Group.type`, `Group.subtype`, `Group.meshCombine`, `Request.type`, `Constraint.type`, and `Style.widthAs`?
 
@@ -10,7 +10,7 @@
 
 **Need.** Author minimal single-feature `.slvs` parts covering each sketch entity, constraint, and group operation (including helix, revolve, mirror, and boolean combinations), then record each numeric code and field signature.
 
-### SL-0002. `Group.remap` row fields and persistent-identity mapping
+### SL-5395A. `Group.remap` row fields and persistent-identity mapping
 
 **Question.** What are the exact semantics of the three columns inside `Group.remap={...}` rows?
 
@@ -18,7 +18,7 @@
 
 **Need.** Create a minimal part with a sketch and extrude, add and delete one sketch segment, save before and after, and compare `Group.remap` entries against generated entity handles.
 
-### SL-0003. Cached `Surface` and `Curve` parameterization and trim loop winding
+### SL-5395B. Cached `Surface` and `Curve` parameterization and trim loop winding
 
 **Question.** How are `TrimBy` orientation flags, `Surface` knot vectors (when degree exceeds 2 or control points are rational), and `Curve` `is_exact=0` polyline links mapped into connected B-rep shells?
 
@@ -26,7 +26,7 @@
 
 **Need.** Save a minimal box and a minimal cylinder in `.slvs`, verify `TrimBy` loop ordering and normal orientation against `Surface` control points, and confirm whether non-exact curves always carry closed `CurvePt` polylines linking `surf_a` and `surf_b`.
 
-### SL-0004. Trailing sections and newer `.slvs` revision tags
+### SL-5395C. Trailing sections and newer `.slvs` revision tags
 
 **Question.** Do any `.slvs` versions emit a revision identifier other than `SolveSpaceREVa` or record sections beyond `Group`, `Param`, `Request`, `Entity`, `Constraint`, `Style`, `Surface`, and `Curve`?
 
