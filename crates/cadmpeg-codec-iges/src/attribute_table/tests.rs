@@ -2,18 +2,19 @@
 
 use super::*;
 use crate::parameter::{Token, TokenValue};
-use cadmpeg_ir::native::bytes::NativeBytes;
 
 fn record(parameters: &str) -> ParameterRecord {
     let tokens = parameters
         .split(',')
-        .map(|field| Token {
-            value: match field.parse() {
-                Ok(value) => TokenValue::Integer(value),
-                Err(_) if field.is_empty() => TokenValue::Omitted,
-                Err(_) => TokenValue::String(NativeBytes::from(field.as_bytes().to_vec())),
-            },
-            span: 0..0,
+        .map(|field| {
+            Token::from_test(
+                match field.parse() {
+                    Ok(value) => TokenValue::Integer(value),
+                    Err(_) if field.is_empty() => TokenValue::Omitted,
+                    Err(_) => TokenValue::string(field.as_bytes().to_vec()),
+                },
+                0..0,
+            )
         })
         .collect::<Vec<_>>();
     ParameterRecord::from_test_tokens(1, 1..2, Vec::new(), tokens.len(), tokens, Vec::new())
