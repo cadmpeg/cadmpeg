@@ -12,7 +12,7 @@ use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadab
 use crate::loss::IronCadLossCode;
 use crate::test_support::{
     acis_stream, face_body, face_body_on, node, parasolid_record, plane_face_body,
-    plane_face_body_with_extension, record, Sab,
+    plane_face_body_with_extension, plane_face_body_with_unmapped_support, record, Sab,
 };
 use crate::{dialect, tree};
 
@@ -617,6 +617,13 @@ fn acis_header_tolerances_and_unreadable_metadata_are_transferred() {
     let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
     assert_eq!(decoded.ir.tolerances.linear.get(), 2.0e-4);
     assert_eq!(decoded.ir.tolerances.angular.get(), 3.0e-9);
+    let codes = [
+        IronCadLossCode::HeaderMetadataUnresolved,
+        IronCadLossCode::HeaderToleranceUnresolved,
+    ];
+    for code in codes {
+        assert_eq!(count(&decoded.body.losses, code), 0);
+    }
 
     let mut damaged = body;
     damaged[first_string_at] = 0xff;
@@ -624,24 +631,28 @@ fn acis_header_tolerances_and_unreadable_metadata_are_transferred() {
     let payload = part(&damaged, &damaged);
     let (bodies, losses) = classified(&payload);
     let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
-    let codes: Vec<_> = decoded
-        .body
-        .losses
-        .iter()
-        .map(|loss| loss.code.to_string())
-        .collect();
-    assert!(
-        codes
-            .iter()
-            .any(|code| code == "ironcad/header.metadata-unresolved"),
-        "missing metadata loss: {codes:?}"
-    );
-    assert!(
-        codes
-            .iter()
-            .any(|code| code == "ironcad/header.tolerance-unresolved"),
-        "missing tolerance loss: {codes:?}"
-    );
+    for code in codes {
+        assert_eq!(count(&decoded.body.losses, code), 1);
+    }
+}
+
+#[test]
+fn a_decoded_pcurve_without_a_support_surface_charges_the_support_chart_loss() {
+    for (body, expected) in [
+        (plane_face_body(), 0),
+        (plane_face_body_with_unmapped_support(), 1),
+    ] {
+        let payload = part(&body, &body);
+        let (bodies, losses) = classified(&payload);
+        let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
+        assert_eq!(
+            count(
+                &decoded.body.losses,
+                IronCadLossCode::GeometrySupportChartUnresolved
+            ),
+            expected
+        );
+    }
 }
 
 #[test]
