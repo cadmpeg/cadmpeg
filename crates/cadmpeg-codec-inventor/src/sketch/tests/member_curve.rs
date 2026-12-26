@@ -200,7 +200,12 @@ fn a_referent_within_its_fit_tolerance_of_the_end_points_is_the_member_curve() {
     assert!(member(&inventory).curve.planar.is_some());
     let losses = crate::sketch::curve::native_losses(&inventory.entities);
     assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.local_code(), "sketch.member-curve-fitted");
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::SketchMemberCurveFitted
+            .note("")
+            .code
+    );
 }
 
 #[test]
