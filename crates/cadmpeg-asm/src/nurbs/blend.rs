@@ -412,7 +412,7 @@ fn rolling_ball_surface(
                 SupportChart::Canonical,
             )))));
         }
-        let reversed = cur.take_bool()?;
+        cur.take_bool()?;
         let scope = toks::subtype_span(toks, cur.pos())?;
         let surface = match caches {
             SupportCaches::Skip => None,
@@ -433,9 +433,6 @@ fn rolling_ball_surface(
                 SolvedSurfaceGeometry::Nurbs(surface),
             )),
             None => {
-                if reversed {
-                    return Some(Ok(SupportRead::Uncached));
-                }
                 let SupportCaches::ResolveExtrusions(_, table) = caches else {
                     return Some(Ok(SupportRead::Uncached));
                 };

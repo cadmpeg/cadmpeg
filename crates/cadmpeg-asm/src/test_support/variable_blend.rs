@@ -97,13 +97,22 @@ pub(crate) fn tokens(
     incomplete_interval: bool,
     finite_upper: bool,
 ) -> Vec<Token> {
+    tokens_with_support_sense(contradiction, incomplete_interval, finite_upper, false)
+}
+
+pub(crate) fn tokens_with_support_sense(
+    contradiction: bool,
+    incomplete_interval: bool,
+    finite_upper: bool,
+    reversed: bool,
+) -> Vec<Token> {
     let mut out = vec![
         Token::SubtypeOpen,
         ident("srf_srf_v_bl_spl_sur"),
         Token::Long(22000),
         Token::Str("blend_support_surface".into()),
         ident("spline"),
-        Token::False,
+        if reversed { Token::True } else { Token::False },
     ];
     extrusion(&mut out, incomplete_interval);
     out.extend(std::iter::repeat_n(Token::False, 4));
