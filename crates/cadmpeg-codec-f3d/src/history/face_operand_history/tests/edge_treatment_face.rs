@@ -8,7 +8,9 @@ use crate::test_support::history::{
     changed_boundary_operand, face_name_tag, standard_prefix_operand, tetrahedron_topology,
     two_tetrahedra_topology,
 };
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::identity::RecordedValue;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
@@ -48,17 +50,44 @@ fn treated(
     fillet
 }
 
-/// `topology` with the names of the faces 100 to 103, and the tags `others`.
-fn named(
+/// `topology` with `tags` in the order of a decoded state: by face, with the
+/// ordinal of each tag on its face.
+fn tagged(
     mut topology: AsmHistoricalTopology,
-    others: &[(i64, &str, i64)],
+    mut tags: Vec<AsmHistoricalPersistentSubentityTag>,
 ) -> AsmHistoricalTopology {
+    tags.sort_by_key(|tag| tag.entity_ref);
+    let mut previous = None;
+    for tag in &mut tags {
+        tag.ordinal = match previous {
+            Some((face, ordinal)) if face == tag.entity_ref => ordinal + 1,
+            _ => 0,
+        };
+        previous = Some((tag.entity_ref, tag.ordinal));
+    }
+    topology.persistent_subentity_tags = tags.into();
+    topology
+}
+
+/// `topology` with the names of the faces 100 to 103, and the tags `others`.
+fn named(topology: AsmHistoricalTopology, others: &[(i64, &str, i64)]) -> AsmHistoricalTopology {
     let own = (0..4).map(|face| face_name_tag(100 + face, &format!("face{face}"), &[face]));
     let others = others
         .iter()
         .map(|&(face, token, reference)| face_name_tag(face, token, &[reference]));
-    topology.persistent_subentity_tags = own.chain(others).collect();
-    topology
+    tagged(topology, own.chain(others).collect())
+}
+
+/// Two bodies whose faces carry the same names, with one more tag on face 104.
+fn two_bodies_with(other: AsmHistoricalPersistentSubentityTag) -> AsmHistoricalTopology {
+    let (_, topology) = named_by_references(two_tetrahedra_topology(), [0, 1, 2, 3]);
+    let mut tags = topology
+        .persistent_subentity_tags
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    tags.push(other);
+    tagged(topology, tags)
 }
 
 fn own_name() -> Vec<LossKind> {
@@ -74,7 +103,12 @@ fn a_treated_face_is_its_own_face_and_no_neighbor() {
         treated(&operand, &topology, &[100, 103]),
         (vec![100], own_name())
     );
-    // The operation leaves the named face as it was.
+}
+
+#[test]
+fn a_treated_face_whose_own_face_the_operation_keeps_stays_a_candidate() {
+    let operand = changed_boundary_operand();
+    let topology = named(tetrahedron_topology(), &[]);
     assert_eq!(treated(&operand, &topology, &[103]), (vec![103], vec![]));
     // No face carries the names of the own face.
     let mut unnamed = operand;
@@ -140,10 +174,12 @@ fn a_candidate_face_that_carries_a_name_of_the_own_face_stays() {
         treated(&operand, &topology, &[100, 104]),
         (vec![104], vec![])
     );
-    // The nodes agree with both faces.
-    let (_, mut topology) = named_by_references(two_tetrahedra_topology(), [0, 1, 2, 3]);
-    let other = face_name_tag(104, "other", &[3]);
-    topology.persistent_subentity_tags.push(other);
+}
+
+#[test]
+fn a_candidate_face_that_is_one_of_two_equal_own_faces_stays() {
+    let operand = changed_boundary_operand();
+    let topology = two_bodies_with(face_name_tag(104, "other", &[3]));
     assert_eq!(
         treated(&operand, &topology, &[100, 104]),
         (vec![104], vec![])

@@ -18,12 +18,12 @@ fn group(role: u64, member: u32, scope: u32) -> DesignConstructionOperandGroup {
 }
 mod deleted_group;
 mod drafted_face;
+mod edge_treatment_face;
 mod every_name;
 mod own_name;
 mod prior_feature;
 mod profile_copy;
 mod simple_recipe;
-mod treated_face;
 
 #[test]
 fn a_stale_reference_selection_charges_its_assumption() {
