@@ -1245,11 +1245,22 @@ statement stands. The repetition gives up neither the file nor the DATA
 section.
 
 CADIR decision: a DATA statement with a reference that names no instance and
-no REFERENCE binding is given up as a `data_record` part over its exact
-source with `record.unreadable`. An ANCHOR or DATA item whose expansion
+no REFERENCE binding, or with a resource value that names no anchor outside
+its name attribute, is given up as a `data_record` part over its exact
+source with `record.unreadable`. Each entry of an ANCHOR or REFERENCE section
+is a part of its own, up to its semicolon: an entry that breaks the grammar,
+and an anchor that names no stated instance or value, are given up as an
+`anchor_record` or `reference_record` part with `record.unreadable`. The
+first entry of a repeated anchor name or reference integer stands, and a copy
+of it is left out or given up as a repeated DATA statement is. A REFERENCE
+entry whose integer names a DATA instance is given up, and the instance
+stands. A value instance, an EXPRESS constant, and an ANCHOR, REFERENCE, or
+SIGNATURE section at an implementation level that forbids it are read as in
+`4;3`, and each kind charges one `step/parse.implementation-level-unverified`
+loss. An ANCHOR or DATA item whose expansion
 exceeds its bound is given up as an `anchor_record` or `data_record` part
-with `record.undecoded`. An item that exceeds its bound
-only because it names an omitted anchor drops with the part of that anchor.
+with `record.undecoded`. An item that names an omitted
+anchor drops with the part of that anchor.
 An anchor or record that needs a given-up statement drops with that part, and
 its exact source is retained as an omitted statement. The part names each
 dropped statement by the id of its omitted statement
