@@ -7,7 +7,9 @@ use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
-use crate::container::{section_payload, section_stem, walk_version, ContainerScan};
+use crate::container::{
+    is_configuration, section_payload, section_stem, walk_version, ContainerScan,
+};
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
 use cadmpeg_core::collections::insert_consistent;
@@ -153,7 +155,7 @@ pub(crate) fn lanes(
         if if has_explicit_lanes {
             !contains_ascii_case_insensitive(section, "resolvedfeatures")
         } else {
-            !legacy_feature_input_section(section)
+            !is_configuration(section)
         } {
             continue;
         }
@@ -753,7 +755,7 @@ pub(crate) fn configuration_object_classes(
 ) -> Result<HashMap<u32, String>, cadmpeg_core::CodecError> {
     let mut classes = HashMap::<u32, Option<String>>::new();
     for source in scan.sections() {
-        if !source.name().is_some_and(legacy_feature_input_section) {
+        if !source.name().is_some_and(is_configuration) {
             continue;
         }
         let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
@@ -777,9 +779,7 @@ pub(crate) fn configuration_parameters(
 ) -> Result<Vec<(String, f64)>, cadmpeg_core::CodecError> {
     let mut parameters = Vec::new();
     for source in scan.sections() {
-        let section = source
-            .name()
-            .filter(|name| legacy_feature_input_section(name));
+        let section = source.name().filter(|name| is_configuration(name));
         let Some(section) = section else {
             continue;
         };
@@ -844,7 +844,7 @@ pub(crate) fn supplemental_config_lanes(
         let Some(section) = source.name() else {
             continue;
         };
-        if legacy_feature_input_section(section) && legacy_sketch_object_stream(source.payload())? {
+        if is_configuration(section) && legacy_sketch_object_stream(source.payload())? {
             lanes.push(feature_input_lane(
                 ctx,
                 source,
@@ -926,19 +926,6 @@ fn feature_input_lane(
         references,
         sketch_entities,
     })
-}
-
-fn legacy_feature_input_section(section: &str) -> bool {
-    let bytes = section.as_bytes();
-    if bytes.len() < "Contents/Config-".len()
-        || !matches!(bytes[8], b'/' | b'\\')
-        || !((bytes[..8] == *b"Contents" && bytes[9..16] == *b"Config-")
-            || (bytes[..8] == *b"contents" && bytes[9..16] == *b"config-"))
-    {
-        return false;
-    }
-    let configuration = &section[16..];
-    !configuration.is_empty() && configuration.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub(super) fn contains_ascii_case_insensitive(text: &str, needle: &str) -> bool {

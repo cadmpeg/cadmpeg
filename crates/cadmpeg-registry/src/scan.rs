@@ -94,7 +94,7 @@ fn detect(
             "compound reader has no bounded feature scan".into(),
         ));
     }
-    if head.window().starts_with(b"PK\x03\x04") || head.window().starts_with(b"PK\x05\x06") {
+    if cadmpeg_container::ArchiveSnapshot::starts_archive(head.window()) {
         return detect_zip(catalog, input, budget);
     }
     let length = input.window().len().min(DETECTION_PREFIX_BYTES);

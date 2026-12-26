@@ -31,17 +31,10 @@ pub(super) struct Input<'a> {
 }
 
 /// The container kind both inputs share, from their prefixes.
-///
-/// A ZIP archive starts with a local file header or, when empty, with the end
-/// record.
 pub(super) fn shared_container(a: &[u8], b: &[u8]) -> Option<ContainerKind> {
     let kind = |bytes: &[u8]| match container::detect(bytes) {
         ContainerKind::Cfb => Some(ContainerKind::Cfb),
-        ContainerKind::Zip
-            if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") =>
-        {
-            Some(ContainerKind::Zip)
-        }
+        ContainerKind::Zip if ArchiveSnapshot::starts_archive(bytes) => Some(ContainerKind::Zip),
         ContainerKind::Zip => None,
     };
     match (kind(a), kind(b)) {

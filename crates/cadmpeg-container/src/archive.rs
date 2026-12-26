@@ -480,6 +480,12 @@ impl<'a> ArchiveSnapshot<'a> {
         bytes.starts_with(&LocalHeader::SIGNATURE)
     }
 
+    /// Whether `bytes` start as a ZIP archive does: at a member or, in an archive
+    /// without members, at the end record.
+    pub fn starts_archive(bytes: &[u8]) -> bool {
+        Self::starts_with_member(bytes) || bytes.starts_with(b"PK\x05\x06")
+    }
+
     /// Whether `bytes`, a file of a format with a packaged and a bare form, are
     /// the package: they start at a member, or they end in a directory and
     /// `is_bare` does not recognize their start as the bare form.
