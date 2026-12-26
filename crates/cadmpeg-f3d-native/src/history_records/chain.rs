@@ -1340,6 +1340,10 @@ impl AsmHistoricalTransition {
                     &entity_tags(old_topology),
                     &entity_tags(new),
                 )?,
+                pick_tags: AsmHistoricalRowDelta::between(
+                    &old_topology.pick_tags.to_vec(),
+                    &new.pick_tags.to_vec(),
+                )?,
                 body_regions: AsmHistoricalRowDelta::between(
                     &old_topology.body_regions.to_vec(),
                     &new.body_regions.to_vec(),
@@ -1735,6 +1739,9 @@ impl AsmHistoricalTransition {
         self.rows
             .face_samples
             .apply_inner_shared(&mut topology.face_samples, trusted_sorted)?;
+        self.rows
+            .pick_tags
+            .apply_inner_shared(&mut topology.pick_tags, trusted_sorted)?;
         let tags = &self.rows.persistent_subentity_tags;
         if !tags.is_empty() {
             if tags.set.iter().any(|group| {
@@ -1973,6 +1980,7 @@ impl AsmHistoricalRowsDelta {
         self.surface_radii = AsmHistoricalRowDelta::default();
         self.surface_axes = AsmHistoricalRowDelta::default();
         self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
+        self.pick_tags = AsmHistoricalRowDelta::default();
         self.body_regions = AsmHistoricalRowDelta::default();
         self.region_shells = AsmHistoricalRowDelta::default();
         self.shell_faces = AsmHistoricalRowDelta::default();
@@ -2047,7 +2055,7 @@ fn reserve_topology_prefix(
     if ordinals_newest_first.is_empty() {
         return;
     }
-    let mut cur: [usize; 37] = [
+    let mut cur: [usize; 38] = [
         topology.bodies.len(),
         topology.regions.len(),
         topology.shells.len(),
@@ -2085,6 +2093,7 @@ fn reserve_topology_prefix(
         topology.edge_samples.len(),
         topology.face_samples.len(),
         topology.persistent_subentity_tags.len(),
+        topology.pick_tags.len(),
     ];
     let start = cur;
     let mut peak = cur;
@@ -2324,6 +2333,12 @@ fn reserve_topology_prefix(
             tags_added,
             rows.persistent_subentity_tags.removed.len(),
         );
+        step_delta(
+            &mut cur[37],
+            &mut peak[37],
+            rows.pick_tags.set.len(),
+            rows.pick_tags.removed.len(),
+        );
     }
 
     macro_rules! finish_reserve {
@@ -2377,6 +2392,7 @@ fn reserve_topology_prefix(
     finish_reserve_shared!(edge_samples, 34);
     finish_reserve_shared!(face_samples, 35);
     finish_reserve_shared!(persistent_subentity_tags, 36);
+    finish_reserve_shared!(pick_tags, 37);
 }
 
 impl AsmHistory {

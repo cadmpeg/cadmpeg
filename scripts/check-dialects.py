@@ -56,6 +56,9 @@ GENERATED_ID_OWNERS = {
     "dwg": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-dwg/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
+    "zw3d": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-zw3d/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
     "f3d": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-f3d/src/dialect/registry_ids.rs"), "pub(crate)"
     ),

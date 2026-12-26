@@ -217,7 +217,7 @@ pub(crate) fn decode_component_occurrences(
     })
 }
 
-fn meta_stream_name(bulk_stream: &str) -> String {
+pub(super) fn meta_stream_name(bulk_stream: &str) -> String {
     format!(
         "{}MetaStream.dat",
         bulk_stream

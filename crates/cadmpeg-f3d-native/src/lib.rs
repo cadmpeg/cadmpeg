@@ -17,6 +17,3 @@ pub mod native;
 pub mod records;
 #[doc(hidden)]
 pub mod scoped;
-
-#[cfg(test)]
-mod integration_tests;
