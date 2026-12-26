@@ -1954,6 +1954,18 @@ impl<'a> Projector<'a> {
                 )
             })
             .collect();
+        if !self.chain_findings.kept.is_empty() {
+            let carriers = self
+                .chain_findings
+                .kept
+                .iter()
+                .map(|(stream, record)| format!("{record} of {stream}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                "component-path carriers whose occurrence chain passes a fixed local component-occurrence frame with a source reference and leaves its containers are assumed not to be superseded: {carriers}"
+            )));
+        }
         if !self.current_poses.is_empty() {
             let operations = match self.operation_current_poses {
                 0 => String::new(),

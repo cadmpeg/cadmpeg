@@ -684,10 +684,6 @@ fn selected_streams_share_the_retained_limit_and_refuse_at_the_serial_charge() {
         &[],
     );
     with_scan(&archive, |scan| {
-        let selected = SelectedBreps {
-            qualify_ids: true,
-            ..SelectedBreps::default()
-        };
         let breps = crate::container::design_breps(scan).collect::<Vec<_>>();
         assert_eq!(breps.len(), 2);
         let read = |workers, limit| {
@@ -697,7 +693,18 @@ fn selected_streams_share_the_retained_limit_and_refuse_at_the_serial_charge() {
             let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
             let available = ctx.retained_allowance();
             let mut faces = Vec::new();
-            for stream in selected.decode(&ctx, scan, &breps, workers).0 {
+            let mut selected = SelectedBreps {
+                qualify_ids: true,
+                ..SelectedBreps::default()
+            };
+            let mut streams = Vec::new();
+            selected
+                .decode_waves(&ctx, scan, &breps, workers, &mut |_, wave| {
+                    streams.extend(wave);
+                    Ok(())
+                })
+                .unwrap();
+            for stream in streams {
                 match stream {
                     Ok(stream) => {
                         faces.extend(stream.part.unwrap().asm.faces.into_iter().map(|f| f.id))
@@ -756,4 +763,77 @@ fn equal_brep_offsets_refer_to_their_own_archive_entries() {
             "f3d:FusionAssetName[Active]/Breps.BlobParts/BREP.z%2520.smbh"
         );
     }
+}
+
+#[test]
+fn lazy_brep_sha256_on_demand_fallback_matches_eager_metadata_ir() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = synthetic_f3d(true);
+    let arena = DecodeArena::new();
+    let design = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+
+    let eager_scan = crate::container::scan(&ctx, root).unwrap();
+    let mut buffers = crate::container::ProjectionBuffers {
+        design: &design,
+        breps: std::collections::BTreeMap::default(),
+        solved: std::collections::BTreeMap::new(),
+    };
+    let lazy_scan = crate::container::scan_for_projection(&ctx, root, &mut buffers).unwrap();
+
+    let eager_brep = crate::container::select_fallback_brep(&eager_scan).unwrap();
+    let lazy_brep = crate::container::select_fallback_brep(&lazy_scan).unwrap();
+    assert!(eager_brep.sha256.is_some());
+    assert!(lazy_brep.sha256.is_none());
+
+    let eager_meta = crate::decode::build_metadata_ir(&eager_scan).unwrap();
+    let lazy_meta = crate::decode::build_metadata_ir(&lazy_scan).unwrap();
+    assert_eq!(lazy_meta.unknowns.len(), 1);
+    assert_eq!(lazy_meta.unknowns, eager_meta.unknowns);
+
+    // Container-only decode with NativeDemand::None uses lazy BREP facts
+    // and must keep the zero placeholder digest without inflating the BREP entry.
+    let single_brep_bytes = synthetic_f3d(false);
+    let container_demand =
+        cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Container)
+            .with_native(cadmpeg_core::decode::NativeDemand::None);
+    let container_options = DecodeOptions {
+        demand: container_demand,
+        ..DecodeOptions::default()
+    };
+    let container_decoded = F3dCodec
+        .decode(&mut Cursor::new(&single_brep_bytes), &container_options)
+        .unwrap();
+    assert!(container_decoded.ir().geometry.bodies.is_empty());
+    let container_arena = DecodeArena::new();
+    let container_design = DecodeArena::new();
+    let container_ctx =
+        DecodeContext::new(&container_arena, &DecodePolicy::default(), container_demand);
+    let container_root = cadmpeg_core::decode::View::over_retained(&single_brep_bytes);
+    let mut container_buffers = crate::container::ProjectionBuffers {
+        design: &container_design,
+        breps: std::collections::BTreeMap::default(),
+        solved: std::collections::BTreeMap::new(),
+    };
+    let container_scan = crate::container::scan_for_projection(
+        &container_ctx,
+        container_root,
+        &mut container_buffers,
+    )
+    .unwrap();
+    let container_brep = crate::container::select_fallback_brep(&container_scan).unwrap();
+    assert!(container_brep.lazy);
+    assert_eq!(
+        container_brep.sha256,
+        Some(cadmpeg_ir::hash::digest::Sha256Digest::from_bytes([0; 32]))
+    );
+    let container_meta = crate::decode::build_metadata_ir(&container_scan).unwrap();
+    assert_eq!(container_meta.unknowns.len(), 1);
+    assert_eq!(
+        container_ctx.usage().decompressed,
+        0,
+        "container-only lazy BREP fallback must not inflate the BREP entry"
+    );
 }
