@@ -55,7 +55,7 @@ use crate::brep::site::Brep;
 use crate::brep::xt_host::{decode_bodies, decode_bodies_with_solves};
 use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
-use crate::records::ObjectId;
+use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
@@ -1167,8 +1167,23 @@ fn unprojected_sketch_relation_records(
             }
         }
         let lane_key = lane.key();
+        let of_another_object = lane
+            .sketch_entities
+            .iter()
+            .filter(|marker| {
+                marker
+                    .feature_ref
+                    .as_deref()
+                    .is_some_and(|feature_ref| !sketch_feature_refs.contains(feature_ref))
+            })
+            .map(SketchInputEntity::offset)
+            .collect::<HashSet<_>>();
         let table_rows = relation_table::lane_tables(&lane.native_payload)
             .iter()
+            .filter(|sketch| {
+                let mut points = sketch.points.iter().copied().map(u64_from_index);
+                !points.any(|point| of_another_object.contains(&point))
+            })
             .flat_map(|sketch| &sketch.rows)
             .map(|row| relation_table::row_id(lane_key, row.offset))
             .filter(|id| !constraint_ids.contains(id.as_str()))
