@@ -38,7 +38,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
-use crate::{counted_rows, counted_span};
+use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
@@ -696,29 +696,13 @@ fn read_u32_vec(
     ordinal: usize,
     label: &str,
 ) -> Result<Vec<u32>, String> {
-    let count = usize::try_from(
-        View::u32_le_at(bytes, *at)
-            .ok_or_else(|| format!("entry {ordinal} {label} count missing"))?,
-    )
-    .map_err(|_| format!("entry {ordinal} {label} count overflows"))?;
-    *at += 4;
-    let remaining = bytes
-        .len()
-        .checked_sub(*at)
-        .ok_or_else(|| format!("entry {ordinal} {label} offset out of bounds"))?;
-    if count > MAX_NM_OWNER_REFS || count > remaining / 4 {
-        return Err(format!(
-            "entry {ordinal} {label} count {count} out of bounds"
-        ));
-    }
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let value = View::u32_le_at(bytes, *at)
-            .ok_or_else(|| format!("entry {ordinal} {label} truncated"))?;
-        out.push(value);
-        *at += 4;
-    }
-    Ok(out)
+    let (words, end) = counted_words::<Vec<u32>>(bytes, *at)
+        .filter(|(words, _)| words.len() <= MAX_NM_OWNER_REFS)
+        .ok_or_else(|| {
+            format!("entry {ordinal} has no {label} of at most {MAX_NM_OWNER_REFS} words")
+        })?;
+    *at = end;
+    Ok(words)
 }
 
 fn collect_formulas(
