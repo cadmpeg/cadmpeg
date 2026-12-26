@@ -262,7 +262,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFromEndSpec_c" => |r| endspec::fromendspec(r),
         "moFromSktEnt3IntSurfIdRep_c" => |r| idrep::rep(r),
         "moFromSktTopSurfIdRep_c" => |r| idrep::rep(r),
-        "moPLine_c" => |r| feature::surfacefeature(r),
+        "moPLine_c" => |r| feature::split_line::split_line(r),
         "moPLineProject_c" => |r| feature::plineproject(r),
         "moPLineSurfIdRep_c" => |r| idrep::rep(r),
         "moPLineProjIdRep_c" => |r| idrep::rep(r),

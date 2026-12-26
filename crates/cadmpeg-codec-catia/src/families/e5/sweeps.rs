@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -31,6 +32,7 @@ use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector, read_f64_array};
 
 const FACE_CLASS: u8 = 0x00;
+const ELLIPSE_CURVE_CLASS: u8 = 0x66;
 const PARALLEL_CURVE_CLASS: u8 = 0x6e;
 const EXTRUSION_CLASS: u8 = 0xd2;
 const REVOLUTION_CLASS: u8 = 0xd3;
@@ -47,8 +49,19 @@ struct Profiles<'a> {
     records: HashMap<u32, (u8, &'a [u8])>,
     planes: HashMap<u32, E5Surface>,
     surfaces: HashMap<u32, E5Surface>,
+    allow_ellipse_profile: bool,
     waiting_on: Cell<Option<u32>>,
     limit: RefCell<Option<CodecError>>,
+}
+
+pub(in crate::families) fn e5_swept_surfaces(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    refusal: &mut LaneRefusals,
+) -> Result<Vec<E5Surface>, CodecError> {
+    let mut surfaces = Vec::new();
+    append_e5_swept_surfaces_inner(ctx, data, &mut surfaces, refusal, true)?;
+    Ok(surfaces)
 }
 
 pub(super) fn append_e5_swept_surfaces(
@@ -56,6 +69,16 @@ pub(super) fn append_e5_swept_surfaces(
     data: &[u8],
     surfaces: &mut Vec<E5Surface>,
     refusal: &mut LaneRefusals,
+) -> Result<(), CodecError> {
+    append_e5_swept_surfaces_inner(ctx, data, surfaces, refusal, false)
+}
+
+fn append_e5_swept_surfaces_inner(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    surfaces: &mut Vec<E5Surface>,
+    refusal: &mut LaneRefusals,
+    allow_ellipse_profile: bool,
 ) -> Result<(), CodecError> {
     let swept = |class: u8| matches!(class, EXTRUSION_CLASS | REVOLUTION_CLASS);
     let (mut has_swept, mut has_face) = (false, false);
@@ -81,6 +104,7 @@ pub(super) fn append_e5_swept_surfaces(
             .iter()
             .map(|surface| (surface.record_id, surface.clone()))
             .collect(),
+        allow_ellipse_profile,
         waiting_on: Cell::new(None),
         limit: RefCell::new(None),
     };
@@ -439,6 +463,12 @@ impl Profiles<'_> {
             scale: FiniteReal::ONE,
         };
         match class {
+            ELLIPSE_CURVE_CLASS if self.allow_ellipse_profile => {
+                ellipse_curve(payload).map(|geometry| Profile {
+                    geometry: CurveGeometry::Solved(geometry),
+                    scale: FiniteReal::ONE,
+                })
+            }
             0x78 => jet_curve(payload, refusal).map(native),
             0x82 => nurbs_curve(payload, refusal).map(native),
             0x96 => allow_surface_profile.then(|| {
@@ -653,6 +683,39 @@ fn nurbs_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve>
         refusal,
         RECORD,
     )
+}
+
+/// Read a class-`0x66` ellipse curve in model space.
+fn ellipse_curve(payload: &[u8]) -> Option<SolvedCurveGeometry> {
+    const ELLIPSE_PAYLOAD_LEN: usize = 1 + 15 * 8;
+    const ORTHOGONAL_DOT_TOL: f64 = 1.0e-6;
+    if payload.len() != ELLIPSE_PAYLOAD_LEN || payload.first() != Some(&0x80) {
+        return None;
+    }
+    let values = read_f64_array::<15>(payload, 1)?.map(FiniteReal::get);
+    let center = Point3::new(values[0], values[1], values[2]);
+    let u_axis = UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+        values[3], values[4], values[5],
+    ))?;
+    let v_axis = UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+        values[6], values[7], values[8],
+    ))?;
+    if u_axis.as_raw().dot(*v_axis.as_raw()).abs() > ORTHOGONAL_DOT_TOL {
+        return None;
+    }
+    let (r_u, r_v) = (values[9], values[10]);
+    if r_u <= 0.0 || r_v <= 0.0 || values[11] >= values[12] || values[13] != 1.0 {
+        return None;
+    }
+    let (major, minor, major_radius, minor_radius) = if r_u >= r_v {
+        (*u_axis.as_raw(), *v_axis.as_raw(), r_u, r_v)
+    } else {
+        (*v_axis.as_raw(), *u_axis.as_raw(), r_v, r_u)
+    };
+    let normal = UnitVector3::new(major.cross(minor))?;
+    EllipseCurve::try_new(center, *normal.as_raw(), major, major_radius, minor_radius)
+        .ok()
+        .map(SolvedCurveGeometry::Ellipse)
 }
 
 #[cfg(test)]

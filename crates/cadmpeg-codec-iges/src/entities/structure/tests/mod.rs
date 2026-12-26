@@ -855,3 +855,40 @@ fn type406_form27_and_form12_with_noncanonical_subordinate_are_retained_and_unow
         1
     );
 }
+
+#[test]
+fn type402_form1_and_form14_without_member_back_pointers_are_retained_with_noncanonical_warning() {
+    for form in [1, 14] {
+        let retained = decode(owned_test_file(&[
+            OwnedTestEntity::new(402, form, "GROUP", "00000200", "402,1,3;"),
+            OwnedTestEntity::new(116, 0, "MEMBER", "00020000", "116,1.0,2.0,3.0,0;"),
+        ]));
+        assert_eq!(
+            code_count(retained.report(), IgesLossCode::EntityNotProjected),
+            0,
+            "form={form}: {:#?}",
+            retained.report().losses
+        );
+        assert_eq!(
+            code_count(
+                retained.report(),
+                IgesLossCode::DirectoryMetadataNoncanonical
+            ),
+            1,
+            "form={form}: {:#?}",
+            retained.report().losses
+        );
+        assert_eq!(iges_arena(&retained, "groups").len(), 1);
+    }
+
+    // Member with a dangling back-pointer still refuses the Form 1 group.
+    let dangling = decode(owned_test_file(&[
+        OwnedTestEntity::new(402, 1, "GROUP", "00000200", "402,1,3;"),
+        OwnedTestEntity::new(116, 0, "MEMBER", "00000000", "116,0,0,0,0,1,99,0;"),
+    ]));
+    assert!(
+        code_count(dangling.report(), IgesLossCode::EntityNotProjected) > 0,
+        "{:#?}",
+        dangling.report().losses
+    );
+}

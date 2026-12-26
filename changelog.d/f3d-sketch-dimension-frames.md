@@ -1,0 +1,1 @@
+Fusion sketch dimensions whose frame does not lie in the payload of a parameter companion are read through the type table and the primary record index. Their measured points and curves now come from the frame; before, such a dimension was missing, stayed native, or named another curve of equal size.
