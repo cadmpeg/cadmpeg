@@ -6859,7 +6859,7 @@ fn own_ring_revolve_profile(
         if let Some(own) = own {
             let before = work.coincident_selections();
             work.finish_selection();
-            let mut losses = work.coincident_losses(before, feature_id);
+            let mut losses = work.coincident_losses(before, &format!("Feature {feature_id}"));
             losses.extend(own_ring_losses(feature_id, coincident, ""));
             return Ok(Some((own, losses)));
         }
