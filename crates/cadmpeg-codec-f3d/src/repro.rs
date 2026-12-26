@@ -25,7 +25,7 @@ pub(crate) fn redactions(
             .map(|(scope, _)| scope)
         {
             let (key, local) = qualifier(scope);
-            if let Some(raw) = cadmpeg_f3d_native::ids::decode_identity_key_component(local) {
+            if let Some(raw) = cadmpeg_core::text::percent_decoded(local) {
                 remember_scope(key, &raw, &mut components, &mut replacements);
             }
         }

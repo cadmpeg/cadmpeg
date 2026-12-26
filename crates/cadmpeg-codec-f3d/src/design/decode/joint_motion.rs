@@ -94,7 +94,7 @@ pub(crate) fn joint_record_version(
     let joint = u64::from(scope.record_index.checked_sub(1)?);
     let entry = cadmpeg_f3d_native::ids::native_stream(&scope.id)?
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)?;
+        .and_then(cadmpeg_core::text::percent_decoded)?;
     types
         .iter()
         .find(|row| {

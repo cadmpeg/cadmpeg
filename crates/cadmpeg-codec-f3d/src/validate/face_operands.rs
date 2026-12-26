@@ -10,8 +10,8 @@ use super::{design_stream, push_constant_finding, push_unread_operand_finding, C
 use crate::design;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{BTreeSet, HashSet};
 
@@ -87,7 +87,7 @@ pub(super) fn validate_face_operands<'a>(
             .or_insert_with(|| {
                 native_stream
                     .strip_prefix("f3d:")
-                    .and_then(ids::decode_identity_key_component)
+                    .and_then(cadmpeg_core::text::percent_decoded)
                     .map(|entry| {
                         design::decode::meta::stream_types_by_entity(&native.design_types, &entry)
                     })

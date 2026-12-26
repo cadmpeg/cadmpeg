@@ -137,7 +137,7 @@ fn valid_input_selections(
     use records::recipes::ConstructionRecipeKind;
     let Some(bulk_entry_name) = native_stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return false;
     };
@@ -268,7 +268,7 @@ fn valid_plane_entity(
     };
     native_stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .is_some_and(|entry| {
             is_plane_entity(
                 &stream_registrations(&ctx.native.design_types, &entry),

@@ -6,8 +6,7 @@ use crate::design::decode::components::StreamComponents;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 fn asset(stream: &str) -> Option<String> {
-    let entry =
-        cadmpeg_f3d_native::ids::decode_identity_key_component(stream.strip_prefix("f3d:")?)?;
+    let entry = cadmpeg_core::text::percent_decoded(stream.strip_prefix("f3d:")?)?;
     let (segment, _) = entry.rsplit_once('/')?;
     Some(segment.rsplit_once('/')?.0.to_owned())
 }

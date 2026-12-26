@@ -466,7 +466,7 @@ fn registered_components<'a>(
 ) -> impl Iterator<Item = u64> + 'a {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .into_iter()
         .flat_map(move |entry| {
             types
@@ -1341,7 +1341,7 @@ pub(crate) fn classify_origin_entity(
 ) -> OriginClassification {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return OriginClassification::Unknown;
     };
@@ -1430,7 +1430,7 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1455,7 +1455,7 @@ pub(crate) fn component_origins(
 ) -> HashMap<String, HashMap<u64, OriginEntity>> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1532,7 +1532,7 @@ pub(crate) fn is_construction_axis_entity(
 fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .is_some_and(|entry| {
             with_origin_summary(types, &entry, |summary| {
                 summary.roles.get(&identity) == Some(&role)
@@ -1559,33 +1559,12 @@ pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> boo
         return false;
     };
     let Some(encoded) = scope
-        .strip_prefix("f3d:")
+        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
         .and_then(|scope| scope.strip_suffix("MetaStream.dat"))
     else {
         return false;
     };
-    let mut observed = encoded.bytes().peekable();
-    for character in prefix.chars() {
-        if character == '@' && observed.next_if_eq(&b'@').is_some() {
-            continue;
-        }
-        let mut buffer = [0; 4];
-        let bytes = character.encode_utf8(&mut buffer).as_bytes();
-        if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            for byte in bytes {
-                if observed.next() != Some(b'%')
-                    || observed.next() != Some(HEX[usize::from(byte >> 4)])
-                    || observed.next() != Some(HEX[usize::from(byte & 0x0f)])
-                {
-                    return false;
-                }
-            }
-        } else if !bytes.iter().all(|byte| observed.next() == Some(*byte)) {
-            return false;
-        }
-    }
-    observed.next().is_none()
+    cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(encoded, prefix)
 }
 
 pub(crate) fn local_reference(

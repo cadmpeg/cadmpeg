@@ -935,7 +935,7 @@ pub(crate) fn project_spatial_sketch_design(
         }
         let stream = scope
             .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
-            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+            .and_then(cadmpeg_core::text::percent_decoded)
             .unwrap_or_else(|| scope.to_owned());
         let record =
             crate::design::decode::record::DesignRecord::entity(&stream, surface.record_index);

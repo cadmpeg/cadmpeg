@@ -222,7 +222,7 @@ pub(super) fn validate_parameter_scopes(
             .or_insert_with(|| {
                 native_stream
                     .strip_prefix("f3d:")
-                    .and_then(ids::decode_identity_key_component)
+                    .and_then(cadmpeg_core::text::percent_decoded)
                     .map(|entry| {
                         design::decode::meta::stream_types_by_entity(&native.design_types, &entry)
                     })

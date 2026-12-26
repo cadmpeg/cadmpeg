@@ -474,7 +474,7 @@ fn extra_offset_zero(
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
     cadmpeg_f3d_native::ids::native_stream(&source.scope.id)
         .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .ok_or("its stream is not a Design stream")
 }
 

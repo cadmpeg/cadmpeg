@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_core::text::percent_decoded;
 use cadmpeg_f3d_native::ids::{
-    decode_identity_key_component, native_design_feature_timeline_id_in_stream,
-    native_design_type_id, native_scope, SCHEME_PREFIX,
+    native_design_feature_timeline_id_in_stream, native_design_type_id, native_scope, SCHEME_PREFIX,
 };
 
 #[test]
@@ -17,10 +17,7 @@ fn native_ids_escape_archive_names_without_losing_the_raw_stream() {
         .strip_prefix(SCHEME_PREFIX)
         .expect("native scheme")
         .to_owned();
-    assert_eq!(
-        decode_identity_key_component(&encoded).as_deref(),
-        Some(entry)
-    );
+    assert_eq!(percent_decoded(&encoded).as_deref(), Some(entry));
     assert_eq!(
         crate::writer::patch::records::native_stream(&id, ":design-type#").expect("writer stream"),
         entry

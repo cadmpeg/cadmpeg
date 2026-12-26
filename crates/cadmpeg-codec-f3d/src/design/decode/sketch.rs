@@ -211,7 +211,7 @@ pub(crate) fn decode_sketch_placements(
         }
         let Some(entry_name) = stream
             .strip_prefix(ids::SCHEME_PREFIX)
-            .and_then(ids::decode_identity_key_component)
+            .and_then(cadmpeg_core::text::percent_decoded)
         else {
             continue;
         };
@@ -1582,7 +1582,7 @@ pub(crate) fn decode_entity_headers(
             let Some(prefix) = stream
                 .strip_prefix(ids::SCHEME_PREFIX)
                 .and_then(|name| name.strip_suffix("MetaStream.dat"))
-                .and_then(ids::decode_identity_key_component)
+                .and_then(cadmpeg_core::text::percent_decoded)
             else {
                 continue;
             };
