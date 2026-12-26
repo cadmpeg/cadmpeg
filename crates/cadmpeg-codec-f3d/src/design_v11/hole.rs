@@ -28,7 +28,7 @@ use super::body::{input, names_bodies, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
 use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
-    hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
+    hole_start_faces_only, start_face_form, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
 use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
@@ -115,6 +115,14 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
             class: named(&names.fit),
         })
     });
+    let sizing = names.is_some_and(|names| {
+        [&names.fastener, &names.size, &names.fit]
+            .iter()
+            .any(|name| !name.trim().is_empty())
+    });
+    if sized && sizing && standard.is_none() {
+        source.unstated("the standard size");
+    }
     let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
@@ -250,6 +258,9 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
+    if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) {
+        source.unstated("the sketch point of a position");
+    }
     let references = references(source);
     match placed.as_mut_slice() {
         [entry] => {
@@ -429,6 +440,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
         Some(record) => {
+            first_start_face(source);
             if source
                 .read
                 .hole_start_face(source.scope, record)
@@ -443,6 +455,33 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
         }
         None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
         None => Some(source.unread("the start face")),
+    }
+}
+
+/// Charge the reading of the first direct face operand as the start face where
+/// the operands do not have a form of start-face operands. The operand that
+/// follows the role-0x5 body is no start-face operand, and a sole operand
+/// leaves no choice.
+fn first_start_face(source: &mut Source<'_>) {
+    let follower = body_follower(source).map(|follower| follower.record);
+    let faces = source.read.direct_faces(source.scope);
+    let starts = faces
+        .iter()
+        .copied()
+        .filter(|operand| Some(operand.record_index()) != follower)
+        .collect::<Vec<_>>();
+    let first_starts = faces.first().map(|operand| operand.record_index())
+        == starts.first().map(|operand| operand.record_index());
+    let known = start_face_form(source.scope, faces)
+        || first_starts && (starts.len() < 2 || start_face_form(source.scope, &starts));
+    let count = faces.len();
+    if !known {
+        source.assume(
+            F3dLossCode::HoleStartFaceAssumed,
+            format_args!(
+                "its start face is the first of its {count} direct face operand(s), which do not have a known form of start-face operands"
+            ),
+        );
     }
 }
 

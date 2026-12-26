@@ -9,10 +9,22 @@ use crate::stream_error::StreamFailure;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::index::FastBuildHasher;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
+pub mod archive;
 pub mod content;
+
+pub use archive::{
+    symbolic_binding_census, ArchiveKey, ArchiveLease, ArchiveOutcome, ArchiveRecordId,
+    ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, AttributeBase, BinderSubtypeMeta,
+    BindingCensus, BoundRevisions, BoundedSubtypeLeaseCache, ByteSubtypeDef, ByteSubtypeTable,
+    ChunkRef, ChunkSummary, EnclosingScopeNode, ExecutionAuthority, IntegerTag, MaterializeError,
+    MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive, RecordKindTag,
+    ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk, StoragePreference,
+    SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens, SymbolicVersions,
+    TokenCursor, MAX_MATERIALIZED_RECORD_BYTES, MAX_RECORD_DESCRIPTOR_BYTES,
+};
 
 /// Classified entity change of a `BulletinBoard` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,8 +150,8 @@ pub fn materialize_record_table<'a>(
     Some(records)
 }
 
-const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";
-const ACTIVE_DATA_END: &str = "End-of-ASM-data";
+pub(crate) const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";
+pub(crate) const ACTIVE_DATA_END: &str = "End-of-ASM-data";
 
 /// One record of a `delta_state`, as the history walks read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,21 +222,17 @@ fn is_history_boundary_record(record: &StateRecordView<'_>) -> bool {
 pub fn archived_active_record_count(
     states: &[DeltaStateView<'_>],
 ) -> Result<Option<usize>, CodecError> {
-    let mut archived: Vec<i64> = states
+    let archived: Vec<i64> = states
         .iter()
         .flat_map(|state| &state.records)
         .filter_map(|record| record.revision_id)
         .collect();
-    archived.sort_unstable_by(Ord::cmp);
-    let Some(&active_count) = archived.first() else {
+    let Some(&active_count) = archived.iter().min() else {
         return Ok(None);
     };
-    let count = i64::try_from(archived.len())
+    i64::try_from(archived.len())
         .map_err(|_| CodecError::malformed("archived revision count exceeds i64"))?;
-    let Some(end) = active_count.checked_add(count) else {
-        return Ok(None);
-    };
-    if active_count <= 0 || archived.iter().copied().ne(active_count..end) {
+    if active_count <= 0 || contiguous_run(&archived).is_none() {
         return Ok(None);
     }
     Ok(usize::try_from(active_count).ok())
@@ -250,20 +258,59 @@ pub fn insert_only_active_record_count(states: &[DeltaStateView<'_>]) -> Option<
 /// Check the slot coverage of an insert-only chain after the caller has
 /// verified that the stream contains only boundary records.
 pub fn inserted_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
-    let mut inserted = BTreeSet::new();
-    for change in states.iter().flat_map(|state| &state.changes) {
+    inserted_count_of_changes(
+        states
+            .iter()
+            .flat_map(|state| state.changes.iter().copied()),
+    )
+}
+
+/// [`inserted_record_count`] over a stream of changes: every change inserts,
+/// and the inserted slots are exactly `1..=M`. Linear time; the seen-bitset
+/// is allocated only after the slot range is checked against the count.
+pub(crate) fn inserted_count_of_changes(
+    changes: impl Iterator<Item = EntityChange>,
+) -> Option<usize> {
+    let mut inserted = Vec::new();
+    for change in changes {
         let new_ref = change.new_ref().filter(|_| change.old_ref().is_none())?;
-        if new_ref <= 0 || inserted.contains(&new_ref) {
+        if new_ref <= 0 {
             return None;
         }
-        inserted.insert(new_ref);
+        inserted.push(new_ref);
     }
-    let &last = inserted.last()?;
-    if inserted.iter().copied().ne(1..=last) {
+    let run = contiguous_run(&inserted)?;
+    if run.start != 1 {
         return None;
     }
-    last.checked_add(1)
-        .and_then(|count| usize::try_from(count).ok())
+    usize::try_from(run.end).ok()
+}
+
+/// The run `first..first + n` that the `n` values of `values` form, each
+/// exactly once, or `None`. Two linear passes: the minimum and maximum bound
+/// the run, and a seen-bitset of `n` bits refuses a repeat. The bitset is
+/// allocated only once `max - min + 1 == n` holds, so a claimed range never
+/// allocates more than the values themselves.
+pub(crate) fn contiguous_run(values: &[i64]) -> Option<std::ops::Range<i64>> {
+    let (&first, rest) = values.split_first()?;
+    let (min, max) = rest.iter().fold((first, first), |(min, max), &value| {
+        (min.min(value), max.max(value))
+    });
+    let count = i64::try_from(values.len()).ok()?;
+    if max.checked_sub(min)?.checked_add(1)? != count {
+        return None;
+    }
+    let mut seen = vec![0_u64; values.len().div_ceil(64)];
+    for &value in values {
+        let offset = usize::try_from(value - min).ok()?;
+        let (word, bit) = (offset / 64, 1_u64 << (offset % 64));
+        let cell = seen.get_mut(word)?;
+        if *cell & bit != 0 {
+            return None;
+        }
+        *cell |= bit;
+    }
+    Some(min..min.checked_add(count)?)
 }
 
 /// Node links of one state of a `delta_state` chain.
@@ -1278,17 +1325,11 @@ pub fn snapshot_revision_ids(
     changes: impl Iterator<Item = EntityChange>,
     snapshot_record_count: usize,
 ) -> Option<std::ops::Range<i64>> {
-    let mut old_references: Vec<i64> = changes.filter_map(EntityChange::old_ref).collect();
-    old_references.sort_unstable_by(Ord::cmp);
-    let &first = old_references.first()?;
-    let count = i64::try_from(old_references.len()).ok()?;
-    let end = first.checked_add(count)?;
-    if old_references.iter().copied().ne(first..end)
-        || snapshot_record_count != old_references.len()
-    {
+    let old_references: Vec<i64> = changes.filter_map(EntityChange::old_ref).collect();
+    if old_references.is_empty() || snapshot_record_count != old_references.len() {
         return None;
     }
-    Some(first..end)
+    contiguous_run(&old_references)
 }
 
 /// One record framed in a `delta_state` span.

@@ -111,6 +111,7 @@ pub(super) fn restate(
             Geometry::Point { .. } => "point",
             Geometry::Line { .. } => "line",
             Geometry::Arc(_) => "arc",
+            Geometry::Nurbs(_) | Geometry::UnreadSpline => "spline",
         };
         if curve.is_none() {
             restated.native_entities.push(entity.id().clone());
@@ -217,6 +218,11 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
             BoundedCurve::segment(*start, *end).map(SpatialCurve::Bounded)
         }
         Geometry::Arc(arc) => arc_curve(arc),
+        Geometry::Nurbs(curve) => Some(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Nurbs(curve.clone()),
+            range: None,
+        })),
+        Geometry::UnreadSpline => None,
     }
 }
 
@@ -275,6 +281,7 @@ impl SketchPlaces<Spatial> for Places<'_> {
             Geometry::Point { .. } => EntityClass::Point,
             Geometry::Line { .. } => EntityClass::Line,
             Geometry::Arc(_) => EntityClass::Circle,
+            Geometry::Nurbs(_) | Geometry::UnreadSpline => EntityClass::Curve,
         })
     }
 }

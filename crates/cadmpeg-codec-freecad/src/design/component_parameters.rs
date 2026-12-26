@@ -27,6 +27,7 @@ fn component<'a>(
     owned: &[&'a PropertyRecord],
     path: &[&str],
     bound: bool,
+    link_label: bool,
 ) -> Option<Component<'a>> {
     let source = property(owned, path.first()?)?;
     let matrix = || Some(crate::placement::placement_matrix_unreported(source)?.rows());
@@ -44,7 +45,7 @@ fn component<'a>(
             (StoredValue::Boolean(value), text.to_owned())
         }
         [_] if dynamic => dynamic_component(source)?,
-        [_] if bound && source.type_name == "App::PropertyString" => {
+        [_] if (bound || link_label) && source.type_name == "App::PropertyString" => {
             let text = crate::facts::attribute(source, "String")?;
             (StoredValue::String(text.to_owned()), text.to_owned())
         }
@@ -142,6 +143,7 @@ struct Need<'a> {
     object: &'a ObjectRecord,
     path: Vec<String>,
     binding: Option<(&'a str, &'a str)>,
+    link_label: bool,
 }
 
 #[derive(Default)]
@@ -156,6 +158,7 @@ impl<'a> Wanted<'a> {
         object: &'a ObjectRecord,
         path: Vec<String>,
         binding: Option<(&'a str, &'a str)>,
+        link_label: bool,
     ) {
         let next = self.needs.len();
         let position = *self
@@ -167,10 +170,12 @@ impl<'a> Wanted<'a> {
                 object,
                 path,
                 binding,
+                link_label,
             });
         } else {
-            let known = &mut self.needs[position].binding;
-            *known = known.or(binding);
+            let need = &mut self.needs[position];
+            need.binding = need.binding.or(binding);
+            need.link_label |= link_label;
         }
     }
 
@@ -188,17 +193,19 @@ impl<'a> Wanted<'a> {
             let Reference::Path(path) = reference else {
                 continue;
             };
-            let Some(named) = names
-                .resolve(owner, path)
-                .filter(|named| is_feature(named.object))
-            else {
+            let Some(named) = names.resolve(owner, path) else {
                 continue;
             };
+            let link_label = !named.links.is_empty()
+                && matches!(named.rest, [name] if name == "Label" || name == "Label2");
+            if !link_label && !is_feature(named.object) {
+                continue;
+            }
             if let [quantity @ .., last] = named.rest {
                 if last == "Value" {
-                    self.add(named.object, quantity.to_vec(), None);
+                    self.add(named.object, quantity.to_vec(), None, false);
                 }
-                self.add(named.object, named.rest.to_vec(), None);
+                self.add(named.object, named.rest.to_vec(), None, link_label);
             }
         }
     }
@@ -259,13 +266,19 @@ pub(super) fn append<'a>(
                 object,
                 binding.path.split('.').map(str::to_owned).collect(),
                 Some((engine.id.as_str(), expression)),
+                false,
             );
             wanted.add_references(object, expression, names, is_feature);
         }
     }
     for need in wanted.needs {
         let path = need.path.iter().map(String::as_str).collect::<Vec<_>>();
-        let Some(component) = component(owned(need.object), &path, need.binding.is_some()) else {
+        let Some(component) = component(
+            owned(need.object),
+            &path,
+            need.binding.is_some(),
+            need.link_label,
+        ) else {
             continue;
         };
         let owned_by_feature =

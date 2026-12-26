@@ -54,6 +54,10 @@ use measure::{angle_matches, linear_measurement_matches, separated_by, separatio
 
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
 
+/// Native property that holds which side of a circular curve a dimension
+/// measures to.
+const TANGENT_SIDE: &str = "tangent_side";
+
 const DRIVEN_TEXT_STYLE: u8 = 1;
 
 const MM_PER_CM: f64 = 10.0;
@@ -1975,13 +1979,23 @@ fn presentation_dimension_definition(
             })
         }),
         [first, second] if parameter.source_kind_str().starts_with("Tangent Dimension") => {
-            tangent_entity_distance_definition(
-                first,
-                second,
+            match tangent_side(
+                &first.geometry,
+                &second.geometry,
                 evaluated_mm,
-                parameter_id,
                 linear_tolerance,
-            )
+            )? {
+                TangentSide::Near => (first.id() != second.id()).then(|| Definition::Distance {
+                    entities: vec![first.id().clone(), second.id().clone()],
+                    parameter: parameter_id.clone(),
+                }),
+                TangentSide::Far => Some(far_tangent_definition(
+                    &frame.operands,
+                    [*first, *second],
+                    parameter,
+                    parameter_id,
+                )),
+            }
         }
         [first, second] if parameter.source_kind_str().starts_with("Linear Dimension") => {
             linear_dimension_definition(
@@ -2025,22 +2039,30 @@ fn tangent_radius_dimension_definition(
     })
 }
 
-fn tangent_entity_distance_definition(
-    first: &crate::design::sketches::SketchEntity,
-    second: &crate::design::sketches::SketchEntity,
-    evaluated_mm: f64,
-    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
-    linear_tolerance: f64,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
+/// Which side of a circular curve a tangent dimension measures to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TangentSide {
+    /// The smallest boundary distance of the two members.
+    Near,
+    /// Another boundary distance.
+    Far,
+}
 
-    let shape =
-        |entity: &crate::design::sketches::SketchEntity| Shape::of_planar(entity.geometry.curve()?);
-    let candidates = match (shape(first)?, shape(second)?) {
+/// The side whose boundary distance between two solved members is `value_mm`:
+/// a line and a circular curve, or two circular curves. Members of which two
+/// boundary distances equal the value have no side.
+fn tangent_side(
+    first: &SketchGeometry,
+    second: &SketchGeometry,
+    value_mm: f64,
+    linear_tolerance: f64,
+) -> Option<TangentSide> {
+    let shape = |geometry: &SketchGeometry| Shape::of_planar(geometry.curve()?);
+    let (near, far) = match (shape(first)?, shape(second)?) {
         (Shape::Line(line), Shape::Circle { center, radius, .. })
         | (Shape::Circle { center, radius, .. }, Shape::Line(line)) => {
             let to_center = separation(Shape::Line(line), Shape::Point(center))?;
-            vec![to_center + radius, (to_center - radius).abs()]
+            ((to_center - radius).abs(), vec![to_center + radius])
         }
         (
             Shape::Circle {
@@ -2054,27 +2076,65 @@ fn tangent_entity_distance_definition(
                 ..
             },
         ) => {
-            let center_distance = (first_center - second_center).norm();
-            vec![
-                center_distance + first_radius + second_radius,
-                (center_distance - first_radius - second_radius).abs(),
-                (center_distance + first_radius - second_radius).abs(),
-                (center_distance - first_radius + second_radius).abs(),
-            ]
+            let distance = (first_center - second_center).norm();
+            let sum = first_radius + second_radius;
+            let difference = (first_radius - second_radius).abs();
+            if distance <= difference {
+                (
+                    difference - distance,
+                    vec![distance + sum, sum - distance, distance + difference],
+                )
+            } else {
+                (
+                    (distance - sum).abs(),
+                    vec![distance + sum, distance + difference, distance - difference],
+                )
+            }
         }
         _ => return None,
     };
-    let matches = candidates
-        .into_iter()
-        .filter(|candidate| linear_measurement_matches(*candidate, evaluated_mm, linear_tolerance))
-        .count();
-    if matches != 1 {
-        return None;
+    let matches =
+        |candidate: f64| linear_measurement_matches(candidate, value_mm, linear_tolerance);
+    match (
+        matches(near),
+        far.into_iter().filter(|far| matches(*far)).count(),
+    ) {
+        (true, 0) => Some(TangentSide::Near),
+        (false, 1) => Some(TangentSide::Far),
+        _ => None,
     }
-    Some(Definition::Distance {
+}
+
+/// The native form of a tangent dimension that measures to the far side of a
+/// circular curve.
+fn far_tangent_definition(
+    operands: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationOperand],
+    [first, second]: [&crate::design::sketches::SketchEntity; 2],
+    parameter: &DesignParameter,
+    parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+) -> crate::design::sketches::SketchConstraintDefinition {
+    let mut native_properties = dimension_instance_properties(parameter);
+    native_properties.insert(TANGENT_SIDE.to_owned(), "far".to_owned());
+    crate::design::sketches::SketchConstraintDefinition::Native {
+        native_kind: parameter.dimension_kind(),
+        native_state: None,
+        native_properties,
         entities: vec![first.id().clone(), second.id().clone()],
-        parameter: parameter_id.clone(),
-    })
+        parameter: Some(parameter_id.clone()),
+        operands: operands
+            .iter()
+            .zip([first, second])
+            .map(|(operand, entity)| SketchNativeOperand {
+                native_kind: cadmpeg_core::nonblank_literal!("curve"),
+                field: Some(NativeOperandField {
+                    name: cadmpeg_core::nonblank_literal!("locus"),
+                    role: Some(operand.role),
+                }),
+                object_index: Some(operand.geometry_record_index.get()),
+                native_ref: entity.native_ref.clone(),
+            })
+            .collect(),
+    }
 }
 
 fn linear_dimension_definition(
@@ -5571,8 +5631,8 @@ pub(super) fn exact_offset_constraint(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     // The second reference run carries the bijection in order. A stored offset
     // relation's sources can be another offset relation's results, so their
-    // secondary identities are not null and only the run order separates the
-    // two sides.
+    // secondary identities can be nonzero, and then only the run order
+    // separates the two sides.
     let ordered_pairs = crate::design::relation_kinds::sole_constraint_kind(relation)
         == Some(SketchConstraintKind::Offset);
     let minimum_return_members = if ordered_pairs { 2 } else { 4 };
@@ -5591,40 +5651,51 @@ pub(super) fn exact_offset_constraint(
     {
         return None;
     }
-    let pairs = relation
+    let members = relation
         .return_members()
-        .as_chunks::<2>()
-        .0
         .iter()
-        .map(|members| {
-            use cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved;
-            let [Resolved(SketchRelationOperand::Curve {
-                record_index: source,
-                secondary_id: source_secondary_id,
-                ..
-            }), Resolved(SketchRelationOperand::Curve {
-                record_index: result,
-                secondary_id: result_secondary_id,
-                ..
-            })] = members.each_ref().map(|member| &member.reference)
+        .map(|member| {
+            let cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved(
+                SketchRelationOperand::Curve {
+                    record_index,
+                    secondary_id,
+                    ..
+                },
+            ) = &member.reference
             else {
                 return None;
             };
-            (ordered_pairs || (*source_secondary_id == 0 && *result_secondary_id != 0))
-                .then_some(())?;
-            Some([
-                *projected.get(&(scope, *source))?,
-                *projected.get(&(scope, *result))?,
-            ])
+            Some((*secondary_id, *projected.get(&(scope, *record_index))?))
         })
         .collect::<Option<Vec<_>>>()?;
-    let CurveOffset { pairs, distance } = offset_of_pairs(pairs, |source, result| {
-        if ordered_pairs {
-            curve_offset(source, result, linear_tolerance)
-        } else {
-            parallel_line_offset(source, result)
-        }
-    })?;
+    let consecutive = members.as_chunks::<2>().0;
+    if !ordered_pairs
+        && consecutive
+            .iter()
+            .any(|[(source, _), (result, _)]| *source != 0 || *result == 0)
+    {
+        return None;
+    }
+    let offset = |pairs: Vec<[&crate::design::sketches::SketchEntity; 2]>| {
+        offset_of_pairs(pairs, |source, result| {
+            if ordered_pairs {
+                curve_offset(source, result, linear_tolerance)
+            } else {
+                parallel_line_offset(source, result)
+            }
+        })
+    };
+    let CurveOffset { pairs, distance } = grouped_offset_pairs(&members)
+        .filter(|_| ordered_pairs)
+        .and_then(offset)
+        .or_else(|| {
+            offset(
+                consecutive
+                    .iter()
+                    .map(|[(_, source), (_, result)]| [*source, *result])
+                    .collect(),
+            )
+        })?;
     Some(
         crate::design::sketches::SketchConstraintDefinition::Offset {
             pairs,
@@ -5632,6 +5703,25 @@ pub(super) fn exact_offset_constraint(
             parameter: None,
         },
     )
+}
+
+/// The pairs of a run of more than one pair that holds the sources and then the
+/// results, in the same order: the secondary identities, which stand beside the
+/// curves of `members`, are null in the first half and nonzero in the second.
+fn grouped_offset_pairs<'a>(
+    members: &[(u64, &'a crate::design::sketches::SketchEntity)],
+) -> Option<Vec<[&'a crate::design::sketches::SketchEntity; 2]>> {
+    let (sources, results) = members.split_at(members.len() / 2);
+    (sources.len() > 1
+        && sources.iter().all(|(secondary, _)| *secondary == 0)
+        && results.iter().all(|(secondary, _)| *secondary != 0))
+    .then(|| {
+        sources
+            .iter()
+            .zip(results)
+            .map(|((_, source), (_, result))| [*source, *result])
+            .collect()
+    })
 }
 
 fn reflected_symmetry<'a>(
