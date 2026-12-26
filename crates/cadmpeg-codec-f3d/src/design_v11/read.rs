@@ -58,7 +58,10 @@ use cadmpeg_f3d_native::records::decal::DesignDecalImage;
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, derived_base_owner, partly_captured_owners,
+    derived_base_groups, derived_base_owner, named_owner, partly_captured_owners,
+};
+use cadmpeg_f3d_native::records::feature::derived_context::{
+    DesignDerivedContext, DesignDerivedContextScope,
 };
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -139,6 +142,7 @@ pub(super) struct Index<'a> {
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    derived_contexts: super::derived_context::Contexts<'a>,
     partly_captured: HashSet<(&'a str, u32)>,
     work_points: HashMap<FeatureId, FinitePoint3>,
     history: &'a [Feature],
@@ -682,6 +686,7 @@ impl<'a> Index<'a> {
                 ))
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
+            derived_contexts: super::derived_context::index(&records.design_derived_contexts),
             partly_captured: partly_captured_owners(&records.design_parameter_scopes),
             work_points: records
                 .design_parameter_scopes
@@ -874,6 +879,23 @@ impl<'a> Read<'a> {
                     .contains(&crate::record_ids::neutral_feature_id(other))
             }))
         .then_some(group)
+    }
+
+    /// The derive record that owns the derived base scopes of the feature of
+    /// `scope`, and these scopes. `None` where the record leaves out one of them.
+    pub(super) fn derived_context(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<(&'a DesignDerivedContext, Vec<&'a DesignDerivedContextScope>)> {
+        let key = (native_stream(&scope.id)?, named_owner(scope)?);
+        let context = self.index.derived_contexts.get(&key)?;
+        let led = context.scopes(
+            self.derived_bases(scope)
+                .unwrap_or(&[scope])
+                .iter()
+                .map(|scope| scope.record_index),
+        )?;
+        Some((context.record, led))
     }
 
     pub(super) fn partly_captured(&self, scope: &'a DesignParameterScope) -> bool {
@@ -3118,13 +3140,68 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<&'a DesignSketchPlacement> {
-        let profile = scope.extrude_profile().or_else(|| {
+        if let Some(profile) = self.profile_operand(scope) {
+            return self.sketch_placement(scope, profile.entity_id.suffix());
+        }
+        self.curve_selection_placement(scope).filter(|placement| {
+            let spatial = crate::record_ids::neutral_spatial_sketch_id(placement);
+            !self.spatial_sketches.contains(&spatial)
+        })
+    }
+
+    fn sketch_placement(
+        &self,
+        scope: &'a DesignParameterScope,
+        suffix: u64,
+    ) -> Option<&'a DesignSketchPlacement> {
+        let key = (native_stream(&scope.id)?, suffix);
+        *self.index.sketch_placements.get(&key)?
+    }
+
+    fn profile_operand(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSketchProfileOperand> {
+        scope.extrude_profile().or_else(|| {
             self.group(scope, DesignOperandRole::PROFILE)?
                 .sketch_profile
                 .as_ref()
-        })?;
-        let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
-        *self.index.sketch_placements.get(&key)?
+        })
+    }
+
+    /// The placement of the one Sketch that each member of the profile groups
+    /// of `scope` names, where each member is a curve selection.
+    fn curve_selection_placement(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSketchPlacement> {
+        let stream = native_stream(&scope.id)?;
+        let selections = self
+            .groups(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::PROFILE)
+            .flat_map(|group| group.members())
+            .map(|member| {
+                let key = (stream, scope.record_index, member.value);
+                *self.index.profile_curves.get(&key)?
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let first = selections.first()?;
+        let owner = first.owner_text.parse::<u32>().ok()?;
+        let sketch = first.sketch_scope_record_index;
+        let placement = self.sketch_placement(scope, u64::from(owner))?;
+        let scoped = self.index.sketch_placements_by_scope.get(&(stream, sketch));
+        let joined = match scoped {
+            Some(only) => only.is_some() && placement.scope_record_index == Some(sketch),
+            None => placement.scope_record_index.is_none(),
+        };
+        (joined
+            && selections.iter().all(|selection| {
+                selection.owner_text.parse::<u32>() == Ok(owner)
+                    && selection.sketch_scope_record_index == sketch
+                    && (scoped.is_some() || selection.scope_sketch_containers.contains(&owner))
+            }))
+        .then_some(placement)
     }
 
     pub(super) fn sketch_normal(

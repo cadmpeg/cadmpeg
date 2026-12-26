@@ -639,6 +639,19 @@ pub(crate) struct NestedFeature {
     pub(crate) headed: bool,
 }
 
+/// The turn words of a helix (`moHelix_c`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HelixWords {
+    /// The number of the helix feature.
+    pub(crate) feature: u32,
+    /// Whether the helix advances along the normal of its sketch, or against it.
+    pub(crate) along_normal: bool,
+    /// Whether it turns clockwise about that normal.
+    pub(crate) clockwise: bool,
+    /// The advance per turn, in metres.
+    pub(crate) pitch_m: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCurveContact {
     pub(crate) end: usize,
@@ -1050,6 +1063,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) drafts: Vec<WalkedDraft>,
     /// The references of the planes that constraints place, in stream order.
     pub(crate) plane_references: Vec<WalkedPlane>,
+    /// The turn words of each helix read, in stream order.
+    pub(crate) helices: Vec<HelixWords>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1127,6 +1142,22 @@ pub(crate) struct PatternSeedList {
     pub(crate) directions: [Option<WalkedEntity>; 2],
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
     pub(crate) reverse: Option<[bool; 2]>,
+    pub(crate) table_pattern: Option<TablePatternData>,
+}
+
+/// The walked fields of a table-driven pattern (`moTablePattern_c`, sldprt.md §2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TablePatternData {
+    /// Ordered `(x, y)` copy coordinates in metres, in the referenced coordinate system's frame.
+    pub(crate) points: Vec<[f64; 2]>,
+    /// The feature source id of the referenced `moCoordSys_c`, if stated.
+    pub(crate) coordinate_system: Option<u32>,
+    /// The world-space reference point in metres from the trailing triple.
+    pub(crate) reference_point: [f64; 3],
+    /// Whether a non-null selected reference point object (`moPointRef_w`) was present.
+    pub(crate) has_selected_reference_point: bool,
+    /// Whether any skipped instance records (`moTablePatternItemId_c`) were present.
+    pub(crate) has_skipped_instances: bool,
 }
 
 /// The values of a circular body pattern that have no portable
@@ -1212,6 +1243,7 @@ pub(crate) struct Snapshot {
     wraps: usize,
     drafts: usize,
     plane_references: usize,
+    helices: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1317,6 +1349,7 @@ impl<'b> Reader<'b> {
             wraps: Vec::new(),
             drafts: Vec::new(),
             plane_references: Vec::new(),
+            helices: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1463,6 +1496,7 @@ impl<'b> Reader<'b> {
             wraps: self.wraps.len(),
             drafts: self.drafts.len(),
             plane_references: self.plane_references.len(),
+            helices: self.helices.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1557,6 +1591,7 @@ impl<'b> Reader<'b> {
         self.wraps.truncate(snapshot.wraps);
         self.drafts.truncate(snapshot.drafts);
         self.plane_references.truncate(snapshot.plane_references);
+        self.helices.truncate(snapshot.helices);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -1747,6 +1782,7 @@ impl<'b> Reader<'b> {
             other_sources: false,
             mirror_plane: None,
             reverse: None,
+            table_pattern: None,
         });
     }
 
@@ -1891,6 +1927,14 @@ impl<'b> Reader<'b> {
             .find(|list| list.at == at)
         {
             list.mirror_plane = plane;
+        }
+    }
+
+    /// Give the seed list of the table-driven pattern being read its walked
+    /// table fields (sldprt.md §2.3).
+    pub(crate) fn note_table_pattern(&mut self, data: TablePatternData) {
+        if let Some(list) = self.open_pattern_list() {
+            list.table_pattern = Some(data);
         }
     }
 

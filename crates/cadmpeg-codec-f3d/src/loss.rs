@@ -137,6 +137,13 @@ pub(crate) enum F3dLossCode {
     ConstructionClosingFlagAssumed,
     SketchFixedPointAssumed,
     SketchCurveTailConstructionAssumed,
+    /// Sketch splines whose references, or whose u32 after the fit tolerance, no
+    /// settled form has, or that hold a value that is not usable at its place, are
+    /// read in the form that their other values fit.
+    SketchSplineLayoutAssumed,
+    /// Sketch lines, circles, arcs, and ellipses with an inline-typed reference after
+    /// their identity properties take their values from the bytes after it.
+    SketchTypedReferenceCurveAssumed,
     SketchFixedLineAssumed,
     SketchFixedArcAssumed,
     SketchOriginAssumed,
@@ -371,7 +378,11 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeWallBlockUnparsed,
     FeatureRectangularPatternDirectionRecordDisagrees,
     FeatureOutputStateChainUnbound,
+    /// An affected body slot has no unique active body in the selected BREP. A
+    /// slot whose body the state directly after the feature holds is not
+    /// reported, unless that state is an inference.
     FeatureOutputBodyUnbound,
+    FeatureSweepPathUnresolved,
     FeatureSweepResultModeInferred,
     FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
@@ -450,6 +461,7 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
+    DimensionFrameUnread,
     DimensionAngleSectorUnread,
     DimensionAngleQuadrantAssumed,
     FeatureEdgeOperandIntervalAssumed,
@@ -588,6 +600,9 @@ pub(crate) enum F3dLossCode {
     /// The prefix byte `1` before the operation of an Extrude is assumed to
     /// keep the fields behind it (DR-4586).
     FeatureExtrudePrefixByteAssumed,
+    /// The byte `1` before the measurement word of a thin Extrude is assumed to
+    /// keep the thin-wall block behind it (DR-4208B).
+    FeatureExtrudeWallBlockFlagAssumed,
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
@@ -794,6 +809,13 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     FeatureSplitSketchNormalAssumed,
     FeatureSelectionSketchOrBodyAssumed,
+    /// A `DerivedContext` record that a feature links is read in the form
+    /// that the version of its base type is assumed to select. The document
+    /// that it names is read as the source of its derive, and a body element
+    /// with the source identity of the root component element as a body in
+    /// it. Records are read as naming one
+    /// document, one of several definitions as that document, or none.
+    FeatureDerivedSourceAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
@@ -1082,6 +1104,8 @@ impl F3dLossCode {
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchSplineLayoutAssumed => "sketch.spline-layout-assumed",
+            Self::SketchTypedReferenceCurveAssumed => "sketch.typed-reference-curve-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -1372,6 +1396,7 @@ impl F3dLossCode {
             }
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
+            Self::FeatureSweepPathUnresolved => "feature.sweep-path-unresolved",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
             Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
@@ -1476,6 +1501,7 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::DimensionFrameUnread => "dimension.frame-unread",
             Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
             Self::DimensionAngleQuadrantAssumed => "dimension.angle-quadrant-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
@@ -1651,6 +1677,7 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
             Self::FeatureExtrudePrefixByteAssumed => "feature.extrude-prefix-byte-assumed",
+            Self::FeatureExtrudeWallBlockFlagAssumed => "feature.extrude-wall-block-flag-assumed",
             Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
                 "feature.extrude-shape-target-ordinal-assumed"
             }
@@ -1931,6 +1958,7 @@ impl F3dLossCode {
             }
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
             Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
+            Self::FeatureDerivedSourceAssumed => "feature.derived-source-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
             Self::FeatureSurfaceExtendMethodUnresolved => {
@@ -2339,6 +2367,8 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -2513,6 +2543,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -2585,6 +2616,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -2703,6 +2735,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -2884,6 +2917,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3110,6 +3144,8 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -3272,6 +3308,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
+            | Self::FeatureSweepPathUnresolved
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
@@ -3364,6 +3401,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
+            | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
             | Self::DimensionAngleQuadrantAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
@@ -3462,6 +3500,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -3643,6 +3682,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -4036,6 +4076,8 @@ mod tests {
                 "feature.construction-closing-flag-assumed",
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.spline-layout-assumed",
+                "sketch.typed-reference-curve-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
@@ -4251,6 +4293,7 @@ mod tests {
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
+                "feature.sweep-path-unresolved",
                 "feature.sweep-result-mode-inferred",
                 "feature.sweep-rail-turn-assumed",
                 "feature.pipe-path-parameterization-assumed",
@@ -4320,6 +4363,7 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
+                "dimension.frame-unread",
                 "dimension.angle-sector-unread",
                 "dimension.angle-quadrant-assumed",
                 "feature.edge-operand-interval-assumed",
@@ -4448,6 +4492,7 @@ mod tests {
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",
                 "feature.extrude-prefix-byte-assumed",
+                "feature.extrude-wall-block-flag-assumed",
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
@@ -4628,6 +4673,7 @@ mod tests {
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
+                "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",

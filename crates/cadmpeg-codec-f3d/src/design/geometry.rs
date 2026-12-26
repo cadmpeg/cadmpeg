@@ -8,6 +8,7 @@ use cadmpeg_f3d_native::history_records::sole_relation_members;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -36,6 +37,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -90,6 +92,8 @@ type MemberFaceCache = (MemberFaceCacheKey, Arc<Vec<SketchArrangementFace>>);
 pub(crate) struct ProfileGeometryWork {
     pub(crate) isolated_limit: usize,
     join_envelope_limit: Cell<Option<usize>>,
+    join_envelope_capped: Cell<bool>,
+    join_envelope_features: RefCell<NamedRecords>,
     arrangement: WorkBudget,
     member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
     crossing_run_matches: WorkBudget,
@@ -135,6 +139,7 @@ pub(crate) struct ProfileGeometryWork {
     crossing_runs_assumed_selections: Cell<usize>,
     composed_profile_groups: Cell<usize>,
     body_circle_rings_assumed_selections: Cell<usize>,
+    counted_features: RefCell<[NamedRecords; COUNTERS]>,
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<Arc<SharedArrangements>>>,
@@ -336,9 +341,13 @@ pub(super) struct ProfileForks {
     paid_builds: PaidBuilds,
 }
 
+const COUNTERS: usize = 23;
+
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    counts: [usize; 23],
+    join_envelope_features: NamedRecords,
+    counts: [usize; COUNTERS],
+    counted_features: [NamedRecords; COUNTERS],
     arrangement: usize,
     crossing: usize,
     paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
@@ -348,6 +357,7 @@ pub(super) struct SelectionWork {
 pub(super) struct OpenSelection<'a> {
     work: &'a ProfileGeometryWork,
     owner: String,
+    before: [usize; COUNTERS],
     coincident: [usize; 2],
     losses: &'a RefCell<Vec<LossNote>>,
 }
@@ -355,6 +365,7 @@ pub(super) struct OpenSelection<'a> {
 impl Drop for OpenSelection<'_> {
     fn drop(&mut self) {
         self.work.finish_selection();
+        self.work.name_counted(&self.owner, self.before);
         let mut losses = self.losses.borrow_mut();
         for loss in self.work.coincident_losses(self.coincident, &self.owner) {
             // Several selections of one owner give one loss.
@@ -408,7 +419,7 @@ impl ProfileGeometryWork {
         })
     }
 
-    fn counters(&self) -> [&Cell<usize>; 23] {
+    fn counters(&self) -> [&Cell<usize>; COUNTERS] {
         [
             &self.crossing_run_skipped_selections,
             &self.arrangement_skipped_selections,
@@ -446,7 +457,9 @@ impl ProfileGeometryWork {
         }
         Some(SelectionWork {
             join_envelope_limit: self.join_envelope_limit.get(),
-            counts: self.counters().map(Cell::get),
+            join_envelope_features: self.join_envelope_features.borrow().clone(),
+            counts: self.counts(),
+            counted_features: self.counted_features.borrow().clone(),
             arrangement: self.arrangement.consumed(),
             crossing: self.crossing_run_matches.consumed(),
             paid_builds: self
@@ -461,8 +474,11 @@ impl ProfileGeometryWork {
 
     pub(super) fn merge(&self, work: &SelectionWork) {
         if let Some(limit) = work.join_envelope_limit {
-            self.note_join_envelope_capped(limit);
+            self.join_envelope_limit.set(Some(limit));
         }
+        self.join_envelope_features
+            .borrow_mut()
+            .append(&work.join_envelope_features);
         let mut paid_builds = self.paid_builds.borrow_mut();
         let repeated: usize = work
             .paid_builds
@@ -480,10 +496,42 @@ impl ProfileGeometryWork {
         for (count, add) in self.counters().into_iter().zip(work.counts) {
             count.set(count.get() + add);
         }
+        let mut counted_features = self.counted_features.borrow_mut();
+        for (features, add) in counted_features.iter_mut().zip(&work.counted_features) {
+            features.append(add);
+        }
+    }
+
+    pub(super) fn counts(&self) -> [usize; COUNTERS] {
+        self.counters().map(Cell::get)
+    }
+
+    pub(super) fn name_counted(&self, feature: &str, before: [usize; COUNTERS]) {
+        if self.join_envelope_capped.take() {
+            self.join_envelope_features.borrow_mut().push(feature);
+        }
+        let mut counted_features = self.counted_features.borrow_mut();
+        for ((features, count), before) in
+            counted_features.iter_mut().zip(self.counts()).zip(before)
+        {
+            if count > before {
+                features.push(feature);
+            }
+        }
+    }
+
+    fn counted_in(&self, counter: &Cell<usize>) -> String {
+        self.counters()
+            .iter()
+            .zip(self.counted_features.borrow().iter())
+            .find(|(counted, features)| std::ptr::eq(**counted, counter) && !features.is_empty())
+            .map(|(_, features)| format!(" Records: {features}."))
+            .unwrap_or_default()
     }
 
     pub(crate) fn note_join_envelope_capped(&self, limit: usize) {
         self.join_envelope_limit.set(Some(limit));
+        self.join_envelope_capped.set(true);
     }
 
     pub(crate) fn new() -> Self {
@@ -537,6 +585,8 @@ impl ProfileGeometryWork {
         Self {
             isolated_limit: MAX_ARRANGEMENT_WALK_WORK,
             join_envelope_limit: Cell::new(None),
+            join_envelope_capped: Cell::new(false),
+            join_envelope_features: RefCell::default(),
             arrangement: WorkBudget::new(limit),
             member_faces: std::cell::RefCell::new(None),
             crossing_run_matches: WorkBudget::new(MAX_CROSSING_RUN_MATCH_WORK),
@@ -582,6 +632,7 @@ impl ProfileGeometryWork {
             crossing_runs_assumed_selections: Cell::new(0),
             composed_profile_groups: Cell::new(0),
             body_circle_rings_assumed_selections: Cell::new(0),
+            counted_features: RefCell::default(),
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
             shared_arrangements: RefCell::new(None),
@@ -1239,6 +1290,7 @@ impl ProfileGeometryWork {
         OpenSelection {
             work: self,
             owner,
+            before: self.counts(),
             coincident: self.coincident_selections(),
             losses,
         }
@@ -1328,135 +1380,162 @@ impl ProfileGeometryWork {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
         if let Some(limit) = self.join_envelope_limit.get() {
+            let features = self.join_envelope_features.borrow();
+            let named = if features.is_empty() {
+                String::new()
+            } else {
+                format!(" Records: {features}.")
+            };
             losses.push(F3dLossCode::FeatureProfileJoinEnvelopeCapped.note(format!(
-                "Join profile envelope searches exceeded MAX_JOIN_ENVELOPE_COMPARISONS ({limit}); their selections retain native identities.",
+                "Join profile envelope searches exceeded MAX_JOIN_ENVELOPE_COMPARISONS ({limit}); their selections retain native identities.{named}"
             )));
         }
         let arrangement = self.arrangement_skipped_selections.get();
         if arrangement != 0 {
             use counted_incidence::named_pieces::MAX_CHANGED_RING_CHOICES;
             losses.push(F3dLossCode::FeatureProfileArrangementCapped.note(format!(
-                "{arrangement} extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES ({MAX_CHANGED_RING_CHOICES}) choices of pieces."
+                "{arrangement} profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES ({MAX_CHANGED_RING_CHOICES}) choices of pieces.{}",
+                self.counted_in(&self.arrangement_skipped_selections)
             )));
         }
         let densification = self.densification_skipped_selections.get();
         if densification != 0 {
             losses.push(F3dLossCode::FeatureProfileDensificationCapped.note(format!(
-                "{densification} extrude profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes."
+                "{densification} profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes.{}",
+                self.counted_in(&self.densification_skipped_selections)
             )));
         }
         let crossing_skipped = self.crossing_loop_skipped_selections.get();
         if crossing_skipped != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingLoopCapped.note(format!(
-                "{crossing_skipped} extrude profile selection(s) skipped the self-crossing loop split because more than MAX_CROSSING_LOOP_CANDIDATES ({MAX_CROSSING_LOOP_CANDIDATES}) atomic regions lie in one stored loop."
+                "{crossing_skipped} profile selection(s) skipped the self-crossing loop split because more than MAX_CROSSING_LOOP_CANDIDATES ({MAX_CROSSING_LOOP_CANDIDATES}) atomic regions lie in one stored loop.{}",
+                self.counted_in(&self.crossing_loop_skipped_selections)
             )));
         }
         let crossing_assumed = self.crossing_loop_assumed_selections.get();
         if crossing_assumed != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingLoopAssumed.note(format!(
-                "{crossing_assumed} extrude profile selection(s) split a self-crossing stored loop into atomic regions by curve-use counts; the stored curve order of the loop was not checked, and atomic faces that enclose an island were assumed not to be selected."
+                "{crossing_assumed} profile selection(s) split a self-crossing stored loop into atomic regions by curve-use counts; the stored curve order of the loop was not checked, and atomic faces that enclose an island were assumed not to be selected.{}",
+                self.counted_in(&self.crossing_loop_assumed_selections)
             )));
         }
         let flags = self.loop_flags_assumed_selections.get();
         if flags != 0 {
             losses.push(F3dLossCode::FeatureProfileLoopFlagsAssumed.note(format!(
-                "{flags} extrude profile selection(s) joined stored loops to atomic faces by reading each entry's first operand as a traversal flag; that reading is assumed (DR-124), and the listed entry order was not checked."
+                "{flags} profile selection(s) joined stored loops to atomic faces by reading each entry's first operand as a traversal flag; that reading is assumed (DR-124), and the listed entry order was not checked.{}",
+                self.counted_in(&self.loop_flags_assumed_selections)
             )));
         }
         let cut_assumed = self.cut_regions_assumed_selections.get();
         if cut_assumed != 0 {
             losses.push(F3dLossCode::FeatureProfileCutRegionsAssumed.note(format!(
-                "{cut_assumed} extrude profile selection(s) took atomic regions bounded by the stored profile's curves from the faces the cut changed on planes parallel to the Sketch: a region is selected when one interior point lay on such a face before the cut and on none after it. The region boundaries were not compared with the face boundaries."
+                "{cut_assumed} profile selection(s) took atomic regions bounded by the stored profile's curves from the faces the cut changed on planes parallel to the Sketch: a region is selected when one interior point lay on such a face before the cut and on none after it. The region boundaries were not compared with the face boundaries.{}",
+                self.counted_in(&self.cut_regions_assumed_selections)
             )));
         }
         let beyond = self.cut_regions_beyond_profile_selections.get();
         if beyond != 0 {
             losses.push(F3dLossCode::FeatureProfileCutRegionsAssumed.note(format!(
-                "{beyond} extrude profile selection(s) took the atomic regions a cut removed from the planes it changed, in place of a stored profile reading that covers other regions: a region is removed when one interior point lay on such a face before the cut and on none after it. The extrude is a Cut, and at least one taken region is bounded by curves outside the stored profile. A region over no face of those planes before or after the cut is left unselected, and the region boundaries were not compared with the face boundaries."
+                "{beyond} profile selection(s) took the atomic regions a cut removed from the planes it changed, in place of a stored profile reading that covers other regions: a region is removed when one interior point lay on such a face before the cut and on none after it. The extrude is a Cut, and at least one taken region is bounded by curves outside the stored profile. A region over no face of those planes before or after the cut is left unselected, and the region boundaries were not compared with the face boundaries.{}",
+                self.counted_in(&self.cut_regions_beyond_profile_selections)
             )));
         }
         let piece_partition = self.piece_partition_assumed_selections.get();
         if piece_partition != 0 {
             losses.push(F3dLossCode::FeatureProfilePiecePartitionAssumed.note(format!(
-                "{piece_partition} extrude profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500)."
+                "{piece_partition} profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500).{}",
+                self.counted_in(&self.piece_partition_assumed_selections)
             )));
         }
         let later_curve = self.later_curve_boundary_assumed_selections.get();
         if later_curve != 0 {
             losses.push(F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed.note(format!(
-                "{later_curve} profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076)."
+                "{later_curve} profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076).{}",
+                self.counted_in(&self.later_curve_boundary_assumed_selections)
             )));
         }
         let axis_side = self.revolve_axis_side_assumed_selections.get();
         if axis_side != 0 {
             losses.push(F3dLossCode::FeatureProfileRevolveAxisSideAssumed.note(format!(
-                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076)."
+                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076).{}",
+                self.counted_in(&self.revolve_axis_side_assumed_selections)
             )));
         }
         let island_absence = self.island_absence_assumed_selections.get();
         if island_absence != 0 {
             losses.push(F3dLossCode::FeatureProfileIslandAbsenceAssumed.note(format!(
-                "{island_absence} extrude profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS or an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124)."
+                "{island_absence} profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS or an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124).{}",
+                self.counted_in(&self.island_absence_assumed_selections)
             )));
         }
         let polyline_side = self.polyline_side_assumed_selections.get();
         if polyline_side != 0 {
             losses.push(F3dLossCode::FeatureProfilePolylineSideAssumed.note(format!(
-                "{polyline_side} extrude profile selection(s) took the side of a face polyline for a projected point within the linear tolerance of a certified NURBS tube of the face boundary. The boundary curve can lie on the other side of the point (DR-124)."
+                "{polyline_side} profile selection(s) took the side of a face polyline for a projected point within the linear tolerance of a certified NURBS tube of the face boundary. The boundary curve can lie on the other side of the point (DR-124).{}",
+                self.counted_in(&self.polyline_side_assumed_selections)
             )));
         }
         let cap_outline = self.cap_outline_assumed_selections.get();
         if cap_outline != 0 {
             losses.push(F3dLossCode::FeatureProfileCapOutlineAssumed.note(format!(
-                "{cap_outline} extrude profile selection(s) were read from an end cap whose outline has a sketch curve that is not a line or circular arc. The boundary comparison is incomplete: only that curve's ends were checked on the cap boundary, and the cap edges it should cover were checked against its samples at their end and interior points."
+                "{cap_outline} profile selection(s) were read from an end cap whose outline has a sketch curve that is not a line or circular arc. The boundary comparison is incomplete: only that curve's ends were checked on the cap boundary, and the cap edges it should cover were checked against its samples at their end and interior points.{}",
+                self.counted_in(&self.cap_outline_assumed_selections)
             )));
         }
         let cap_carrier = self.cap_carrier_assumed_selections.get();
         if cap_carrier != 0 {
             losses.push(F3dLossCode::FeatureProfileCapCarrierAssumed.note(format!(
-                "{cap_carrier} extrude profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample."
+                "{cap_carrier} profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample.{}",
+                self.counted_in(&self.cap_carrier_assumed_selections)
             )));
         }
         let shortest_loop = self.shortest_loop_assumed_selections.get();
         if shortest_loop != 0 {
             losses.push(F3dLossCode::FeatureProfileShortestLoopAssumed.note(format!(
-                "{shortest_loop} extrude profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken."
+                "{shortest_loop} profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken.{}",
+                self.counted_in(&self.shortest_loop_assumed_selections)
             )));
         }
         let hole_inferred = self.hole_boundary_inferred_selections.get();
         if hole_inferred != 0 {
             losses.push(F3dLossCode::FeatureProfileHoleBoundaryInferred.note(format!(
-                "{hole_inferred} extrude profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile."
+                "{hole_inferred} profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile.{}",
+                self.counted_in(&self.hole_boundary_inferred_selections)
             )));
         }
         let region_hole_inferred = self.region_hole_inferred_selections.get();
         if region_hole_inferred != 0 {
             losses.push(F3dLossCode::FeatureProfileRegionHoleInferred.note(format!(
-                "{region_hole_inferred} extrude profile selection(s) assume that an inserted region's holes belong to the selected profile."
+                "{region_hole_inferred} profile selection(s) assume that an inserted region's holes belong to the selected profile.{}",
+                self.counted_in(&self.region_hole_inferred_selections)
             )));
         }
         let crossing_capped = self.crossing_run_skipped_selections.get();
         if crossing_capped != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingRunsCapped.note(format!(
-                "{crossing_capped} profile selection(s) skipped crossing-run member matching at MAX_CROSSING_RUN_MATCH_WORK ({MAX_CROSSING_RUN_MATCH_WORK})."
+                "{crossing_capped} profile selection(s) skipped crossing-run member matching at MAX_CROSSING_RUN_MATCH_WORK ({MAX_CROSSING_RUN_MATCH_WORK}).{}",
+                self.counted_in(&self.crossing_run_skipped_selections)
             )));
         }
         let crossing_runs = self.crossing_runs_assumed_selections.get();
         if crossing_runs != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingRunsAssumed.note(format!(
-                "{crossing_runs} profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity."
+                "{crossing_runs} profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity.{}",
+                self.counted_in(&self.crossing_runs_assumed_selections)
             )));
         }
         let composed_groups = self.composed_profile_groups.get();
         if composed_groups != 0 {
             losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
-                "{composed_groups} extrude profile group(s) compose multiple same-sketch region operands as the union of their regions (DR-165)."
+                "{composed_groups} extrude profile group(s) compose multiple same-sketch region operands as the union of their regions (DR-165).{}",
+                self.counted_in(&self.composed_profile_groups)
             )));
         }
         let body_circle_rings_assumed = self.body_circle_rings_assumed_selections.get();
         if body_circle_rings_assumed != 0 {
             losses.push(F3dLossCode::FeatureProfileBodyCircleRingsAssumed.note(format!(
-                "{body_circle_rings_assumed} extrude profile selection(s) assume the smallest concentric sketch-circle ring set covering a cap bounded by a preceding body cylinder."
+                "{body_circle_rings_assumed} profile selection(s) assume the smallest concentric sketch-circle ring set covering a cap bounded by a preceding body cylinder.{}",
+                self.counted_in(&self.body_circle_rings_assumed_selections)
             )));
         }
         losses
@@ -1930,6 +2009,114 @@ fn box_holds(outer: [Point2; 2], inner: [Point2; 2], tolerance: f64) -> bool {
         && outer[1].v + tolerance >= inner[1].v
 }
 
+/// The profile loops of a sketch and its curves in no loop. An arrangement
+/// takes each of them whole or not at all.
+struct ArrangementUnits<'a> {
+    sketch: &'a crate::design::sketches::Sketch,
+    entities: &'a [crate::design::sketches::SketchEntity],
+    /// The curves of each unit, their box, and whether the unit is a loop.
+    units: Vec<(
+        Vec<&'a cadmpeg_ir::design::ids::SketchEntityId>,
+        [Point2; 2],
+        bool,
+    )>,
+}
+
+impl<'a> ArrangementUnits<'a> {
+    /// `None` when a curve has no box.
+    fn of(
+        sketch: &'a crate::design::sketches::Sketch,
+        entities: &'a [crate::design::sketches::SketchEntity],
+    ) -> Option<Self> {
+        let members = entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id && !entity.construction)
+            .filter(|entity| !matches!(&entity.geometry, SketchGeometry::Text(_)))
+            .collect::<Vec<_>>();
+        let mut curve_box = HashMap::new();
+        for entity in &members {
+            curve_box.insert(entity.id(), arrangement_focus_bounds(entity)?);
+        }
+        let mut units = Vec::new();
+        let mut in_loop = HashSet::new();
+        for profile in &sketch.profiles {
+            let mut ids = Vec::new();
+            let mut hull = None;
+            for use_ in profile {
+                let (id, bounds) = curve_box.get_key_value(&use_.entity)?;
+                in_loop.insert(*id);
+                ids.push(*id);
+                hull = Some(hull.map_or(*bounds, |hull| merged_box(hull, *bounds)));
+            }
+            units.push((ids, hull?, true));
+        }
+        for entity in &members {
+            if !in_loop.contains(entity.id()) {
+                units.push((vec![entity.id()], curve_box[entity.id()], false));
+            }
+        }
+        Some(Self {
+            sketch,
+            entities,
+            units,
+        })
+    }
+
+    /// Whether each unit holds a curve of `focus`. `None` when none does.
+    fn holding(
+        &self,
+        focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    ) -> Option<Vec<bool>> {
+        let kept = self
+            .units
+            .iter()
+            .map(|(ids, _, _)| ids.iter().any(|id| focus.contains(*id)))
+            .collect::<Vec<_>>();
+        kept.contains(&true).then_some(kept)
+    }
+
+    /// The sketch and its entities without the units that `kept` leaves out.
+    /// Text stays.
+    fn restricted(
+        &self,
+        kept: &[bool],
+    ) -> (
+        crate::design::sketches::Sketch,
+        Vec<crate::design::sketches::SketchEntity>,
+    ) {
+        let keep_ids = self
+            .units
+            .iter()
+            .zip(kept)
+            .filter(|(_, keep)| **keep)
+            .flat_map(|(unit, _)| unit.0.iter().copied())
+            .collect::<HashSet<_>>();
+        let entities = self
+            .entities
+            .iter()
+            .filter(|entity| {
+                entity.sketch != self.sketch.id
+                    || entity.construction
+                    || keep_ids.contains(entity.id())
+                    || matches!(&entity.geometry, SketchGeometry::Text(_))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut sketch = self.sketch.clone();
+        sketch
+            .profiles
+            .retain(|profile| profile.iter().all(|use_| keep_ids.contains(&use_.entity)));
+        (sketch, entities)
+    }
+}
+
+fn merged_box(left: [Point2; 2], right: [Point2; 2]) -> [Point2; 2] {
+    [
+        Point2::new(left[0].u.min(right[0].u), left[0].v.min(right[0].v)),
+        Point2::new(left[1].u.max(right[1].u), left[1].v.max(right[1].v)),
+    ]
+}
+
 fn arrangement_focus(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -1939,55 +2126,16 @@ fn arrangement_focus(
     crate::design::sketches::Sketch,
     Vec<crate::design::sketches::SketchEntity>,
 )> {
-    use cadmpeg_ir::design::ids::SketchEntityId;
-
-    let members = entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && !entity.construction)
-        .filter(|entity| !matches!(&entity.geometry, SketchGeometry::Text(_)))
-        .collect::<Vec<_>>();
-    let mut curve_box = HashMap::<&SketchEntityId, [Point2; 2]>::new();
-    for entity in &members {
-        curve_box.insert(entity.id(), arrangement_focus_bounds(entity)?);
-    }
-    let merge = |left: [Point2; 2], right: [Point2; 2]| {
-        [
-            Point2::new(left[0].u.min(right[0].u), left[0].v.min(right[0].v)),
-            Point2::new(left[1].u.max(right[1].u), left[1].v.max(right[1].v)),
-        ]
-    };
-    let mut units = Vec::<(Vec<&SketchEntityId>, [Point2; 2], bool)>::new();
-    let mut in_loop = HashSet::new();
-    for profile in &sketch.profiles {
-        let mut ids = Vec::new();
-        let mut hull = None;
-        for use_ in profile {
-            let (id, bounds) = curve_box.get_key_value(&use_.entity)?;
-            in_loop.insert(*id);
-            ids.push(*id);
-            hull = Some(hull.map_or(*bounds, |hull| merge(hull, *bounds)));
-        }
-        units.push((ids, hull?, true));
-    }
-    for entity in &members {
-        if !in_loop.contains(entity.id()) {
-            units.push((vec![entity.id()], curve_box[entity.id()], false));
-        }
-    }
-    let mut kept = units
-        .iter()
-        .map(|(ids, _, _)| ids.iter().any(|id| focus.contains(*id)))
-        .collect::<Vec<_>>();
-    if !kept.iter().any(|keep| *keep) {
-        return None;
-    }
+    let arranged = ArrangementUnits::of(sketch, entities)?;
+    let units = &arranged.units;
+    let mut kept = arranged.holding(focus)?;
     let hull_of = |kept: &[bool]| {
         units
             .iter()
             .zip(kept)
             .filter(|(_, keep)| **keep)
             .map(|(unit, _)| unit.1)
-            .reduce(merge)
+            .reduce(merged_box)
     };
     loop {
         let hull = hull_of(&kept)?;
@@ -2009,34 +2157,111 @@ fn arrangement_focus(
             kept[index] = true;
         }
     }
-    if kept.iter().all(|keep| *keep) {
-        return None;
+    (!kept.iter().all(|keep| *keep)).then(|| arranged.restricted(&kept))
+}
+
+/// The faces of the arrangement near some curves, with the sketch and the
+/// entities that they were built from.
+struct FocusedFaces<'a> {
+    sketch: Cow<'a, crate::design::sketches::Sketch>,
+    entities: Cow<'a, [crate::design::sketches::SketchEntity]>,
+    faces: Vec<SketchArrangementFace>,
+    /// Whether only the units near the curves were searched, so that another
+    /// walk of the arrangement can have the same curves.
+    local: bool,
+}
+
+/// The arrangement faces of the units that can change the faces of the
+/// `focus` curves. Where these units have no defined arrangement, the faces
+/// that only the `focus` curves bound are searched among the units near them.
+fn focused_arrangement_faces<'a>(
+    sketch: &'a crate::design::sketches::Sketch,
+    entities: &'a [crate::design::sketches::SketchEntity],
+    focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    mode: ArrangementMode,
+) -> Result<Option<FocusedFaces<'a>>, CodecError> {
+    let (sketch, entities) = match arrangement_focus(sketch, entities, focus, tolerance) {
+        Some((sketch, entities)) => (Cow::Owned(sketch), Cow::Owned(entities)),
+        None => (Cow::Borrowed(sketch), Cow::Borrowed(entities)),
+    };
+    let skipped = work.arrangement_skipped.get();
+    if let Some(faces) =
+        curve_arrangement_faces_with_mode(&sketch, &entities, tolerance, work, ctx, mode)?
+    {
+        return Ok(Some(FocusedFaces {
+            sketch,
+            entities,
+            faces,
+            local: false,
+        }));
     }
-    let keep_ids = units
-        .iter()
-        .zip(&kept)
-        .filter(|(_, keep)| **keep)
-        .flat_map(|(unit, _)| unit.0.iter().map(|id| (*id).clone()))
-        .collect::<HashSet<_>>();
-    let filtered = entities
-        .iter()
-        .filter(|entity| {
-            entity.sketch != sketch.id
-                || entity.construction
-                || keep_ids.contains(entity.id())
-                || matches!(&entity.geometry, SketchGeometry::Text(_))
+    if work.arrangement.exhausted() || work.arrangement_skipped.get() != skipped {
+        return Ok(None);
+    }
+    local_arrangement_faces(&sketch, &entities, focus, tolerance, work, ctx, mode)
+}
+
+/// The arrangement of the units that hold a `focus` curve and of each unit
+/// whose box meets, within `tolerance`, the box of a face that only `focus`
+/// curves bound. No other unit changes such a face, and a face of the whole
+/// arrangement that only these curves bound is one here. No other face is
+/// returned. `None` when a curve has no box, no focus curve is in the
+/// sketch, every unit joins, these units have no defined arrangement either,
+/// or the work runs out.
+fn local_arrangement_faces<'a>(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    mode: ArrangementMode,
+) -> Result<Option<FocusedFaces<'a>>, CodecError> {
+    let arranged = geometric!(ArrangementUnits::of(sketch, entities));
+    let mut kept = geometric!(arranged.holding(focus));
+    let bounded_by_focus = |face: &SketchArrangementFace| {
+        face.ring.fragments.iter().all(|fragment| {
+            std::iter::once(&fragment.curve)
+                .chain(&fragment.coincident)
+                .any(|use_| focus.contains(&use_.entity))
         })
-        .cloned()
-        .collect::<Vec<_>>();
-    let loops = sketch
-        .profiles
-        .iter()
-        .filter(|profile| profile.iter().all(|use_| keep_ids.contains(&use_.entity)))
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut restricted = sketch.clone();
-    restricted.profiles = loops;
-    Some((restricted, filtered))
+    };
+    while kept.contains(&false) {
+        let (sketch, entities) = arranged.restricted(&kept);
+        let mut faces = geometric!(curve_arrangement_faces_with_mode(
+            &sketch, &entities, tolerance, work, ctx, mode
+        )?);
+        faces.retain(bounded_by_focus);
+        let charged = arranged
+            .units
+            .len()
+            .checked_mul(faces.len())
+            .is_some_and(|count| work.arrangement.charge_by(count));
+        if !charged {
+            work.arrangement_skipped.set(true);
+            return Ok(None);
+        }
+        let mut grew = false;
+        for (keep, unit) in kept.iter_mut().zip(&arranged.units) {
+            let near = |face: &SketchArrangementFace| bounds_meet(unit.1, face.bounds, tolerance);
+            if !*keep && faces.iter().any(near) {
+                *keep = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            return Ok(Some(FocusedFaces {
+                sketch: Cow::Owned(sketch),
+                entities: Cow::Owned(entities),
+                faces,
+                local: true,
+            }));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn arrangement_region_matching_curve_program(
@@ -2051,13 +2276,14 @@ pub(super) fn arrangement_region_matching_curve_program(
         return Ok(None);
     }
     let focus = program.iter().cloned().collect::<HashSet<_>>();
-    let focused = arrangement_focus(sketch, entities, &focus, tolerance);
-    let (sketch, entities) = match &focused {
-        Some((sketch, entities)) => (sketch, entities.as_slice()),
-        None => (sketch, entities),
-    };
-    let faces = geometric!(curve_arrangement_faces(
-        sketch, entities, tolerance, work, ctx, false
+    let FocusedFaces { faces, .. } = geometric!(focused_arrangement_faces(
+        sketch,
+        entities,
+        &focus,
+        tolerance,
+        work,
+        ctx,
+        ArrangementMode::ProfileLoops,
     )?);
     let mut selected = None;
     for face in &faces {
@@ -2589,22 +2815,21 @@ fn member_ring_regions(
         .chain(unnamed.iter().cloned())
         .chain(later.iter().cloned())
         .collect::<HashSet<_>>();
-    let focused = arrangement_focus(sketch, entities, &focus, tolerance);
-    let (sketch, entities) = match &focused {
-        Some((sketch, entities)) => (sketch, entities.as_slice()),
-        None => (sketch, entities),
-    };
-    let Some(faces) = curve_arrangement_faces_with_mode(
+    let FocusedFaces {
         sketch,
         entities,
+        faces,
+        local,
+    } = geometric!(focused_arrangement_faces(
+        sketch,
+        entities,
+        &focus,
         tolerance,
         work,
         ctx,
         ArrangementMode::CrossingRuns,
-    )?
-    else {
-        return Ok(None);
-    };
+    )?);
+    let (sketch, entities) = (sketch.as_ref(), entities.as_ref());
     let faces = Arc::new(faces);
     *work.member_faces.borrow_mut() = Some((
         (sketch.clone(), entities.to_vec(), tolerance.to_bits()),
@@ -2616,6 +2841,10 @@ fn member_ring_regions(
         every_ring_counted,
         later,
     };
+    let settled = |mut selected: MemberRingRegions| {
+        selected.identity_unique &= !local;
+        selected
+    };
     if let Some(selected) = match_member_rings(
         &faces,
         rings,
@@ -2625,7 +2854,7 @@ fn member_ring_regions(
         work,
         ctx,
     )? {
-        return Ok(Some(selected));
+        return Ok(Some(settled(selected)));
     }
     if work.arrangement.exhausted()
         || !faces.iter().any(|face| {
@@ -2636,7 +2865,7 @@ fn member_ring_regions(
     {
         return Ok(None);
     }
-    match_member_rings(
+    Ok(match_member_rings(
         &faces,
         rings,
         unnamed,
@@ -2644,7 +2873,8 @@ fn member_ring_regions(
         (tolerance, true),
         work,
         ctx,
-    )
+    )?
+    .map(settled))
 }
 
 struct MemberRingCandidate<'a> {

@@ -506,12 +506,20 @@ fn unknown_texture_distance_unit_omits_typed_texture_and_counts_loss() {
         },
     );
 
-    let (appearances, untyped_count) =
-        schema_appearances(&[appearance_connected_to(guid), texture])
-            .expect("unknown unit is retained as a typed-projection loss");
+    let property = texture
+        .properties
+        .get("unifiedbitmap_RealWorldScaleX")
+        .unwrap()
+        .clone();
+    texture
+        .properties
+        .insert("unifiedbitmap_RealWorldScaleY".into(), property);
+    let catalog = super::appearances_from_schema_records(&[appearance_connected_to(guid), texture])
+        .expect("unknown unit is retained as a typed-projection loss");
 
-    assert_eq!(untyped_count, 1);
-    assert!(appearances[0].textures.is_empty());
+    assert_eq!(catalog.untyped_distances, 2);
+    assert_eq!(catalog.untyped_distance_textures, [guid]);
+    assert!(catalog.appearances[0].textures.is_empty());
 }
 
 fn schema_appearances(

@@ -322,37 +322,44 @@ fn report_unresolved_dimension_companions(report: &mut DecodeBody, companions: &
 fn report_unresolved_configuration_rules(
     report: &mut DecodeBody,
     configurations: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
-    unbound_roots: usize,
+    unbound_roots: &NamedRecords,
 ) {
-    if unbound_roots != 0 {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ConfigurationActiveRowUnbound,
-            format_args!(
-                "{unbound_roots} Design configuration root record(s) were retained without an admitted active row of a unique table document."
-            ),
-        );
-    }
+    push_named(
+        &mut report.losses,
+        F3dLossCode::ConfigurationActiveRowUnbound,
+        unbound_roots,
+        "Design configuration root record(s) were retained without an admitted active row of a unique table document.",
+    );
     let count =
         crate::design::configurations::unresolved_configuration_member_count(configurations);
     if count != 0 {
+        let documents = configurations
+            .iter()
+            .filter(|document| document.unknown_member_count() != 0)
+            .map(cadmpeg_f3d_native::records::configuration::DesignConfiguration::id)
+            .collect::<Vec<_>>();
         push_loss_vec(
             &mut report.losses,
             F3dLossCode::ConfigurationMemberUnassigned,
             format_args!(
-                "{count} Design configuration JSON member(s) were retained without assigned neutral configuration semantics."
+                "{count} Design configuration JSON member(s) were retained without assigned neutral configuration semantics. Records: {}.",
+                documents.iter().map(String::as_str).collect::<NamedRecords>()
             ),
         );
     }
 }
 
-fn report_untyped_material_distances(report: &mut DecodeBody, count: usize) {
+fn report_untyped_material_distances(
+    report: &mut DecodeBody,
+    count: usize,
+    textures: &NamedRecords,
+) {
     if count != 0 {
         push_loss_vec(
             &mut report.losses,
             F3dLossCode::MaterialDistanceUnitUntyped,
             format_args!(
-                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted."
+                "{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted. Records: {textures}."
             ),
         );
     }
@@ -375,6 +382,7 @@ struct DesignProjectionGaps {
     unprojected_sketch_points: NamedRecords,
     unprojected_sketch_curves: NamedRecords,
     unprojected_sketch_surfaces: NamedRecords,
+    ownerless_sketch_geometry: [usize; 3],
     unprojected_sketch_texts: NamedRecords,
     unprojected_sketch_text_styles: NamedRecords,
     unprojected_sketch_relations: NamedRecords,
@@ -713,30 +721,41 @@ fn design_projection_gaps(
         unprojected_sketch_points: native
             .sketch_points
             .iter()
-            .filter(|point| {
-                point.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(point.id.as_str())
-            })
+            .filter(|point| !projected_sketch_entity_refs.contains(point.id.as_str()))
             .map(|point| point.id.as_str())
             .collect(),
         unprojected_sketch_curves: native
             .sketch_curve_identities
             .iter()
-            .filter(|curve| {
-                curve.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(curve.id.as_str())
-            })
+            .filter(|curve| !projected_sketch_entity_refs.contains(curve.id.as_str()))
             .map(|curve| curve.id.as_str())
             .collect(),
         unprojected_sketch_surfaces: native
             .sketch_surfaces
             .iter()
-            .filter(|surface| {
-                surface.owner_reference.is_some()
-                    && !projected_sketch_entity_refs.contains(surface.id.as_str())
-            })
+            .filter(|surface| !projected_sketch_entity_refs.contains(surface.id.as_str()))
             .map(|surface| surface.id.as_str())
             .collect(),
+        ownerless_sketch_geometry: [
+            native
+                .sketch_points
+                .iter()
+                .filter(|point| point.owner_reference.is_none())
+                .filter(|point| !projected_sketch_entity_refs.contains(point.id.as_str()))
+                .count(),
+            native
+                .sketch_curve_identities
+                .iter()
+                .filter(|curve| curve.owner_reference.is_none())
+                .filter(|curve| !projected_sketch_entity_refs.contains(curve.id.as_str()))
+                .count(),
+            native
+                .sketch_surfaces
+                .iter()
+                .filter(|surface| surface.owner_reference.is_none())
+                .filter(|surface| !projected_sketch_entity_refs.contains(surface.id.as_str()))
+                .count(),
+        ],
         unprojected_sketch_texts: native
             .sketch_texts
             .iter()
@@ -1334,6 +1353,26 @@ fn report_design_projection_gaps(
             ),
         );
     }
+    let with_ownerless = |finding: &str, count: usize| {
+        if count == 0 {
+            finding.to_owned()
+        } else {
+            format!("{finding} {count} of them name(s) no owning sketch.")
+        }
+    };
+    let [ownerless_points, ownerless_curves, ownerless_surfaces] = gaps.ownerless_sketch_geometry;
+    let points = with_ownerless(
+        "decoded sketch point(s) have no neutral sketch entity.",
+        ownerless_points,
+    );
+    let curves = with_ownerless(
+        "decoded sketch curve(s) have no neutral sketch entity.",
+        ownerless_curves,
+    );
+    let surfaces = with_ownerless(
+        "decoded sketch surface(s) have no neutral spatial sketch entity.",
+        ownerless_surfaces,
+    );
     for (code, records, finding) in [
         (
             F3dLossCode::ParameterOwnerUnrecognized,
@@ -1383,17 +1422,17 @@ fn report_design_projection_gaps(
         (
             F3dLossCode::SketchPointUnprojected,
             &gaps.unprojected_sketch_points,
-            "decoded sketch point(s) have no neutral sketch entity.",
+            points.as_str(),
         ),
         (
             F3dLossCode::SketchCurveUnprojected,
             &gaps.unprojected_sketch_curves,
-            "decoded sketch curve(s) have no neutral sketch entity.",
+            curves.as_str(),
         ),
         (
             F3dLossCode::SketchSurfaceUnprojected,
             &gaps.unprojected_sketch_surfaces,
-            "decoded sketch surface(s) have no neutral spatial sketch entity.",
+            surfaces.as_str(),
         ),
         (
             F3dLossCode::SketchTextUnprojected,
@@ -2033,17 +2072,17 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(prereqs.design_component_occurrence_losses.iter().cloned());
         self.report.losses.extend(
             crate::design::decode::components::superseded_occurrences_loss(
-                prereqs.design_superseded_component_occurrences,
+                &prereqs.design_superseded_component_occurrences,
             ),
         );
         self.report.losses.extend(
             crate::design::decode::components::ambiguous_current_poses_loss(
-                prereqs.design_ambiguous_current_poses,
+                &prereqs.design_ambiguous_current_poses,
             ),
         );
         self.report.losses.extend(
             crate::design::decode::components::unbound_naming_spaces_loss(
-                prereqs.design_unbound_component_naming_spaces,
+                &prereqs.design_unbound_component_naming_spaces,
             ),
         );
         let path = self.decode_products(path, &mut prereqs, material_assets)?;
@@ -2389,6 +2428,7 @@ impl<'a> F3dDecodeSession<'a> {
                 report_untyped_material_distances(
                     &mut self.report,
                     materials.untyped_distance_properties,
+                    &materials.untyped_distance_textures,
                 );
                 self.given_up.extend(materials.given_up);
                 occurrence_appearances = materials.occurrence_appearances;
@@ -2448,6 +2488,7 @@ impl<'a> F3dDecodeSession<'a> {
                 report_untyped_material_distances(
                     &mut self.report,
                     decoded_materials.untyped_distance_properties,
+                    &decoded_materials.untyped_distance_textures,
                 );
                 self.given_up.extend(decoded_materials.given_up);
                 occurrence_appearances = decoded_materials.occurrence_appearances;
@@ -2595,16 +2636,14 @@ impl<'a> F3dDecodeSession<'a> {
                     has_assembly,
                 )
             })
-            .count();
-        if unresolved_links != 0 {
-            push_loss_vec(
-                &mut self.report.losses,
-                F3dLossCode::ActComponentLinkUnresolved,
-                format_args!(
-                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
-                ),
-            );
-        }
+            .map(|link| link.id().as_str())
+            .collect::<NamedRecords>();
+        push_named(
+            &mut self.report.losses,
+            F3dLossCode::ActComponentLinkUnresolved,
+            &unresolved_links,
+            "ACT component link(s) were retained natively without a resolved product-structure role.",
+        );
 
         crate::xref_compose::state_file_identity(
             &mut self.ir.model,
@@ -2625,11 +2664,9 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_hidden_occurrences,
             &local_components,
         );
-        if native_visibility != 0 {
-            self.report.losses.push(F3dLossCode::OccurrenceVisibilityNative.note(format!(
-                "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
-            )));
-        }
+        self.report.losses.extend(
+            crate::design::decode::hidden_occurrences::native_visibility_loss(&native_visibility),
+        );
         let unstated = materials::occurrences::bind(
             &mut self.ir,
             &parents,
@@ -2779,7 +2816,7 @@ impl<'a> F3dDecodeSession<'a> {
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
                     let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
-                    let roots_unbound = design.configuration_roots_unbound;
+                    let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
                         ctx,
@@ -2798,7 +2835,7 @@ impl<'a> F3dDecodeSession<'a> {
                     report_unresolved_configuration_rules(
                         &mut self.report,
                         &self.native.design_configurations,
-                        roots_unbound,
+                        &roots_unbound,
                     );
                     self.report
                         .losses
@@ -2828,7 +2865,7 @@ impl<'a> F3dDecodeSession<'a> {
                 let xref = prereqs.store(&mut self.native);
                 let projected = match design {
                     DesignState::Projected(design) => {
-                        let roots_unbound = design.configuration_roots_unbound;
+                        let roots_unbound = design.configuration_roots_unbound.clone();
                         (self.scope_histories, self.parameters) = store_bodyless_design(
                             ctx,
                             scan,
@@ -2841,7 +2878,7 @@ impl<'a> F3dDecodeSession<'a> {
                         report_unresolved_configuration_rules(
                             &mut self.report,
                             &self.native.design_configurations,
-                            roots_unbound,
+                            &roots_unbound,
                         );
                         true
                     }
@@ -3328,6 +3365,7 @@ fn project_document(
         },
     )?
     .unwrap_or_default();
+    projected.stated_outputs.note(&mut decoded.body.losses);
     decoded.source_fidelity.annotations = annotations;
     if projected.modeling_history_omitted {
         decoded.body.omit(Product::ModelingHistory);
@@ -3355,6 +3393,7 @@ fn project_document(
         &decoded.ir,
         &mut decoded.source_fidelity.annotations,
         projected.marks,
+        &projected.chosen_names,
     )?;
     release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();
@@ -6909,7 +6948,7 @@ pub(crate) fn resolve_face_appearance_bindings(
 
     let mut faces_by_guid = BTreeMap::<&str, Vec<&cadmpeg_ir::ids::FaceId>>::new();
     let mut guid_by_face = BTreeMap::<&cadmpeg_ir::ids::FaceId, &str>::new();
-    let mut malformed = 0_usize;
+    let mut malformed = NamedRecords::default();
     for attribute in &ir.model.attributes {
         let AttributeTarget::Face(face) = &attribute.target.entity else {
             continue;
@@ -6933,11 +6972,11 @@ pub(crate) fn resolve_face_appearance_bindings(
         let (1, Some(face_guid), None) =
             (material_name_count, face_guids.next(), face_guids.next())
         else {
-            malformed += 1;
+            malformed.push(face.as_str());
             continue;
         };
         if *guid_by_face.entry(face).or_insert(face_guid) != face_guid {
-            malformed += 1;
+            malformed.push(face.as_str());
             continue;
         }
         faces_by_guid.entry(face_guid).or_default().push(face);
@@ -6974,45 +7013,47 @@ pub(crate) fn resolve_face_appearance_bindings(
     let mut new_bindings = Vec::new();
     let mut colors = Vec::new();
     let mut losses = Vec::new();
-    let mut unresolved = 0_usize;
-    let mut own_body = 0_usize;
-    let mut assumed = 0_usize;
-    let mut colorless = 0_usize;
-    let mut several = 0_usize;
-    let mut assumed_tokens = 0_usize;
+    let mut unresolved = NamedRecords::default();
+    let mut own_body = NamedRecords::default();
+    let mut assumed = NamedRecords::default();
+    let mut colorless = NamedRecords::default();
+    let mut several = NamedRecords::default();
+    let mut assumed_tokens = NamedRecords::default();
     for (face_guid, entries) in entries_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
         };
-        let mut unselected = 0_usize;
+        let mut unselected = NamedRecords::default();
         for face in faces {
             let place = places.get(*face).copied();
             let choice = FaceChoice::for_face(&entries, place.and_then(|(_, body)| body), shown);
             if let Some((color, (index, _))) = choice.color.zip(place) {
                 colors.push((index, color));
             }
-            colorless += usize::from(choice.colors_differ);
+            if choice.colors_differ {
+                colorless.push(face.as_str());
+            }
             let Some(visual_guid) = choice.visual_guid else {
-                unselected += 1;
+                unselected.push(face.as_str());
                 continue;
             };
             match choice.origin {
                 ChoiceOrigin::Stated => {}
-                ChoiceOrigin::OwnBody => own_body += 1,
-                ChoiceOrigin::Assumed => assumed += 1,
+                ChoiceOrigin::OwnBody => own_body.push(face.as_str()),
+                ChoiceOrigin::Assumed => assumed.push(face.as_str()),
             }
             let appearance = match appearance_index.token(&ir.model.appearances, visual_guid) {
                 Selection::One(appearance) => appearance,
                 Selection::Assumed(appearance) => {
-                    assumed_tokens += 1;
+                    assumed_tokens.push(face.as_str());
                     appearance
                 }
                 Selection::Several => {
-                    several += 1;
+                    several.push(face.as_str());
                     continue;
                 }
                 Selection::Absent => {
-                    unresolved += 1;
+                    unresolved.push(face.as_str());
                     continue;
                 }
             };
@@ -7040,11 +7081,12 @@ pub(crate) fn resolve_face_appearance_bindings(
             })?;
             new_bindings.push(AppearanceBinding::new(id, target, appearance_id));
         }
-        if unselected != 0 {
-            losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
-                "{unselected} face(s) share a material GUID with distinct visual tokens; \
-                 the face appearance was not selected. Assignment records remain in the source image."
-            )));
+        if !unselected.is_empty() {
+            losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+                &unselected,
+                "face(s) share a material GUID with distinct visual tokens; \
+                 the face appearance was not selected. Assignment records remain in the source image.",
+            ));
         }
     }
     drop(bound_faces);
@@ -7056,40 +7098,47 @@ pub(crate) fn resolve_face_appearance_bindings(
         }
     }
     ir.model.appearance_bindings.extend(new_bindings);
-    if own_body != 0 {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
-            "{own_body} face(s) share a material GUID with entries that differ and take the one in the record of their own body; that this record gives their appearance is assumed (DR-4320)."
-        )));
+    if !own_body.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+            &own_body,
+            "face(s) share a material GUID with entries that differ and take the one in the record of their own body; that this record gives their appearance is assumed (DR-4320).",
+        ));
     }
-    if assumed != 0 {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
-            "{assumed} face(s) take the appearance of an entry, although the record of their own body is not known to store one, stores several that differ, or stores one whose visual token selects no decoded appearance; that the entry applies to them is assumed (DR-4320)."
-        )));
+    if !assumed.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+            &assumed,
+            "face(s) take the appearance of an entry, although the record of their own body is not known to store one, stores several that differ, or stores one whose visual token selects no decoded appearance; that the entry applies to them is assumed (DR-4320).",
+        ));
     }
-    if colorless != 0 {
-        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
-            "{colorless} face(s) have entries with different colours and state none of these; the assignment records remain in the source image."
-        )));
+    if !colorless.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note_records(
+            &colorless,
+            "face(s) have entries with different colours and state none of these; the assignment records remain in the source image.",
+        ));
     }
-    if unresolved != 0 {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
-            "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
-        )));
+    if !unresolved.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+            &unresolved,
+            "face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image.",
+        ));
     }
-    if malformed != 0 {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
-            "{malformed} face material attribute(s) do not name one face GUID, or name another one than an earlier attribute of the face; they select no appearance."
-        )));
+    if !malformed.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+            &malformed,
+            "face material attribute(s) do not name one face GUID, or name another one than an earlier attribute of the face; they select no appearance.",
+        ));
     }
-    if several != 0 {
-        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
-            "{several} face(s) name a visual token that several decoded appearances have, which differ (DR-4246A); the assignment records remain in the source image."
-        )));
+    if !several.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note_records(
+            &several,
+            "face(s) name a visual token that several decoded appearances have, which differ (DR-4246A); the assignment records remain in the source image.",
+        ));
     }
-    if assumed_tokens != 0 {
-        losses.push(F3dLossCode::VisualTokenAssumed.note(format!(
-            "{assumed_tokens} face(s) name a visual token that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A)."
-        )));
+    if !assumed_tokens.is_empty() {
+        losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+            &assumed_tokens,
+            "face(s) name a visual token that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
+        ));
     }
     Ok(losses)
 }
@@ -7131,8 +7180,9 @@ pub(crate) fn unread_face_appearance_loss(
         .count();
     (!faces.is_empty()).then(|| {
         F3dLossCode::FaceAppearanceUnread.note(format!(
-            "{} face(s) have an appearance entry that is not read: the version of its record, its library, its selector, or another member has no known form, or its colour differs from that of its appearance (DR-4320). {bound} of them take the appearance of another entry. The entries remain in the source image.",
-            faces.len()
+            "{} face(s) have an appearance entry that is not read: the version of its record, its library, its selector, or another member has no known form, or its colour differs from that of its appearance (DR-4320). {bound} of them take the appearance of another entry. The entries remain in the source image. Records: {}.",
+            faces.len(),
+            faces.iter().map(|face| face.as_str()).collect::<NamedRecords>()
         ))
     })
 }
@@ -7149,12 +7199,16 @@ fn apply_body_opacities(
                 .display
                 .is_some_and(cadmpeg_f3d_native::records::bodies::BodyDisplay::is_assumed)
         })
-        .count();
-    if assumed != 0 {
-        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
-            "{assumed} body or bodies are hidden or translucent by a body-presentation record of a type version other than {}; its display members are assumed to mean what they mean in that version (DR-4238).",
-            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION
-        )));
+        .map(|visibility| visibility.body.as_str())
+        .collect::<NamedRecords>();
+    if !assumed.is_empty() {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note_records(
+            &assumed,
+            &format!(
+                "body or bodies are hidden or translucent by a body-presentation record of a type version other than {}; its display members are assumed to mean what they mean in that version (DR-4238).",
+                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+            ),
+        ));
     }
     let opacities = visibilities
         .iter()
@@ -7166,10 +7220,12 @@ fn apply_body_opacities(
         return losses;
     }
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
-    let mut transparent = 0_usize;
+    let mut transparent = NamedRecords::default();
     let mut faded = |id: &cadmpeg_ir::ids::Identity, opacity: f64| {
         let color = display.stated(id)?.color?;
-        transparent += usize::from(color.a() < 1.0);
+        if color.a() < 1.0 {
+            transparent.push(id.as_str());
+        }
         color.with_alpha(color.a() * opacity)
     };
     let faces = ir
@@ -7194,29 +7250,35 @@ fn apply_body_opacities(
         .collect::<Vec<_>>();
     if !faces.is_empty() {
         losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
-            "The opacity of a body is assumed to apply to the colours of its {} painted face(s) (DR-4238).",
-            faces.len()
+            "The opacity of a body is assumed to apply to the colours of its {} painted face(s) (DR-4238). Records: {}.",
+            faces.len(),
+            faces
+                .iter()
+                .map(|(at, _)| ir.geometry.faces[*at].id.as_str())
+                .collect::<NamedRecords>()
         )));
     }
     for (at, color) in faces {
         ir.geometry.faces[at].color = Some(color);
     }
-    let mut colorless = 0_usize;
+    let mut colorless = NamedRecords::default();
     for (at, color) in bodies {
         match color {
             Some(color) => ir.geometry.bodies[at].color = Some(color),
-            None => colorless += 1,
+            None => colorless.push(ir.geometry.bodies[at].id.as_str()),
         }
     }
-    if transparent != 0 {
+    if !transparent.is_empty() {
         losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
-            "The opacity of a body is assumed to multiply the alpha of {transparent} body or face colour(s) that are transparent themselves (DR-4238)."
+            "The opacity of a body is assumed to multiply the alpha of {} body or face colour(s) that are transparent themselves (DR-4238). Records: {transparent}.",
+            transparent.count()
         )));
     }
-    if colorless != 0 {
-        losses.push(F3dLossCode::BodyOpacityNative.note(format!(
-            "{colorless} translucent body or bodies have no display colour to hold their opacity; it is retained natively."
-        )));
+    if !colorless.is_empty() {
+        losses.push(F3dLossCode::BodyOpacityNative.note_records(
+            &colorless,
+            "translucent body or bodies have no display colour to hold their opacity; it is retained natively.",
+        ));
     }
     losses
 }

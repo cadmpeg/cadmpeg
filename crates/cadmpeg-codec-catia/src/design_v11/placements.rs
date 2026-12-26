@@ -23,6 +23,10 @@ use crate::sketch::record::SketchFrame;
 
 // resource-cap: MAX_DEFINITION_DEPTH = 2
 const MAX_DEFINITION_DEPTH: usize = 64;
+const INTERSECTION: &str = "GSMIntersect";
+const MODEL_RESOLUTION_MM: f64 = 1e-3;
+/// The fraction that is the same from each end.
+const HALF_WAY: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Placed {
@@ -114,11 +118,21 @@ impl Placed {
         }
     }
 
+    /// Whether this is a form of an edge, a vertex, or an intersection. The
+    /// stored plane of a face has the outward normal and is no such form.
+    fn lies_on(self, class: &str) -> bool {
+        match self {
+            Self::Point(_) => class.ends_with("VERTEX") || class == INTERSECTION,
+            Self::Line(_) => class.ends_with("EDGE") || class == INTERSECTION,
+            Self::Plane(_) | Self::Frame(_) => false,
+        }
+    }
+
     pub(crate) fn stored(stored: &[StoredElement], class: &str) -> Option<Self> {
         let mut placed = stored
             .iter()
             .filter_map(|element| Self::from_element(*element))
-            .filter(|placed| placed.places(class));
+            .filter(|placed| placed.places(class) || placed.lies_on(class));
         let only = placed.next()?;
         placed.next().is_none().then_some(only)
     }
@@ -329,6 +343,7 @@ impl<'r, 'a> Placements<'r, 'a> {
             "GSMPointCoord" => self.coordinate_point(&mut definition),
             "GSMPointOnPlane" => self.plane_point(&mut definition),
             "GSMPointBetween" => self.point_between(&mut definition),
+            "GSMPointOnCurve" => self.point_on_curve(&mut definition),
             "GSMLinePtPt" => self.line_between(&mut definition),
             "GSMLinePtDir" => self.line_along(&mut definition),
             _ => None,
@@ -550,6 +565,16 @@ impl<'r, 'a> Placements<'r, 'a> {
         Some(Placed::Point(first + (second - first).scale(ratio)))
     }
 
+    fn point_on_curve(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
+        if !stays_at_point(self.named, definition.record, "Values") {
+            return None;
+        }
+        let point = self.point(definition, "RefPoint")?;
+        let line = self.line(definition, "Support")?;
+        let gap = (point - line.origin).cross(*line.direction.as_raw()).norm();
+        (gap <= MODEL_RESOLUTION_MM).then_some(Placed::Point(point))
+    }
+
     fn line_between(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
         let first = self.point(definition, "FirstPoint")?;
         let second = self.point(definition, "SecondPoint")?;
@@ -627,8 +652,22 @@ pub(super) fn settled_definition<'a>(
         "GSMLinePtPt" | "GSMPlane2Lines" | "GSMPlaneOffsetPt" | "GSMPointCenter"
         | "GSMPointCoord" => true,
         "GSMPlaneNormal" => {
-            definition.fields().entity("RefPoint").is_some() && stays_at_point(named, definition)
+            definition.fields().entity("RefPoint").is_some()
+                && (!definition.fields().contains("Ratio")
+                    || stays_at_point(named, definition, "Ratio"))
         }
+        "GSMPointOnCurve" => {
+            definition.fields().entity("RefPoint").is_some()
+                && stays_at_point(named, definition, "Values")
+        }
+        "GSMPlaneBetween" | "GSMPointBetween" => {
+            !against(definition)
+                && definition.fields().entity("Support").is_none()
+                && scalar(named, definition, "Ratio") == Some(HALF_WAY)
+        }
+        "GSMAxisLine" => named
+            .target(definition, "Element")
+            .is_some_and(|element| FACES.contains(&element.class())),
         "GSMLinePtDir" => {
             !against(definition)
                 && definition.fields().entity("RefPoint").is_some()
@@ -649,13 +688,17 @@ pub(super) fn settled_definition<'a>(
     }
 }
 
-/// Whether `Ratio` moves the element along its curve by nothing.
-fn stays_at_point(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
-    !definition.fields().contains("Ratio")
-        || named
-            .target(definition, "Ratio")
-            .and_then(|ratio| ratio.value()?.real())
-            == Some(0.0)
+fn scalar(named: &NamedRecords<'_>, definition: &NamedRecord<'_>, name: &str) -> Option<f64> {
+    let &[entity_id] = definition.fields().entities(name) else {
+        return None;
+    };
+    let record = named.record(&definition.entity.object_graph, entity_id)?;
+    record.value()?.real()
+}
+
+/// Whether the value `name` moves the element along its curve by nothing.
+fn stays_at_point(named: &NamedRecords<'_>, definition: &NamedRecord<'_>, name: &str) -> bool {
+    scalar(named, definition, name) == Some(0.0)
 }
 
 /// Whether the direction of `definition` is three components.

@@ -611,7 +611,10 @@ fn unit(direction: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(FiniteVector3::new(direction)?)
 }
 
-fn frame_value((origin, x, y, z): AxesFrame, tolerances: &Tolerances) -> Option<FrameValue> {
+pub(super) fn frame_value(
+    (origin, x, y, z): AxesFrame,
+    tolerances: &Tolerances,
+) -> Option<FrameValue> {
     let frame = FrameValue {
         origin: FinitePoint3::new(origin)?,
         x_axis: UnitVector3::new(x)?,
