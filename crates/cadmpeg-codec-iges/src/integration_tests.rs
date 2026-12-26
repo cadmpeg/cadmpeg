@@ -60,6 +60,7 @@ mod shell_groups;
 mod subset_carriers;
 mod truncated_fixed_ascii;
 mod unbounded_lines;
+mod write_assemblies;
 mod write_targets;
 
 fn assert_valid(result: &EditableDecodeResult) {
