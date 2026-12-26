@@ -37,7 +37,7 @@ CODECS = (
     'shapr3d', 'sldprt', 'solidcraft', 'solidedge', 'vwx', 'xt',
 )
 # Both build loops span every shared non-codec upstream crate with identical
-# features across all 20 CODECS.
+# features across all 21 CODECS.
 BUILD_CODECS = ('f3d', 'sldprt')
 
 
