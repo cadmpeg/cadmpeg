@@ -398,6 +398,8 @@ pub(crate) fn project(
         targets: &sketches.targets,
         texts: &texts,
         geometry: &ir.geometry,
+        occurrences: &ir.model.occurrences,
+        definitions: &ir.model.product_definitions,
     };
     let mut derived = BTreeMap::new();
     for feature in &mut features {

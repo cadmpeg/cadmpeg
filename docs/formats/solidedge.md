@@ -3483,9 +3483,11 @@ points of its own, so the decoder admits it without the evaluation check that
 other constructions pass; a blend that rolls on it evaluates its contact on
 the edge. A record with one zero
 range, or a subtype E record with zero ranges, is refused.
-Subtype E uses the shared constant circular canal reading and charges
-`surface.blend-subtype-assumed`, as the shared Parasolid driver does
-([`parasolid.md`](parasolid.md) §6.5). Other blend subtypes and support pairs
+Subtype E uses the shared constant circular canal reading
+([`parasolid.md`](parasolid.md) §6.5). Where no support of it is the
+zero-radius canal of an edge, the decoder charges
+`surface.blend-subtype-assumed`, as the shared Parasolid driver does. Other
+blend subtypes and support pairs
 retain an unknown carrier and charge `surface.unsupported`. Failed
 construction attempts retain no new dependency records or assumption losses.
 Swept (67) and spun (68) supports resolve recursively before the dependent
