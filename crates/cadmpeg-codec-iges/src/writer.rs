@@ -160,11 +160,13 @@ const WRITER_ENTITY_TYPES: &[u32] = &[
     194, 196, 198, 314, 406, 502, 504, 508, 510, 514,
 ];
 
+mod bounded_faces;
 mod covered_uses;
 mod degrade;
 mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
+mod mixed_shells;
 mod placement;
 mod pole_edges;
 mod rational_support;
@@ -175,6 +177,7 @@ pub(crate) mod target;
 mod turn_cut;
 mod unjoined;
 mod unwritable_uses;
+mod vertex_loops;
 mod wire_bodies;
 
 fn body(
@@ -645,12 +648,138 @@ fn append_name_properties(
     Ok(())
 }
 
+/// The entities of one document, before the writer joins them with those of
+/// another part of the same file.
+struct WrittenPart {
+    /// The entities, whose references name an index in this list.
+    entities: Vec<Entity>,
+    /// The Directory display fields by entity index.
+    presentations: BTreeMap<usize, Presentation>,
+    minimum_resolution: f64,
+    losses: Vec<LossNote>,
+}
+
+/// The file that holds `ir` as one part.
 fn synthesize(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, Unwritten> {
+    let (complete, mut losses) = complete_topology(ctx, ir, version)?;
+    let ir = complete.as_ref();
+    let part = written_part(ctx, token, ir, version)?;
+    let mut synthesis = joined_parts(ctx, token, ir, vec![part], version)?;
+    losses.append(&mut synthesis.losses);
+    synthesis.losses = losses;
+    Ok(synthesis)
+}
+
+/// `ir` without its cage bodies and its partial topology, with the losses of
+/// the partial topology. IGES holds no cage, so a cage body is not written
+/// either (§5.6); the `subds` coverage charges the cage.
+fn complete_topology<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    version: crate::IgesVersion,
+) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), CodecError> {
+    let cageless =
+        cadmpeg_ir::codec::write::without_cage_bodies(ir).map_or(Cow::Borrowed(ir), Cow::Owned);
+    let form = if version.defines_open_shells() {
+        "it is written as shells in no manifold solid"
+    } else {
+        "its faces are written as trimmed surfaces"
+    };
+    let complete =
+        cadmpeg_ir::codec::write::without_partial_topology(ctx, cageless.as_ref(), "IGES", form)?;
+    Ok(match complete {
+        Some((complete, losses)) => (Cow::Owned(complete), losses),
+        None => (cageless, Vec::new()),
+    })
+}
+
+/// The file that holds `parts`, the written parts of `ir`, in their order.
+fn joined_parts(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &CadIr,
+    parts: Vec<WrittenPart>,
+    version: crate::IgesVersion,
+) -> Result<Synthesis, CodecError> {
+    let mut entities = Vec::new();
+    let mut presentations = BTreeMap::new();
+    let mut losses = Vec::new();
+    let mut minimum_resolution = ir.tolerances.linear.get();
+    for part in parts {
+        let offset = entities.len();
+        for mut entity in part.entities {
+            if offset != 0 {
+                entity.parameter_body = with_references(&entity.parameter_body, |index| {
+                    index
+                        .checked_add(offset)
+                        .map(reference_marker)
+                        .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
+                })?;
+            }
+            entities.push(entity);
+        }
+        presentations.extend(
+            part.presentations
+                .into_iter()
+                .map(|(index, presentation)| (offset + index, presentation)),
+        );
+        losses.extend(part.losses);
+        minimum_resolution = minimum_resolution.max(part.minimum_resolution);
+    }
+    let mut presented = presentations
+        .iter()
+        .map(|(index, presentation)| (*index, dispositions::Presented::of(presentation)))
+        .collect::<BTreeMap<_, _>>();
+    for index in append_color_definitions(&mut entities, &mut presentations)? {
+        if let Some(presentation) = presentations.get(&index) {
+            presented.insert(index, dispositions::Presented::of(presentation));
+        }
+    }
+    resolve_entity_references(&mut entities)?;
+    append_name_properties(&mut entities, &presentations)?;
+    if entities.is_empty() {
+        losses.push(output_empty(
+            "the written IGES file holds no entity: the document states no geometry this \
+             writer encodes",
+        ));
+    }
+
+    if let Some(loss) = minimum_resolution_loss(ir, minimum_resolution) {
+        losses.push(loss);
+    }
+    state_spline_claims(ctx, &mut entities, minimum_resolution, &mut losses)?;
+    let counts = entity_counts(&entities);
+    let bytes = encode_file(
+        &entities,
+        &presentations,
+        version,
+        minimum_resolution,
+        &source_global::GlobalRestatement::of(token, ir, version),
+        &mut losses,
+    )?;
+    Ok(Synthesis {
+        bytes,
+        counts,
+        entities,
+        presented,
+        split_bodies: BTreeMap::new(),
+        losses,
+    })
+}
+
+/// The entities that state `ir`, which holds complete topology only, with the
+/// losses of the write.
+fn written_part(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &CadIr,
+    version: crate::IgesVersion,
+) -> Result<WrittenPart, Unwritten> {
     let mut metadata_losses = Vec::new();
     for pcurve in &ir.geometry.pcurves {
         let fields = [
@@ -675,18 +804,6 @@ fn synthesize(
             );
         }
     }
-    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
-    let ir = cageless.as_ref().unwrap_or(ir);
-    let (complete, partial_losses) = match cadmpeg_ir::codec::write::without_partial_topology(
-        ctx,
-        ir,
-        "IGES",
-        "it is written as shells in no manifold solid",
-    )? {
-        Some((complete, losses)) => (Some(complete), losses),
-        None => (None, Vec::new()),
-    };
-    let ir = complete.as_ref().unwrap_or(ir);
     let mut range_losses = Vec::new();
     let directed = edges_with_directed_uses(&ir.geometry);
     let ranged = state_edge_ranges(
@@ -722,6 +839,11 @@ fn synthesize(
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
     let formed = unwritable_uses::omit_formless_uses(covered.as_ref(), brep);
     let covered = formed.ir;
+    let (covered, classification_losses) = if brep {
+        (Cow::Borrowed(covered.as_ref()), Vec::new())
+    } else {
+        bounded_faces::classified_loops(ctx, covered.as_ref(), version)?
+    };
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
     let signed = signed_supports(covered.as_ref());
     let admitted =
@@ -760,13 +882,13 @@ fn synthesize(
     reject_unsupported_model(ir)?;
     reject_owned_wire_topology(&index)?;
     let unbounded_analytic = validate_analytic_surface_context(ir)?;
-    let mut losses = partial_losses;
-    losses.extend(metadata_losses);
+    let mut losses = metadata_losses;
     losses.extend(range_losses);
     losses.extend(
         undrawn_message("IGES", &undrawn)
             .map(|message| IgesLossCode::WriterPcurveOmitted.note(message)),
     );
+    losses.extend(classification_losses);
     losses.extend(omitted_pcurves);
     losses.extend(pole_losses);
     losses.extend(unwritable_losses);
@@ -836,7 +958,7 @@ fn synthesize(
     ignored.restated = restated_curves;
     let mut presentations = BTreeMap::new();
 
-    let mut entities = if has_brep_topology(ir) {
+    let entities = if has_brep_topology(ir) {
         brep_entities(
             ctx,
             token,
@@ -955,50 +1077,18 @@ fn synthesize(
         }
         entities
     };
-    let mut presented = presentations
-        .iter()
-        .map(|(index, presentation)| (*index, dispositions::Presented::of(presentation)))
-        .collect::<BTreeMap<_, _>>();
-    for index in append_color_definitions(&mut entities, &mut presentations)? {
-        if let Some(presentation) = presentations.get(&index) {
-            presented.insert(index, dispositions::Presented::of(presentation));
-        }
+    for entity in &entities {
+        ensure_version_support(std::slice::from_ref(entity), version)
+            .map_err(|error| Unwritten::of(error, entity.restates.iter().cloned().collect()))?;
     }
-    ensure_version_support(&entities, version)?;
-    resolve_entity_references(&mut entities)?;
-    append_name_properties(&mut entities, &presentations)?;
-    if entities.is_empty() {
-        losses.push(output_empty(
-            "the written IGES file holds no entity: the document states no geometry this \
-             writer encodes",
-        ));
-    }
-
-    // The curves of a wire body state no tolerance, but its edges and vertices
-    // do.
     let minimum_resolution = match &unwired {
         Cow::Borrowed(_) => minimum_resolution_for_output(ctx, &index)?,
         Cow::Owned(_) => minimum_resolution_for_output(ctx, &TopologyIndex::new(placed.as_ref()))?,
     };
-    if let Some(loss) = minimum_resolution_loss(ir, minimum_resolution) {
-        losses.push(loss);
-    }
-    state_spline_claims(ctx, &mut entities, minimum_resolution, &mut losses)?;
-    let counts = entity_counts(&entities);
-    let bytes = encode_file(
-        &entities,
-        &presentations,
-        version,
-        minimum_resolution,
-        &source_global::GlobalRestatement::of(token, ir, version),
-        &mut losses,
-    )?;
-    Ok(Synthesis {
-        bytes,
-        counts,
+    Ok(WrittenPart {
         entities,
-        presented,
-        split_bodies: BTreeMap::new(),
+        presentations,
+        minimum_resolution,
         losses,
     })
 }
@@ -1338,6 +1428,29 @@ impl crate::IgesVersion {
         matches!(self, crate::IgesVersion::V5_3)
     }
 
+    /// Whether the version defines the bounded surface (Type 143) and its
+    /// boundary (Type 141).
+    const fn defines_bounded_surfaces(self) -> bool {
+        !matches!(self, crate::IgesVersion::V4_0)
+    }
+
+    /// Whether a Type 102 of the version may hold one constituent.
+    const fn admits_single_constituent_composites(self) -> bool {
+        !matches!(self, crate::IgesVersion::V4_0)
+    }
+
+    /// The status of a Type 102 that a Type 142 references as its parameter
+    /// curve. IGES 4.0 Table 3 admits Entity Use Flag 00 only for Type 102.
+    const fn composite_parameter_curve_status(self) -> EntityStatus {
+        match self {
+            crate::IgesVersion::V4_0 => EntityStatus::PhysicallyDependent,
+            crate::IgesVersion::V5_0
+            | crate::IgesVersion::V5_1
+            | crate::IgesVersion::V5_2
+            | crate::IgesVersion::V5_3 => EntityStatus::ParameterCurve,
+        }
+    }
+
     fn admits(self, entity: &Entity) -> bool {
         if !WRITER_ENTITY_TYPES.contains(&entity.type_code) {
             return false;
@@ -1401,7 +1514,7 @@ fn ensure_version_support(
             entity.form
         )));
     }
-    if version == crate::IgesVersion::V4_0 {
+    if !version.admits_single_constituent_composites() {
         for entity in entities.iter().filter(|entity| entity.type_code == 102) {
             if composite_entity_references(entity)?.len() < 2 {
                 return Err(CodecError::NotImplemented(
@@ -3270,6 +3383,20 @@ fn same_float(left: f64, right: f64) -> bool {
     (left - right).abs() <= left.abs().max(right.abs()).max(1.0) * EPS_WRITE_DEGENERATE
 }
 
+/// The refusal of `face`, which `reason` keeps from a Type 144, where
+/// `version` defines no Type 143.
+fn undefined_bounded_surface(
+    version: crate::IgesVersion,
+    face: &cadmpeg_ir::topology::Face,
+    reason: &str,
+) -> CodecError {
+    CodecError::NotImplemented(format!(
+        "IGES {} defines no Bounded Surface (Type 143) for face {}: {reason}",
+        version.name(),
+        face.id
+    ))
+}
+
 fn topology_entities(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -3331,6 +3458,14 @@ fn topology_entities(
                 && loops
                     .iter()
                     .all(|loop_| face.loop_role(&loop_.id) == LoopBoundaryRole::Unspecified);
+            if bounded && !version.defines_bounded_surfaces() {
+                return Err(undefined_bounded_surface(
+                    version,
+                    face,
+                    "the document does not classify its loops",
+                )
+                .into());
+            }
             let written = |trimmed: bool| {
                 loops
                     .iter()
@@ -3355,6 +3490,9 @@ fn topology_entities(
                 }
             }
             if let Some(reason) = unstarted {
+                if !version.defines_bounded_surfaces() {
+                    return Err(undefined_bounded_surface(version, face, &reason).into());
+                }
                 face_boundaries = written(false)?;
                 losses.push(IgesLossCode::WriterLoopClassificationOmitted.note(format!(
                     "IGES face {} is written as a Type 143 with Type 141 boundaries, without \
@@ -4483,7 +4621,7 @@ fn curve_on_surface_entity(
             entities,
             children,
             "PCURVE",
-            EntityStatus::ParameterCurve,
+            version.composite_parameter_curve_status(),
         )?),
     };
     Ok(Entity {
@@ -4954,43 +5092,54 @@ fn directory_sequences(entities: &[Entity]) -> Result<Vec<u32>, CodecError> {
     Ok(directory_sequences)
 }
 
+/// `parameter_body` with each entity reference replaced by the text that
+/// `written` gives for the index it names.
+fn with_references(
+    parameter_body: &[u8],
+    written: impl Fn(usize) -> Result<String, CodecError>,
+) -> Result<Vec<u8>, CodecError> {
+    let mut replaced = Vec::new();
+    let mut index = 0;
+    while index < parameter_body.len() {
+        if parameter_body[index] == b'@' && parameter_body.get(index + 1) == Some(&b'R') {
+            let Some(end_offset) = parameter_body[index + 2..]
+                .iter()
+                .position(|byte| *byte == b'@')
+            else {
+                return Err(CodecError::Malformed(
+                    "IGES entity contains an unterminated pointer reference".into(),
+                ));
+            };
+            let end = index + 2 + end_offset;
+            let target = std::str::from_utf8(&parameter_body[index + 2..end])
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .ok_or_else(|| {
+                    CodecError::Malformed(
+                        "IGES entity contains an invalid pointer reference".into(),
+                    )
+                })?;
+            replaced.extend_from_slice(written(target)?.as_bytes());
+            index = end + 1;
+        } else {
+            replaced.push(parameter_body[index]);
+            index += 1;
+        }
+    }
+    Ok(replaced)
+}
+
 fn resolve_entity_references(entities: &mut [Entity]) -> Result<(), CodecError> {
     let directory_sequences = directory_sequences(entities)?;
     for entity in entities {
-        let mut resolved = Vec::new();
-        let mut index = 0;
-        while index < entity.parameter_body.len() {
-            if entity.parameter_body[index] == b'@'
-                && entity.parameter_body.get(index + 1) == Some(&b'R')
-            {
-                let Some(end_offset) = entity.parameter_body[index + 2..]
-                    .iter()
-                    .position(|byte| *byte == b'@')
-                else {
-                    return Err(CodecError::Malformed(
-                        "IGES entity contains an unterminated pointer reference".into(),
-                    ));
-                };
-                let end = index + 2 + end_offset;
-                let target = std::str::from_utf8(&entity.parameter_body[index + 2..end])
-                    .ok()
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "IGES entity contains an invalid pointer reference".into(),
-                        )
-                    })?;
-                let sequence = directory_sequences.get(target).copied().ok_or_else(|| {
+        entity.parameter_body = with_references(&entity.parameter_body, |target| {
+            directory_sequences
+                .get(target)
+                .map(u32::to_string)
+                .ok_or_else(|| {
                     CodecError::Malformed("IGES pointer reference targets no entity".into())
-                })?;
-                resolved.extend_from_slice(sequence.to_string().as_bytes());
-                index = end + 1;
-            } else {
-                resolved.push(entity.parameter_body[index]);
-                index += 1;
-            }
-        }
-        entity.parameter_body = resolved;
+                })
+        })?;
     }
     Ok(())
 }
@@ -6014,6 +6163,18 @@ fn extrusion_surface_entities(
             reference_offset: base_index,
         },
     )?;
+    if matches!(
+        &geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
+    ) && entities[directrix_local_index].type_code != 102
+    {
+        return Err(CodecError::NotImplemented(format!(
+            "IGES {} Type 102 requires at least two constituent entities, so the Type 122 \
+             composite directrix {directrix} of one constituent has no entity with its \
+             parameter range",
+            version.name()
+        )));
+    }
     let directrix_index = base_index
         .checked_add(directrix_local_index)
         .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))?;
@@ -6745,13 +6906,21 @@ impl CurveEntityEmitter<'_> {
         let result = match geometry {
             CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => {
                 let children = self.append_composite_constituents(segments, sense)?;
-                push_composite_entity_with_reference_offset(
-                    self.entities,
-                    &children,
-                    "COMPOSIT",
-                    status,
-                    self.reference_offset,
-                )
+                match children[..] {
+                    [only] if !self.version.admits_single_constituent_composites() => {
+                        let entity = &mut self.entities[only];
+                        entity.status = status;
+                        entity.restates.push(curve_id.as_str().to_owned());
+                        Ok(only)
+                    }
+                    _ => push_composite_entity_with_reference_offset(
+                        self.entities,
+                        &children,
+                        "COMPOSIT",
+                        status,
+                        self.reference_offset,
+                    ),
+                }
             }
             _ => {
                 let mut entity = match sense {
