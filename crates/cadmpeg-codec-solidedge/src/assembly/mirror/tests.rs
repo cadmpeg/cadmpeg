@@ -6,6 +6,8 @@ use cadmpeg_ir::design::ops::assembly::{MirrorOrientation, MirrorPivot, MirrorRe
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::validate::validate_neutral;
 
+use super::{Cluster, Placements, TypeTable};
+use crate::psm::SpaceMap;
 use crate::test_support::{
     cluster_and_map, cluster_table, decode, document, relation_list_body, type_table, Object,
 };
@@ -462,4 +464,29 @@ fn opposite_hand_assembly_mirror_projects_with_none_orientation_and_rejects_site
         .collect();
     assert!(mismatch_losses.contains(&"assembly.ground-disagrees"));
     assert!(mismatch_losses.contains(&"feature.kind-unknown"));
+}
+
+#[test]
+fn a_mirror_without_pairs_does_not_read() {
+    let objects = [
+        Object {
+            id: 100,
+            form: 0,
+            flags: 0x2000,
+            body: ref_plane_body([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        },
+        Object {
+            id: 300,
+            form: 1,
+            flags: 0x2000,
+            body: mirror_copy_body("Mirror", 100, &[]),
+        },
+    ];
+    let (cluster, map) = cluster_and_map(&objects);
+    let table = type_table(&["ReferencePlaneObject", "CLSID_JAssemblyCopyFeature"], &[]);
+    let types = TypeTable::parse(&table).unwrap();
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
+    let cluster = Cluster::parse_many(&cluster, &maps).unwrap();
+    let mirror = cluster.object(300).unwrap();
+    assert!(super::read_mirror(&cluster, &types, &Placements::new(), &mirror).is_none());
 }

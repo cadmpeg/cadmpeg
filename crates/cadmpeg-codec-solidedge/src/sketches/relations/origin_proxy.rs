@@ -107,10 +107,7 @@ pub(super) fn resolve_ref_plane_line(
     frame: &FrameValue,
     member_id: u32,
 ) -> Option<RefPlaneLine> {
-    let proxy = cluster.object(member_id)?;
-    if types.class_name(proxy.form, proxy.flags) != Some(PROXY_CLASS) {
-        return None;
-    }
+    let proxy = cluster.object_of_class(types, member_id, PROXY_CLASS)?;
     let rp_id = ref_plane_source_id(proxy.bytes)?;
     let (target, rp_plane, _) =
         reference_planes::plane_pick_target(cluster, types, listed_index, owner_object, rp_id)?;
@@ -169,12 +166,9 @@ pub(super) fn resolves_to_frame_origin(
     member_id: u32,
     selector: u32,
 ) -> bool {
-    let Some(proxy) = cluster.object(member_id) else {
+    let Some(proxy) = cluster.object_of_class(types, member_id, PROXY_CLASS) else {
         return false;
     };
-    if types.class_name(proxy.form, proxy.flags) != Some(PROXY_CLASS) {
-        return false;
-    }
     let bytes = proxy.bytes;
     let Some(header) = bytes.get(HEADER_OFFSET..HEADER_OFFSET + 5) else {
         return false;
@@ -189,12 +183,9 @@ pub(super) fn resolves_to_frame_origin(
         if first == 0 || first != second {
             return false;
         }
-        let Some(csys) = cluster.object(first) else {
+        let Some(csys) = cluster.object_of_class(types, first, CSYS_CLASS) else {
             return false;
         };
-        if types.class_name(csys.form, csys.flags) != Some(CSYS_CLASS) {
-            return false;
-        }
         let Some(origin) = csys_origin_mm(csys.bytes) else {
             return false;
         };
@@ -210,12 +201,9 @@ pub(super) fn resolves_to_frame_origin(
         if first == 0 || first != second {
             return false;
         }
-        let Some(plane_obj) = cluster.object(first) else {
+        let Some(plane_obj) = cluster.object_of_class(types, first, REF_PLANE_CLASS) else {
             return false;
         };
-        if types.class_name(plane_obj.form, plane_obj.flags) != Some(REF_PLANE_CLASS) {
-            return false;
-        }
         let Ok(construction) = reference_planes::plane(&plane_obj) else {
             return false;
         };

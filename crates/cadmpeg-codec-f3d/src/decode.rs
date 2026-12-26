@@ -129,10 +129,11 @@ fn container_only_dimension_parameters(
         {
             let stream = cadmpeg_f3d_native::ids::native_stream(&parameter.id)
                 .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
-            dimensions
-                .entry((stream, parameter.record_index))
-                .and_modify(|unique| *unique = None)
-                .or_insert(Some(parameter));
+            cadmpeg_core::decode::insert_unique(
+                &mut dimensions,
+                (stream, parameter.record_index),
+                parameter,
+            );
         }
     }
     let mut parameters_by_id = std::collections::HashSet::new();
@@ -2680,6 +2681,23 @@ impl<'a> F3dDecodeSession<'a> {
             FinalizePath::Geometry(_) => self.report.losses.extend(unstated.losses()),
             FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
         }
+        self.report
+            .losses
+            .extend(crate::design::decode::removed_occurrences::apply_removals(
+                &mut self.ir.model.occurrences,
+                &parents,
+                &prereqs.design_component_occurrences,
+                prereqs
+                    .xref_table()
+                    .map_or(&[], |table| table.references.as_slice()),
+                crate::design::decode::removed_occurrences::decode_removals(
+                    self.ctx,
+                    self.scan,
+                    &prereqs.design_parameter_scopes,
+                    prereqs.feature_timelines().unwrap_or_default(),
+                )?,
+                &local_components,
+            ));
         self.report.losses.extend(local.losses);
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
             self.report.losses.extend(apply_body_opacities(

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The geometry that shape aspects identify.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{unique_entries, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -98,7 +98,7 @@ pub(in crate::reader) struct Aspects<'a> {
     usages: BTreeMap<u64, Vec<Usage>>,
     related: BTreeMap<u64, Vec<Link>>,
     relating: BTreeMap<u64, Vec<Link>>,
-    target_features: BTreeMap<u64, Link>,
+    target_features: HashMap<u64, Link>,
     claims: HashSet<u64>,
     charged: BTreeSet<u64>,
     assumed: BTreeSet<u64>,
@@ -736,23 +736,17 @@ fn aspect_relationship(record: &RawRecord) -> Option<(u64, u64)> {
     Some((relating, related))
 }
 
-fn datum_target_features(exchange: &Exchange) -> BTreeMap<u64, Link> {
-    let mut features = BTreeMap::new();
-    let mut repeated = BTreeSet::new();
-    for (id, record) in exchange.entities("FEATURE_FOR_DATUM_TARGET_RELATIONSHIP") {
+fn datum_target_features(exchange: &Exchange) -> HashMap<u64, Link> {
+    let relations = exchange.entities("FEATURE_FOR_DATUM_TARGET_RELATIONSHIP");
+    unique_entries(relations.filter_map(|(id, record)| {
         let parameters = match record.partial("SHAPE_ASPECT_RELATIONSHIP") {
             Some(partial) => partial.parameters.as_slice(),
             None => record.parameters(),
         };
         let end = |index: usize| parameters.get(index).and_then(ValueExt::reference);
-        if let (Some(aspect), Some(target)) = (end(2), end(3)) {
-            if features.insert(target, Link { id, aspect }).is_some() {
-                repeated.insert(target);
-            }
-        }
-    }
-    features.retain(|target, _| !repeated.contains(target));
-    features
+        let aspect = end(2)?;
+        Some((end(3)?, Link { id, aspect }))
+    }))
 }
 
 struct ComponentPath {
