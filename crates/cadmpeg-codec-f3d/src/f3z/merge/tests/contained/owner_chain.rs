@@ -136,8 +136,21 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
         9400,
     );
     unbound.component_record_index = 4;
-    let carriers = [outer, inner, unbound];
-    let sources = crate::design::components::LocalComponentSources {
+    let mut sourced = local_carrier(
+        "f3d:Design/BulkStream.dat:design-component-occurrence#9500",
+        9500,
+    );
+    sourced.component_record_index = 2;
+    sourced.owner_entity = 52;
+    let sourced = sourced
+        .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+        .unwrap();
+    let sourced_inner = inner
+        .clone()
+        .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+        .unwrap();
+    let carriers = [outer, inner, unbound, sourced];
+    let mut sources = crate::design::components::LocalComponentSources {
         hidden_bodies: None,
         scopes: &[],
         occurrences: &carriers,
@@ -149,16 +162,21 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     };
     let instance = [occurrence("f3d:model:occurrence#inner", Some(OWNER), 0.0)];
     let listed = |owners: &[u64]| owned(11, owners, translation(20.0, 4.0, 0.0));
-    for (pose, superseded) in [
-        (listed(&[9222]), false),
-        (listed(&[9222, 9300]), false),
-        (listed(&[9300]), true),
-        (chained(11, &[9300, 9222], 20.0), false),
-        (chained(11, &[9222], 20.0), true),
-        (chained(11, &[7, 9222], 20.0), false),
-        (chained(11, &[9300, 9400], 20.0), false),
+    for (pose, superseded, assumed) in [
+        (listed(&[9222]), false, false),
+        (listed(&[9222, 9300]), false, false),
+        (listed(&[9300]), true, false),
+        (chained(11, &[9300, 9222], 20.0), false, false),
+        (chained(11, &[9222], 20.0), true, false),
+        (chained(11, &[7, 9222], 20.0), false, false),
+        (chained(11, &[9300, 9400], 20.0), false, false),
+        // Occurrence 9500 is a fixed frame with a source reference.
+        (chained(11, &[9500, 9222], 20.0), false, true),
+        (listed(&[9500]), false, true),
     ] {
-        for (local, superseded) in [(&instance[..], superseded), (&[], false)] {
+        for (local, superseded, assumed) in
+            [(&instance[..], superseded, assumed), (&[], false, false)]
+        {
             let mut reference = with_owned(Vec::new(), vec![pose.clone()]);
             let source = reference.placement_source.as_mut().unwrap();
             STREAM.clone_into(&mut source.stream);
@@ -167,7 +185,13 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
                 type_guid: None,
             });
             let mut references = [reference];
-            crate::xref_compose::superseded::mark(&mut references, &sources, local);
+            let mut losses = Vec::new();
+            crate::xref_compose::superseded::mark(&mut references, &sources, local, &mut losses);
+            assert_eq!(losses.len(), usize::from(assumed));
+            assert!(losses
+                .iter()
+                .all(|loss| loss.code
+                    == crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()));
             assert_eq!(
                 references[0].owned_poses[0].superseded, superseded,
                 "{:?}",
@@ -175,6 +199,24 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
             );
         }
     }
+
+    // An owner that only a fixed frame with a source reference places gives no
+    // mark.
+    let [outer, ..] = &carriers;
+    let sourced_owner = [outer.clone(), sourced_inner];
+    sources.occurrences = &sourced_owner;
+    let mut reference = with_owned(Vec::new(), vec![listed(&[9300])]);
+    let source = reference.placement_source.as_mut().unwrap();
+    STREAM.clone_into(&mut source.stream);
+    source.owner = Some(cadmpeg_f3d_native::records::xref::XrefLocalOwner {
+        target: 52,
+        type_guid: None,
+    });
+    let mut references = [reference];
+    let mut losses = Vec::new();
+    crate::xref_compose::superseded::mark(&mut references, &sources, &instance, &mut losses);
+    assert!(!references[0].owned_poses[0].superseded);
+    assert!(losses.is_empty());
 }
 
 #[test]

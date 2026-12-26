@@ -5,7 +5,7 @@
 
 use super::super::frame::frame;
 use super::{feature, is_handle_block_version, objat, M12345, PATTERN_INSTANCE_LIMIT, UCS};
-use crate::carchive::reader::{bad, Ptr, Reader, Res, TablePatternData, V};
+use crate::carchive::reader::{bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, V};
 
 /// Leading zero bytes of a numerical `moCoordSys_c` body before its first `u32 1`.
 const COORDSYS_HEAD_ZEROS_1: usize = 34;
@@ -159,11 +159,47 @@ fn coord_sys_feature_id(reference: &Ptr) -> Option<u32> {
         .filter(|&id| id != 0 && id != u32::MAX)
 }
 
+fn skipped_table_rows(skipped_items: Option<&Ptr>, row_count: u16) -> TablePatternSkipped {
+    let Some(items) = skipped_items else {
+        return TablePatternSkipped::Rows(Vec::new());
+    };
+    let Some(V::List(entries)) = items.value() else {
+        return TablePatternSkipped::Unread;
+    };
+    if entries.len() > usize::from(row_count) {
+        return TablePatternSkipped::Unread;
+    }
+    let max_row = u32::from(row_count);
+    let mut rows = Vec::new();
+    for entry in entries {
+        let V::Ptr(item) = entry else {
+            return TablePatternSkipped::Unread;
+        };
+        if item.obj_class() != Some("moTablePatternItemId_c") {
+            return TablePatternSkipped::Unread;
+        }
+        let Some(index) = item
+            .value()
+            .and_then(|value| value.get("index").as_int())
+            .and_then(|raw| u32::try_from(raw).ok())
+            .filter(|&row| (1..=max_row).contains(&row))
+        else {
+            return TablePatternSkipped::Unread;
+        };
+        rows.push(index);
+    }
+    rows.sort_unstable();
+    if rows.windows(2).any(|pair| pair[0] == pair[1]) {
+        return TablePatternSkipped::Unread;
+    }
+    TablePatternSkipped::Rows(rows)
+}
+
 /// Read the fields of a `moTablePattern_c` behind its flagged fourth-list zero run (sldprt.md §2.3).
 pub(super) fn table_pattern_fields(
     reader: &mut Reader<'_>,
     count: V,
-    has_skipped_instances: bool,
+    skipped_items: Option<&Ptr>,
 ) -> Res<V> {
     let csys = reader.ptr(Some(&["moCoordSysRef_w"]))?;
     let coordinate_system = coord_sys_feature_id(&csys);
@@ -174,6 +210,7 @@ pub(super) fn table_pattern_fields(
     if u32::from(row_count) > PATTERN_INSTANCE_LIMIT {
         return Err(bad("table pattern row count"));
     }
+    let skipped_instances = skipped_table_rows(skipped_items, row_count);
     let mut points = Vec::new();
     for _ in 0..row_count {
         let param_from = reader.parameters.len();
@@ -199,7 +236,7 @@ pub(super) fn table_pattern_fields(
         coordinate_system,
         reference_point,
         has_selected_reference_point,
-        has_skipped_instances,
+        skipped_instances,
     });
     Ok(count)
 }
