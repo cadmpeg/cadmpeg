@@ -14,7 +14,6 @@
 mod materials_xml;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt::Write as _;
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -662,6 +661,8 @@ impl<'a> AppearanceContext<'a> {
             if !resolved.has_override_colour
                 && !resolved.has_transmission
                 && resolved.textures.is_empty()
+                && resolved.name.is_none()
+                && resolved.properties.is_empty()
             {
                 continue;
             }
@@ -1349,15 +1350,14 @@ fn apply_material_record(mat: &Material<'_>, app: &mut SegmentAppearance) {
 
 fn parse_diffuse_text_colour(text: &str) -> Option<[f64; 3]> {
     let (_, rest) = text.split_once("diffuse color=")?;
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+    let group = rest.split_once(')').map_or(rest, |(group, _)| group);
     let mut channels = [None; 3];
-    for token in rest.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '`' | ',')) {
+    for token in group.split(|c: char| c.is_whitespace() || matches!(c, '(' | '`' | ',')) {
         for (slot, key) in channels.iter_mut().zip(["r=", "g=", "b="]) {
             if let Some(number) = token.strip_prefix(key) {
                 *slot = number.parse::<f64>().ok().filter(|v| v.is_finite());
             }
-        }
-        if token.starts_with("diffuse") && !token.starts_with("diffuse color") {
-            break;
         }
     }
     let [Some(r), Some(g), Some(b)] = channels else {
@@ -2037,10 +2037,6 @@ fn occurrence_path(
     Some(OccurrencePath(steps))
 }
 
-fn colour_key(c: Color) -> String {
-    format!("{:.6},{:.6},{:.6},{:.6}", c.r(), c.g(), c.b(), c.a())
-}
-
 impl Emitter {
     fn record_texture_note(&mut self, reason: &str, count: usize) {
         if count > 0 {
@@ -2138,45 +2134,15 @@ impl Emitter {
         resolved: &ResolvedAppearance,
         admitted: &mut u64,
     ) -> Result<AppearanceId, CodecError> {
-        let mut key = String::new();
-        if let Some(name) = &resolved.name {
-            key.push_str(name);
-        }
-        key.push('|');
-        if let Some(c) = resolved.base_color {
-            key.push_str(&colour_key(c));
-        }
-        key.push('|');
-        for (k, v) in &resolved.properties {
-            key.push_str(k.as_str());
-            key.push('=');
-            write!(key, "{:.6};", v.get()).unwrap_or(());
-        }
-        key.push('|');
-        for t in &resolved.textures {
-            key.push_str(&t.slot);
-            key.push(':');
-            key.push_str(match &t.asset_guid {
-                TextureAssetId::Asset(id) => id.as_str(),
-                TextureAssetId::Guid(g) => g.as_str(),
-            });
-            for val in [
-                t.mapping.u_scale,
-                t.mapping.v_scale,
-                t.mapping.u_offset,
-                t.mapping.v_offset,
-            ] {
-                if let Some(v) = val {
-                    write!(key, ",{:.6}", v.get()).unwrap_or(());
-                } else {
-                    key.push_str(",-");
-                }
-            }
-            if let Some(rot) = t.mapping.rotation {
-                write!(key, ",r{:.6}", rot.get()).unwrap_or(());
-            }
-            key.push(';');
-        }
+        let key = format!(
+            "{:?}",
+            (
+                &resolved.name,
+                resolved.base_color,
+                &resolved.properties,
+                &resolved.textures
+            )
+        );
         if let Some(id) = self.appearance_cache.get(&key) {
             return Ok(id.clone());
         }
