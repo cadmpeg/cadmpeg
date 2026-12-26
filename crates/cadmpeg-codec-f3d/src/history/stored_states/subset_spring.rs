@@ -25,7 +25,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -38,6 +38,7 @@ use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, Surface,
+    SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
@@ -208,6 +209,8 @@ struct CarrierAdmits {
     proc_dups: usize,
     /// Number of owner carriers currently claimed by `>= 2` procedural records.
     owner_dups: usize,
+    /// Number of uniquely owned procedural constructions whose stated carrier(s) conflict.
+    carrier_conflicts: usize,
 }
 
 impl CarrierAdmits {
@@ -217,9 +220,27 @@ impl CarrierAdmits {
         self.owner_counts.clear();
         self.proc_dups = 0;
         self.owner_dups = 0;
+        self.carrier_conflicts = 0;
+    }
+
+    fn is_conflicting(&self, construction: &str) -> bool {
+        let Some(StatedCarriers::One(expected)) = self.proc_owners.get(construction) else {
+            return false;
+        };
+        !self.stated_matches(construction, expected)
+    }
+
+    fn update_conflict(&mut self, before: bool, construction: &str) {
+        let after = self.is_conflicting(construction);
+        match (before, after) {
+            (false, true) => self.carrier_conflicts += 1,
+            (true, false) => self.carrier_conflicts = self.carrier_conflicts.saturating_sub(1),
+            _ => {}
+        }
     }
 
     fn add_stated(&mut self, construction: &str, carrier: &str) {
+        let before = self.is_conflicting(construction);
         if let Some(entry) = self.stated.get_mut(construction) {
             match entry {
                 StatedCarriers::One(first) => {
@@ -234,9 +255,11 @@ impl CarrierAdmits {
             self.stated
                 .insert(construction.into(), StatedCarriers::One(carrier.into()));
         }
+        self.update_conflict(before, construction);
     }
 
     fn remove_stated(&mut self, construction: &str, carrier: &str) {
+        let before = self.is_conflicting(construction);
         let Some(entry) = self.stated.get_mut(construction) else {
             return;
         };
@@ -258,9 +281,11 @@ impl CarrierAdmits {
                 }
             }
         }
+        self.update_conflict(before, construction);
     }
 
     fn add_proc(&mut self, construction: &str, owner: &str) {
+        let before = self.is_conflicting(construction);
         if let Some(entry) = self.proc_owners.get_mut(construction) {
             match entry {
                 StatedCarriers::One(first) => {
@@ -276,6 +301,7 @@ impl CarrierAdmits {
             self.proc_owners
                 .insert(construction.into(), StatedCarriers::One(owner.into()));
         }
+        self.update_conflict(before, construction);
 
         let owner_count = self.owner_counts.entry(owner.into()).or_default();
         *owner_count += 1;
@@ -285,6 +311,7 @@ impl CarrierAdmits {
     }
 
     fn remove_proc(&mut self, construction: &str, owner: &str) {
+        let before = self.is_conflicting(construction);
         if let Some(entry) = self.proc_owners.get_mut(construction) {
             match entry {
                 StatedCarriers::One(first) => {
@@ -307,6 +334,7 @@ impl CarrierAdmits {
                 }
             }
         }
+        self.update_conflict(before, construction);
         if let Some(owner_count) = self.owner_counts.get_mut(owner) {
             if *owner_count == 2 {
                 self.owner_dups -= 1;
@@ -479,17 +507,21 @@ impl AdmitsTracker {
                 });
             }
         }
-        if let Some((construction, expected_owner)) = self.curves.first_carrier_conflict() {
-            return Err(AdmitsConflict::ConflictingCurveCarrier {
-                construction,
-                expected_owner,
-            });
+        if self.curves.carrier_conflicts != 0 {
+            if let Some((construction, expected_owner)) = self.curves.first_carrier_conflict() {
+                return Err(AdmitsConflict::ConflictingCurveCarrier {
+                    construction,
+                    expected_owner,
+                });
+            }
         }
-        if let Some((construction, expected_owner)) = self.surfaces.first_carrier_conflict() {
-            return Err(AdmitsConflict::ConflictingSurfaceCarrier {
-                construction,
-                expected_owner,
-            });
+        if self.surfaces.carrier_conflicts != 0 {
+            if let Some((construction, expected_owner)) = self.surfaces.first_carrier_conflict() {
+                return Err(AdmitsConflict::ConflictingSurfaceCarrier {
+                    construction,
+                    expected_owner,
+                });
+            }
         }
         Ok(())
     }
@@ -590,6 +622,55 @@ struct SpringCacheEntry {
     trace: DecodeTrace,
 }
 
+/// Indexed deterministic-order ID set with `O(log N)` insert/remove and `O(1)` membership.
+#[derive(Clone, Debug)]
+struct OrderedIdSet<Id: Eq + std::hash::Hash + Clone> {
+    by_seq: BTreeMap<u64, Id>,
+    seq_by_id: FastMap<Id, u64>,
+    next_seq: u64,
+}
+
+impl<Id: Eq + std::hash::Hash + Clone> Default for OrderedIdSet<Id> {
+    fn default() -> Self {
+        Self {
+            by_seq: BTreeMap::new(),
+            seq_by_id: FastMap::default(),
+            next_seq: 0,
+        }
+    }
+}
+
+impl<Id: Eq + std::hash::Hash + Clone> OrderedIdSet<Id> {
+    fn insert(&mut self, id: Id) {
+        if self.seq_by_id.contains_key(&id) {
+            return;
+        }
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.by_seq.insert(seq, id.clone());
+        self.seq_by_id.insert(id, seq);
+    }
+
+    fn remove(&mut self, id: &Id) {
+        if let Some(seq) = self.seq_by_id.remove(id) {
+            self.by_seq.remove(&seq);
+        }
+    }
+
+    fn replace_order(&mut self, ids: Vec<Id>) {
+        self.by_seq.clear();
+        self.seq_by_id.clear();
+        self.next_seq = 0;
+        for id in ids {
+            self.insert(id);
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Id> {
+        self.by_seq.values()
+    }
+}
+
 #[derive(Clone, Debug)]
 struct RetainedProcCurve {
     owner: Option<CurveId>,
@@ -625,7 +706,9 @@ pub(crate) struct RetentionAdmissionState {
     admitted_edges: FastMap<EdgeId, Arc<Edge>>,
     edge_projections: FastMap<EdgeId, Projection>,
 
-    // Active subset shift per owning curve (stored as f64 bits for exact change detection).
+    // Active subset shift per owning curve (stored as f64 bits for exact change detection),
+    // backed by per-owner subset list so removing a duplicate subset restores any survivor.
+    owner_subsets: FastMap<CurveId, Vec<(ProceduralCurveId, u64)>>,
     subset_shifts: FastMap<CurveId, u64>,
 
     // Explicit reverse dependency maps:
@@ -648,9 +731,9 @@ pub(crate) struct RetentionAdmissionState {
     // Spring cache keyed per ProceduralCurveId, retaining the exact SpringEvalKey + DecodeTrace.
     spring_cache: FastMap<ProceduralCurveId, SpringCacheEntry>,
 
-    // Stable retained emission orders for edges and procedural curves.
-    edge_order: Vec<EdgeId>,
-    proc_curve_order: Vec<ProceduralCurveId>,
+    // Stable retained emission orders for edges and procedural curves (`O(log N)` insert/remove).
+    edge_order: OrderedIdSet<EdgeId>,
+    proc_curve_order: OrderedIdSet<ProceduralCurveId>,
 
     // Procedural carrier/construction validation tracker.
     admits_tracker: AdmitsTracker,
@@ -676,6 +759,7 @@ impl RetentionAdmissionState {
             localized_coedges: FastMap::default(),
             admitted_edges: FastMap::default(),
             edge_projections: FastMap::default(),
+            owner_subsets: FastMap::default(),
             subset_shifts: FastMap::default(),
             point_to_vertices: FastMap::default(),
             vertex_to_edges: FastMap::default(),
@@ -688,8 +772,8 @@ impl RetentionAdmissionState {
             dirty_support_curves: FastSet::default(),
             all_edges_dirty: false,
             spring_cache: FastMap::default(),
-            edge_order: Vec::new(),
-            proc_curve_order: Vec::new(),
+            edge_order: OrderedIdSet::default(),
+            proc_curve_order: OrderedIdSet::default(),
             admits_tracker: AdmitsTracker::new(),
             counters: AdmissionCounters::default(),
         }
@@ -717,12 +801,12 @@ impl RetentionAdmissionState {
 
     /// Sets the retained emission order for edges (for deterministic baseline note ordering).
     pub(crate) fn set_edge_order(&mut self, order: Vec<EdgeId>) {
-        self.edge_order = order;
+        self.edge_order.replace_order(order);
     }
 
     /// Sets the retained emission order for procedural curves.
     pub(crate) fn set_proc_curve_order(&mut self, order: Vec<ProceduralCurveId>) {
-        self.proc_curve_order = order;
+        self.proc_curve_order.replace_order(order);
     }
 
     // --- Incremental Row Upserts / Removals ---
@@ -786,24 +870,15 @@ impl RetentionAdmissionState {
         if self.raw_curves.get(&id).is_some_and(|old| **old == curve) {
             return;
         }
-        if let Some(old) = self.raw_curves.get(&id) {
-            self.admits_tracker.remove_curve_carrier(old);
-            if let Some(old_c) = old.geometry.procedural_construction() {
-                if let Some(set) = self.construction_to_curves.get_mut(old_c) {
-                    set.remove(&id);
-                    if set.is_empty() {
-                        self.construction_to_curves.remove(old_c);
-                    }
-                }
-            }
+        if let Some(old) = self
+            .localized_curves
+            .get(&id)
+            .or_else(|| self.raw_curves.get(&id))
+            .cloned()
+        {
+            self.unlink_curve_construction(&id, &old);
         }
-        self.admits_tracker.add_curve_carrier(&curve);
-        if let Some(new_c) = curve.geometry.procedural_construction() {
-            self.construction_to_curves
-                .entry(new_c.clone())
-                .or_default()
-                .insert(id.clone());
-        }
+        self.link_curve_construction(&id, &curve);
         let arc = Arc::new(curve);
         self.raw_curves.insert(id.clone(), Arc::clone(&arc));
         if self.subset_shifts.contains_key(&id) {
@@ -815,17 +890,10 @@ impl RetentionAdmissionState {
     }
 
     pub(crate) fn remove_curve(&mut self, id: &CurveId) {
-        if let Some(old) = self.raw_curves.remove(id) {
-            self.admits_tracker.remove_curve_carrier(&old);
-            if let Some(old_c) = old.geometry.procedural_construction() {
-                if let Some(set) = self.construction_to_curves.get_mut(old_c) {
-                    set.remove(id);
-                    if set.is_empty() {
-                        self.construction_to_curves.remove(old_c);
-                    }
-                }
-            }
-            self.localized_curves.remove(id);
+        let old_effective = self.localized_curves.remove(id);
+        let old_raw = self.raw_curves.remove(id);
+        if let Some(old) = old_effective.or(old_raw) {
+            self.unlink_curve_construction(id, &old);
             self.invalidate_edges_for_curve(id);
         }
     }
@@ -835,7 +903,6 @@ impl RetentionAdmissionState {
         if self.raw_edges.get(&id).is_some_and(|old| **old == edge) {
             return;
         }
-        let is_new = !self.raw_edges.contains_key(&id);
         if let Some(old) = self.raw_edges.get(&id).cloned() {
             self.unlink_edge_deps(&id, &old);
         }
@@ -868,9 +935,7 @@ impl RetentionAdmissionState {
             self.localized_edges.insert(id.clone(), arc);
         }
         self.dirty_edges.insert(id.clone());
-        if is_new && !self.edge_order.contains(&id) {
-            self.edge_order.push(id);
-        }
+        self.edge_order.insert(id);
     }
 
     pub(crate) fn remove_edge(&mut self, id: &EdgeId) {
@@ -880,7 +945,7 @@ impl RetentionAdmissionState {
             self.admitted_edges.remove(id);
             self.edge_projections.remove(id);
             self.dirty_edges.remove(id);
-            self.edge_order.retain(|existing| existing != id);
+            self.edge_order.remove(id);
         }
     }
 
@@ -979,13 +1044,16 @@ impl RetentionAdmissionState {
         procedural: ProceduralSurface,
     ) {
         let id = procedural.id.clone();
-        if let Some((old_owner, old)) = self.raw_proc_surfaces.get(&id) {
-            if *old_owner == owner && **old == procedural {
+        if let Some((old_owner, old)) = self.raw_proc_surfaces.get(&id).cloned() {
+            if old_owner == owner && *old == procedural {
                 return;
             }
             if let Some(old_owner) = old_owner {
                 self.admits_tracker
-                    .remove_procedural_surface(old_owner, old);
+                    .remove_procedural_surface(&old_owner, &old);
+                if self.surface_to_proc_surface.get(&old_owner) == Some(&id) {
+                    self.surface_to_proc_surface.remove(&old_owner);
+                }
             }
         }
         if let Some(owner_ref) = owner.as_ref() {
@@ -1016,8 +1084,7 @@ impl RetentionAdmissionState {
         raw_procedural: ProceduralCurve,
     ) {
         let id = raw_procedural.id.clone();
-        let is_new = !self.proc_curves.contains_key(&id);
-        if let Some(existing) = self.proc_curves.get(&id) {
+        if let Some(existing) = self.proc_curves.get(&id).cloned() {
             if existing.owner == owner && *existing.raw == raw_procedural {
                 return;
             }
@@ -1025,8 +1092,7 @@ impl RetentionAdmissionState {
                 self.admits_tracker
                     .remove_procedural_curve(old_owner, &existing.raw);
                 if subset_shift(&existing.raw).is_some() {
-                    self.subset_shifts.remove(old_owner);
-                    self.dirty_subset_owners.insert(old_owner.clone());
+                    self.unregister_owner_subset(old_owner, &id);
                 }
             }
         }
@@ -1035,10 +1101,7 @@ impl RetentionAdmissionState {
             self.admits_tracker
                 .add_procedural_curve(owner_ref, &raw_procedural);
             if let Some(shift) = subset_shift(&raw_procedural) {
-                let bits = shift.to_bits();
-                if self.subset_shifts.insert(owner_ref.clone(), bits) != Some(bits) {
-                    self.dirty_subset_owners.insert(owner_ref.clone());
-                }
+                self.register_owner_subset(owner_ref, &id, shift.to_bits());
             }
         }
 
@@ -1054,9 +1117,7 @@ impl RetentionAdmissionState {
             },
         );
         self.dirty_support_curves.insert(id.clone());
-        if is_new && !self.proc_curve_order.contains(&id) {
-            self.proc_curve_order.push(id);
-        }
+        self.proc_curve_order.insert(id);
     }
 
     pub(crate) fn remove_procedural_curve(&mut self, id: &ProceduralCurveId) {
@@ -1065,13 +1126,12 @@ impl RetentionAdmissionState {
                 self.admits_tracker
                     .remove_procedural_curve(old_owner, &old.raw);
                 if subset_shift(&old.raw).is_some() {
-                    self.subset_shifts.remove(old_owner);
-                    self.dirty_subset_owners.insert(old_owner.clone());
+                    self.unregister_owner_subset(old_owner, id);
                 }
             }
             self.dirty_support_curves.remove(id);
             self.spring_cache.remove(id);
-            self.proc_curve_order.retain(|existing| existing != id);
+            self.proc_curve_order.remove(id);
         }
     }
 
@@ -1109,26 +1169,36 @@ impl RetentionAdmissionState {
     // --- Execution: Per-Owner Localization + Complete 3-Substage Admission ---
 
     /// Applies per-owner incremental subset localization for every dirty subset owner.
+    ///
+    /// Dirty owners are removed only after succeeding, preserving remaining dirty entries
+    /// if a mid-loop error occurs.
     pub(crate) fn localize_dirty_subsets(&mut self) -> Result<(), CodecError> {
         if self.dirty_subset_owners.is_empty() {
             return Ok(());
         }
-        let owners: Vec<CurveId> = self.dirty_subset_owners.drain().collect();
+        let owners: Vec<CurveId> = self.dirty_subset_owners.iter().cloned().collect();
         for owner in owners {
             let shift = self.subset_shifts.get(&owner).copied().map(f64::from_bits);
-            if let Some(raw_curve) = self.raw_curves.get(&owner) {
+            if let Some(raw_curve) = self.raw_curves.get(&owner).cloned() {
                 let localized = match shift {
                     Some(shift) => {
                         self.counters.subset_curve_localizations += 1;
-                        Arc::new(localize_curve_with_shift(raw_curve, shift)?)
+                        Arc::new(localize_curve_with_shift(&raw_curve, shift)?)
                     }
-                    None => Arc::clone(raw_curve),
+                    None => raw_curve,
                 };
-                self.localized_curves.insert(owner.clone(), localized);
+                if let Some(prev) = self
+                    .localized_curves
+                    .insert(owner.clone(), Arc::clone(&localized))
+                {
+                    self.unlink_curve_construction(&owner, &prev);
+                }
+                self.link_curve_construction(&owner, &localized);
             }
             if let Some(edges) = self.curve_to_edges.get(&owner) {
-                for edge_id in edges {
-                    if let Some(raw_edge) = self.raw_edges.get(edge_id) {
+                let edge_ids: Vec<EdgeId> = edges.iter().cloned().collect();
+                for edge_id in edge_ids {
+                    if let Some(raw_edge) = self.raw_edges.get(&edge_id) {
                         let localized = match shift {
                             Some(shift) => {
                                 self.counters.subset_edge_localizations += 1;
@@ -1137,13 +1207,14 @@ impl RetentionAdmissionState {
                             None => Arc::clone(raw_edge),
                         };
                         self.localized_edges.insert(edge_id.clone(), localized);
-                        self.dirty_edges.insert(edge_id.clone());
+                        self.dirty_edges.insert(edge_id);
                     }
                 }
             }
             if let Some(coedges) = self.curve_to_coedges.get(&owner) {
-                for coedge_id in coedges {
-                    if let Some(raw_coedge) = self.raw_coedges.get(coedge_id) {
+                let coedge_ids: Vec<CoedgeId> = coedges.iter().cloned().collect();
+                for coedge_id in coedge_ids {
+                    if let Some(raw_coedge) = self.raw_coedges.get(&coedge_id) {
                         let localized = match shift {
                             Some(shift) => {
                                 self.counters.subset_coedge_localizations += 1;
@@ -1151,10 +1222,11 @@ impl RetentionAdmissionState {
                             }
                             None => Arc::clone(raw_coedge),
                         };
-                        self.localized_coedges.insert(coedge_id.clone(), localized);
+                        self.localized_coedges.insert(coedge_id, localized);
                     }
                 }
             }
+            self.dirty_subset_owners.remove(&owner);
         }
         Ok(())
     }
@@ -1174,17 +1246,18 @@ impl RetentionAdmissionState {
         self.localize_dirty_subsets()?;
 
         // Sub-stage 1: Incremental `project_edges` from post-subset, pre-admission rows.
+        // Dirty items are removed only after each edge succeeds.
         let linear = self.tolerances.linear.get();
-        let edges_to_project: Vec<EdgeId> = if self.all_edges_dirty {
-            self.all_edges_dirty = false;
-            self.dirty_edges.clear();
-            self.edge_order.clone()
+        let projecting_all = self.all_edges_dirty;
+        let edges_to_project: Vec<EdgeId> = if projecting_all {
+            self.edge_order.iter().cloned().collect()
         } else {
-            self.dirty_edges.drain().collect()
+            self.dirty_edges.iter().cloned().collect()
         };
 
         for edge_id in edges_to_project {
             let Some(localized) = self.localized_edges.get(&edge_id) else {
+                self.dirty_edges.remove(&edge_id);
                 continue;
             };
             self.counters.edge_projections += 1;
@@ -1216,7 +1289,12 @@ impl RetentionAdmissionState {
                 Arc::clone(localized)
             };
             self.admitted_edges.insert(edge_id.clone(), admitted);
-            self.edge_projections.insert(edge_id, projection);
+            self.edge_projections.insert(edge_id.clone(), projection);
+            self.dirty_edges.remove(&edge_id);
+        }
+        if projecting_all {
+            self.all_edges_dirty = false;
+            self.dirty_edges.clear();
         }
 
         // Sub-stage 2: Incremental `support_notes` on dirty procedural curves.
@@ -1232,7 +1310,7 @@ impl RetentionAdmissionState {
         // Sub-stage 3: `spring_supports` evaluated strictly from RAW spring definition,
         // with full cache key and `DecodeTrace` replay on hit.
         let mut replaced_springs = Vec::new();
-        let proc_order = self.proc_curve_order.clone();
+        let proc_order: Vec<ProceduralCurveId> = self.proc_curve_order.iter().cloned().collect();
         for pc_id in &proc_order {
             let Some(raw_arc) = self.proc_curves.get(pc_id).map(|e| Arc::clone(&e.raw)) else {
                 continue;
@@ -1297,13 +1375,13 @@ impl RetentionAdmissionState {
         //   all edge notes -> all support notes -> all spring replacement notes.
         let mut projected_ends = 0usize;
         let mut notes = Vec::new();
-        for edge_id in &self.edge_order {
+        for edge_id in self.edge_order.iter() {
             if let Some(proj) = self.edge_projections.get(edge_id) {
                 projected_ends += proj.projected;
                 notes.extend(proj.notes.iter().cloned());
             }
         }
-        for pc_id in &self.proc_curve_order {
+        for pc_id in self.proc_curve_order.iter() {
             if let Some(entry) = self.proc_curves.get(pc_id) {
                 notes.extend(entry.support_notes.iter().cloned());
             }
@@ -1324,7 +1402,10 @@ impl RetentionAdmissionState {
     /// Executes the exact `FullPatch` logical mode schedule over the current retained state:
     /// 1. Per-owner incremental subset localization on namespace-qualified, member-unprefixed IDs,
     /// 2. `charge_entities` (exact retained entity count including `attributes`),
-    /// 3. Procedural construction validation via [`AdmitsTracker`],
+    /// 3. Procedural construction validation via [`AdmitsTracker`] + carrier attachment
+    ///    (`Surface::attach` / `Curve::attach` onto unattached carriers, updating
+    ///    `surface_to_proc_surface` / `construction_to_curves` and rejecting missing-owner or
+    ///    direct-fit-tolerance conflicts),
     /// 4. Post-retention `geometry_admission` (`project_edges -> support_notes -> spring_supports`)
     ///    on member-unprefixed IDs,
     /// 5. Post-admission member prefixing (`prefix` applied ONLY after admission succeeds!).
@@ -1363,13 +1444,21 @@ impl RetentionAdmissionState {
         })?;
         ctx.charge_entities(total, "admit ASM entities")?;
 
-        // 3. Validate procedural carrier attachment invariants (on member-unprefixed IDs).
+        // 3. Validate procedural carrier invariants and attach unattached carriers
+        //    (matching `finalize_state_topology` -> `attach_constructions` before `admit_parts`).
+        self.admits_tracker.validate()?;
+        self.attach_retained_constructions()?;
         self.admits_tracker.validate()?;
 
         // 4. Run ordered post-retention admission on member-unprefixed IDs.
         let mut outcome = self.admit(ctx)?;
 
-        // Write localized/admitted curves, edges, coedges, and procedural curves into topology.
+        // Write localized/attached/admitted rows into topology.
+        for surface in &mut topology.surfaces {
+            if let Some(attached) = self.raw_surfaces.get(&surface.id) {
+                *surface = (**attached).clone();
+            }
+        }
         for curve in &mut topology.curves {
             if let Some(localized) = self.localized_curves.get(&curve.id) {
                 *curve = (**localized).clone();
@@ -1400,6 +1489,152 @@ impl RetentionAdmissionState {
     }
 
     // --- Internal helpers ---
+
+    fn link_curve_construction(&mut self, id: &CurveId, curve: &Curve) {
+        self.admits_tracker.add_curve_carrier(curve);
+        if let Some(new_c) = curve.geometry.procedural_construction() {
+            self.construction_to_curves
+                .entry(new_c.clone())
+                .or_default()
+                .insert(id.clone());
+        }
+    }
+
+    fn unlink_curve_construction(&mut self, id: &CurveId, curve: &Curve) {
+        self.admits_tracker.remove_curve_carrier(curve);
+        if let Some(old_c) = curve.geometry.procedural_construction() {
+            if let Some(set) = self.construction_to_curves.get_mut(old_c) {
+                set.remove(id);
+                if set.is_empty() {
+                    self.construction_to_curves.remove(old_c);
+                }
+            }
+        }
+    }
+
+    fn register_owner_subset(
+        &mut self,
+        owner: &CurveId,
+        proc_id: &ProceduralCurveId,
+        shift_bits: u64,
+    ) {
+        let list = self.owner_subsets.entry(owner.clone()).or_default();
+        if let Some((_, existing)) = list.iter_mut().find(|(id, _)| id == proc_id) {
+            *existing = shift_bits;
+        } else {
+            list.push((proc_id.clone(), shift_bits));
+        }
+        if self.subset_shifts.insert(owner.clone(), shift_bits) != Some(shift_bits) {
+            self.dirty_subset_owners.insert(owner.clone());
+        }
+    }
+
+    fn unregister_owner_subset(&mut self, owner: &CurveId, proc_id: &ProceduralCurveId) {
+        let surviving = if let Some(list) = self.owner_subsets.get_mut(owner) {
+            list.retain(|(id, _)| id != proc_id);
+            let next = list.last().map(|&(_, bits)| bits);
+            if list.is_empty() {
+                self.owner_subsets.remove(owner);
+            }
+            next
+        } else {
+            None
+        };
+        match surviving {
+            Some(bits) => {
+                if self.subset_shifts.insert(owner.clone(), bits) != Some(bits) {
+                    self.dirty_subset_owners.insert(owner.clone());
+                }
+            }
+            None => {
+                if self.subset_shifts.remove(owner).is_some() {
+                    self.dirty_subset_owners.insert(owner.clone());
+                }
+            }
+        }
+    }
+
+    fn attach_retained_constructions(&mut self) -> Result<(), CodecError> {
+        let proc_surfaces: Vec<(ProceduralSurfaceId, SurfaceId, Arc<ProceduralSurface>)> = self
+            .raw_proc_surfaces
+            .iter()
+            .filter_map(|(ps_id, (owner, ps))| {
+                owner
+                    .as_ref()
+                    .map(|owner| (ps_id.clone(), owner.clone(), Arc::clone(ps)))
+            })
+            .collect();
+        for (ps_id, owner_id, ps_arc) in proc_surfaces {
+            let Some(current_surface) = self.raw_surfaces.get(&owner_id).cloned() else {
+                return Err(CodecError::malformed(format!(
+                    "procedural surface {ps_id} names absent owner {owner_id}"
+                )));
+            };
+            let already_attached_with_cache = matches!(
+                &current_surface.geometry,
+                SurfaceGeometry::Procedural {
+                    construction,
+                    cache: Some(_),
+                } if *construction == ps_id
+            );
+            if !already_attached_with_cache {
+                let mut attached = (*current_surface).clone();
+                attached
+                    .attach(&ps_arc)
+                    .map_err(|err| CodecError::malformed(err.to_string()))?;
+                if attached != *current_surface {
+                    self.admits_tracker.remove_surface_carrier(&current_surface);
+                    self.admits_tracker.add_surface_carrier(&attached);
+                    self.raw_surfaces
+                        .insert(owner_id.clone(), Arc::new(attached));
+                }
+            }
+            self.surface_to_proc_surface.insert(owner_id, ps_id);
+        }
+
+        let proc_curves: Vec<(ProceduralCurveId, CurveId, Arc<ProceduralCurve>)> = self
+            .proc_curve_order
+            .iter()
+            .filter_map(|pc_id| {
+                let entry = self.proc_curves.get(pc_id)?;
+                entry
+                    .owner
+                    .as_ref()
+                    .map(|owner| (pc_id.clone(), owner.clone(), Arc::clone(&entry.raw)))
+            })
+            .collect();
+        for (pc_id, owner_id, pc_arc) in proc_curves {
+            let Some(current_curve) = self.localized_curves.get(&owner_id).cloned() else {
+                return Err(CodecError::malformed(format!(
+                    "procedural curve {pc_id} names absent owner {owner_id}"
+                )));
+            };
+            let already_attached_with_cache = matches!(
+                &current_curve.geometry,
+                CurveGeometry::Procedural {
+                    construction,
+                    cache: Some(_),
+                } if *construction == pc_id
+            );
+            if !already_attached_with_cache {
+                let mut attached = (*current_curve).clone();
+                attached
+                    .attach(&pc_arc)
+                    .map_err(|err| CodecError::malformed(err.to_string()))?;
+                if attached != *current_curve {
+                    self.unlink_curve_construction(&owner_id, &current_curve);
+                    self.link_curve_construction(&owner_id, &attached);
+                    self.localized_curves
+                        .insert(owner_id.clone(), Arc::new(attached));
+                }
+            }
+            self.construction_to_curves
+                .entry(pc_id)
+                .or_default()
+                .insert(owner_id);
+        }
+        Ok(())
+    }
 
     fn unlink_edge_deps(&mut self, id: &EdgeId, old: &Edge) {
         if let Some(old_curve) = old.curve() {
@@ -2307,16 +2542,21 @@ mod tests {
             assert_eq!(state.counters().subset_edge_localizations, 1);
             assert_eq!(state.counters().subset_coedge_localizations, 1);
 
-            // Post-admission localized parameters shifted by +2.0: [-2, 0] -> [0, 2].
+            // Post-admission localized parameters shifted by +2.0: [-2, 0] -> [0, 2],
+            // AND attached as `CurveGeometry::Procedural { construction, cache: Some(Nurbs) }`!
             assert_eq!(topo.curves[0].id.as_str(), "f3d:m1/brep:curve#sub");
             assert_eq!(
                 topo.curves[0].parameter_range.unwrap().endpoints(),
                 [0.0, 2.0]
             );
-            let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = &topo.curves[0].geometry
+            let CurveGeometry::Procedural {
+                construction,
+                cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
+            } = &topo.curves[0].geometry
             else {
-                panic!("nurbs curve");
+                panic!("expected attached procedural subset curve with NURBS cache");
             };
+            assert_eq!(construction.as_str(), "f3d:m1/brep:proc#sub");
             assert_eq!(nurbs.knots().as_slice(), &[0.0, 0.0, 2.0, 2.0]);
             assert_eq!(topo.edges[0].id.as_str(), "f3d:m1/brep:edge#sub");
             assert_eq!(topo.edges[0].param_range().unwrap().get(), [0.0, 2.0]);
@@ -2434,5 +2674,279 @@ mod tests {
         ));
         tracker.remove_procedural_curve(&c1_id, &pc2);
         assert_eq!(tracker.validate(), Ok(()));
+        assert_eq!(tracker.curves.carrier_conflicts, 0);
+    }
+
+    #[test]
+    fn full_patch_attaches_pre_attachment_subset_and_spring_carriers_and_admits_spring() {
+        // Verifies FullPatch runs: localize -> charge_entities -> attach_constructions ->
+        // admit (including spring_supports on a pre-attachment raw Solved spring curve!) ->
+        // post-admission member prefixing.
+        crate::test_support::with_decode_context(|ctx| {
+            let sub_curve_id = CurveId::mint("f3d:brep:curve#sub").unwrap();
+            let sub_proc_id = ProceduralCurveId::mint("f3d:brep:proc#sub").unwrap();
+            let sub_raw_curve = Curve {
+                id: sub_curve_id.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::from_lanes(
+                        1,
+                        vec![-2.0, -2.0, 0.0, 0.0],
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+                        None,
+                        false,
+                    )
+                    .unwrap(),
+                )),
+                parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
+                source_object: None,
+            };
+            let sub_proc = ProceduralCurve::new(
+                sub_proc_id.clone(),
+                json::from_value(cadmpeg_core::json!({
+                    "kind": "subset",
+                    "source": "f3d:brep:curve#base",
+                    "parameter_range": [0.0, 2.0],
+                    "sense": false
+                }))
+                .unwrap(),
+            );
+
+            // Pre-attachment raw Solved spring curve (NOT yet CurveGeometry::Procedural!).
+            let (attached_spring_curve, surface, spring_proc) = make_spring_fixture();
+            let spring_curve_id = attached_spring_curve.id.clone();
+            let spring_proc_id = spring_proc.id.clone();
+            let CurveGeometry::Procedural {
+                cache: Some(solved_spring_geom),
+                ..
+            } = attached_spring_curve.geometry
+            else {
+                panic!("spring fixture has solved cache");
+            };
+            let spring_raw_curve = Curve {
+                id: spring_curve_id.clone(),
+                geometry: CurveGeometry::Solved(solved_spring_geom),
+                parameter_range: attached_spring_curve.parameter_range,
+                source_object: None,
+            };
+            let spring_edge = Edge {
+                id: EdgeId::mint("f3d:brep:edge#spring").unwrap(),
+                carrier: EdgeCarrier::new(Some(spring_curve_id.clone()), Some([0.0, 10.0]))
+                    .unwrap(),
+                ends: None,
+                tolerance: None,
+            };
+
+            let mut state = RetentionAdmissionState::new(Tolerances::default());
+            state.upsert_surface(surface.clone());
+            state.upsert_curve(sub_raw_curve.clone());
+            state.upsert_procedural_curve(Some(sub_curve_id.clone()), sub_proc.clone());
+            state.upsert_curve(spring_raw_curve.clone());
+            state.upsert_procedural_curve(Some(spring_curve_id.clone()), spring_proc.clone());
+            state.upsert_edge(spring_edge.clone());
+
+            let mut topo = Topology::default();
+            topo.surfaces.push(surface);
+            topo.curves.push(sub_raw_curve);
+            topo.curves.push(spring_raw_curve);
+            topo.edges.push(spring_edge);
+            topo.procedural_curves.push(sub_proc);
+            topo.procedural_curves.push(spring_proc);
+
+            let mut unknowns = Vec::new();
+            let outcome = state
+                .run_full_patch_schedule(ctx, &mut topo, &mut unknowns, 0, "m2/")
+                .unwrap();
+
+            // Both curves MUST be attached as CurveGeometry::Procedural with member prefix!
+            assert!(matches!(
+                &topo.curves[0].geometry,
+                CurveGeometry::Procedural {
+                    construction,
+                    cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
+                } if construction.as_str() == "f3d:m2/brep:proc#sub"
+                    && nurbs.knots().as_slice() == [0.0, 0.0, 2.0, 2.0]
+            ));
+            assert!(matches!(
+                &topo.curves[1].geometry,
+                CurveGeometry::Procedural {
+                    construction,
+                    cache: Some(SolvedCurveGeometry::Nurbs(_)),
+                } if construction.as_str() == "f3d:m2/brep:construction#spring"
+            ));
+
+            // Pre-attachment Spring MUST NOT be skipped: unresolved pcurve stripped + prefixed note!
+            assert_eq!(outcome.replaced_springs, vec![spring_proc_id]);
+            assert_eq!(
+                outcome.notes,
+                vec![Note::SpringPcurve {
+                    curve: "f3d:m2/brep:construction#spring".to_owned(),
+                }]
+            );
+            let ProceduralCurveDefinition::Spring(admitted_spring) =
+                topo.procedural_curves[1].definition()
+            else {
+                panic!("spring");
+            };
+            assert!(admitted_spring.support_context().sides()[0]
+                .pcurve
+                .is_none());
+
+            // Missing owner is cleanly rejected by FullPatch attachment.
+            let mut missing_owner_state = RetentionAdmissionState::new(Tolerances::default());
+            let orphan_pc = ProceduralCurve::new(
+                ProceduralCurveId::mint("f3d:brep:proc#orphan").unwrap(),
+                ProceduralCurveDefinition::Exact { cache: None },
+            );
+            missing_owner_state.upsert_procedural_curve(
+                Some(CurveId::mint("f3d:brep:curve#absent").unwrap()),
+                orphan_pc.clone(),
+            );
+            let mut empty_topo = Topology::default();
+            empty_topo.procedural_curves.push(orphan_pc);
+            assert!(missing_owner_state
+                .run_full_patch_schedule(ctx, &mut empty_topo, &mut unknowns, 0, "")
+                .is_err());
+
+            // Direct procedural curve (cache: None) with fit tolerance is rejected on attach.
+            let mut direct_fit_state = RetentionAdmissionState::new(Tolerances::default());
+            let direct_cid = CurveId::mint("f3d:brep:curve#direct").unwrap();
+            let direct_pcid = ProceduralCurveId::mint("f3d:brep:proc#direct").unwrap();
+            let direct_curve = Curve {
+                id: direct_cid.clone(),
+                geometry: CurveGeometry::Procedural {
+                    construction: direct_pcid.clone(),
+                    cache: None,
+                },
+                parameter_range: None,
+                source_object: None,
+            };
+            let fitted_pc = ProceduralCurve::new(
+                direct_pcid,
+                ProceduralCurveDefinition::Exact {
+                    cache: Some(LegacyCache::try_new(1.0e-4).unwrap()),
+                },
+            );
+            direct_fit_state.upsert_curve(direct_curve.clone());
+            direct_fit_state.upsert_procedural_curve(Some(direct_cid), fitted_pc.clone());
+            let mut direct_topo = Topology::default();
+            direct_topo.curves.push(direct_curve);
+            direct_topo.procedural_curves.push(fitted_pc);
+            assert!(direct_fit_state
+                .run_full_patch_schedule(ctx, &mut direct_topo, &mut unknowns, 0, "")
+                .is_err());
+        });
+    }
+
+    #[test]
+    fn procedural_surface_owner_reassignment_clears_stale_surface_to_proc_surface() {
+        let s1_id = SurfaceId::mint("f3d:brep:surface#1").unwrap();
+        let s2_id = SurfaceId::mint("f3d:brep:surface#2").unwrap();
+        let ps1_id = ProceduralSurfaceId::mint("f3d:brep:proc-surf#1").unwrap();
+
+        let make_plane = |id: &SurfaceId| -> Surface {
+            json::from_value(cadmpeg_core::json!({
+                "id": id.as_str(),
+                "geometry": {
+                    "kind": "solved",
+                    "value": {
+                        "kind": "plane",
+                        "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
+                        "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                        "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
+                    }
+                }
+            }))
+            .unwrap()
+        };
+        let ps1: ProceduralSurface = json::from_value(cadmpeg_core::json!({
+            "id": ps1_id.as_str(),
+            "definition": {
+                "kind": "offset",
+                "support": s2_id.as_str(),
+                "distance": 1.0
+            }
+        }))
+        .unwrap();
+
+        let mut state = RetentionAdmissionState::new(Tolerances::default());
+        state.upsert_surface(make_plane(&s1_id));
+        state.upsert_surface(make_plane(&s2_id));
+        state.upsert_procedural_surface(Some(s1_id.clone()), ps1.clone());
+        assert_eq!(state.surface_to_proc_surface.get(&s1_id), Some(&ps1_id));
+
+        // Reassign ps1 from s1 to s2 -> s1 must be evicted from surface_to_proc_surface!
+        state.upsert_procedural_surface(Some(s2_id.clone()), ps1.clone());
+        assert!(
+            !state.surface_to_proc_surface.contains_key(&s1_id),
+            "stale s1 -> ps1 mapping leaked after owner reassignment"
+        );
+        assert_eq!(state.surface_to_proc_surface.get(&s2_id), Some(&ps1_id));
+
+        // Detach ps1 via None -> s2 must also be evicted!
+        state.upsert_procedural_surface(None, ps1);
+        assert!(
+            !state.surface_to_proc_surface.contains_key(&s2_id),
+            "stale s2 -> ps1 mapping leaked after owner detachment"
+        );
+    }
+
+    #[test]
+    fn duplicate_subset_removal_restores_surviving_subset_shift() {
+        let curve_id = CurveId::mint("f3d:brep:curve#dup-sub").unwrap();
+        let p1_id = ProceduralCurveId::mint("f3d:brep:proc#sub1").unwrap();
+        let p2_id = ProceduralCurveId::mint("f3d:brep:proc#sub2").unwrap();
+
+        let raw_curve = Curve {
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                NurbsCurve::from_lanes(
+                    1,
+                    vec![-2.0, -2.0, 0.0, 0.0],
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+            parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
+            source_object: None,
+        };
+        let sub1 = ProceduralCurve::new(
+            p1_id,
+            json::from_value(cadmpeg_core::json!({
+                "kind": "subset",
+                "source": "f3d:brep:curve#base",
+                "parameter_range": [0.0, 2.0],
+                "sense": false
+            }))
+            .unwrap(),
+        );
+        let sub2 = ProceduralCurve::new(
+            p2_id.clone(),
+            json::from_value(cadmpeg_core::json!({
+                "kind": "subset",
+                "source": "f3d:brep:curve#base",
+                "parameter_range": [0.0, 5.0],
+                "sense": false
+            }))
+            .unwrap(),
+        );
+
+        let mut state = RetentionAdmissionState::new(Tolerances::default());
+        state.upsert_curve(raw_curve);
+        state.upsert_procedural_curve(Some(curve_id.clone()), sub1);
+        state.upsert_procedural_curve(Some(curve_id.clone()), sub2);
+        // Removing duplicate sub2 MUST restore surviving sub1's shift (+2.0), NOT wipe it!
+        state.remove_procedural_curve(&p2_id);
+        state.localize_dirty_subsets().unwrap();
+        assert_eq!(
+            state
+                .localized_curve(&curve_id)
+                .unwrap()
+                .parameter_range
+                .unwrap()
+                .endpoints(),
+            [0.0, 2.0]
+        );
     }
 }
