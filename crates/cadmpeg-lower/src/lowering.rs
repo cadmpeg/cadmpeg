@@ -8,30 +8,18 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::{
     FeatureLowering, FreezeBoundary, LoweringOutcome, LoweringReport,
 };
 
-/// Stored geometry that a file holds in place of features.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FreezeCut {
-    /// The names of the target features that hold the geometry.
-    pub targets: Vec<NonBlankString>,
-    /// The feature that has no editable form in the file.
-    pub trigger: FeatureId,
-    /// The features whose result the geometry is, in timeline order.
-    pub frozen: Vec<FeatureId>,
-    /// The features of the timeline that build on the geometry.
-    pub downstream: Vec<FeatureId>,
-}
+use crate::freeze::FreezeCut;
 
 /// The lowering report of a write of `ir`. `timeline` gives each feature the
 /// writer considered, as the written state has it, with the names of the
 /// target features it became, or `None` where the file holds no editable form
 /// of it. A feature that a cut holds is frozen, and one that the writer did
-/// not consider is left out. A cut that holds no feature is no boundary.
+/// not consider is left out.
 ///
 /// # Errors
 ///
@@ -42,13 +30,10 @@ pub fn lowering_report<'a>(
     timeline: impl IntoIterator<Item = (&'a Feature, Option<Vec<NonBlankString>>)>,
     cuts: impl IntoIterator<Item = FreezeCut>,
 ) -> Result<LoweringReport, CodecError> {
-    let cuts = cuts
-        .into_iter()
-        .filter(|cut| !cut.frozen.is_empty())
-        .collect::<Vec<_>>();
+    let cuts = cuts.into_iter().collect::<Vec<_>>();
     let holders = cuts
         .iter()
-        .flat_map(|cut| cut.frozen.iter().map(move |id| (id, &cut.targets)))
+        .flat_map(|cut| cut.frozen().iter().map(move |id| (id, &cut.targets)))
         .collect::<BTreeMap<_, _>>();
     let mut considered = BTreeSet::new();
     let mut editable = BTreeSet::new();
@@ -86,14 +71,15 @@ pub fn lowering_report<'a>(
     let freeze_boundaries = cuts
         .into_iter()
         .map(|cut| {
-            let severed = dependencies.named_outside(&cut.frozen, &editable);
+            let severed = dependencies.named_outside(cut.frozen(), &editable);
             FreezeBoundary {
                 boundary_targets: cut.targets,
-                trigger_feature: cut.trigger,
-                frozen_features: cut.frozen,
+                trigger_feature: cut.boundary.trigger,
+                frozen_features: cut.boundary.frozen,
                 severed_parameters: severed.parameters.into_iter().collect(),
                 severed_features: severed.features.into_iter().collect(),
                 live_downstream_features: cut
+                    .boundary
                     .downstream
                     .into_iter()
                     .filter(|feature| editable.contains(feature))
