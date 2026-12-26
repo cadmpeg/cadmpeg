@@ -18,9 +18,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::writable_model;
 use crate::test_support::derived::{derived_model, linear_sweep};
-use crate::test_support::intersection::{
-    blend_on_laned_offset_spine, blend_on_offset_spine, OFFSET_SPINE_RADIUS,
-};
+use crate::test_support::intersection::{blend_on_laned_offset_spine, blend_on_offset_spine};
 use crate::test_support::polyline::cube_with_unbounded_polyline_edge;
 
 const PLACED_COORDINATE_TOLERANCE: f64 = 1.0e-12;
@@ -830,41 +828,21 @@ fn an_unreferenced_cacheless_surface_curve_is_omitted_as_a_surface_curve() {
         .any(|written| written.id == curve));
 }
 
+/// The chart of a spine follows its written supports, so the spine keeps its
+/// construction, whether or not a face lies on the blend.
 #[test]
-fn a_blend_spine_reduction_follows_rail_use_and_fit_tolerance() {
-    let (ir, spine) = blend_on_offset_spine(true);
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable
-        .reduced
-        .iter()
-        .all(|reduced| reduced.id != spine.to_string()));
-
-    let (ir, spine) = blend_on_offset_spine(false);
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable
-        .reduced
-        .iter()
-        .any(|reduced| reduced.id == spine.to_string()));
-
-    let (ir, spine) = blend_on_laned_offset_spine();
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable
-        .reduced
-        .iter()
-        .all(|reduced| reduced.id != spine.to_string()));
-
-    let (mut ir, spine) = blend_on_offset_spine(true);
-    let fit = cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(2.0 * OFFSET_SPINE_RADIUS)
-        .expect("a fit tolerance");
-    for pcurve in &mut ir.geometry.pcurves {
-        pcurve.metadata =
-            cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(None, None, Some(fit));
+fn a_blend_spine_that_holds_a_chart_stays_procedural() {
+    for (ir, spine) in [
+        blend_on_offset_spine(true),
+        blend_on_offset_spine(false),
+        blend_on_laned_offset_spine(),
+    ] {
+        let writable = writable_model(&ir).expect("the model is writable");
+        assert!(writable
+            .reduced
+            .iter()
+            .all(|reduced| reduced.id != spine.to_string()));
     }
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(writable
-        .reduced
-        .iter()
-        .any(|reduced| reduced.id == spine.to_string()));
 }
 
 #[test]

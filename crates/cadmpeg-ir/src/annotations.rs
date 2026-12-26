@@ -507,6 +507,17 @@ impl<Storage: AnnotationStorage> AnnotationBuilder<Storage> {
             .insert_provenance(key.into(), stream, offset.into(), tag);
     }
 
+    /// Record the provenance notes of `batches`, as [`Self::note`] would
+    /// record them one at a time in increasing ordinal order. Exactness is
+    /// unchanged; see [`Annotations::extend_provenance_last_wins`].
+    pub fn note_batches(
+        &mut self,
+        batches: impl IntoIterator<Item = ProvenanceBatch>,
+    ) -> &mut Self {
+        self.state.annotations.extend_provenance_last_wins(batches);
+        self
+    }
+
     /// Set entity exactness.
     pub fn exactness(&mut self, key: impl Into<AnnotationKey>, exactness: Exactness) -> &mut Self {
         self.state.insert_exactness(key.into(), exactness);
@@ -860,6 +871,152 @@ impl Annotations {
         merge_disjoint(&mut self.exactness, &mut other.exactness);
         Ok(())
     }
+
+    /// Insert the provenance notes of `batches`, leaving the table as
+    /// successive [`BTreeMap::insert`] calls in increasing ordinal order
+    /// leave it: a note replaces any provenance its key already has, and of
+    /// the notes of one key the one with the greatest ordinal stays, the
+    /// last one given among equal ordinals.
+    ///
+    /// Exactness is unchanged. The notes are sorted by key and ordinal and
+    /// the table is built from the sorted run in one pass, so batches that
+    /// workers sorted with [`ProvenanceBatch::sort`] merge in linear time.
+    pub fn extend_provenance_last_wins(
+        &mut self,
+        batches: impl IntoIterator<Item = ProvenanceBatch>,
+    ) {
+        let mut batches = batches.into_iter();
+        let Some(ProvenanceBatch { mut entries }) = batches.next() else {
+            return;
+        };
+        for mut batch in batches {
+            entries.append(&mut batch.entries);
+        }
+        if entries.is_empty() {
+            return;
+        }
+        entries.sort_by(ProvenanceEntry::order);
+        entries.dedup_by(|later, kept| {
+            let same = later.key == kept.key;
+            if same {
+                std::mem::swap(later, kept);
+            }
+            same
+        });
+        let notes = entries
+            .into_iter()
+            .map(|entry| (entry.key, entry.provenance));
+        if self.provenance.is_empty() {
+            self.provenance = notes.collect();
+            return;
+        }
+        let rebuild = notes
+            .len()
+            .checked_mul(MERGE_REBUILD_RATIO)
+            .is_some_and(|scaled| scaled >= self.provenance.len());
+        if !rebuild {
+            self.provenance.extend(notes);
+            return;
+        }
+        let mut earlier = std::mem::take(&mut self.provenance).into_iter().peekable();
+        let mut notes = notes.peekable();
+        self.provenance = std::iter::from_fn(|| match (earlier.peek(), notes.peek()) {
+            (Some((old, _)), Some((new, _))) => match old.cmp(new) {
+                std::cmp::Ordering::Less => earlier.next(),
+                std::cmp::Ordering::Equal => {
+                    earlier.next();
+                    notes.next()
+                }
+                std::cmp::Ordering::Greater => notes.next(),
+            },
+            (Some(_), None) => earlier.next(),
+            (None, _) => notes.next(),
+        })
+        .collect();
+    }
+}
+
+/// Provenance notes gathered apart from the tables, each with the ordinal
+/// of its emission, for one bulk insertion with
+/// [`Annotations::extend_provenance_last_wins`].
+///
+/// Workers each fill and sort a batch of their own; the ordinals keep the
+/// emission order across batches.
+#[derive(Debug, Default)]
+pub struct ProvenanceBatch {
+    entries: Vec<ProvenanceEntry>,
+}
+
+#[derive(Debug)]
+struct ProvenanceEntry {
+    key: AnnotationKey,
+    ordinal: u64,
+    provenance: AnnotationProvenance,
+}
+
+impl ProvenanceEntry {
+    fn order(&self, other: &Self) -> std::cmp::Ordering {
+        self.key
+            .cmp(&other.key)
+            .then(self.ordinal.cmp(&other.ordinal))
+    }
+}
+
+impl ProvenanceBatch {
+    /// An empty batch.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An empty batch with room for `capacity` notes.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Note the provenance of `key` at emission `ordinal`, as
+    /// [`AnnotationBuilder::note`] notes it.
+    pub fn note(
+        &mut self,
+        ordinal: u64,
+        key: impl Into<AnnotationKey>,
+        stream: &StreamHandle,
+        offset: impl Into<Option<u64>>,
+        tag: Option<&str>,
+    ) -> &mut Self {
+        self.entries.push(ProvenanceEntry {
+            key: key.into(),
+            ordinal,
+            provenance: AnnotationProvenance::annotation(
+                stream.0.clone(),
+                offset.into(),
+                tag.map(str::to_owned),
+            ),
+        });
+        self
+    }
+
+    /// The number of notes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the batch holds no note.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Sort the notes by key, then ordinal, keeping the order of equal
+    /// notes. Sorting is optional; it moves the work off the merging thread.
+    pub fn sort(&mut self) -> &mut Self {
+        self.entries.sort_by(ProvenanceEntry::order);
+        self
+    }
 }
 
 pub(crate) fn merge_disjoint<K: Ord, V>(target: &mut BTreeMap<K, V>, other: &mut BTreeMap<K, V>) {
@@ -889,9 +1046,172 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        AnnotationBuilder, Annotations, ExactnessNote, FieldName, Inexactness, StreamHandle,
+        AnnotationBuilder, Annotations, ExactnessNote, FieldName, Inexactness, ProvenanceBatch,
+        StreamHandle,
     };
     use crate::provenance::Exactness;
+
+    /// Notes `(ordinal, key, stream, offset, tag)` in emission order.
+    type Note = (u64, &'static str, usize, u64, Option<&'static str>);
+
+    fn seeded(streams: &[StreamHandle]) -> AnnotationBuilder {
+        let mut builder = AnnotationBuilder::new();
+        builder.note("b", &streams[0], 1, Some("seed"));
+        builder.note("d", &streams[0], 2, None);
+        builder.exactness("b", Exactness::Inferred);
+        builder
+            .derived("d", "geometry")
+            .expect("nonempty exactness field");
+        builder
+    }
+
+    fn sequential(builder: &mut AnnotationBuilder, streams: &[StreamHandle], notes: &[Note]) {
+        let mut ordered = notes.to_vec();
+        ordered.sort_by_key(|note| note.0);
+        for (_, key, stream, offset, tag) in ordered {
+            builder.note(key, &streams[stream], offset, tag);
+        }
+    }
+
+    fn batched(
+        streams: &[StreamHandle],
+        notes: &[Note],
+        split: usize,
+        sort: bool,
+    ) -> Vec<ProvenanceBatch> {
+        notes
+            .chunks(split)
+            .map(|chunk| {
+                let mut batch = ProvenanceBatch::with_capacity(chunk.len());
+                for &(ordinal, key, stream, offset, tag) in chunk {
+                    batch.note(ordinal, key, &streams[stream], offset, tag);
+                }
+                if sort {
+                    batch.sort();
+                }
+                batch
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bulk_provenance_keeps_the_last_note_of_each_key_as_extend_does() {
+        let streams = [
+            StreamHandle::new(crate::stream_name!("first")),
+            StreamHandle::new(crate::stream_name!("second")),
+        ];
+        let notes: [Note; 9] = [
+            (0, "c", 0, 10, Some("one")),
+            (1, "a", 0, 11, None),
+            (2, "c", 1, 12, Some("two")),
+            (3, "b", 1, 13, Some("over seed")),
+            (4, "e", 0, 14, None),
+            (5, "a", 1, 15, Some("last a")),
+            (6, "c", 0, 16, None),
+            (7, "f", 1, 17, Some("f")),
+            (8, "e", 1, 18, Some("last e")),
+        ];
+        let mut expected = seeded(&streams);
+        sequential(&mut expected, &streams, &notes);
+        let expected = expected.build();
+        assert_eq!(expected.provenance["c"].offset, Some(16));
+        assert_eq!(expected.provenance["c"].tag, None);
+        assert_eq!(expected.provenance["b"].tag.as_deref(), Some("over seed"));
+
+        let mut extended = seeded(&streams).build();
+        for batch in notes.chunks(4) {
+            let mut local = AnnotationBuilder::new();
+            sequential(&mut local, &streams, batch);
+            extended.provenance.extend(local.build().provenance);
+        }
+        assert_eq!(extended, expected);
+
+        for split in [1, 2, 4, notes.len()] {
+            for sort in [false, true] {
+                let mut bulk = seeded(&streams);
+                bulk.note_batches(batched(&streams, &notes, split, sort));
+                assert_eq!(bulk.build(), expected, "split {split} sort {sort}");
+            }
+        }
+        let mut reversed = notes;
+        reversed.reverse();
+        let mut bulk = seeded(&streams);
+        bulk.note_batches(batched(&streams, &reversed, 3, true));
+        assert_eq!(bulk.build(), expected);
+
+        let mut empty = Annotations::default();
+        empty.extend_provenance_last_wins(batched(&streams, &notes, 2, true));
+        let mut fresh = AnnotationBuilder::new();
+        sequential(&mut fresh, &streams, &notes);
+        assert_eq!(empty, fresh.build());
+    }
+
+    #[test]
+    fn bulk_provenance_into_a_large_table_and_equal_ordinals_keep_the_later_note() {
+        let streams = [
+            StreamHandle::new(crate::stream_name!("first")),
+            StreamHandle::new(crate::stream_name!("second")),
+        ];
+        let keys = (0..64)
+            .map(|index| format!("k{index:02}"))
+            .collect::<Vec<_>>();
+        let mut expected = AnnotationBuilder::new();
+        for key in &keys {
+            expected.note(key, &streams[0], 0, None);
+        }
+        let mut bulk = AnnotationBuilder::resume(expected.annotations().clone());
+        expected.note("k07", &streams[1], 1, Some("a"));
+        expected.note("k07", &streams[1], 2, Some("b"));
+        expected.note("k99", &streams[1], 3, None);
+        let mut batch = ProvenanceBatch::new();
+        batch
+            .note(5, "k07", &streams[1], 1, Some("a"))
+            .note(5, "k07", &streams[1], 2, Some("b"))
+            .note(6, "k99", &streams[1], 3, None);
+        assert_eq!(batch.len(), 3);
+        assert!(!batch.is_empty());
+        bulk.note_batches([ProvenanceBatch::new(), batch]);
+        assert_eq!(bulk.build(), expected.build());
+    }
+
+    #[test]
+    fn bulk_provenance_leaves_exactness_and_collision_checks_unchanged() {
+        let streams = [StreamHandle::new(crate::stream_name!("first"))];
+        let mut builder = seeded(&streams);
+        let exactness = builder.annotations().exactness().clone();
+        builder.note_batches(batched(
+            &streams,
+            &[(0, "b", 0, 5, None), (1, "z", 0, 6, None)],
+            1,
+            true,
+        ));
+        builder.note_batches(std::iter::empty());
+        let mut tables = builder.build();
+        assert_eq!(tables.exactness(), &exactness);
+        assert_eq!(
+            tables.exactness()["b"],
+            ExactnessNote::Entity {
+                entity: Inexactness::Inferred,
+                fields: BTreeMap::new(),
+            }
+        );
+
+        let mut other = AnnotationBuilder::new();
+        other.note("z", &streams[0], 9, None);
+        let error = tables
+            .append(other.build())
+            .expect_err("a bulk note keys the table like a single note");
+        assert_eq!(error.id, "z");
+        let mut exact_only = AnnotationBuilder::new();
+        exact_only.exactness("d", Exactness::Derived);
+        assert_eq!(
+            tables
+                .append(exact_only.build())
+                .expect_err("exactness keys still collide")
+                .id,
+            "d"
+        );
+    }
 
     #[test]
     fn repeated_note_replaces_location_and_clears_the_previous_tag() {

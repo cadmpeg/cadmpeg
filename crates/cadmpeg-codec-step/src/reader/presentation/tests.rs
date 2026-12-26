@@ -1505,3 +1505,85 @@ pub(crate) fn face_override_wins_over_body_color_and_body_fills_the_rest() {
     counts.sort_unstable();
     assert_eq!(counts, vec![1, face_count - 1]);
 }
+
+#[test]
+fn face_overriding_styled_item_keeps_body_styled_item_active_and_typed() {
+    let source = include_str!("../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#47=OVER_RIDING_STYLED_ITEM('',(#46),#29,#67);\n", "")
+        .replace("#67=STYLED_ITEM('',(#66),#29);\n", "");
+    let end = source.rfind("ENDSEC;").expect("DATA section end");
+    let mut with_styles = source;
+    with_styles.insert_str(
+        end,
+        "#900=COLOUR_RGB('body_yellow',1.,1.,0.);\n\
+         #901=FILL_AREA_STYLE_COLOUR('',#900);\n\
+         #902=FILL_AREA_STYLE('',(#901));\n\
+         #903=SURFACE_STYLE_FILL_AREA(#902);\n\
+         #904=SURFACE_SIDE_STYLE('',(#903));\n\
+         #905=SURFACE_STYLE_USAGE(.BOTH.,#904);\n\
+         #906=PRESENTATION_STYLE_ASSIGNMENT((#905));\n\
+         #907=STYLED_ITEM('',(#906),#31);\n\
+         #910=COLOUR_RGB('face_red',1.,0.,0.);\n\
+         #911=FILL_AREA_STYLE_COLOUR('',#910);\n\
+         #912=FILL_AREA_STYLE('',(#911));\n\
+         #913=SURFACE_STYLE_FILL_AREA(#912);\n\
+         #914=SURFACE_SIDE_STYLE('',(#913));\n\
+         #915=SURFACE_STYLE_USAGE(.BOTH.,#914);\n\
+         #916=PRESENTATION_STYLE_ASSIGNMENT((#915));\n\
+         #917=OVER_RIDING_STYLED_ITEM('',(#916),#29,#907);\n",
+    );
+    let result = decode_source(with_styles);
+    let body_id = result.ir().geometry.bodies[0].id.clone();
+    let appearance_color = |appearance_id: &cadmpeg_ir::ids::AppearanceId| {
+        result
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(|a| a.id == *appearance_id)
+            .and_then(|a| a.base_color)
+            .expect("appearance base color")
+    };
+    let body_binding = result
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| {
+            matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Body(id) if *id == body_id
+            )
+        })
+        .expect("body keeps its base yellow appearance binding");
+    let body_color = appearance_color(&body_binding.appearance);
+    assert_eq!(
+        (body_color.r(), body_color.g(), body_color.b()),
+        (1.0, 1.0, 0.0)
+    );
+    let face_binding = result
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| {
+            matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Face(id)
+                    if id.as_str() == "step:data:face#29"
+            )
+        })
+        .expect("face keeps its override red appearance binding");
+    let face_color = appearance_color(&face_binding.appearance);
+    assert_eq!(
+        (face_color.r(), face_color.g(), face_color.b()),
+        (1.0, 0.0, 0.0)
+    );
+    for id in 900..=907 {
+        assert!(
+            !crate::test_support::retains_record_number(result.ir(), id),
+            "base style chain record #{id} should be typed"
+        );
+    }
+    assert_valid(result.ir());
+}

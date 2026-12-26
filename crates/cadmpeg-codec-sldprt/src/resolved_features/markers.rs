@@ -19,8 +19,8 @@ use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjects};
 use super::selections::{marker_local_links, operand_accepts_marker};
 use super::sketch_lists::{
-    curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_arc, CurveForm,
-    FramedCurve, ListedRecord, SketchRecordLists, SPATIAL_POINT_MASKS,
+    curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_form, CurveForm,
+    FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SPATIAL_POINT_MASKS,
 };
 
 use super::{
@@ -528,13 +528,28 @@ fn spatial_framed_lines(
                 let geometry = SpatialSketchGeometry::try_line_from_parts(from, to).ok()?;
                 Some((geometry, start, end))
             })(),
-            _ => (|| {
-                let ([start, end, center, pole], reversed) = spatial_arc(payload, offset)?;
-                let ((start, from), (end, to)) = (point(start)?, point(end)?);
-                let points = [from, to, point(center)?.1, point(pole)?.1];
-                let arc = SpatialArc::from_points(points, reversed)?;
-                Some((SpatialSketchGeometry::arc(arc), start, end))
-            })(),
+            _ => match spatial_form(payload, lists, offset) {
+                Some(SpatialForm::Spline(spline)) => {
+                    let (geometry, [start, end]) = match spline {
+                        Ok((curve, ends)) => (SpatialSketchGeometry::nurbs(curve), ends),
+                        // `sketch.spline-record-unread` names the reason.
+                        Err((_, ends)) => (SpatialSketchGeometry::unread_spline(), ends),
+                    };
+                    let owned = |at: &usize| {
+                        let owner = owner_by_offset.get(at).copied().flatten();
+                        owner.is_none_or(|owner| owner == native_ref)
+                    };
+                    (owned(&start) && owned(&end)).then_some((geometry, start, end))
+                }
+                Some(SpatialForm::Arc([start, end, center, pole], reversed)) => (|| {
+                    let ((start, from), (end, to)) = (point(start)?, point(end)?);
+                    let points = [from, to, point(center)?.1, point(pole)?.1];
+                    let arc = SpatialArc::from_points(points, reversed)?;
+                    Some((SpatialSketchGeometry::arc(arc), start, end))
+                })(
+                ),
+                None => None,
+            },
         };
         let Some((geometry, start_offset, end_offset)) = curve else {
             continue;

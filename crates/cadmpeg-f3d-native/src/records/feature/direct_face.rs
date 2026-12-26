@@ -168,6 +168,11 @@ cadmpeg_core::named_optional_field!(
     crate::records::identity::Located<u32>,
     "face_group"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_scope_body_group,
+    crate::records::identity::Located<u32>,
+    "scope_body_group"
+);
 cadmpeg_core::named_optional_field!(deserialize_move_prefix, DesignMovePrefix, "prefix");
 cadmpeg_core::named_optional_field!(deserialize_move_leading, DesignMoveLeading, "leading");
 
@@ -269,6 +274,14 @@ pub struct DesignMoveOperation {
         deserialize_with = "deserialize_face_group"
     )]
     pub face_group: Option<crate::records::identity::Located<u32>>,
+    /// The body group that a scope names after its own matrix. Such a scope is
+    /// itself the transform record and stores no form word.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scope_body_group"
+    )]
+    pub scope_body_group: Option<crate::records::identity::Located<u32>>,
 }
 
 impl Default for DesignMoveOperation {
@@ -282,6 +295,7 @@ impl Default for DesignMoveOperation {
             transform_reference_offset: None,
             prefix: None,
             face_group: None,
+            scope_body_group: None,
         }
     }
 }

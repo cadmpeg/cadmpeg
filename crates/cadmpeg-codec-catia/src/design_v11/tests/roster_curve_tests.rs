@@ -692,8 +692,7 @@ fn current_center_line_marks_its_line_without_mng_flgs() {
         reals(
             NamedEntity::new(7, "2DLine"),
             &[0.0, 0.0, 1.0, 0.0, 0.0, 4.0, 1.0],
-        )
-        .property("MngFlgs", Property::Octets(vec![2, 0, 0, 0])),
+        ),
         reals(
             NamedEntity::new(8, "2DLine"),
             &[0.0, 1.0, 1.0, 0.0, 0.0, 4.0, 1.0],
@@ -708,8 +707,8 @@ fn current_center_line_marks_its_line_without_mng_flgs() {
         &DecodeOptions::default(),
     );
     let entities = sketch_entities(&result);
-    let flag = |v: f64| {
-        entities
+    let flags = |v: f64| {
+        let entity = entities
             .iter()
             .find(|item| {
                 matches!(
@@ -718,11 +717,11 @@ fn current_center_line_marks_its_line_without_mng_flgs() {
                         if (start.get().v - v).abs() < 1e-9
                 )
             })
-            .expect("line")
-            .centerline
+            .expect("line");
+        (entity.construction, entity.centerline)
     };
-    assert_eq!(flag(0.0), Some(true));
-    assert_eq!(flag(1.0), Some(false));
+    assert_eq!(flags(0.0), (Some(true), Some(true)));
+    assert_eq!(flags(1.0), (Some(false), Some(false)));
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 

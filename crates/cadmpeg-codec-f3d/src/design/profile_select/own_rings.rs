@@ -32,6 +32,28 @@ pub(super) enum Coincident {
     Assumed,
     AssumedWithLengthenedLines,
     AssumedWithLinesAgainstFlags,
+    /// As `Assumed`, and a curve of a ring that has another number of pieces now
+    /// than its entry counts can bound the ring with other pieces, or not bound
+    /// it.
+    AssumedWithChangedCurves,
+    /// As `AssumedWithChangedCurves`, and lines can run against their flags.
+    AssumedWithChangedCurvesAndLinesAgainstFlags,
+}
+
+impl Coincident {
+    pub(super) fn lines_against_flags(self) -> bool {
+        matches!(
+            self,
+            Self::AssumedWithLinesAgainstFlags | Self::AssumedWithChangedCurvesAndLinesAgainstFlags
+        )
+    }
+
+    pub(super) fn changed_curves(self) -> bool {
+        matches!(
+            self,
+            Self::AssumedWithChangedCurves | Self::AssumedWithChangedCurvesAndLinesAgainstFlags
+        )
+    }
 }
 
 pub(super) fn of_extrude(
@@ -267,19 +289,14 @@ pub(super) fn region(
     if face.is_some() || matches!(coincident, Coincident::Refused) {
         return Ok(face);
     }
-    let flags = if matches!(coincident, Coincident::AssumedWithLinesAgainstFlags) {
-        named_pieces::Flags::FewLinesAgainst
-    } else {
-        named_pieces::Flags::WithLoop
-    };
-    region_of_named_pieces(rings, sketch, resolution, flags)
+    region_of_named_pieces(rings, sketch, resolution, coincident)
 }
 
 fn region_of_named_pieces(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
-    flags: named_pieces::Flags,
+    coincident: Coincident,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -288,9 +305,18 @@ fn region_of_named_pieces(
         ctx,
         ..
     } = resolution;
-    let Some(traced) =
-        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)?
-    else {
+    let flags = if coincident.lines_against_flags() {
+        named_pieces::Flags::LinesAgainst
+    } else {
+        named_pieces::Flags::WithLoop
+    };
+    let reading = (tolerance, flags);
+    let traced = if coincident.changed_curves() {
+        named_pieces::loops_of_changed_rings(rings, sketch, entities, reading, work, ctx)?
+    } else {
+        named_pieces::loops_of_rings(rings, sketch, entities, reading, work, ctx)?
+    };
+    let Some(traced) = traced else {
         return Ok(None);
     };
     let Some(region) = trimmed_region(

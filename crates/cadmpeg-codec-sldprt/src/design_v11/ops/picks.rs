@@ -114,6 +114,7 @@ impl<'a> Reader<'a> {
                 return Some(Picked::new(PickTarget::Sketch(self.sketch_of(&record.id)?)));
             }
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
+            WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::Edge(lists) => (bounded_edge(lists, |list| self.name(list))?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -171,9 +172,20 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
+    /// [`Self::made_by`] for a body whose face has the identity `hop` and no list.
+    fn made_with(&self, kind: NameKind, hop: &WalkedFaceHop) -> Option<Picked> {
+        let mut picked = self.made_by(kind, &[0, hop.fid])?;
+        picked.native = Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("sldprt"),
+            value: NativeNameValue::Text(NonBlankString::new(identity_text(hop))?),
+        });
+        Some(picked)
+    }
+
     pub(super) fn reached(&self, entity: &WalkedEntity) -> Option<Picked> {
         match entity {
             WalkedEntity::Body(list) => self.made_by(NameKind::Face, list.as_ref()?),
+            WalkedEntity::BodyBy(hop) => self.made_with(NameKind::Face, hop),
             _ => self.entity(entity),
         }
     }
@@ -221,11 +233,9 @@ impl<'a> Reader<'a> {
 
     pub(super) fn body_picks<O: MemberOrder>(
         &mut self,
-        bodies: &[&Vec<u32>],
+        bodies: &[&WalkedEntity],
     ) -> Option<Selection<O>> {
-        let picks = bodies
-            .iter()
-            .map(|list| self.entity(&WalkedEntity::Body(Some((*list).clone()))));
+        let picks = bodies.iter().map(|body| self.entity(body));
         let picks = named(picks)?;
         Some(self.selection(picks))
     }
