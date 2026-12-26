@@ -439,3 +439,80 @@ fn off_surface_model_space_boundary_reports_unresolved_winding() {
         result.report().losses
     );
 }
+
+#[test]
+fn degenerate_pole_uv_boundary_resolves_winding_and_non_degenerate_open_uv_stays_unresolved() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    // Degenerate NURBS triangle patch: u=0 collapses to (0,0,0) for all v in [0,1];
+    // u=1 runs from (1,0,0) at v=0 to (0,1,0) at v=1.
+    // Open UV boundary (0,0)->(1,0)->(1,1)->(0,1) closes along degenerate pole u=0!
+    let build = |p01: &str, reversed_uv: bool| {
+        let (e1, e2, e3) = if reversed_uv {
+            ("110,0,1,0,1,1,0;", "110,1,1,0,1,0,0;", "110,1,0,0,0,0,0;")
+        } else {
+            ("110,0,0,0,1,0,0;", "110,1,0,0,1,1,0;", "110,1,1,0,0,1,0;")
+        };
+        owned_test_file(&[
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURF",
+                "00010000",
+                format!(
+                    "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,{p01},0,1,0,0,1,0,1;"
+                ),
+            ),
+            OwnedTestEntity::new(110, 0, "P1", "00010500", e1),
+            OwnedTestEntity::new(110, 0, "P2", "00010500", e2),
+            OwnedTestEntity::new(110, 0, "P3", "00010500", e3),
+            OwnedTestEntity::new(102, 0, "PC", "00010500", "102,3,3,5,7;"),
+            OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,1,1,9,0,1;"),
+            OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,11;"),
+        ])
+    };
+
+    for reversed in [false, true] {
+        let result = crate::test_support::decode(build("0,0,0", reversed));
+        assert_eq!(
+            result.ir().geometry.faces.len(),
+            1,
+            "reversed={reversed} losses={:#?}",
+            result.report().losses
+        );
+        assert!(
+            result.report().losses.iter().all(|loss| {
+                !crate::test_support::reports(loss, IgesLossCode::BoundaryWindingUnresolved)
+            }),
+            "reversed={reversed} losses={:#?}",
+            result.report().losses
+        );
+        let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+        assert!(validation.is_ok(), "{:#?}", validation.findings);
+    }
+
+    // Non-degenerate surface whose u=0 edge starts and ends at (0,0,0) (so the 3D loop closes)
+    // but bulges to (0,0,1) at v=0.5 (not a degenerate pole) -> open UV stays unresolved!
+    let open = crate::test_support::decode(owned_test_file(&[
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURF",
+            "00010000",
+            "128,1,2,1,2,0,0,1,0,0,0,0,1,1,0,0,0,1,1,1,1,1,1,1,1,1,0,0,0,1,0,0,0,0,2,1,1,0,0,0,0,0,1,0,0,1,0,1;",
+        ),
+        OwnedTestEntity::new(110, 0, "P1", "00010500", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "P2", "00010500", "110,1,0,0,1,1,0;"),
+        OwnedTestEntity::new(110, 0, "P3", "00010500", "110,1,1,0,0,1,0;"),
+        OwnedTestEntity::new(102, 0, "PC", "00010500", "102,3,3,5,7;"),
+        OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,1,1,9,0,1;"),
+        OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,11;"),
+    ]));
+    assert!(
+        open.report().losses.iter().any(|loss| {
+            crate::test_support::reports(loss, IgesLossCode::BoundaryWindingUnresolved)
+        }),
+        "{:#?}",
+        open.report().losses
+    );
+}

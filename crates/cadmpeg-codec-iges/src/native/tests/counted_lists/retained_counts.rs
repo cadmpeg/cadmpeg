@@ -333,10 +333,11 @@ fn decode_overdeclared_flag_note_and_general_label_charge_the_loss_and_read_no_l
         (210, "210,1,2,3;", 5),
     ] {
         let bytes = owned_test_file(&[
-            entity(
+            OwnedTestEntity::new(
                 212,
                 0,
                 "NOTE",
+                "00000100",
                 "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
             ),
             entity(214, 1, "LEADER", "214,1,1.0,1.0,0.0,0.0,0.0,5.0,5.0;"),
