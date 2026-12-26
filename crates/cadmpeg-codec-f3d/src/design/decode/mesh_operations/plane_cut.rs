@@ -2,6 +2,10 @@ use super::{read_reference_slot, MeshOperationFraming, MeshOperationRecords, Mes
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_plane_cut_scope_prefix as cut;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings,
+};
+use cadmpeg_ir::scalar::FiniteReal;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MeshPlaneCutScope<'a> {
@@ -17,6 +21,46 @@ pub(crate) struct MeshPlaneCutScope<'a> {
     pub(crate) tail_word: Option<u32>,
     pub(crate) tail_byte: Option<u8>,
     pub(crate) framing: Option<MeshOperationFraming>,
+}
+
+impl MeshPlaneCutScope<'_> {
+    pub(crate) fn operation(&self) -> Option<(u32, DesignMeshOperation)> {
+        if self.framing.is_some() || self.prefix.iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        let [source, output, plane, output_geometry, input_geometry, repeated] = self.references;
+        let source = source?.local()?;
+        if repeated?.local() != Some(source) {
+            return None;
+        }
+        let mut matrix = [FiniteReal::ZERO; 16];
+        for (component, bits) in matrix.iter_mut().zip(self.matrix) {
+            *component = FiniteReal::new(f64::from_bits(bits?))?;
+        }
+        let tail = [
+            ("plane-cut-tail-word", self.tail_word?),
+            ("plane-cut-tail-byte", u32::from(self.tail_byte?)),
+        ];
+        let operation = DesignMeshOperation {
+            prefix_word: self.prefix_word,
+            input_geometry: input_geometry?.local(),
+            output_geometry: output_geometry?.local(),
+            settings: DesignMeshSettings::PlaneCut {
+                cut: self.mode?,
+                matrix,
+                fill: self.fill?,
+                side: self.side?,
+                plane_group: plane?.local(),
+                output_group: output?.local(),
+            },
+            deviations: tail
+                .into_iter()
+                .filter(|(_, value)| *value != 0)
+                .map(|(field, value)| (field.to_owned(), value))
+                .collect(),
+        };
+        Some((source, operation))
+    }
 }
 
 impl<'a> MeshOperationRecords<'a> {

@@ -4,7 +4,9 @@
 //! paths, generated members, and the placements an occurrence takes.
 
 use crate::report::check::Ruled;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+
+use cadmpeg_core::graph::keyed_cycles;
 
 use crate::design::edit::listed::ListedBodies;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
@@ -21,7 +23,7 @@ use crate::transform::Transform;
 use crate::validate::design::configurations::check_configuration_ref;
 use crate::validate::design::records::{DesignRecords, MemberKey};
 use crate::validate::design::selections::{check_path, check_unconfigured};
-use crate::validate::record_finding;
+use crate::validate::{record_finding, record_related_finding};
 
 pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let ir = records.ir;
@@ -92,7 +94,7 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
         }
     }
     check_generation(ir, findings);
-    check_placements(ir, records, findings);
+    check_placements(ir, findings);
 }
 
 /// Each unit of a definition's authoring unit system is a `UnitSymbol` of
@@ -128,8 +130,6 @@ fn error(findings: &mut Vec<Finding>, check: Check, entity: &str, message: Ruled
     record_finding(findings, check, Severity::Error, Some(entity), message);
 }
 
-/// The prototype of a path's last occurrence, where the path ends in an
-/// occurrence of the document.
 pub(in crate::validate) fn last_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
@@ -140,8 +140,6 @@ pub(in crate::validate) fn last_prototype<'a>(
     }
 }
 
-/// The prototype of a path's last occurrence, where no configuration
-/// replaces it.
 pub(in crate::validate) fn settled_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
@@ -154,8 +152,6 @@ pub(in crate::validate) fn settled_prototype<'a>(
     }
 }
 
-/// The name of a `Named` representation is one of `prototype`'s
-/// representations.
 pub(in crate::validate) fn check_representation(
     records: &DesignRecords<'_>,
     prototype: Option<&str>,
@@ -168,9 +164,6 @@ pub(in crate::validate) fn check_representation(
     }
 }
 
-/// `name` is a representation of `prototype`. It is not checked where the
-/// document does not state the prototype's representations, or not each of
-/// them.
 fn check_representation_name(
     records: &DesignRecords<'_>,
     prototype: Option<&str>,
@@ -403,8 +396,6 @@ fn check_member_rule(
     }
 }
 
-/// An occurrence that replaces a member is out of the product elsewhere: its
-/// base state is suppressed.
 fn check_replacement(
     records: &DesignRecords<'_>,
     id: &str,
@@ -430,8 +421,6 @@ fn check_replacement(
     }
 }
 
-/// A member states its factory, its row, or both, and its row follows the
-/// `ConfigurationRef` rule.
 fn check_generated_from(
     records: &DesignRecords<'_>,
     definition: &ProductDefinition,
@@ -458,46 +447,31 @@ fn check_generated_from(
     }
 }
 
-/// No definition is generated from itself, directly or through other
-/// definitions. Each definition is walked once.
 fn check_generation(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let factories: HashMap<&str, &str> = ir
+    let factories = ir
         .model
         .product_definitions
         .iter()
         .filter_map(|definition| {
             let factory = definition.generated_from.as_ref()?.definition.as_ref()?;
-            Some((definition.id.as_str(), factory.as_str()))
-        })
-        .collect();
-    // The last walk that reached each definition.
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    for (walk, definition) in ir.model.product_definitions.iter().enumerate() {
-        let mut at = definition.id.as_str();
-        while let Some(factory) = factories.get(at).copied() {
-            if let Some(last) = seen.insert(at, walk) {
-                // A return within this walk closes a cycle through `at`.
-                if last == walk {
-                    error(
-                        findings,
-                        Check::ReferentialIntegrity,
-                        at,
-                        crate::rule!(
-                            "products.definition-generated-itself",
-                            "the definition is generated from itself"
-                        ),
-                    );
-                }
-                break;
-            }
-            at = factory;
-        }
+            Some((definition.id.as_str(), [factory.as_str()]))
+        });
+    for cycle in keyed_cycles(factories).sets {
+        record_related_finding(
+            findings,
+            Check::ReferentialIntegrity,
+            Severity::Error,
+            cycle[0],
+            &cycle[1..],
+            crate::rule!(
+                "products.definition-generated-itself",
+                "the definition is generated from itself"
+            ),
+        );
     }
 }
 
-/// Every placement of an occurrence and every `Link.transform` has a
-/// nonsingular linear part (Warning: a source may store one).
-fn check_placements(ir: &CadIr, records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+fn check_placements(ir: &CadIr, findings: &mut Vec<Finding>) {
     let mut placement = |holder: &str, transform: &Transform| {
         if transform.orientation().is_none() {
             record_finding(
@@ -559,7 +533,7 @@ fn check_placements(ir: &CadIr, records: &DesignRecords<'_>, findings: &mut Vec<
             }
         }
     }
-    for (holder, _, definition) in records.feature_definitions() {
+    for (holder, _, definition) in design.feature_definitions() {
         if let FeatureOperation::Stored {
             origin: StoredOrigin::Linked(link),
             ..

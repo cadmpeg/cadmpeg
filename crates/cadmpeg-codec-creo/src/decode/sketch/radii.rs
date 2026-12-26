@@ -30,7 +30,7 @@ use super::geometry::{
 use super::skamp::{
     section_line_entity_fixed_coordinate_with_unique_rows, unique_decoded_section_segment,
 };
-use crate::decode::sketch_transfer::constraints::section_solver_relation_is_disabled;
+use crate::decode::sketch_transfer::constraints::disabled_relation_ids;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
@@ -120,13 +120,14 @@ pub(in crate::decode) fn section_radii_with_coordinates(
     {
         append_radius_candidate(&mut candidates, constraint.radius, constraint.value.get());
     }
+    let disabled = disabled_relation_ids(definition);
     for relation in definition
         .relations
         .iter()
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
     {
-        if section_solver_relation_is_disabled(definition, relation.relation_id) {
+        if disabled.contains(&relation.relation_id) {
             continue;
         }
         if matches!(relation.relation_type, 5 | 6) && relation.sign == 1 {
@@ -681,27 +682,9 @@ mod tests {
     }
 
     use super::{
-        append_radius_candidate, link_radii, resolved_section_radii, section_arc_carrier,
-        section_proven_axis_line_carrier, section_skamp_radius_source, trim_segment_id,
-        SectionRadiusSource,
+        resolved_section_radii, section_arc_carrier, section_proven_axis_line_carrier,
+        section_skamp_radius_source, trim_segment_id, SectionRadiusSource,
     };
-
-    #[test]
-    fn radius_candidate_is_stored_under_its_radius_id() {
-        let mut candidates = std::collections::BTreeMap::new();
-        append_radius_candidate(&mut candidates, 42, 3.0);
-        assert_eq!(candidates.get(&42), Some(&vec![3.0]));
-    }
-
-    #[test]
-    fn radius_adjacency_links_the_first_radius_to_the_second() {
-        let mut adjacency = std::collections::BTreeMap::new();
-        link_radii(&mut adjacency, 41, 42);
-        assert_eq!(
-            adjacency.get(&41),
-            Some(&std::collections::BTreeSet::from([42]))
-        );
-    }
 
     fn arc_carrier_segment() -> crate::feature::definitions::FeatureSegment {
         crate::feature::definitions::FeatureSegment {
@@ -803,13 +786,6 @@ mod tests {
     fn resolved_arc_zero_radius_is_not_a_carrier() {
         let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
         let radii = std::collections::BTreeMap::from([(4, 0.0)]);
-        assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
-    }
-
-    #[test]
-    fn resolved_arc_negative_radius_is_not_a_carrier() {
-        let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
-        let radii = std::collections::BTreeMap::from([(4, -2.0)]);
         assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
     }
 

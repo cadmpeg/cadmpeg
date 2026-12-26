@@ -5,73 +5,48 @@
 
 use cadmpeg_core::CodecError;
 
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::native_bytes::f64_bytes;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
-/// Records in `BulkStream` order, each with its primary-index entry.
 #[derive(Default)]
 pub(in crate::writer::generate) struct DesignRecords {
     pub(in crate::writer::generate) bytes: Vec<u8>,
-    /// `(record index, offset of its indexed header in bytes)`.
     pub(in crate::writer::generate) primaries: Vec<(u32, usize)>,
-    /// `(record index, offset of a paired indexed header in bytes)`: the
-    /// secondary index of the segment.
     pub(in crate::writer::generate) secondaries: Vec<(u32, usize)>,
 }
 
-/// The value written into one unstated slot of a layout template.
 #[derive(Clone, Copy)]
 pub(in crate::writer::generate) enum Bind<'a> {
-    /// A paired indexed header of the ancestor class, with the record's
-    /// index.
     Paired(&'a DesignClassTag),
-    /// A same-segment reference.
     Ref(u32),
-    /// A cross-segment reference to `target` of segment `segment`.
-    Cross {
-        target: u32,
-        segment: u32,
-    },
+    Cross { target: u32, segment: u32 },
     U32(u32),
     U64(u64),
     F32s(&'a [f32]),
     F64(f64),
     F64s(&'a [f64]),
-    /// UTF-16LE code units with no length prefix.
     Units(&'a str),
-    /// An LP-UTF16 string.
     Utf16(&'a str),
-    /// Bytes written as they are.
     Bytes(&'a [u8]),
 }
 
 impl DesignRecords {
-    /// Start the record `record_index` of class `class` with its indexed
-    /// header.
     pub(super) fn record(&mut self, class: &DesignClassTag, record_index: u32) -> &mut Self {
         self.primaries.push((record_index, self.bytes.len()));
         self.indexed_header(class, record_index)
     }
 
-    /// A paired indexed header of the ancestor class `class`, which repeats
-    /// its record's index.
     pub(super) fn header(&mut self, class: &DesignClassTag, record_index: u32) -> &mut Self {
         self.secondaries.push((record_index, self.bytes.len()));
         self.indexed_header(class, record_index)
     }
 
-    /// An indexed header: `u32 3`, the three class-tag digits and the record
-    /// index.
     fn indexed_header(&mut self, class: &DesignClassTag, record_index: u32) -> &mut Self {
         self.bytes.extend_from_slice(&3u32.to_le_bytes());
         self.bytes.extend_from_slice(class.as_str().as_bytes());
         self.u32(record_index)
     }
 
-    /// The record `record_index` written from its layout template: the
-    /// template bytes, its indexed header, and `binds` in the template's
-    /// unstated slots. Every unstated slot after the header is bound once,
-    /// by a value of the slot's width.
     pub(super) fn templated(
         &mut self,
         class: &DesignClassTag,
@@ -143,8 +118,6 @@ impl DesignRecords {
         Ok(self)
     }
 
-    /// Write `value` over the template slot at `offset` of the record at
-    /// `start`.
     fn place(
         &mut self,
         start: usize,
@@ -162,8 +135,6 @@ impl DesignRecords {
         Ok(())
     }
 
-    /// The records reordered by ascending record index, with their primary
-    /// and secondary offsets moved with them.
     pub(super) fn sorted(self) -> Result<Self, CodecError> {
         let mut starts = self.primaries.clone();
         starts.sort_unstable_by_key(|&(_, offset)| offset);
@@ -244,18 +215,14 @@ impl DesignRecords {
         self
     }
 
-    /// A same-segment reference to `record_index`.
     pub(super) fn reference(&mut self, record_index: u32) -> &mut Self {
         self.byte(1).u64(u64::from(record_index)).zeros(2)
     }
 
-    /// A reference followed by its u32 member.
     pub(super) fn member(&mut self, record_index: u32, member: u32) -> &mut Self {
         self.reference(record_index).u32(member)
     }
 
-    /// A cross-segment reference: marker, u64 target, `00`, segment flag `01`
-    /// and the u32 segment index.
     pub(super) fn cross_segment_reference(&mut self, target: u64, segment: u32) -> &mut Self {
         self.byte(1).u64(target).byte(0).byte(1).u32(segment)
     }

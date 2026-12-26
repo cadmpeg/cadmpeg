@@ -41,22 +41,31 @@ fn generated_act_with_component_links(links: &[(u32, usize)]) -> (Vec<u8>, Vec<(
 }
 
 pub(crate) fn f3d_with_act_component_links(links: &[(u32, usize)]) -> Vec<u8> {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     let (bulk, records) = generated_act_with_component_links(links);
-    let meta = generated_act_metastream(&records);
+    f3d_with_act_streams(&bulk, &generated_act_metastream(&records))
+}
+
+pub(crate) fn f3d_with_damaged_act_record() -> Vec<u8> {
+    let (mut bulk, records) = generated_act_with_component_links(&[(3, 0)]);
+    bulk[usize::try_from(records[0].1).unwrap()] = 0xff;
+    f3d_with_act_streams(&bulk, &generated_act_metastream(&records))
+}
+
+fn f3d_with_act_streams(bulk: &[u8], meta: &[u8]) -> Vec<u8> {
+    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     let mut archive = zip::ZipArchive::new(Cursor::new(source)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(CompressionMethod::Stored);
     for ordinal in 0..archive.len() {
         let mut entry = archive.by_index(ordinal).unwrap();
         let mut payload = Vec::new();
         entry.read_to_end(&mut payload).unwrap();
         if entry.name().unwrap() == "FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat" {
-            payload.clone_from(&bulk);
+            payload = bulk.to_vec();
         } else if entry.name().unwrap()
             == "FusionAssetName[Active]/FusionACTSegmentType1/MetaStream.dat"
         {
-            payload.clone_from(&meta);
+            payload = meta.to_vec();
         }
         out.start_file(entry.name().unwrap(), options).unwrap();
         out.write_all(&payload).unwrap();

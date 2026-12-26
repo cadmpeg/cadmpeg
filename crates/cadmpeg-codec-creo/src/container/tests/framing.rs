@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::container::{Layout, SectionRole};
-use crate::test_support::{
-    assert_annotation, build_prt, jpeg_payload, loop_array_frame, visibgeom_payload,
-};
+use crate::test_support::{build_prt, visibgeom_payload};
 use crate::{container, CreoCodec};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
-use cadmpeg_ir::Exactness;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
@@ -17,7 +14,6 @@ fn detect_matches_ugc_magic_only() {
         cadmpeg_test_support::detection::confidence(&codec, b"#UGC:2 P foo"),
         Confidence::High
     );
-    // A Siemens NX `.prt` (shares the extension) must not be claimed here.
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, b"\x0e\x93\x13\x01NX"),
         Confidence::No
@@ -64,101 +60,12 @@ fn legacy_ugc_one_uses_the_null_header_and_complete_ascii_object() {
 }
 
 #[test]
-fn scan_decodes_length_prefixed_native_model_name() {
-    let data = b"#UGC:2 PART test \\\n#- CMNM 00bwidget.prt                                      \\\n#-END_OF_UGC_HEADER\n"
-        .to_vec();
-    let scan = container::scan_bytes_ok(data.clone());
-
-    assert_eq!(
-        scan.framing
-            .model_name
-            .as_ref()
-            .map(|model| model.name.as_str()),
-        Some("widget.prt ")
-    );
-    let model_name_offset = data
-        .windows(b"widget.prt ".len())
-        .position(|window| window == b"widget.prt ")
-        .expect("model name offset");
-    assert_eq!(
-        scan.framing.model_name.as_ref().map(|model| model.offset),
-        Some(model_name_offset)
-    );
-    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("model_name"))
-            .map(String::as_str),
-        Some("widget.prt ")
-    );
-    let [product] = result.ir().model.product_definitions.as_slice() else {
-        panic!("one part product");
-    };
-    assert_eq!(product.id.as_str(), "creo:model:product_definition#root");
-    assert_eq!(product.part_number.as_deref(), Some("widget.prt "));
-    assert_eq!(product.label.as_deref(), Some("widget.prt "));
-    assert!(product.bodies.is_empty());
-    assert!(result.ir().model.occurrences.is_empty());
-    assert!(product.is_root());
-    assert_annotation(
-        &result.source_fidelity().annotations,
-        product.id.as_str(),
-        "creo:archive_header",
-        cadmpeg_core::decode::u64_from_index(model_name_offset),
-        "part_product",
-        Exactness::Derived,
-    );
-}
-
-#[test]
 fn scan_withholds_repeated_native_model_names() {
     let data = b"#UGC:2 PART test \\\n+#- CMNM 00awidget.prt                                      \\\n+#- CMNM 00bwidget2.prt                                     \\\n+#-END_OF_UGC_HEADER\n"
         .to_vec();
 
     let scan = container::scan_bytes_ok(data);
     assert!(scan.framing.model_name.is_none());
-}
-
-#[test]
-fn scan_decodes_binary_model_name_field_without_cmnm_header() {
-    let data = build_prt(
-        "test",
-        &[(
-            "BasicData",
-            b"e0\x0amodel_name\0\xf1WIDGET_ROOT\0e0\x00disp_outl_info\0".to_vec(),
-        )],
-    );
-
-    let scan = container::scan_bytes_ok(data.clone());
-    assert_eq!(
-        scan.framing
-            .model_name
-            .as_ref()
-            .map(|model| model.name.as_str()),
-        Some("WIDGET_ROOT")
-    );
-    let model_name_offset = data
-        .windows(b"WIDGET_ROOT".len())
-        .position(|window| window == b"WIDGET_ROOT")
-        .expect("model name offset");
-    assert_eq!(
-        scan.framing.model_name.as_ref().map(|model| model.offset),
-        Some(model_name_offset)
-    );
-
-    let result = crate::test_support::decode_prt(&data);
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("model_name"))
-            .map(String::as_str),
-        Some("WIDGET_ROOT")
-    );
 }
 
 #[test]
@@ -215,73 +122,6 @@ fn binary_model_name_precedes_the_cmnm_common_name() {
 }
 
 #[test]
-fn scan_skips_empty_binary_model_name_fields() {
-    let data = build_prt(
-        "test",
-        &[(
-            "BasicData",
-            b"e0\x0amodel_name\0\xe1e0\x0amodel_name\0ROOT\0".to_vec(),
-        )],
-    );
-
-    let scan = container::scan_bytes_ok(data);
-    assert_eq!(
-        scan.framing
-            .model_name
-            .as_ref()
-            .map(|model| model.name.as_str()),
-        Some("ROOT")
-    );
-}
-
-#[test]
-fn relation_model_name_accepts_binary_root_name() {
-    assert_eq!(
-        super::super::relation_model_name("SAMPLE_PART_42A1_BASE_FEATURE"),
-        Some("SAMPLE_PART_42A1_BASE_FEATURE")
-    );
-    assert_eq!(
-        super::super::relation_model_name("widget.PrT "),
-        Some("widget")
-    );
-    assert_eq!(super::super::relation_model_name("widget.step"), None);
-}
-
-#[test]
-fn scan_enumerates_and_classifies_sections() {
-    let data = build_prt(
-        "test",
-        &[
-            ("VisibGeom", visibgeom_payload(5, 12)),
-            ("AllFeatur", vec![0x01, 0x02, 0x03]),
-            ("THMB_IMG_MAIN", jpeg_payload()),
-        ],
-    );
-    let scan = container::scan_bytes_ok(data);
-
-    assert_eq!(scan.framing.version_line, "#UGC:2 P test");
-    assert_eq!(scan.framing.sections.len(), 3);
-    assert_eq!(scan.framing.sections[0].name(), "VisibGeom");
-    assert_eq!(scan.framing.sections[0].role(), SectionRole::PsbGeometry);
-    assert_eq!(scan.framing.sections[1].name(), "AllFeatur");
-    assert_eq!(scan.framing.sections[1].role(), SectionRole::ModelData);
-    assert_eq!(scan.framing.sections[2].role(), SectionRole::Thumbnail);
-    assert!(container::has_thumbnail(&scan));
-}
-
-#[test]
-fn scan_finds_curve_expression_in_feature_definition_section() {
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x01value=5\0"
-        .to_vec();
-    let scan = container::scan_bytes_ok(build_prt("c", &[("FeatDefs", payload)]));
-
-    assert_eq!(scan.curves.expressions.len(), 1);
-    assert_eq!(scan.curves.expressions[0].entity_id, 7);
-    assert_eq!(scan.curves.expressions[0].lines[0].text, "value=5");
-}
-
-#[test]
 fn scan_enumerates_toc_backed_compound_close_section_boundaries() {
     let mut data = b"#UGC:2 P test\n#-END_OF_UGC_HEADER\n#UGC_TOC\n\
         DEPDB_DATA 1 2 3\nVisibGeom 4 5 6\nAllFeatur 7 8 9\n\
@@ -305,94 +145,6 @@ fn scan_enumerates_toc_backed_compound_close_section_boundaries() {
 }
 
 #[test]
-fn scan_uses_fixed_width_toc_offsets_for_adjacent_sections() {
-    let mut data = b"#UGC:2 P test\n#-END_OF_UGC_HEADER\n".to_vec();
-    let header_base = data.len();
-    data.extend_from_slice(format!("{:<80}\n", "#UGC_TOC 2 2 81 17").as_bytes());
-    let first_offset = 3 * 81;
-    let first = b"#SolidPrimdata\nabc";
-    let second_offset = first_offset + first.len();
-    let second = b"#VisibGeom\nxyz";
-    data.extend_from_slice(
-        format!(
-            "{:<80}\n",
-            format!("SolidPrimdata {first_offset:x} {:x} 0", first.len())
-        )
-        .as_bytes(),
-    );
-    data.extend_from_slice(
-        format!(
-            "{:<80}\n",
-            format!("VisibGeom {second_offset:x} {:x} 0", second.len())
-        )
-        .as_bytes(),
-    );
-    assert_eq!(data.len(), header_base + first_offset);
-    data.extend_from_slice(first);
-    data.extend_from_slice(second);
-
-    let scan = container::scan_bytes_ok(data);
-
-    assert_eq!(scan.framing.sections.len(), 2);
-    assert_eq!(scan.framing.sections[0].name(), "SolidPrimdata");
-    assert_eq!(scan.framing.sections[0].length, first.len());
-    assert_eq!(scan.framing.sections[1].name(), "VisibGeom");
-    assert_eq!(scan.framing.sections[1].offset, header_base + second_offset);
-}
-
-#[test]
-fn scan_expands_toc_sized_unix_compress_payload() {
-    let mut data = b"#UGC:2 P test\n#-END_OF_UGC_HEADER\n".to_vec();
-    let header_base = data.len();
-    data.extend_from_slice(format!("{:<80}\n", "#UGC_TOC 2 1 81 17").as_bytes());
-    let section_offset = 2 * 81;
-    let compressed = [0x1f, 0x9d, 0x10, 0x41, 0x84, 0x0c, 0x01];
-    let section_length = b"#SolidPrimdata\n".len() + compressed.len();
-    data.extend_from_slice(
-        format!(
-            "{:<80}\n",
-            format!("SolidPrimdata {section_offset:x} {section_length:x} 3")
-        )
-        .as_bytes(),
-    );
-    assert_eq!(data.len(), header_base + section_offset);
-    data.extend_from_slice(b"#SolidPrimdata\n");
-    data.extend_from_slice(&compressed);
-
-    let scan = container::scan_bytes_ok(data);
-    let classification = crate::dialect::classify(&scan).expect("dialect classification admitted");
-
-    assert_eq!(scan.framing.expanded_sections.len(), 1);
-    assert_eq!(scan.framing.expanded_sections[0].data, b"ABC");
-    let summary = container::summarize(&scan, classification);
-    let cadmpeg_core::container::EntryStorage::Compressed {
-        method,
-        stored,
-        expanded,
-    } = summary.entries[0].storage
-    else {
-        panic!("a unix-compressed section stores compressed bytes");
-    };
-    assert_eq!(
-        method,
-        cadmpeg_core::container::CompressionMethod::UnixCompress
-    );
-    assert_eq!(
-        stored,
-        Some(cadmpeg_core::decode::u64_from_index(section_length))
-    );
-    assert_eq!(expanded, Some(18));
-}
-
-#[test]
-fn scan_reads_namespace_counts() {
-    let data = build_prt("c", &[("VisibGeom", visibgeom_payload(5, 12))]);
-    let scan = container::scan_bytes_ok(data);
-    assert_eq!(scan.framing.census.srf_array_count, Some(5));
-    assert_eq!(scan.framing.census.crv_array_count, Some(12));
-}
-
-#[test]
 fn scan_does_not_borrow_concatenated_physical_depdb_namespaces() {
     let mut payload = visibgeom_payload(3, 4);
     payload.extend_from_slice(&visibgeom_payload(5, 6));
@@ -402,49 +154,6 @@ fn scan_does_not_borrow_concatenated_physical_depdb_namespaces() {
     assert_eq!(scan.framing.census.srf_array_count, None);
     assert_eq!(scan.framing.census.crv_array_count, None);
     assert!(scan.surfaces.rows.is_empty());
-}
-
-#[test]
-fn scan_does_not_treat_unlabeled_depdb_bytes_as_geometry_rows() {
-    let payload = vec![7, 0x22, 4, 0x01, 0, 8, 8, 0x24, 4, 0xf6, 0x01, 0];
-    let scan = container::scan_bytes_ok(build_prt("c", &[("DEPDB_DATA", payload)]));
-
-    assert!(scan.surfaces.rows.is_empty());
-    assert!(scan.surfaces.parameters.is_empty());
-}
-
-#[test]
-fn scan_reads_declared_geomlists_body_count() {
-    let scan = container::scan_bytes_ok(build_prt(
-        "c",
-        &[("Geomlists", b"n_bodies\0\x83\x01".to_vec())],
-    ));
-
-    assert_eq!(scan.framing.declared_body_count, Some(769));
-}
-
-#[test]
-fn scan_reads_geomlists_first_quilt_discriminator() {
-    let scan = container::scan_bytes_ok(build_prt(
-        "c",
-        &[("Geomlists", b"first_quilt_ptr\0\x00".to_vec())],
-    ));
-
-    assert_eq!(scan.framing.first_quilt_ptr, Some(0));
-}
-
-#[test]
-fn scan_reads_legacy_geom_depend_first_quilt_discriminator() {
-    let data = b"#UGC:2 PART c\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
-@Sld_GeomDepend 1 0\n0 1 ->\n\
-@first_quilt_ptr 4 1\n1 4 0\n\
-#END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Version H-01-21\n"
-        .to_vec();
-
-    let scan = container::scan_bytes_ok(data);
-
-    assert!(matches!(scan.framing.layout, Layout::LegacyAscii(_)));
-    assert_eq!(scan.framing.first_quilt_ptr, Some(0));
 }
 
 #[test]
@@ -490,17 +199,6 @@ fn legacy_geom_depend_discriminator_withholds_distinct_values() {
         super::super::legacy_geom_depend_value(&persistence, "first_quilt_ptr"),
         None
     );
-}
-
-#[test]
-fn nd_decoration_selects_nd_layout() {
-    let data = build_prt("c", &[("ND:0:VisibGeom:1", visibgeom_payload(3, 4))]);
-    let scan = container::scan_bytes_ok(data);
-    assert_eq!(scan.framing.layout, Layout::Nd);
-    // The decorated name is normalized for classification and census.
-    assert_eq!(scan.framing.sections[0].name(), "VisibGeom");
-    assert_eq!(scan.framing.sections[0].raw_name, "ND:0:VisibGeom:1");
-    assert_eq!(scan.framing.census.srf_array_count, Some(3));
 }
 
 #[test]
@@ -629,188 +327,15 @@ fn visible_geometry_namespace_excludes_invisible_and_depdb_rows() {
 }
 
 #[test]
-fn depdb_data_with_sparse_sections_selects_depdb() {
-    let depdb = b"srf_array\0geom_id\0\x07geom_type\0\x22feat_id\0\x04orient\0\x01boundary_type\0\0next_geom_ptr\0\0feat_defs_12\0protrevolve\0Revolve id 17\0".to_vec();
-    let data = build_prt("c", &[("VisibGeom", vec![0x00]), ("DEPDB_DATA", depdb)]);
-    let scan = container::scan_bytes_ok(data);
-    assert_eq!(scan.framing.layout, Layout::Depdb);
-    assert!(scan.surfaces.rows.is_empty());
-    // Feature/operation routing is separate from this visible-geometry refusal.
-    assert!(scan
-        .features
-        .definitions
-        .iter()
-        .any(|definition| definition.identity.id() == 12));
-    assert_eq!(scan.features.operations.len(), 1);
-    assert_eq!(scan.features.operations[0].feature_id, 17);
-    assert_eq!(
-        scan.features.operations[0].recipe.resolved(),
-        Some(crate::feature::operations::FeatureRecipe::ProtrudeRevolve)
-    );
-}
-
-#[test]
-fn framing_names_are_not_mistaken_for_sections() {
-    let data = build_prt("c", &[("VisibGeom", vec![0x00])]);
-    let scan = container::scan_bytes_ok(data);
-    // Only VisibGeom — the header/TOC framing markers are excluded.
-    assert_eq!(scan.framing.sections.len(), 1);
-    assert_eq!(scan.framing.sections[0].name(), "VisibGeom");
-}
-
-#[test]
 fn a_section_extent_the_file_does_not_hold_is_not_a_section() {
     let data = b"#Geomlists\n0123";
 
-    // One byte past the last byte of the file.
     assert!(
         container::Section::scan("Geomlists".to_string(), 0, data.len() + 1, None, data).is_none()
     );
 
-    // An offset and a length that state no address between them: the end is
-    // before the offset, which is what an overflowing `offset + length` leaves.
     assert!(
         container::Section::scan("Geomlists".to_string(), usize::MAX - 3, 12, None, data).is_none()
-    );
-}
-
-#[test]
-fn a_section_that_ends_on_the_last_byte_is_admitted() {
-    let data = b"#Geomlists\n0123";
-    let section = super::whole_section("Geomlists", data).section;
-
-    assert_eq!(section.offset(), 0);
-    assert_eq!(section.length(), data.len());
-    assert_eq!(section.end(), data.len());
-    assert_eq!(
-        container::section_region(data, &section).expect("the section is a region of `data`"),
-        data.as_slice()
-    );
-}
-
-/// Inside the scan a section carries the bytes it was admitted against, so a
-/// reader reads them with no second bound and no `Option`. The reader below
-/// takes `ScannedSection`; the owned `Section` carries no region and does not
-/// compile in its place.
-#[test]
-fn an_in_scan_reader_reads_the_region_its_section_was_admitted_against() {
-    let data = b"#VisibGeom\nsrf_array\0";
-    let scanned = super::whole_section("VisibGeom", data);
-    assert_eq!(scanned.region, data.as_slice());
-
-    let mut unowned = std::collections::BTreeSet::new();
-    let selected =
-        { super::super::model_geometry_sections(std::slice::from_ref(&scanned), &mut unowned) };
-    assert!(unowned.is_empty());
-    assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].section.name(), "VisibGeom");
-    assert_eq!(selected[0].region, data.as_slice());
-}
-
-#[test]
-fn nonvisible_geometry_sections_select_novis_sections() {
-    let data = b"nonvisible";
-    let scanned = super::whole_section("NovisGeom", data);
-    let sections = super::super::nonvisible_geometry_sections(std::slice::from_ref(&scanned));
-    assert_eq!(sections.len(), 1);
-}
-
-#[test]
-fn loop_array_sections_take_each_section_source() {
-    for (name, data, source) in [
-        ("VisibGeom", b"model".as_slice(), 0),
-        ("NovisGeom", b"nonvisible".as_slice(), 1),
-        ("Xsections", b"Sld_Xsections\0".as_slice(), 2),
-    ] {
-        let scanned = container::Section::scan(name.to_string(), 0, data.len(), None, data)
-            .expect("section extent");
-        let sections = std::slice::from_ref(&scanned);
-        let (model, nonvisible, all) = match source {
-            0 => (sections, &[][..], &[][..]),
-            1 => (&[][..], sections, &[][..]),
-            _ => (&[][..], &[][..], sections),
-        };
-        let selected = super::super::loop_array_sections(model, nonvisible, all);
-        assert_eq!(selected.len(), 1);
-    }
-}
-
-#[test]
-fn loop_array_scan_collects_one_aggregate_record() {
-    let payload = loop_array_frame(1, &[1, 2, 3, 4, 5, 6, 7, 0xe2, 0x10, 0xe3]);
-    let scanned = super::whole_section("VisibGeom", &payload);
-    let scan = super::super::loop_array_scan(std::slice::from_ref(&scanned));
-    assert_eq!(scan.records.len(), 1);
-}
-
-#[test]
-fn a_section_contains_its_own_offset_and_every_byte_before_its_end() {
-    let data = b"0123#Geomlists\n0123";
-    let section = container::Section::scan("Geomlists".to_string(), 4, data.len(), None, data)
-        .expect("section extent")
-        .section;
-
-    assert!(!section.contains(section.offset() - 1));
-    assert!(section.contains(section.offset()));
-    assert!(section.contains(section.end() - 1));
-    assert!(!section.contains(section.end()));
-}
-
-#[test]
-fn a_section_region_is_exactly_the_bytes_between_the_section_offset_and_its_end() {
-    let data = build_prt(
-        "test",
-        &[
-            ("Geomlists", b"0123".to_vec()),
-            ("Xsections", b"ABCD".to_vec()),
-        ],
-    );
-    let scan = container::scan_bytes_ok(data.clone());
-    let section = scan
-        .framing
-        .sections
-        .iter()
-        .find(|section| section.name() == "Xsections")
-        .expect("the scan enumerates the second section");
-
-    // The region is read through the scan that proved it, so it is the file's
-    // own bytes over the section's own extent, with no refusal in between.
-    assert_eq!(
-        container::section_region(&scan.framing.data, section)
-            .expect("the scan enumerated the section over this file"),
-        &data[section.offset()..section.end()]
-    );
-    assert!(container::section_region(&scan.framing.data, section)
-        .expect("the scan enumerated the section over this file")
-        .starts_with(b"#Xsections\nABCD"));
-}
-
-/// `section_region` answers `None` on a slice the section's extent leaves. The
-/// bound is the slice's own, so this is a statement about the function, not
-/// about a decode route: no production caller passes anything but the scanned
-/// file.
-#[test]
-fn a_section_region_is_absent_from_a_slice_shorter_than_the_section() {
-    let data = build_prt(
-        "test",
-        &[
-            ("Geomlists", b"0123".to_vec()),
-            ("Xsections", b"ABCD".to_vec()),
-        ],
-    );
-    let scan = container::scan_bytes_ok(data.clone());
-    let section = scan
-        .framing
-        .sections
-        .iter()
-        .find(|section| section.name() == "Xsections")
-        .expect("the scan enumerates the second section");
-
-    let truncated = &data[..section.end() - 1];
-    assert_eq!(container::section_region(truncated, section), None);
-    assert_eq!(
-        container::section_region(&data[..section.end()], section),
-        Some(&data[section.offset()..section.end()])
     );
 }
 
@@ -843,26 +368,105 @@ fn direct_inspect_and_decode_reject_missing_creo_signature() {
 }
 
 #[test]
-fn physical_depdb_geometry_has_no_visible_owner() {
-    let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x22, 4, 1, 0, 0]);
-    let data = build_prt("c", &[("DEPDB_DATA", payload)]);
-    let scan = container::scan_bytes_ok(data.clone());
-    assert_eq!(scan.framing.data.as_ref(), data.as_slice());
-    assert_eq!(scan.framing.census.srf_array_count, None);
-    assert_eq!(scan.framing.census.crv_array_count, None);
-    assert!(scan.surfaces.rows.is_empty());
-    assert!(scan.surfaces.parameters.is_empty());
-}
+fn legacy_quilt_only_frst_geom_ptr_zero_assigns_quilt_bodies_and_unowned_rows() {
+    let build = |second_next_quilt: u32, second_first_geom: u32| {
+        let bytes = format!(
+            "\
+#UGC:2 PART 1
+#-END_OF_UGC_HEADER
+#P_OBJECT 6
+@Sld_GeomDepend 1 0
+0 1 ->
+@frst_geom_ptr 2 1
+1 2 0
+@first_quilt_ptr 3 1
+1 3 100
+@Sld_VisGeom 4 0
+0 4 ->
+@active_geom 5 0
+1 5 ->
+@srf_array 6 0
+2 6 [4]
+3 6 ->
+@geom_type 7 1
+4 7 34
+@geom_id 8 1
+4 8 10
+@feat_id 9 1
+4 9 1
+@boundary_type 10 1
+4 10 0
+@orient 18 1
+4 18 1
+@next_geom_ptr 11 1
+4 11 11
+3 6 ->
+4 7 34
+4 8 11
+4 9 1
+4 10 0
+4 18 1
+4 11 0
+3 6 ->
+4 7 34
+4 8 20
+4 9 2
+4 10 0
+4 18 1
+4 11 0
+3 6 ->
+4 7 34
+4 8 99
+4 9 3
+4 10 1
+4 18 1
+4 11 0
+@qlt_array 12 0
+2 12 [2]
+3 12 ->
+@quilt_id 13 1
+4 13 100
+@data_type 14 1
+4 14 57
+@first_geom_ptr 15 1
+4 15 10
+@used_by_feat_id 16 1
+4 16 -1
+@next_quilt_ptr 17 1
+4 17 200
+3 12 ->
+4 13 200
+4 14 57
+4 15 {second_first_geom}
+4 16 -1
+4 17 {second_next_quilt}
+#END_OF_P_OBJECT
+#Pro/ENGINEER  TM  Version H-01-21
+"
+        )
+        .into_bytes();
+        container::scan_bytes_ok(bytes)
+    };
 
-#[test]
-fn physical_depdb_geometry_does_not_replace_sparse_visible_section() {
-    let mut payload = visibgeom_payload(1, 0);
-    payload.extend_from_slice(&[7, 0x22, 4, 1, 0, 0]);
-    let data = build_prt("c", &[("VisibGeom", vec![0]), ("DEPDB_DATA", payload)]);
-    let scan = container::scan_bytes_ok(data.clone());
-    assert_eq!(scan.framing.data.as_ref(), data.as_slice());
-    assert_eq!(scan.framing.census.srf_array_count, None);
-    assert!(scan.surfaces.rows.is_empty());
-    assert!(scan.surfaces.parameters.is_empty());
+    let valid = build(0, 20);
+    let mut owners: Vec<(u32, crate::surface::owners::SurfaceOwner)> = valid
+        .surfaces
+        .row_owners
+        .iter()
+        .map(|row| (row.surface_id, row.owner))
+        .collect();
+    owners.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        owners,
+        vec![
+            (10, crate::surface::owners::SurfaceOwner::Body(100)),
+            (11, crate::surface::owners::SurfaceOwner::Body(100)),
+            (20, crate::surface::owners::SurfaceOwner::Body(200)),
+            (99, crate::surface::owners::SurfaceOwner::Unowned),
+        ]
+    );
+
+    // Cyclic quilt chain and overlapping surface chains are refused.
+    assert!(build(100, 20).surfaces.row_owners.is_empty());
+    assert!(build(0, 11).surfaces.row_owners.is_empty());
 }

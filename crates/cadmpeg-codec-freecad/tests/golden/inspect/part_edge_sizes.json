@@ -1,0 +1,149 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "13258",
+        "crc32": "df4ecc8f",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 17574,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 1877
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13316",
+        "crc32": "1f77f8ae",
+        "data_offset": "1968",
+        "header_offset": "1919"
+      },
+      "expanded": 8938,
+      "kind": "deflate",
+      "name": "FilletBox.Shape.brp",
+      "role": "brep",
+      "stored": 732
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13381",
+        "crc32": "ea0dccf5",
+        "data_offset": "2750",
+        "header_offset": "2700"
+      },
+      "expanded": 8939,
+      "kind": "deflate",
+      "name": "ChamferBox.Shape.brp",
+      "role": "brep",
+      "stored": 735
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13447",
+        "crc32": "060f8f55",
+        "data_offset": "3520",
+        "header_offset": "3485"
+      },
+      "expanded": 64,
+      "kind": "deflate",
+      "name": "Edges",
+      "role": "auxiliary",
+      "stored": 28
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13498",
+        "crc32": "ec78a4a5",
+        "data_offset": "3594",
+        "header_offset": "3548"
+      },
+      "expanded": 35335,
+      "kind": "deflate",
+      "name": "Fillet.Shape.brp",
+      "role": "brep",
+      "stored": 7194
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13560",
+        "crc32": "4994a3e2",
+        "data_offset": "10838",
+        "header_offset": "10788"
+      },
+      "expanded": 1163,
+      "kind": "deflate",
+      "name": "Fillet.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 320
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13626",
+        "crc32": "b8956afa",
+        "data_offset": "11194",
+        "header_offset": "11158"
+      },
+      "expanded": 64,
+      "kind": "deflate",
+      "name": "Edges1",
+      "role": "auxiliary",
+      "stored": 25
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13678",
+        "crc32": "6b803de6",
+        "data_offset": "11266",
+        "header_offset": "11219"
+      },
+      "expanded": 15660,
+      "kind": "deflate",
+      "name": "Chamfer.Shape.brp",
+      "role": "brep",
+      "stored": 1626
+    },
+    {
+      "attributes": {
+        "central_header_offset": "13741",
+        "crc32": "c10d9f8a",
+        "data_offset": "12943",
+        "header_offset": "12892"
+      },
+      "expanded": 1107,
+      "kind": "deflate",
+      "name": "Chamfer.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 315
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part",
+    "object count=4",
+    "physical ledger spans=64 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

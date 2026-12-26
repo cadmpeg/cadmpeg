@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 export from neutral bodies and product structure.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use cadmpeg_core::convert::f32_from_f64;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
+    lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
+    without_partial_topology, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
+    ExportBody, NativeDispositions,
 };
+use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::ProperRigidTransform;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -18,6 +25,13 @@ pub(super) fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
     losses.push(
         FreecadLossCode::WriterRecordOmitted.note(format!("FCStd export omits {id}: {reason}")),
     );
+}
+
+pub(super) fn note_shortened_texts(losses: &mut Vec<LossNote>, builder: &FcstdDocumentBuilder) {
+    for (object, property) in builder.shortened_texts() {
+        let id = format!("control characters in {object}.{property}");
+        dropped(losses, &id, "XML has no form for them");
+    }
 }
 
 pub(super) fn value(
@@ -76,51 +90,14 @@ pub(super) fn placement(
     property: &str,
     transform: Transform,
 ) -> Result<(), CodecError> {
-    if !transform.is_proper_rigid() {
-        return Err(CodecError::NotImplemented(
-            "FCStd placement requires a proper rigid transform".to_owned(),
-        ));
-    }
-    let rows = transform.affine_rows();
-    let trace = rows[0][0] + rows[1][1] + rows[2][2];
-    let quaternion = if trace > 0.0 {
-        let scale = (trace + 1.0).sqrt() * 2.0;
-        [
-            (rows[2][1] - rows[1][2]) / scale,
-            (rows[0][2] - rows[2][0]) / scale,
-            (rows[1][0] - rows[0][1]) / scale,
-            scale / 4.0,
-        ]
-    } else {
-        let dominant = if rows[0][0] > rows[1][1] && rows[0][0] > rows[2][2] {
-            0
-        } else if rows[1][1] > rows[2][2] {
-            1
-        } else {
-            2
-        };
-        let next = (dominant + 1) % 3;
-        let last = (dominant + 2) % 3;
-        let scale =
-            (1.0 + rows[dominant][dominant] - rows[next][next] - rows[last][last]).sqrt() * 2.0;
-        let mut quaternion = [0.0; 4];
-        quaternion[dominant] = scale / 4.0;
-        quaternion[next] = (rows[next][dominant] + rows[dominant][next]) / scale;
-        quaternion[last] = (rows[last][dominant] + rows[dominant][last]) / scale;
-        quaternion[3] = (rows[last][next] - rows[next][last]) / scale;
-        quaternion
-    };
+    let rigid = ProperRigidTransform::new(transform).ok_or_else(|| {
+        CodecError::NotImplemented("FCStd placement requires a proper rigid transform".to_owned())
+    })?;
+    let [[.., px], [.., py], [.., pz]] = transform.affine_rows();
+    let [real, i, j, k] = rigid.quaternion();
     let attributes = ["Px", "Py", "Pz", "Q0", "Q1", "Q2", "Q3"]
         .into_iter()
-        .zip([
-            rows[0][3],
-            rows[1][3],
-            rows[2][3],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-        ])
+        .zip([px, py, pz, i, j, k, real])
         .map(|(key, number)| (key, number.to_string()))
         .collect::<Vec<_>>();
     builder.add_property(
@@ -132,23 +109,105 @@ pub(super) fn placement(
     Ok(())
 }
 
-pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+pub(super) fn plan(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
+    synthesize(ctx, input).map(|written| written.body)
+}
+
+/// Writes a document of which `FreeCAD` can hold each body with all its faces.
+pub(super) fn plan_every_body(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
+    let written = synthesize(ctx, input)?;
+    match written.first_refused {
+        Some(refused) => Err(CodecError::NotImplemented(refused)),
+        None => Ok(written.body),
+    }
+}
+
+/// Writes the evaluated bodies and the product structure of a design whose
+/// history has no `FreeCAD` form for `reason`, and reports the history as lost.
+pub(super) fn plan_without_history(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+    reason: &str,
+) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
+    let mut body = plan(ctx, input)?;
+    let mut losses = vec![FreecadLossCode::WriterHistoryOmitted.note(format!(
+        "FCStd export leaves out the design history: {reason}"
+    ))];
+    losses.extend(stale_current_geometry(ir, "FCStd"));
+    losses.append(&mut body.losses);
+    body.losses = losses;
+    if !ir.design.features.is_empty() {
+        body.lowering = Some(lowering_report(ir, [], [])?);
+    }
+    Ok(body)
+}
+
+/// A document constructed from neutral bodies and product structure.
+struct Synthesis {
+    body: ExportBody,
+    /// The first body, face or other shell member that the document does not
+    /// hold, with the reason.
+    first_refused: Option<String>,
+}
+
+const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
+
+fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
+    let ir = input.ir;
+    let display = cadmpeg_ir::display::DisplayIndex::of(ir);
+    let presence = Presence::new(ir);
+    let absent = presence.absent_parts();
+    let absent_bodies: BTreeSet<&str> = absent.bodies.iter().map(|id| id.as_str()).collect();
+    let present = if absent_bodies.is_empty() {
+        Cow::Borrowed(ir)
+    } else {
+        Cow::Owned(without_faces_and_bodies(
+            ctx,
+            ir,
+            &BTreeSet::new(),
+            &absent_bodies,
+            &mut None,
+        )?)
+    };
+    let (complete, mut losses) = match without_partial_topology(
+        ctx,
+        &present,
+        "FCStd",
+        "its shells are written as a compound",
+    )? {
+        Some((complete, losses)) => (Cow::Owned(complete), losses),
+        None => (present, Vec::new()),
+    };
+    let mut first_refused = losses.first().map(|loss| loss.message.clone());
     let mut builder = FcstdDocumentBuilder::new("Model");
-    let mut losses = Vec::new();
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
-    let topology = super::topology::index(ir);
-    for (index, body) in ir.geometry.bodies.iter().enumerate() {
-        let (bytes, ids) = match super::topology::body(&topology, ir, body) {
+    let topology = super::topology::index(&complete);
+    for id in &absent.bodies {
+        dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
+    }
+    for (index, body) in complete.geometry.bodies.iter().enumerate() {
+        let written = match super::topology::body(&topology, &complete, body) {
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());
+                first_refused.get_or_insert_with(|| format!("{}: {error}", body.id));
                 continue;
             }
         };
-        held.extend(ids);
+        for member in &written.omitted {
+            dropped(&mut losses, &member.id, &member.reason.to_string());
+            first_refused.get_or_insert_with(|| format!("{}: {}", member.id, member.reason));
+        }
+        held.extend(written.held);
         let name = format!("Body{index}");
         builder.add_object(&name, "Part::Feature")?;
         label(&mut builder, &name, body.name.as_deref().unwrap_or(&name))?;
@@ -159,34 +218,32 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
             "Part::PropertyPartShape",
             vec![FcstdPropertyValue::attribute("Part", "file", &file)],
         )?;
-        builder.add_side_entry(file, bytes)?;
+        builder.add_side_entry(file, written.bytes)?;
         if let Some(transform) = body.transform {
             placement(&mut builder, &name, "Placement", transform)?;
         }
-        let color = body
-            .color
+        let color = display
+            .color(&body.id)
             .unwrap_or(cadmpeg_ir::topology::Color::from_rgba8(204, 204, 204, 255));
-        let mut channels = [0_u32; 3];
-        for (target, source) in
-            channels
-                .iter_mut()
-                .zip([color.r.get(), color.g.get(), color.b.get()])
-        {
-            *target = u32::from(
-                cadmpeg_core::convert::truncate_f64_to_u8((source * 255.0).round()).ok_or_else(
-                    || CodecError::Malformed("color channel exceeds byte range".to_owned()),
-                )?,
+        if !color.is_rgb8() {
+            dropped(
+                &mut losses,
+                body.id.as_str(),
+                "color component precision below one byte",
             );
-            if f64::from(*target) / 255.0 != source {
-                dropped(
-                    &mut losses,
-                    body.id.as_str(),
-                    "color component precision below one byte",
-                );
-            }
         }
-        let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,body.visible.unwrap_or(true)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        let [red, green, blue, _] = color.to_rgba8();
+        let transparency = ((1.0 - color.a.get()) * 100.0).round();
+        // The reader takes the percentage as a binary32 fraction.
+        if f32_from_f64(transparency / 100.0) != f32_from_f64(1.0 - color.a.get()) {
+            dropped(
+                &mut losses,
+                body.id.as_str(),
+                "opacity precision below one percent",
+            );
+        }
+        let packed = cadmpeg_core::bytes::assemble_u32_be([red, green, blue, 255]);
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }
     let definitions = ir
@@ -194,17 +251,39 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         .product_definitions
         .iter()
         .enumerate()
+        .filter(|(_, definition)| !absent.definitions.contains(&definition.id))
         .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
         .collect::<BTreeMap<_, _>>();
+    let refusal = |occurrence: &Occurrence| {
+        if absent.occurrences.contains(&occurrence.id) {
+            let absence = presence.absence(&[occurrence]);
+            Some(absence.map_or(OUT_OF_PRODUCT, Absence::stated))
+        } else if occurrence
+            .transform
+            .as_ref()
+            .is_some_and(|transform| !transform.is_proper_rigid())
+        {
+            Some(
+                "its placement mirrors, scales or shears; an FCStd placement is a rotation and \
+                 a translation",
+            )
+        } else {
+            None
+        }
+    };
     let occurrences = ir
         .model
         .occurrences
         .iter()
         .enumerate()
+        .filter(|(_, occurrence)| refusal(occurrence).is_none())
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
     for definition in &ir.model.product_definitions {
-        let name = &definitions[&definition.id];
+        let Some(name) = definitions.get(&definition.id) else {
+            dropped(&mut losses, definition.id.as_str(), OUT_OF_PRODUCT);
+            continue;
+        };
         builder.add_object(name, "App::Part")?;
         label(
             &mut builder,
@@ -234,6 +313,10 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         );
     }
     for occurrence in &ir.model.occurrences {
+        if let Some(reason) = refusal(occurrence) {
+            dropped(&mut losses, occurrence.id.as_str(), reason);
+            continue;
+        }
         let name = &occurrences[&occurrence.id];
         let Some(prototype) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
@@ -306,12 +389,22 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         }
     }
     for face in &ir.geometry.faces {
-        if face.color.is_some() || face.name.is_some() {
+        let colored = display
+            .stated(&face.id)
+            .is_some_and(|look| look.color.is_some());
+        if colored || face.name.is_some() {
             dropped(&mut losses, face.id.as_str(), "face name and face color");
         }
     }
     coverage.product_definitions = ArenaDisposition::Reported;
     coverage.occurrences = ArenaDisposition::Reported;
+    note_shortened_texts(&mut losses, &builder);
+    if bodies.is_empty() {
+        losses.push(output_empty(
+            "the FCStd document is written with no body: the document holds no body this \
+             writer encodes",
+        ));
+    }
     let mut body = ExportBody::synthesized(
         builder.archive_bytes()?,
         ir,
@@ -320,7 +413,10 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     );
     body.losses = losses;
     body.notes = vec!["schema-4 FCStd document constructed from neutral topology".to_owned()];
-    Ok(body)
+    Ok(Synthesis {
+        body,
+        first_refused,
+    })
 }
 
 pub(super) fn omitted_coverage() -> ArenaDispositions {

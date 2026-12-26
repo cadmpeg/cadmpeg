@@ -96,7 +96,6 @@ impl StateCounter {
     }
 }
 
-/// Contiguous map with at least two complete rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StateCounterMap {
     first: [StateCounter<usize>; 2],
@@ -112,52 +111,40 @@ impl StateCounterMap {
         self.first.into_iter().chain(self.rest)
     }
 
-    /// Decode the contiguous operation-state counter-map suffix of a bounded area.
-    ///
-    /// The map is selected by the longest run of complete `05, row_kind, index,
-    /// state, state, 4e` rows whose remaining bounded tail is small enough to be
-    /// an area footer. This end anchor prevents a syntactically valid short lane in
-    /// an operation payload from becoming a state map.
     pub(super) fn read(bytes: &[u8], base_offset: usize) -> Option<Self> {
         // resource-cap: MAX_COUNTER_TAIL_BYTES = 1
         const MAX_COUNTER_TAIL_BYTES: usize = 64;
 
-        let mut best: Option<(usize, usize, usize)> = None;
-        let mut run_start = 0;
-        let mut run_end = 0;
-        let mut run_len = 0;
-        for at in bytes
-            .len()
-            .checked_sub(2)
-            .into_iter()
-            .flat_map(|last| 0..last)
-        {
-            if bytes.get(at) != Some(&0x05) || !matches!(bytes.get(at + 1), Some(0x01 | 0x02)) {
-                continue;
-            }
-            let Some(row) = StateCounter::read(bytes, at, base_offset) else {
+        const WIDEST_ROW: usize = 8;
+
+        #[derive(Clone, Copy)]
+        struct Run {
+            rows: usize,
+            end: usize,
+        }
+
+        let mut runs = [None::<Run>; WIDEST_ROW + 1];
+        let mut best: Option<(usize, Run)> = None;
+        for at in (0..bytes.len()).rev() {
+            let run = StateCounter::read(bytes, at, base_offset).map(|row| {
+                let end = at + row.byte_len();
+                runs[end % runs.len()].map_or(Run { rows: 1, end }, |next| Run {
+                    rows: next.rows + 1,
+                    end: next.end,
+                })
+            });
+            runs[at % runs.len()] = run;
+            let Some(run) = run else {
                 continue;
             };
-            let row_end = at.checked_add(row.byte_len())?;
-            if at == run_end {
-                run_end = row_end;
-                run_len += 1;
-            } else {
-                run_start = at;
-                run_end = row_end;
-                run_len = 1;
-            }
-            if run_len >= 2
-                && bytes
-                    .len()
-                    .checked_sub(run_end)
-                    .is_some_and(|tail| tail <= MAX_COUNTER_TAIL_BYTES)
-                && best.is_none_or(|(_, _, current_len)| run_len > current_len)
+            if run.rows >= 2
+                && bytes.len() - run.end <= MAX_COUNTER_TAIL_BYTES
+                && best.is_none_or(|(_, longest)| run.rows >= longest.rows)
             {
-                best = Some((run_start, run_end, run_len));
+                best = Some((at, run));
             }
         }
-        let (start, end, _) = best?;
+        let (start, Run { end, .. }) = best?;
         let first = StateCounter::read(bytes, start, base_offset)?;
         let second_at = start.checked_add(first.byte_len())?;
         let second = StateCounter::read(bytes, second_at, base_offset)?;
@@ -179,45 +166,38 @@ impl StateCounterMap {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn operation_state_counter_map_anchors_to_the_longest_bounded_suffix() {
-        let mut bytes = vec![0x41, 0x83, 0x20, 0x3f];
-        bytes.extend([
-            0x05, 0x01, 0x90, 0x12, 0x34, 0x56, 0x57, 0x4e, 0x05, 0x02, 0xa3, 0x1f, 0x85, 0x2a,
-            0x2b, 0x4e, 0x05, 0x01, 0x7d, 0x63, 0x63, 0x4e,
-        ]);
-        bytes.extend([
-            0xb8, 0x6e, 0x58, 0x81, 0xd8, 0xb9, 0x96, 0x62, 0xdf, 0x59, 0xb8, 0x59, 0xc0, 0xd1,
-            0xf1, 0xed,
-        ]);
-
-        let map = crate::om::state_counter::StateCounterMap::read(&bytes, 1000)
-            .expect("counter-map suffix");
-        assert_eq!(map.offset(), 1004);
-        let rows: Vec<_> = map.into_rows().collect();
-        assert_eq!(rows.len(), 3);
-        let end_offset = rows[2].offset() + rows[2].byte_len();
-        assert_eq!(end_offset, 1004 + 8 + 8 + 6);
-        assert_eq!(bytes.len() - (end_offset - 1000), 16);
-        assert_eq!(u8::from(rows[0].kind()), 1);
-        assert_eq!(Some(rows[0].object().value()), Some(0x1234));
-        assert_eq!(rows[0].introduced(), 0x56);
-        assert_eq!(rows[0].modified(), 0x57);
-        assert_eq!(u8::from(rows[1].kind()), 2);
-        assert_eq!(Some(rows[1].object().value()), Some(0x31f85));
-        assert_eq!(rows[1].introduced(), 0x2a);
-        assert_eq!(rows[1].modified(), 0x2b);
-        assert_eq!(rows[2].object().raw().len(), 1);
-    }
-
-    #[test]
-    fn operation_state_counter_map_rejects_a_short_non_suffix_lane() {
-        let bytes = [
-            0x05, 0x01, 0x12, 0x34, 0x56, 0x4e, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-            0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99,
-        ];
-        assert!(crate::om::state_counter::StateCounterMap::read(&bytes, 0).is_none());
+    fn a_row_shape_inside_a_row_does_not_break_the_counter_map() {
+        let rows = |bytes: &[u8]| {
+            crate::om::state_counter::StateCounterMap::read(bytes, 0)
+                .expect("counter-map suffix")
+                .into_rows()
+                .map(|row| {
+                    (
+                        row.offset(),
+                        row.object().value(),
+                        row.introduced(),
+                        row.modified(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&[
+                0x05, 0x01, 0x4d, 0x05, 0x01, 0x4e, 0x05, 0x01, 0x4e, 0x01, 0x01, 0x4e, 0x05, 0x01,
+                0x4f, 0x01, 0x01, 0x4e,
+            ]),
+            [(0, 0x4d, 5, 1), (6, 0x4e, 1, 1), (12, 0x4f, 1, 1)]
+        );
+        assert_eq!(
+            rows(&[
+                0x05, 0x02, 0x90, 0x4e, 0x04, 0x01, 0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x05, 0x01,
+                0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x06, 0x01, 0x90, 0x4e,
+            ]),
+            [
+                (0, 0x4e04, 1, 0x90),
+                (8, 0x4e05, 1, 0x90),
+                (16, 0x4e06, 1, 0x90)
+            ]
+        );
     }
 }

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only decoder for `SolidWorks` `eDrawings` part (`.eprt`) and assembly
-//! (`.easm`) packages.
+//! Read-only decoder for `SolidWorks` `eDrawings` part (`.eprt`), assembly
+//! (`.easm`), and drawing (`.edrw`) packages and bare HSF model streams.
 //!
-//! An `eDrawings` package is a ZIP archive whose `eModel` member contains a
-//! HOOPS Stream Format (HSF) stream: a header comment line, wrapper records,
-//! and a zlib-compressed body. [`EdrawingsCodec`] implements
-//! [`cadmpeg_ir::codec::Codec`], detecting packages by `eModel` and classifying
-//! the dialect from the stream version in the header comment.
+//! An `eDrawings` package is a ZIP archive (plain or preceded by a 92-byte
+//! archive prefix) whose `eModel` member contains a HOOPS Stream Format (HSF)
+//! stream: a header comment line, wrapper records, and zlib-compressed body
+//! blocks. [`EdrawingsCodec`] implements [`cadmpeg_ir::codec::Codec`],
+//! detecting packages by `eModel` and bare streams by the HSF header comment,
+//! and classifying the dialect from the stream version in the header comment.
 //!
 //! Because HSF streams carry display meshes only, each body decodes into a
 //! faceted B-rep with planar faces and straight edges, reporting
@@ -15,7 +16,7 @@
 //! and an occurrence tree with absolute placements in millimetres.
 //!
 //! <!-- generated: capability edrawings -->
-//! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-edrawings-eprt-and-easm)).
+//! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw)).
 //! <!-- /generated: capability edrawings -->
 //!
 //! # Inspect
@@ -40,6 +41,7 @@
 mod decode;
 mod detect;
 mod dialect;
+mod header;
 mod hsf;
 mod ids;
 mod inspect;
@@ -58,7 +60,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::ContainerSummary;
 
-/// Codec for eDrawings `.eprt` and `.easm` packages.
+/// Codec for eDrawings `.eprt`, `.easm`, and `.edrw` packages and bare HSF streams.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EdrawingsCodec;
 
@@ -71,6 +73,10 @@ impl CodecBackend for EdrawingsCodec {
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
         detect::confidence(ctx, prefix.window())
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| package::is_model_name(name))
     }
 
     fn inspect_impl(

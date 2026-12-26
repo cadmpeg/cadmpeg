@@ -30,6 +30,7 @@ use crate::units::{FiniteVector, NonzeroVector};
 
 pub mod display;
 pub mod modifiers;
+pub mod stated;
 pub mod zones;
 
 use display::{LineDirections, NumberFormat};
@@ -625,6 +626,17 @@ pub struct LimitsAndFits {
     pub source: Option<FitStandard>,
 }
 
+impl LimitsAndFits {
+    /// Whether the fundamental deviation holds capital letters only.
+    #[must_use]
+    pub fn is_in_capitals(&self) -> bool {
+        self.form_variance
+            .as_str()
+            .bytes()
+            .all(|letter| letter.is_ascii_uppercase())
+    }
+}
+
 /// The feature a limits-and-fits designation applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -888,7 +900,6 @@ pub enum PresentationForm {
 /// How a dimension is drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-// `DimensionDisplay` is already the parameter display enum's schema name.
 #[cfg_attr(feature = "schema", schemars(rename = "PmiDimensionDisplay"))]
 #[serde(deny_unknown_fields)]
 pub struct DimensionDisplay {
@@ -1247,6 +1258,12 @@ pub enum PmiDefinition {
     },
     /// Size or location dimension with optional plus/minus limits.
     Dimension(PmiDimension),
+    /// A requirement that the source states as text.
+    Note {
+        /// The text as the source states it, lines separated by LF. It is not
+        /// empty.
+        text: String,
+    },
     /// Graphical annotation retained independently of semantic PMI.
     Presentation(Presentation),
 }
@@ -1326,7 +1343,6 @@ impl PmiAnnotation {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_magnitude, PmiMagnitude, "magnitude");
 cadmpeg_core::named_optional_field!(deserialize_defined_unit, PmiValue, "defined_unit");
 cadmpeg_core::named_optional_field!(

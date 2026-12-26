@@ -14,9 +14,6 @@ use cadmpeg_ir::pmi::{DatumTargetForm, Movable, PmiDefinition};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
 
-/// A box with the corner (10, 10, 10), and the datum target #1061 of the
-/// datum #1060 at (4, 5, 10). Its feature is the aspect #1001 of the face on
-/// z = 10 where `related` says so.
 fn decode(related: bool, records: &str) -> DecodeResult {
     let part = part(&[PartBody::Solid {
         min: [0.0; 3],
@@ -53,7 +50,6 @@ fn decode(related: bool, records: &str) -> DecodeResult {
     result
 }
 
-/// The datum target #1061 of form `description` with the parameters `items`.
 fn target(description: &str, items: &str) -> String {
     format!(
         "#1061=PLACED_DATUM_TARGET_FEATURE('','{description}',#7,.T.,'1');

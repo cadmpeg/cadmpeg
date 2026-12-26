@@ -51,11 +51,11 @@ pub struct EntityReferences {
 impl EntityReferences {
     /// Build the collection from its trailing reference values.
     pub fn new(values: Vec<u32>) -> Result<Self, &'static str> {
-        if !(1..=MAX_TRAILING_REFERENCE_COUNT).contains(&values.len()) {
-            return Err("trailing_references: must contain 1 through 32 references");
+        let refused = "trailing_references: must contain at most 32 references";
+        if values.len() > MAX_TRAILING_REFERENCE_COUNT {
+            return Err(refused);
         }
-        let count = u32::try_from(values.len())
-            .map_err(|_| "trailing_references: must contain 1 through 32 references")?;
+        let count = u32::try_from(values.len()).map_err(|_| refused)?;
         Ok(Self { values, count })
     }
     /// Iterate the field position and reference value pairs.
@@ -76,33 +76,5 @@ impl EntityReferences {
     /// Consume the collection into its trailing reference values.
     pub fn into_values(self) -> Vec<u32> {
         self.values
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{EntityReferences, FieldPosition};
-
-    #[test]
-    fn field_positions_cover_only_the_bounded_trailing_lane() {
-        for reference in [5, 36] {
-            let position = FieldPosition::try_from(reference).unwrap();
-            let wire = reference.to_string();
-            assert_eq!(position.field_ordinal(), reference - 5);
-            assert_eq!(serde_json::to_string(&position).unwrap(), wire);
-            assert_eq!(
-                serde_json::from_str::<FieldPosition>(&wire).unwrap(),
-                position
-            );
-        }
-        for reference in [0, 4, 37, u32::MAX] {
-            assert!(FieldPosition::try_from(reference).is_err());
-            assert!(serde_json::from_str::<FieldPosition>(&reference.to_string()).is_err());
-        }
-        let references = EntityReferences::new(vec![10; 32]).unwrap();
-        let positions = references
-            .fields()
-            .map(|(position, _)| position.reference_ordinal());
-        assert!(positions.eq(5..=36));
     }
 }

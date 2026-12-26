@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use super::caches::{first_places, parameter_levels, settle, Attempt};
-use super::eval::{cache_value, evaluate_tree, kind_value};
+use super::eval::{cache_value, evaluate, kind_value};
 use super::history::{Context, Currents, Dependents, History};
 use super::resolve::ParameterRecords;
 use super::wire::{record_reads, rewrite, Reads};
@@ -40,15 +40,12 @@ use crate::CadIr;
 #[cfg(test)]
 mod tests;
 
-/// The operations of each setup in machining order, and the setup of each
-/// operation: a step of the setup, or an input of a modifier in it.
 #[derive(Default)]
 struct Order {
     steps: BTreeMap<SetupId, Vec<OperationId>>,
     setup_of: BTreeMap<OperationId, SetupId>,
 }
 
-/// The first record of each id in `records`.
 fn first_by_id<'a, K: Eq + Hash, T>(
     records: &'a [T],
     id: impl Fn(&'a T) -> &'a K,
@@ -60,7 +57,6 @@ fn first_by_id<'a, K: Eq + Hash, T>(
     found
 }
 
-/// The records that an operation machines with, by id.
 struct Machining<'a> {
     operations: HashMap<&'a OperationId, &'a Operation>,
     presets: HashMap<&'a PresetId, &'a Preset>,
@@ -68,9 +64,6 @@ struct Machining<'a> {
 }
 
 impl Machining<'_> {
-    /// The ids of the records an operation machines with: the operation, its
-    /// tooling, its machining features, its groups and their parents, and
-    /// its setup.
     fn records_of(&self, operation: &OperationId, setup: Option<&SetupId>) -> BTreeSet<String> {
         let mut found = BTreeSet::from([operation.as_str().to_owned()]);
         if let Some(setup) = setup {
@@ -141,8 +134,6 @@ impl Order {
     }
 }
 
-/// Whether a wire object is a `Choice` that names one of `dirty` among its
-/// `parameters`.
 fn selects(object: &serde_json::Map<String, serde_json::Value>, dirty: &BTreeSet<String>) -> bool {
     let only_choice_keys = object
         .keys()
@@ -158,8 +149,6 @@ fn selects(object: &serde_json::Map<String, serde_json::Value>, dirty: &BTreeSet
             })
 }
 
-/// Removes the `value` of every `Choice` that names one of `dirty`, and
-/// reports whether it removed one.
 fn clear_choice_values(value: &mut serde_json::Value, dirty: &BTreeSet<String>) -> bool {
     let mut changed = false;
     let mut stack = vec![value];
@@ -179,8 +168,6 @@ fn clear_choice_values(value: &mut serde_json::Value, dirty: &BTreeSet<String>) 
 }
 
 impl CadIr {
-    /// Marks and refreshes what the process and PMI records hold that
-    /// depends on an edit's dependents.
     pub(super) fn refresh_process(
         &mut self,
         history: &History,
@@ -204,8 +191,6 @@ impl CadIr {
         self.mark_process_stale(history, currents, dependents, &named)
     }
 
-    /// Clears the `Cell` and `Unchecked` deviations of every PMI dimension
-    /// whose nominal binds a parameter of `dependents` (D58).
     fn clear_bound_fits(&mut self, dependents: &Dependents) {
         for annotation in &mut self.model.pmi {
             let PmiDefinition::Dimension(dimension) = &mut annotation.definition else {
@@ -231,8 +216,6 @@ impl CadIr {
         }
     }
 
-    /// The process parameters whose definition names a design parameter of
-    /// `design`, or a process parameter that does, transitively.
     fn dirty_process_parameters(
         &self,
         history: &History,
@@ -287,7 +270,7 @@ impl CadIr {
                     return Attempt::Done(None);
                 };
                 let mut blocked = None;
-                let result = evaluate_tree(node, &mut |reference: &ParamRef| match reference {
+                let result = evaluate(node, &mut |reference: &ParamRef| match reference {
                     ParamRef::Process(target) if pending.contains(target) => {
                         blocked = Some(target.clone());
                         None
@@ -352,8 +335,6 @@ impl CadIr {
         all(&mut process.programs, named)
     }
 
-    /// What every process record and the parameters it owns read, keyed by
-    /// the record's id.
     fn process_reads(&self, history: &History) -> Result<BTreeMap<String, Vec<Reads>>, EditError> {
         let is_container = |id: &str| history.members(id).is_some();
         let mut found: BTreeMap<String, Vec<Reads>> = BTreeMap::new();

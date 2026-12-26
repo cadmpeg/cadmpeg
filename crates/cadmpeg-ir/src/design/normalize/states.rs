@@ -17,13 +17,16 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::CodecError;
+
 use crate::declared_measures::DeclaredTarget;
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::edit::effective::PathResolver;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::ConfigurationId;
 use crate::design::ids::ContainerId;
-use crate::design::refs::{Evaluated, Member, Position, StateRef};
+use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
 use crate::ids::ProductDefinitionId;
@@ -32,21 +35,14 @@ use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
 use crate::references::InstanceTarget;
+use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use crate::tessellation::Tessellation;
 
-/// What the position and target rules read of the design, gathered before
-/// any record changes.
 #[derive(Debug, Default)]
 pub(crate) struct States {
-    /// The position each ordered container's `After(Container(c))` names,
-    /// by the container's id.
     rollbacks: BTreeMap<String, Position>,
-    /// The scope that holds each member, by its definition's id.
     scopes: BTreeMap<Member, String>,
-    /// The active configuration of each scope and the positions of its
-    /// current states, in their one spelling.
     current: BTreeMap<String, (Option<ConfigurationId>, Vec<Position>)>,
-    /// Whether every arrangement that a scope or a configuration puts in
-    /// force is an arrangement of that scope.
     arrangements_resolve: bool,
 }
 
@@ -120,7 +116,6 @@ macro_rules! instance_targets {
     }};
 }
 
-/// Visits every instance target of `model` (see [`instance_targets`]).
 pub(crate) fn each_target(
     model: &Model,
     visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
@@ -129,7 +124,6 @@ pub(crate) fn each_target(
     instance_targets!(model, visit, definition_targets, layer_items);
 }
 
-/// Visits every instance target of `model`, its `state` mutably.
 pub(crate) fn each_target_state_mut(
     model: &mut Model,
     visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
@@ -150,11 +144,6 @@ impl<F: FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>)> TargetWrite
     fn visit<E>(&mut self, owner: &str, target: &mut InstanceTarget<E>) {
         (self.0)(owner, target.path.as_ref(), &mut target.state);
     }
-}
-
-struct TargetEntityWriter<F> {
-    visit: F,
-    error: Option<serde_json::Error>,
 }
 
 struct TargetEntityReader<F> {
@@ -186,35 +175,129 @@ pub(crate) fn each_target_entity(
         None => Ok(()),
     }
 }
-impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>)>
-    TargetEntityWriter<F>
-{
-    fn visit<E: serde::Serialize>(&mut self, owner: &str, target: &mut InstanceTarget<E>) {
-        if self.error.is_some() {
-            return;
+
+struct TargetPlacer<'c, F> {
+    ctx: &'c DecodeContext<'c>,
+    held: F,
+    result: Result<(), CodecError>,
+}
+
+impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> TargetPlacer<'_, F> {
+    fn visit<E: RewriteIdentities + Clone>(&mut self, _: &str, target: &mut InstanceTarget<E>) {
+        if self.result.is_ok() && target.state.is_none() {
+            self.result = self.place(target);
         }
-        match crate::hash::finite_json::to_json_value(&target.entity) {
-            Ok(entity) => (self.visit)(owner, &entity, target.path.as_ref(), &mut target.state),
-            Err(error) => self.error = Some(error),
+    }
+
+    fn place<E: RewriteIdentities + Clone>(
+        &self,
+        target: &mut InstanceTarget<E>,
+    ) -> Result<(), CodecError> {
+        let path = target.path.as_ref();
+        let mut state = None;
+        let mut alike = true;
+        let mut renamed = false;
+        target
+            .entity
+            .visit_identity_references(self.ctx, &mut |id| {
+                let held = (self.held)(path, id);
+                renamed |= held.is_some_and(|held| held.id.is_some());
+                let held = held.map(|held| held.state);
+                alike &= held.is_some() && (state.is_none() || state == held);
+                state = held;
+                Ok(())
+            })?;
+        let Some(state) = state.filter(|_| alike) else {
+            return Ok(());
+        };
+        if renamed {
+            target.entity = rename(self.ctx, target.entity.clone(), |id| (self.held)(path, id))?;
         }
+        target.state = Some(state.clone());
+        Ok(())
     }
 }
 
-pub(crate) fn each_target_entity_mut(
+/// `record` with the id in its state on each record that it names.
+fn rename<'s, E: RewriteIdentities>(
+    ctx: &DecodeContext<'_>,
+    record: E,
+    held: impl Fn(&str) -> Option<InState<'s>>,
+) -> Result<E, CodecError> {
+    let mut map = IdentityMap::new(|id| {
+        let renamed = held(id).and_then(|held| held.id);
+        Ok(renamed.unwrap_or(id).to_owned())
+    });
+    let record = record.rewrite_identities(ctx, &mut map)?;
+    map.finish()?;
+    Ok(record)
+}
+
+/// Names the state that holds it on each instance target and each
+/// tessellation of `model` that names no state (§8), and the id there of
+/// each record that the target or the tessellation names. `held` gives them
+/// for the path of a target and the id of a record it names; a target
+/// stays as it is where its records have no state or several. A tessellation
+/// goes with its own id, else with the body it displays, and a target on it
+/// goes with the tessellation.
+pub(crate) fn place_in_states<'s>(
     model: &mut Model,
-    visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>),
-) -> Result<(), serde_json::Error> {
-    let mut visit = TargetEntityWriter { visit, error: None };
+    held: impl Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>,
+) -> Result<(), CodecError> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+    let mut meshes = HashMap::new();
+    let place = |mut mesh: Tessellation| {
+        let of = || held(None, mesh.of.body()?.as_str());
+        let placed = held(None, mesh.id.as_str()).or_else(of);
+        let Some(InState { state, .. }) = placed.filter(|_| mesh.state.is_none()) else {
+            return Ok(mesh);
+        };
+        mesh = rename(&ctx, mesh, |id| held(None, id))?;
+        mesh.state = Some(state.clone());
+        meshes.insert(mesh.id.as_str().to_owned(), InState { state, id: None });
+        Ok(mesh)
+    };
+    model.tessellations = std::mem::take(&mut model.tessellations)
+        .into_iter()
+        .map(place)
+        .collect::<Result<_, CodecError>>()?;
+    let mut visit = TargetPlacer {
+        ctx: &ctx,
+        held: |path: Option<&OccurrencePath>, id: &str| {
+            held(path, id).or_else(|| match path {
+                None => meshes.get(id).copied(),
+                Some(_) => None,
+            })
+        },
+        result: Ok(()),
+    };
     instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
-    match visit.error {
-        Some(error) => Err(error),
-        None => Ok(()),
+    visit.result
+}
+
+impl CadIr {
+    /// Names, on each instance target and each tessellation of the model
+    /// that names no state, the state and the ids that `held` gives for the
+    /// ids of the records it names (§8): for a decoder that moves those
+    /// records out of the current geometry. A target with a path stays as it
+    /// is, since the instance there selects its configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error where a target cannot be read.
+    pub fn place_targets_in_states<'s>(
+        &mut self,
+        held: impl Fn(&str) -> Option<InState<'s>>,
+    ) -> Result<(), CodecError> {
+        place_in_states(&mut self.model, |path, id| match path {
+            None => held(id),
+            Some(_) => None,
+        })
     }
 }
 
-/// The instance targets a PMI definition holds: a datum target's basis, the
-/// steps of a curve-length path, and the boundaries and end of each
-/// tolerance-zone projection.
 fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarget>> {
     match definition {
         PmiDefinition::DatumTarget { basis, .. } => basis.iter().collect(),
@@ -229,11 +312,11 @@ fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarg
         },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
+        | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => Vec::new(),
     }
 }
 
-/// [`definition_targets`], borrowed mutably.
 fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTarget<PmiTarget>> {
     match definition {
         PmiDefinition::DatumTarget { basis, .. } => basis.iter_mut().collect(),
@@ -248,11 +331,11 @@ fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTa
         },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
+        | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => Vec::new(),
     }
 }
 
-/// Visits each item of `layer` with the layer's id.
 fn layer_items(
     layer: &PresentationLayer,
     mut visit: impl FnMut(&str, &InstanceTarget<PresentationItem>),
@@ -262,7 +345,6 @@ fn layer_items(
     }
 }
 
-/// [`layer_items`], borrowed mutably.
 fn layer_items_mut(
     layer: &mut PresentationLayer,
     mut visit: impl FnMut(&str, &mut InstanceTarget<PresentationItem>),
@@ -271,7 +353,6 @@ fn layer_items_mut(
     layer.each_item_mut(|item| visit(owner.as_str(), item));
 }
 
-/// What `state: None` reaches for an instance target of one document.
 pub(crate) struct Reach<'a> {
     states: &'a States,
     ir: &'a CadIr,
@@ -323,12 +404,6 @@ impl<'a> Reach<'a> {
         }
     }
 
-    /// Whether the instance at `path` shows `configuration` of scope
-    /// `holder`, where the document establishes what it shows: every
-    /// arrangement put in force resolves, the path resolves as
-    /// [`PathResolver::selected`] states, and the prototype in force at its
-    /// last occurrence is `holder`'s definition, or a definition that
-    /// `holder`'s scope spans and that has no scope of its own.
     fn shows(
         &self,
         path: &OccurrencePath,
@@ -347,7 +422,6 @@ impl<'a> Reach<'a> {
             && selected.configuration.as_ref() == configuration
     }
 
-    /// Whether the scope of `scope` spans `definition`.
     fn spans(&self, scope: &ProductDefinitionId, definition: &ProductDefinitionId) -> bool {
         self.spans
             .borrow_mut()
@@ -374,7 +448,8 @@ impl States {
             .containers
             .iter()
             .filter_map(|container| {
-                rollback_position(container)
+                container
+                    .rollback_position()
                     .map(|position| (container.id().as_str().to_owned(), position))
             })
             .collect();
@@ -453,7 +528,6 @@ impl States {
         states
     }
 
-    /// Spells a position through its member.
     fn position(&self, position: &mut Position) {
         if let Position::After(Member::Container(container)) = position {
             if let Some(rollback) = self.rollbacks.get(container.as_str()) {
@@ -468,8 +542,6 @@ impl States {
         }
     }
 
-    /// Spells every evaluation's `of`, every state base, and every current
-    /// state's position through its member.
     pub(super) fn normalize_design(&self, design: &mut Design) {
         for evaluation in &mut design.evaluations {
             if let Evaluated::State(position) = &mut evaluation.of {
@@ -488,8 +560,6 @@ impl States {
         }
     }
 
-    /// Spells the design state base of every process state through its
-    /// member.
     pub(super) fn normalize_process(&self, process: &mut Process) {
         for state in &mut process.states {
             if let Some(content) = &mut state.content {
@@ -500,9 +570,6 @@ impl States {
         }
     }
 
-    /// Spells every `StateRef` of the model records through its member, and
-    /// clears each instance target's `state` that `state: None` reaches
-    /// (see [`Reach::reached`]).
     pub(super) fn normalize_model(&self, ir: &mut CadIr) {
         if self.rollbacks.is_empty() && self.current.is_empty() {
             return;
@@ -541,39 +608,4 @@ impl States {
             }
         });
     }
-}
-
-/// The position an ordered container's `After(Container(c))` names: the
-/// state entering the member at its rollback position, which is `After` the
-/// nearest member before it that is a feature, or `Start(c)` where no feature
-/// of `c` precedes it (§5.3). A member that is a container is passed over:
-/// the state leaving it is the state entering it. `None` for an unordered
-/// container, for an unstated rollback, whose one spelling is
-/// `After(Container(c))` itself, and for a rollback that names no member of
-/// its container.
-fn rollback_position(container: &Container) -> Option<Position> {
-    let Container::Ordered {
-        id,
-        members,
-        rollback,
-        ..
-    } = container
-    else {
-        return None;
-    };
-    let at = match rollback {
-        None => return None,
-        Some(Rollback::End) => members.len(),
-        Some(Rollback::Before(member)) => members.iter().position(|listed| listed == member)?,
-    };
-    Some(
-        members[..at]
-            .iter()
-            .rev()
-            .find(|member| matches!(member, Member::Feature(_)))
-            .map_or_else(
-                || Position::Start(id.clone()),
-                |feature| Position::After(feature.clone()),
-            ),
-    )
 }

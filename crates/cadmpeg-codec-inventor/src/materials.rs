@@ -1,151 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Protein appearance catalog projection without inferred topology bindings.
 
-use std::collections::{BTreeMap, HashMap};
-
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::ids::AppearanceId;
-use cadmpeg_ir::topology::Color;
-use cadmpeg_protein::appearance::{
-    is_physical_schema, neutral_property_name, texture_asset, TextureAssetResult,
-};
+use cadmpeg_protein::appearance::{appearance_catalog, AppearanceCatalog};
 
 use crate::protein::ProteinInstanceRecords;
-
-const NO_ASSET_LIB_ID: &str = "00000000-0000-0000-0000-000000000000";
-
-pub(crate) struct MaterialCatalog {
-    pub(crate) appearances: Vec<Appearance>,
-    pub(crate) duplicate_guids: Vec<String>,
-    pub(crate) untyped_distance_properties: usize,
-}
 
 pub(crate) fn project_catalog(
     ctx: &DecodeContext<'_>,
     instances: &[ProteinInstanceRecords],
     admitted_entities: &mut u64,
-) -> Result<MaterialCatalog, CodecError> {
+) -> Result<AppearanceCatalog, CodecError> {
     let records = instances
         .iter()
-        .flat_map(|instance| instance.records.iter())
-        .collect::<Vec<_>>();
-    let mut guid_counts: HashMap<&str, usize> = HashMap::new();
-    for record in &records {
-        let guid = record.guid.as_str();
-        match guid_counts.entry(guid) {
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                *entry.get_mut() = entry
-                    .get()
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::Malformed("Protein GUID count overflows".into()))?;
-            }
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(1_usize);
-            }
-        }
-    }
-    let mut duplicate_guids = Vec::new();
-    for (guid, count) in &guid_counts {
-        if *count > 1 {
-            duplicate_guids.push((*guid).to_owned());
-        }
-    }
-    duplicate_guids.sort_by(Ord::cmp);
-
-    let mut textures = BTreeMap::new();
-    let mut untyped_distance_properties = 0_usize;
-    for record in records
-        .iter()
-        .filter(|record| guid_counts.get(record.guid.as_str()) == Some(&1))
-    {
-        let texture = match texture_asset(ctx, record)? {
-            TextureAssetResult::NotTexture => continue,
-            TextureAssetResult::UnknownDistanceUnit { count } => {
-                untyped_distance_properties = untyped_distance_properties
-                    .checked_add(count)
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::Malformed(
-                            "untyped material distance count overflows".into(),
-                        )
-                    })?;
-                continue;
-            }
-            TextureAssetResult::Usable(texture) => *texture,
-        };
-        textures.insert(texture.asset_guid.clone(), texture);
-    }
-    let mut appearances = Vec::new();
-    for (instance_ordinal, instance) in instances.iter().enumerate() {
-        for record in &instance.records {
-            if matches!(
-                record.schema.as_str(),
-                "UnifiedBitmapSchema" | "BumpMapSchema"
-            ) {
-                continue;
-            }
-            let mut properties = BTreeMap::new();
-            let mut connected = Vec::new();
-            for (id, property) in &record.properties {
-                if let Some(value) = property
-                    .value()
-                    .and_then(cadmpeg_protein::property::PropertyValue::float_value)
-                {
-                    properties.insert(neutral_property_name(id).to_owned(), value);
-                }
-                for guid in property.connections() {
-                    if let Some(texture) = textures.get(guid) {
-                        connected.push(texture.to_ref(ctx, id)?);
-                    }
-                }
-            }
-            connected.sort_by(|left, right| {
-                left.slot
-                    .cmp(&right.slot)
-                    .then_with(|| left.asset_guid.cmp(&right.asset_guid))
-            });
-            let base_color = [
-                "generic_diffuse",
-                "opaque_albedo",
-                "surface_albedo",
-                "common_Tint_color",
-            ]
-            .into_iter()
-            .find_map(|id| color_property(record, id));
-            let next_entity = admitted_entities
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("Inventor entity count overflows".into()))?;
-            ctx.admit_entities(
-                next_entity,
-                admitted_entities,
-                "Inventor neutral appearance",
-            )?;
-            appearances.push(Appearance {
-                id: appearance_id(instance_ordinal, record.ordinal),
-                name: Some(record.base.clone()),
-                asset_guid: Some(record.guid.clone()),
-                library_id: library_id(&record.asset_lib_id),
-                visual_guid: (!is_physical_schema(&record.schema)).then(|| record.guid.clone()),
-                physical_token: None,
-                schema: Some(record.schema.clone()),
-                category: None,
-                base_color,
-                properties: cadmpeg_core::text::named_entries(
-                    format_args!(
-                        "inventor:protein:appearance#{instance_ordinal}-{}",
-                        record.ordinal
-                    ),
-                    properties,
-                )?,
-                textures: connected,
-            });
-        }
-    }
-    Ok(MaterialCatalog {
-        appearances,
-        duplicate_guids,
-        untyped_distance_properties,
+        .enumerate()
+        .flat_map(|(ordinal, instance)| {
+            instance.records.iter().map(move |record| (ordinal, record))
+        });
+    appearance_catalog(records, |instance, record| {
+        let next_entity = admitted_entities
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("Inventor entity count overflows".into()))?;
+        ctx.admit_entities(
+            next_entity,
+            admitted_entities,
+            "Inventor neutral appearance",
+        )?;
+        Ok(appearance_id(instance, record.ordinal))
     })
 }
 
@@ -157,54 +40,19 @@ fn appearance_id(instance_ordinal: usize, record_ordinal: u64) -> AppearanceId {
     AppearanceId::compose(&namespace, key)
 }
 
-fn library_id(value: &str) -> Option<String> {
-    (!value.is_empty() && value != NO_ASSET_LIB_ID).then(|| value.to_owned())
-}
-
-fn color_property(record: &cadmpeg_protein::DecodedRecord, id: &str) -> Option<Color> {
-    let cadmpeg_protein::property::PropertyValue::Color([r, g, b, a]) =
-        record
-            .properties
-            .get(id)
-            .and_then(|property| property.value())?
-    else {
-        return None;
-    };
-    let components = [r.get(), g.get(), b.get(), a.get()].map(|value| {
-        if (0.0..=1.0).contains(&value) {
-            cadmpeg_core::convert::f32_from_f64(value)
-                .and_then(cadmpeg_ir::scalar::UnitBinary32::new)
-        } else {
-            None
-        }
-    });
-    let [Some(r), Some(g), Some(b), Some(a)] = components else {
-        return None;
-    };
-    Some(Color::from_unit_binary32([r, g, b, a]))
-}
-
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_protein::property::{DecodedProperty, PropertyValue};
     use cadmpeg_protein::DecodedRecord;
 
-    use super::{appearance_id, project_catalog};
+    use super::project_catalog;
     use crate::protein::ProteinInstanceRecords;
     use std::collections::BTreeMap;
 
-    #[test]
-    fn appearance_identity_names_instance_and_record() {
-        assert_eq!(
-            appearance_id(0, 1).as_str(),
-            "inventor:protein:appearance#0-1"
-        );
-    }
-
     fn project_fixture(
         instances: &[ProteinInstanceRecords],
-    ) -> Result<super::MaterialCatalog, cadmpeg_core::CodecError> {
+    ) -> Result<super::AppearanceCatalog, cadmpeg_core::CodecError> {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())?;
         let mut admitted_entities = 0;
@@ -278,65 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn protein_color_admits_source_range_before_binary32_narrowing() {
-        let mut record = one_connected_texture()[0].records[0].clone();
-        assert_eq!(
-            super::color_property(&record, "generic_diffuse"),
-            cadmpeg_ir::topology::Color::new(0.0, 0.25, 1.0, 1.0)
-        );
-        for invalid in [1.0 + f64::EPSILON, -f64::EPSILON, f64::NAN, f64::INFINITY] {
-            let Some(invalid_component) = cadmpeg_ir::scalar::FiniteReal::new(invalid) else {
-                assert!(
-                    !invalid.is_finite(),
-                    "non-finite source is refused before a color can exist"
-                );
-                continue;
-            };
-            let property = record
-                .properties
-                .get_mut("generic_diffuse")
-                .expect("color property");
-            let cadmpeg_protein::property::PropertyContent::Value { value, .. } =
-                &mut property.content
-            else {
-                panic!("color value property");
-            };
-            *value = PropertyValue::Color([
-                invalid_component,
-                cadmpeg_ir::scalar::FiniteReal::new(0.25).expect("finite"),
-                cadmpeg_ir::scalar::FiniteReal::ONE,
-                cadmpeg_ir::scalar::FiniteReal::ONE,
-            ]);
-            assert!(super::color_property(&record, "generic_diffuse").is_none());
-        }
-    }
-
-    #[test]
-    fn inventor_connection_projects_its_texture() {
-        let instances = one_connected_texture();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the connected appearance")
-                .appearances[0]
-                .textures
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn inventor_property_map_projects_one_appearance() {
-        let instances = one_float_appearance();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the appearance")
-                .appearances
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn inventor_appearance_entity_refuses_before_creation() {
         let instances = one_float_appearance();
         let arena = DecodeArena::new();
@@ -359,8 +148,6 @@ mod tests {
         );
     }
 
-    /// A blue generic appearance whose diffuse color connects the texture
-    /// `texture_guid`.
     fn diffuse_record(texture_guid: &str) -> DecodedRecord {
         DecodedRecord {
             ordinal: 0,
@@ -387,18 +174,27 @@ mod tests {
     #[test]
     fn catalog_projects_assets_and_refuses_ambiguous_texture_guids() {
         let color = diffuse_record("duplicate-texture");
-        let texture = || DecodedRecord {
+        let texture = |path: &str| DecodedRecord {
             ordinal: 1,
             logical_offset: 0,
             schema: "UnifiedBitmapSchema".into(),
             guid: "duplicate-texture".into(),
             base: "Texture".into(),
             asset_lib_id: String::new(),
-            properties: BTreeMap::new(),
+            properties: BTreeMap::from([(
+                "unifiedbitmap_Bitmap".into(),
+                DecodedProperty {
+                    value_offset: 0,
+                    content: cadmpeg_protein::property::PropertyContent::Value {
+                        value: PropertyValue::TextureUri(vec![path.into()]),
+                        connections: Vec::new(),
+                    },
+                },
+            )]),
         };
         let instances = [ProteinInstanceRecords {
             entry_name: "AssetData/InstanceProperties.bin".into(),
-            records: vec![color, texture(), texture()],
+            records: vec![color, texture("first.png"), texture("second.png")],
             rejected: Vec::new(),
         }];
         let catalog = project_fixture(&instances).expect("the fixture states named properties");
@@ -412,7 +208,21 @@ mod tests {
             1.0
         );
         assert!(catalog.appearances[0].textures.is_empty());
-        assert_eq!(catalog.duplicate_guids, ["duplicate-texture"]);
+        assert_eq!(catalog.ambiguous_textures, ["duplicate-texture"]);
+    }
+
+    #[test]
+    fn a_texture_that_two_library_instances_repeat_stays_connected() {
+        let [first] = one_connected_texture();
+        let [second] = one_connected_texture();
+        let catalog = project_fixture(&[first, second]).expect("project both instances");
+
+        assert_eq!(catalog.appearances.len(), 2);
+        assert!(catalog
+            .appearances
+            .iter()
+            .all(|look| look.textures.len() == 1));
+        assert!(catalog.ambiguous_textures.is_empty());
     }
 
     #[test]
@@ -446,7 +256,7 @@ mod tests {
             rejected: Vec::new(),
         }];
         let catalog = project_fixture(&instances).expect("catalog projects the valid appearance");
-        assert_eq!(catalog.untyped_distance_properties, 1);
+        assert_eq!(catalog.untyped_distances, 1);
         assert!(catalog.appearances[0].textures.is_empty());
     }
 }

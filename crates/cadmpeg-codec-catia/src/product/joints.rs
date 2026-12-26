@@ -7,11 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue, InputReference,
-    PlaneValue,
-};
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::construction::{AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -21,8 +17,6 @@ use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef, Witness,
@@ -41,8 +35,6 @@ use super::structure::Structure;
 use crate::families::named_carrier::NamedCarrier;
 use crate::wire::stored_identity::StoredIdentity;
 
-/// Write the constraints of `structure` into the scope of the root definition.
-/// `definitions` holds the product definition of each stored definition.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -88,21 +80,18 @@ pub(super) fn emit(
     if features.is_empty() && grounded.is_empty() {
         return Ok(());
     }
-    let scope = scope(ctx, ir, root)?;
-    let occurrences = &mut ir.design.scopes[scope].occurrences;
+    let mut scopes = ir.design.scopes.iter();
+    if scopes.all(|scope| scope.definition != *root) {
+        ctx.charge_entities(1, "catia product design scope")?;
+    }
+    let occurrences = &mut ir.scope_entry(root).occurrences;
     for occurrence in grounded {
         ctx.charge_entities(1, "catia grounded occurrence")?;
-        occurrences
-            .entry(occurrence)
-            .or_insert_with(unstated)
-            .grounded = Some(true);
+        occurrences.entry(occurrence).or_default().grounded = Some(true);
     }
     for occurrence in flexible {
         ctx.charge_entities(1, "catia flexible occurrence")?;
-        occurrences
-            .entry(occurrence)
-            .or_insert_with(unstated)
-            .flexible = Some(true);
+        occurrences.entry(occurrence).or_default().flexible = Some(true);
     }
     if features.is_empty() {
         return Ok(());
@@ -112,57 +101,8 @@ pub(super) fn emit(
         &cadmpeg_ir::identity_namespace!("catia", "product", "container"),
         cadmpeg_ir::identity_key!("constraints"),
     ));
-    ir.design.containers.push(Container::Unordered {
-        name: None,
-        id: group.clone(),
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    ir.design.features.extend(features);
-    ir.design.scopes[scope].roots.push(group);
+    ir.add_scope_group(root, group, features);
     Ok(())
-}
-
-/// The index of the design scope of `definition`, stated here where the
-/// decode states none.
-fn scope(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    definition: &ProductDefinitionId,
-) -> Result<usize, CodecError> {
-    let stored = ir
-        .design
-        .scopes
-        .iter()
-        .position(|scope| scope.definition == *definition);
-    if let Some(index) = stored {
-        return Ok(index);
-    }
-    ctx.charge_entities(1, "catia product design scope")?;
-    ir.design.scopes.push(DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: crate::design_v11::unproduced_bodies(ir, definition, &BTreeSet::new()),
-        unstated: None,
-    });
-    Ok(ir.design.scopes.len() - 1)
-}
-
-fn unstated() -> OccurrenceDesign {
-    OccurrenceDesign {
-        configuration: None,
-        arrangements: Vec::new(),
-        grounded: None,
-        flexible: None,
-        parameters: BTreeMap::new(),
-    }
 }
 
 fn feature(
@@ -270,8 +210,6 @@ fn number(value: impl Into<i64>) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(value.into()))
 }
 
-/// The component at `path` fixed to the frame of the assembly, or to the
-/// component `within` that is the assembly at its place.
 fn held(within: &[Step], path: &[Step], reference: Attribute) -> Joint {
     let base = if within.is_empty() {
         JointConnector::Frame(Construction {
@@ -319,23 +257,10 @@ fn held(within: &[Step], path: &[Step], reference: Attribute) -> Joint {
     }
 }
 
-/// The selection of the component at `path`, or of nothing for a component
-/// that the constraint has lost.
 fn component(path: &[Step]) -> OrderedSelection {
-    let pick = (!path.is_empty()).then(|| Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(occurrence_path(path))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    });
-    selection(pick)
+    selection((!path.is_empty()).then(|| Picked::component(occurrence_path(path))))
 }
 
-/// The sense that the orientation number states between two elements. `sided`
-/// states that both are planes and that no outward normal is unknown.
 fn alignment(orientation: i32, sided: bool) -> Option<Alignment> {
     match orientation {
         1 if sided => Some(Alignment::Aligned),
@@ -355,42 +280,27 @@ fn connector(element: &Element) -> JointConnector {
     match carrier {
         NamedCarrier::Plane(plane) => {
             let normal = *plane.frame().axis();
-            JointConnector::Plane(construction(
+            JointConnector::Plane(Construction::on_pick(
+                None,
                 pick,
-                PlaneValue {
+                Some(PlaneValue {
                     origin: plane.origin(),
                     normal: if reversed { normal.negated() } else { normal },
                     x_axis: *plane.frame().reference(),
-                },
+                }),
             ))
         }
-        NamedCarrier::Line { origin, direction } => {
-            JointConnector::Axis(construction(pick, AxisValue { origin, direction }))
+        NamedCarrier::Line { origin, direction } => JointConnector::Axis(Construction::on_pick(
+            None,
+            pick,
+            Some(AxisValue { origin, direction }),
+        )),
+        NamedCarrier::Point(point) => {
+            JointConnector::Point(Construction::on_pick(None, pick, Some(point)))
         }
-        NamedCarrier::Point(point) => JointConnector::Point(construction(pick, point)),
     }
 }
 
-fn construction<K: ConstructionKind>(
-    pick: OrderedSelection,
-    resolved: K::Value,
-) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(pick)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(resolved),
-        resolved_in: BTreeMap::new(),
-    }
-}
-
-/// The selection of `element`, or of nothing where the constraint has lost it.
 fn picked(element: &Element) -> OrderedSelection {
     let pick = (!element.path.is_empty()).then(|| Picked {
         target: PickTarget::Native { within: None },
@@ -428,8 +338,6 @@ fn native_name(name: &ElementName) -> NativeName {
     }
 }
 
-/// The point that the document stores on a picked element, and the direction of
-/// the element.
 fn witness(element: &Element) -> Option<Witness> {
     Some(Witness {
         point: Some(element.point?),
@@ -442,8 +350,6 @@ fn witness(element: &Element) -> Option<Witness> {
     })
 }
 
-/// The element that an element identity names: an entity of the component
-/// document, or the label of a boundary cell after the entity that owns it.
 pub(super) fn element_name(identity: &[u8]) -> NativeNameValue {
     let stored = StoredIdentity::read(identity);
     if let Some(entity_id) = stored.and_then(|stored| stored.entity()) {

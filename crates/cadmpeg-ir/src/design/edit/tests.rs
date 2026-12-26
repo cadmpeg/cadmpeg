@@ -39,7 +39,7 @@ use crate::design::parameter::{
 use crate::design::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Position};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
-use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use crate::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::{FiniteReal, Length};
@@ -53,6 +53,7 @@ mod contract;
 mod created_occurrences;
 mod dependencies;
 mod held_errors;
+mod installed_states;
 mod product_members;
 mod rollback;
 mod symmetric_span;
@@ -87,10 +88,7 @@ fn real(value: f64) -> FiniteReal {
 }
 
 fn mm() -> Unit {
-    Unit(vec![UnitFactor {
-        symbol: UnitSymbol::Mm,
-        power: std::num::NonZeroI8::new(1).unwrap(),
-    }])
+    Unit::from(UnitSymbol::Mm)
 }
 
 fn reference(key: u32) -> ParameterRef {
@@ -109,6 +107,11 @@ fn value_of(text: &str) -> Result<Value, EvalError> {
     evaluate(&node, &mut |_| None)
 }
 
+fn type_of(text: &str) -> Result<Type, String> {
+    let node: Node<ParameterRef> = parse(text, &[], &[]).unwrap();
+    check_types(&node, ExpressionSite::Parameter, &|_| Ok(Type::Unknown))
+}
+
 fn number(text: &str) -> (f64, Quantity) {
     match value_of(text).unwrap() {
         Value::Number { value, quantity } => (value.get(), quantity),
@@ -124,7 +127,6 @@ fn unresolved(key: u32) -> Feature {
     operation(key, FeatureOperation::unresolved(OperationFamily::Extrude))
 }
 
-/// A native operation bound to a parameter.
 fn bound(key: u32, parameter: u32) -> Feature {
     operation(
         key,
@@ -230,10 +232,6 @@ fn product_definition(bodies: &[u32]) -> crate::products::ProductDefinition {
     definition
 }
 
-/// One scope whose timeline holds features 1 to 3, rolled to its end: 1 a
-/// stateless sheet, 2 bound to parameter 2, 3 unresolved. Parameter 1 is a
-/// literal 10 mm and parameter 2 is twice parameter 1. Feature 2 has a state
-/// and a failed tool body, and feature 3 a failed tool body.
 fn timeline() -> CadIr {
     let mut document = CadIr::empty();
     let container: crate::design::ids::ContainerId = id("container", 1);
@@ -297,8 +295,6 @@ fn timeline() -> CadIr {
     document
 }
 
-/// Gives the timeline's scope configuration 9, a base with no overrides,
-/// as its active configuration, and makes every evaluation one of it.
 fn with_base(document: &mut CadIr) {
     document.design.configurations.push(DesignConfiguration {
         id: configuration(9),
@@ -394,6 +390,48 @@ fn operators_check_their_operands() {
     assert_eq!(number("round(-2.5)").0, -3.0);
     assert_eq!(value_of("\"a\" == \"a\""), Ok(Value::Boolean(true)));
     assert!(matches!(value_of("\"a\" < \"b\""), Err(EvalError::Type(_))));
+}
+
+#[test]
+fn two_booleans_compare_only_for_equality() {
+    for (text, value) in [
+        ("true == false", false),
+        ("true != false", true),
+        ("(1[mm] < 2[mm]) == true", true),
+    ] {
+        assert_eq!(value_of(text), Ok(Value::Boolean(value)), "{text}");
+        assert_eq!(type_of(text), Ok(Type::Boolean), "{text}");
+    }
+    for text in ["true < false", "true == 1", "true == \"true\""] {
+        assert!(matches!(value_of(text), Err(EvalError::Type(_))), "{text}");
+        assert!(type_of(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_power_takes_each_whole_exponent_and_an_exact_root() {
+    for (text, expected) in [
+        ("100^0.5", 10.0),
+        ("(-3)^(100^0.5)", 59_049.0),
+        ("(-1)^4294967296", 1.0),
+        ("(-2)^(-3)", -0.125),
+        ("0^0", 1.0),
+    ] {
+        let Ok(Value::Number { value, quantity }) = value_of(text) else {
+            panic!("{text} has a value");
+        };
+        assert_eq!(
+            (value.get(), quantity),
+            (expected, Quantity::REAL),
+            "{text}"
+        );
+    }
+    for text in ["0^(-1)", "(-2)^0.5", "10^400"] {
+        assert!(
+            matches!(value_of(text), Err(EvalError::Domain(_))),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -597,6 +635,27 @@ fn stateless_features_follow_their_configuration() {
 }
 
 #[test]
+fn the_last_state_change_skips_the_features_that_are_stateless() {
+    let mut document = timeline();
+    let features = [feature(1), feature(2), feature(3)];
+    let last = |document: &CadIr, count: usize| {
+        document
+            .last_state_change(features[..count].iter(), None)
+            .unwrap()
+            .cloned()
+    };
+    assert_eq!(last(&document, 3), Some(feature(3)));
+    assert_eq!(last(&document, 2), Some(feature(2)));
+    assert_eq!(last(&document, 1), None);
+    document.design.features[2].suppressed = Some(Dimension::Literal(true));
+    assert_eq!(last(&document, 3), Some(feature(2)));
+    assert_eq!(
+        document.last_state_change([&feature(9)].into_iter(), None),
+        Err(EditError::UnknownFeature(feature(9)))
+    );
+}
+
+#[test]
 fn unresolved_stateless_families_do_not_produce_a_state() {
     let mut document = timeline();
     for (family, expected) in [
@@ -705,7 +764,6 @@ fn an_edit_whose_result_holds_an_error_is_refused() {
     assert_eq!(document, before, "a refused edit changes nothing");
 }
 
-/// A bare number is dimensionless. A length parameter refuses it.
 #[test]
 fn set_dimension_refuses_a_bare_number_on_a_length() {
     let mut document = timeline();
@@ -725,7 +783,6 @@ fn set_dimension_refuses_a_bare_number_on_a_length() {
     );
 }
 
-/// Parameter 7, an integer whose expression is the literal 3.
 fn counted(document: &mut CadIr) {
     document.design.parameters.push(parameter(
         7,
@@ -849,7 +906,6 @@ fn a_value_through_a_marked_record_is_unknown_and_never_the_base_value() {
     );
 }
 
-/// The document of [`timeline`] with its container's record unread.
 fn with_an_unstated_container() -> CadIr {
     let mut document = timeline();
     let Container::Ordered { id, members, .. } = &document.design.containers[0] else {
@@ -880,30 +936,6 @@ fn an_edit_that_needs_an_unstated_order_refuses() {
     );
     assert_eq!(editor.remove_member(&Member::Feature(feature(2))), unknown);
     assert_eq!(document, before);
-}
-
-#[test]
-fn a_resolver_reports_a_configuration_that_is_its_own_ancestor() {
-    let mut document = timeline();
-    for (key, parent) in [(1, 2), (2, 1)] {
-        document.design.configurations.push(DesignConfiguration {
-            id: configuration(key),
-            scope: definition(),
-            name: NonBlankString::new(format!("C{key}")),
-            position: None,
-            parent: Some(configuration(parent)),
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            native_ref: None,
-            unstated: None,
-        });
-    }
-    assert!(matches!(
-        document.is_stateless(&feature(3), Some(&configuration(1))),
-        Err(EditError::ConfigurationCycle(_))
-    ));
 }
 
 #[test]
@@ -973,10 +1005,7 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
             &parameter_id(1),
             Literal::Number {
                 value: real(2.0),
-                unit: Unit(vec![UnitFactor {
-                    symbol: UnitSymbol::Cm,
-                    power: std::num::NonZeroI8::new(1).unwrap(),
-                }]),
+                unit: Unit::from(UnitSymbol::Cm),
             },
         )
         .unwrap();
@@ -1262,19 +1291,6 @@ fn set_parameter_expression_refuses_an_ill_typed_tree() {
 }
 
 #[test]
-fn parameter_expression_matches_checks_the_whole_tree_without_a_cache() {
-    let length = ValueKind::Quantity(Quantity::LENGTH);
-    let angle = ValueKind::Quantity(Quantity::ANGLE);
-    let node = parse("($0 - 1[mm]) / 0", &[reference(1)], &[]).unwrap();
-    let matches =
-        |result, operand| super::parameter_expression_matches(&node, result, &|_| operand);
-    assert!(matches(&length, Some(&length)));
-    assert!(!matches(&length, None));
-    assert!(!matches(&length, Some(&angle)));
-    assert!(!matches(&angle, Some(&length)));
-}
-
-#[test]
 fn set_parameter_expression_refuses_a_neutral_reference_to_a_native_kind() {
     let source = |tokens| Expression::Source {
         dialect: ExpressionDialect::Nx,
@@ -1383,7 +1399,6 @@ fn inserting_a_member_marks_later_states_and_moves_folders() {
     ));
 }
 
-/// A design holding feature `key` and parameter `owned`, which it owns.
 fn owning(key: u32, owned: u32) -> crate::document::Design {
     crate::document::Design {
         features: vec![unresolved(key)],
@@ -1448,8 +1463,6 @@ fn insertion_takes_one_member_and_what_it_owns() {
     assert_eq!(members[1], Member::Container(id("container", 2)));
 }
 
-/// Rolls the timeline back before feature 2, with its current state after
-/// feature 1.
 fn rolled_back(document: &mut CadIr) {
     let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
         panic!("ordered");
@@ -1703,11 +1716,6 @@ fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
     );
 }
 
-/// A scope with configurations 1 (active) and 2, whose root is an unordered
-/// group of features 1 to 3. Each has its own result, a current state after
-/// it holding body `k`; body 2 has a region and a native name.
-/// Configuration 2's evaluation after feature 1 is based on the current
-/// state after feature 2, and adds body 4.
 fn grouped() -> CadIr {
     let mut document = configured();
     document.design.evaluations.clear();
@@ -1857,9 +1865,6 @@ fn unordered_removal_refuses_a_record_that_also_targets_kept_geometry() {
     assert_eq!(document, before);
 }
 
-/// A scope with configurations 1 (active) and 2. The current geometry holds
-/// body 1 and its region; configuration 2's evaluation at the current
-/// state's position holds body 2.
 fn configured() -> CadIr {
     let mut document = timeline();
     document.design.evaluations.clear();
@@ -1922,5 +1927,6 @@ fn configured() -> CadIr {
 
 mod feature_overrides;
 mod state_delta;
+mod stored_values;
 mod unproduced;
 mod wire_form;

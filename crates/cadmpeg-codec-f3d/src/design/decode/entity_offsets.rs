@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The offsets of Design entity headers by stream.
+
+use std::collections::HashMap;
+
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
+
+pub(super) struct EntityOffsets<'a>(HashMap<&'a str, Vec<u64>>);
+
+impl<'a> EntityOffsets<'a> {
+    pub(super) fn of(entities: impl IntoIterator<Item = &'a DesignEntityHeader>) -> Self {
+        Self::from_pairs(
+            entities
+                .into_iter()
+                .filter_map(|entity| Some((native_stream(&entity.id)?, entity.byte_offset))),
+        )
+    }
+
+    fn from_pairs(pairs: impl IntoIterator<Item = (&'a str, u64)>) -> Self {
+        let mut streams = HashMap::<_, Vec<_>>::new();
+        for (stream, offset) in pairs {
+            streams.entry(stream).or_default().push(offset);
+        }
+        for offsets in streams.values_mut() {
+            offsets.sort_unstable();
+        }
+        Self(streams)
+    }
+
+    pub(super) fn next_after(&self, stream: &str, offset: u64) -> Option<u64> {
+        let offsets = self.0.get(stream)?;
+        let next = offsets.partition_point(|&candidate| candidate <= offset);
+        offsets.get(next).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EntityOffsets;
+    #[test]
+    fn next_offset_skips_duplicates_of_the_same_offset() {
+        let offsets = EntityOffsets::from_pairs([("a", 30), ("a", 10), ("a", 10), ("a", 30)]);
+        assert_eq!(offsets.next_after("a", 10), Some(30));
+        assert_eq!(offsets.next_after("a", 30), None);
+    }
+    #[test]
+    fn next_offset_stays_in_its_stream() {
+        let offsets = EntityOffsets::from_pairs([("a", 10), ("b", 20), ("a", 30)]);
+        assert_eq!(offsets.next_after("a", 10), Some(30));
+        assert_eq!(offsets.next_after("b", 10), Some(20));
+        assert_eq!(offsets.next_after("b", 20), None);
+        assert_eq!(offsets.next_after("c", 0), None);
+    }
+}

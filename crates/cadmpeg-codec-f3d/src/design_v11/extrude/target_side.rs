@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The places of the targets of an extrusion along its profile normal.
+
+use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
+use cadmpeg_ir::math::{Point3, Vector3};
+
+use super::{in_profile_frame, other_component, Group, Measure, Measures, EPS_PARALLEL};
+use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
+use crate::design::profile_select::face_profile_sets::side_is_stated;
+use crate::design_v11::body::Source;
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+
+const EPS_TRAVEL_MM: f64 = 1e-6;
+
+pub(super) fn settle(
+    stored: &mut StoredSides<'_, ParameterId>,
+    prologue: DesignExtrudePrologue,
+    measures: &Measures,
+    faces: &LimitGroups<'_>,
+    source: &Source<'_>,
+) -> Option<&'static str> {
+    let StoredSides {
+        reversed,
+        extent: StoredExtent::Between { start, end, sides },
+    } = stored
+    else {
+        return None;
+    };
+    let heights = || Heights::read(prologue, measures, faces, source);
+    let by_name = |group: Option<&Group>| {
+        group.is_some_and(|group| other_component::is_placed_by_name(group, source))
+    };
+    let starts_by_name = || other_component::starts_by_name(faces, source);
+    match (&*start, &*end) {
+        (StoredEnd::Target { group: second, .. }, StoredEnd::Target { group: first, .. }) => {
+            let targets = [*first, *second];
+            let Some((order, by_offset)) = heights().and_then(|heights| heights.between(targets))
+            else {
+                return Some("by its stored direction reversal: its start and its two targets are not read as distinct planes parallel to the profile plane");
+            };
+            let against = *reversed == Some(true) && !order.reversed;
+            *reversed = Some(order.reversed);
+            if order.last == 1 {
+                std::mem::swap(start, end);
+            }
+            if order.same {
+                *sides = Sides::Ahead { last: order.last };
+            }
+            if by_offset {
+                Some("between its two target planes in the order that their offsets give them")
+            } else if against {
+                Some("between its two target planes, against its stored direction reversal")
+            } else if targets.into_iter().any(by_name) {
+                Some("between its two target planes, of which one is in another occurrence and no stored cap confirms it at the stored placements")
+            } else if starts_by_name() {
+                Some("between its two target planes from its start face in another occurrence, which no stored cap confirms at the stored placements")
+            } else {
+                None
+            }
+        }
+        (StoredEnd::Origin, StoredEnd::Target { group, side }) if *sides == Sides::One => {
+            let Some(toward) = heights().and_then(|heights| heights.toward(*group, *side)) else {
+                return Some("by its stored direction reversal: its target is not read as a plane that the whole profile meets on one side of its start plane");
+            };
+            *reversed = Some(toward.reversed);
+            if toward.by_offset {
+                Some("to its target plane as its offset moves it across the start plane")
+            } else if by_name(*group) {
+                Some("to its target in another occurrence, which no stored cap confirms at the stored placements")
+            } else if starts_by_name() {
+                Some("from its start face in another occurrence, which no stored cap confirms at the stored placements")
+            } else {
+                None
+            }
+        }
+        // A target or a start of another occurrence that has its place by its name
+        // alone gives no known side.
+        (StoredEnd::Target { group, side }, _) | (_, StoredEnd::Target { group, side }) => {
+            let placed = reversed.is_none_or(|reversed| {
+                !by_name(*group)
+                    && !starts_by_name()
+                    && heights().is_some_and(|heights| heights.on_side(reversed, *group, *side))
+            });
+            (!placed).then_some("as its stored direction reversal or the sign of its distance states: the target of one of its two sides is not read on its own side of the start")
+        }
+        _ => None,
+    }
+}
+
+struct Toward {
+    reversed: bool,
+    by_offset: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Order {
+    reversed: bool,
+    last: usize,
+    same: bool,
+}
+
+impl Order {
+    fn of([first, second]: [f64; 2]) -> Option<Self> {
+        if (first - second).abs() <= EPS_TRAVEL_MM {
+            return None;
+        }
+        let same = first.min(second) > EPS_TRAVEL_MM || first.max(second) < -EPS_TRAVEL_MM;
+        Some(Self {
+            reversed: if same { first < 0.0 } else { first < second },
+            last: usize::from(same && first.abs() < second.abs()),
+            same,
+        })
+    }
+}
+
+struct Heights<'a, 'b> {
+    origin: Point3,
+    normal: Vector3,
+    start: f64,
+    measures: &'a Measures,
+    source: &'a Source<'b>,
+}
+
+impl<'a, 'b> Heights<'a, 'b> {
+    fn read(
+        prologue: DesignExtrudePrologue,
+        measures: &'a Measures,
+        faces: &LimitGroups<'_>,
+        source: &'a Source<'b>,
+    ) -> Option<Self> {
+        let (origin, normal) = profile_plane(prologue, source)?;
+        let mut heights = Self {
+            origin,
+            normal,
+            start: 0.0,
+            measures,
+            source,
+        };
+        let offset = measures.profile_offset.as_ref();
+        heights.start = match prologue.start() {
+            DesignExtrudeStart::ProfilePlane => 0.0,
+            DesignExtrudeStart::OffsetProfilePlane => offset?.value,
+            DesignExtrudeStart::FromFace if faces.start_absent => offset?.value,
+            DesignExtrudeStart::FromFace => {
+                let [group] = faces.start[..] else {
+                    return None;
+                };
+                let [_, moved] =
+                    heights.above_start(group, stored(offset, "ProfileOffset", source)?)?;
+                moved
+            }
+        };
+        Some(heights)
+    }
+
+    fn toward(&self, group: Option<&Group>, side: usize) -> Option<Toward> {
+        let [bare, moved] = match self.target(group, side) {
+            Some(places) => {
+                places.map(|height| (height.abs() > EPS_TRAVEL_MM).then_some(height < 0.0))
+            }
+            None => self.inclined_target(group, side)?,
+        };
+        moved.map(|reversed| Toward {
+            reversed,
+            by_offset: bare != Some(reversed),
+        })
+    }
+
+    fn between(&self, [first, second]: [Option<&Group>; 2]) -> Option<(Order, bool)> {
+        let (first, second) = (self.target(first, 0)?, self.target(second, 1)?);
+        let order = Order::of([first[1], second[1]])?;
+        Some((order, Order::of([first[0], second[0]]) != Some(order)))
+    }
+
+    fn on_side(&self, reversed: bool, group: Option<&Group>, side: usize) -> bool {
+        let sign = if reversed == (side == 0) { -1.0 } else { 1.0 };
+        self.target(group, side)
+            .is_some_and(|places| places.iter().all(|place| place * sign > EPS_TRAVEL_MM))
+    }
+
+    fn target(&self, group: Option<&Group>, side: usize) -> Option<[f64; 2]> {
+        self.above_start(self.present(group)?, self.offset(side)?)
+    }
+
+    fn present<'g>(&self, group: Option<&'g Group>) -> Option<&'g Group> {
+        group.filter(|group| !self.source.lacks_limit(group))
+    }
+
+    fn offset(&self, side: usize) -> Option<f64> {
+        const ROLES: [&str; 2] = ["Side1Offset", "Side2Offset"];
+        stored(
+            self.measures.offsets[side].as_ref(),
+            ROLES[side],
+            self.source,
+        )
+    }
+
+    fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
+        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
+        let along = facing.dot(self.normal);
+        let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
+        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let [low, high] = height.range_over(curves)?;
+        let offset = self.offset(side)?;
+        Some([0.0, offset].map(|offset| {
+            let moved = offset / along - self.start;
+            match Side::of([low + moved, high + moved], EPS_TRAVEL_MM) {
+                Side::Positive => Some(false),
+                Side::Negative => Some(true),
+                Side::On | Side::Both => None,
+            }
+        }))
+    }
+
+    fn above_start(&self, group: &Group, offset: f64) -> Option<[f64; 2]> {
+        let (at, facing) = limit_plane(group, self.source)?;
+        let along = facing.dot(self.normal);
+        let bare = at.vector_from(self.origin).dot(self.normal) - self.start;
+        (1.0 - along.abs() <= EPS_PARALLEL).then(|| [bare, bare + along.signum() * offset])
+    }
+}
+
+pub(super) fn profile_plane(
+    prologue: DesignExtrudePrologue,
+    source: &Source<'_>,
+) -> Option<(Point3, Vector3)> {
+    let (read, scope) = (source.read, source.scope);
+    read.profile_plane(scope).or_else(|| {
+        if !side_is_stated(Some(prologue), scope.byte_offset()) {
+            return None;
+        }
+        read.face_plane(scope, read.group(scope, DesignOperandRole::PROFILE)?)
+            .map(|plane| point_and_normal(&plane))
+    })
+}
+
+pub(super) fn facing(
+    group: &Group,
+    prologue: DesignExtrudePrologue,
+    source: &Source<'_>,
+) -> Option<f64> {
+    let (_, normal) = limit_plane(group, source)?;
+    let (_, profile) = profile_plane(prologue, source)?;
+    Some(normal.dot(profile)).filter(|cosine| cosine.abs() > EPS_PARALLEL)
+}
+
+fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) -> Option<f64> {
+    measure
+        .map(|measure| measure.value)
+        .or_else(|| source.held(role).is_empty().then_some(0.0))
+}
+
+fn limit_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> {
+    let [member] = group.members() else {
+        return None;
+    };
+    if !in_profile_frame(group, source) {
+        return None;
+    }
+    match source.read.plane(source.scope, member.value) {
+        Some(plane) => Some(point_and_normal(&plane)),
+        None => source
+            .read
+            .face_plane(source.scope, group)
+            .map(|plane| point_and_normal(&plane)),
+    }
+}
+
+fn point_and_normal(plane: &PlaneValue) -> (Point3, Vector3) {
+    (plane.origin.get(), Vector3::from(plane.normal))
+}

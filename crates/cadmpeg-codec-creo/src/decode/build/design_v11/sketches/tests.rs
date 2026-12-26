@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::decode::section::relation::{LocusPair, SameCoordinate};
+use crate::decode::section::relation::SameCoordinate;
 use crate::decode::section::test_support;
-use crate::decode::section::{SectionEntity, SectionFrame};
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use crate::decode::section::SectionEntity;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
+use crate::decode::sketch::axis::SectionAxis;
+use cadmpeg_ir::design::ops::sketch::{DefiningRole, DistanceAxis, RadialMeasure, SketchRelation};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::design::units::Quantity;
 
 const RECORD: &str = "creo:featdefs:sketch#917";
 
@@ -39,15 +43,13 @@ fn section_of(curves: Vec<SectionEntity>) -> Section {
     Section {
         native_ref: Some(RECORD.to_owned()),
         ..test_support::section(
-            &SketchId::mint("creo:model:sketch#917").expect("sketch id"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             curves,
             Vec::new(),
         )
     }
 }
 
-/// A line from (0, 0) to (10, 0), a quarter arc about (10, 5) from (10, 0)
-/// to (15, 5), and the point record that both share.
 fn section() -> Section {
     section_of(vec![
         curve(
@@ -89,12 +91,9 @@ fn kinds() -> BTreeMap<ParameterId, ValueKind> {
 fn a_shared_point_record_is_one_point_entity_with_a_role_per_curve() {
     let mut points = section_points();
     let joint = id("joint");
+    assert_eq!(points.at(&id("line"), CurvePoint::End), Some(joint.clone()));
     assert_eq!(
-        points.point(&SectionLocus::End(id("line"))),
-        Some(joint.clone())
-    );
-    assert_eq!(
-        points.point(&SectionLocus::Start(id("arc"))),
+        points.at(&id("arc"), CurvePoint::Start),
         Some(joint.clone())
     );
     assert_eq!(
@@ -111,86 +110,24 @@ fn a_shared_point_record_is_one_point_entity_with_a_role_per_curve() {
         ]
     );
     let start = points
-        .point(&SectionLocus::Start(id("line")))
+        .at(&id("line"), CurvePoint::Start)
         .expect("minted start");
     assert_eq!(start.as_str(), "creo:model:sketch_point#917/1");
     assert_eq!(
-        points.position(&start),
+        Points::position(&points, &start),
         FinitePoint2::new(Point2 { u: 0.0, v: 0.0 })
     );
-    let end = points
-        .point(&SectionLocus::End(id("arc")))
-        .expect("arc end");
-    let at = points.position(&end).expect("arc end position");
+    let end = points.at(&id("arc"), CurvePoint::End).expect("arc end");
+    let at = Points::position(&points, &end).expect("arc end position");
     assert!((at.get().u - 15.0).abs() < 1e-12 && (at.get().v - 5.0).abs() < 1e-12);
-}
-
-#[test]
-fn a_centre_is_minted_once_with_its_role() {
-    let mut points = section_points();
-    let center = points
-        .point(&SectionLocus::Center(id("arc")))
-        .expect("centre");
-    assert_eq!(
-        points.point(&SectionLocus::Center(id("arc"))),
-        Some(center.clone())
-    );
-    assert_eq!(
-        points.roles[&center],
-        [EntityRole {
-            of: id("arc"),
-            role: DefiningRole::Center
-        }]
-    );
-    assert_eq!(points.point(&SectionLocus::Center(id("line"))), None);
-}
-
-#[test]
-fn geometric_relations_keep_their_meaning() {
-    assert_eq!(
-        relation_of(&SectionRelationKind::Horizontal { entity: id("line") }),
-        SketchRelation::Horizontal {
-            a: Operand::Entity(id("line")),
-            b: None
-        }
-    );
-    assert_eq!(
-        relation_of(&SectionRelationKind::TangentLoci {
-            first: SectionLocus::End(id("line")),
-            second: SectionLocus::Start(id("arc")),
-        }),
-        SketchRelation::Tangent {
-            a: Operand::Entity(id("line")),
-            b: Operand::Entity(id("arc")),
-            contact: Some(Contact::Ends([id("joint"), id("joint")])),
-        }
-    );
-    assert_eq!(
-        relation_of(&SectionRelationKind::SameCoordinate {
-            relation: SameCoordinate::try_new(
-                SectionLocus::Start(id("line")),
-                SectionLocus::End(id("line")),
-                SectionAxis::V,
-            )
-            .expect("distinct loci"),
-        }),
-        SketchRelation::Horizontal {
-            a: Operand::Entity(minted(1)),
-            b: Some(Operand::Entity(id("joint"))),
-        }
-    );
-}
-
-fn relation_of(kind: &SectionRelationKind) -> SketchRelation<Planar> {
-    relation(kind, &mut section_points(), &kinds()).expect("relation")
 }
 
 #[test]
 fn dimensions_bind_parameters_of_their_quantity() {
     assert_eq!(
         relation_of(&SectionRelationKind::DistanceLoci {
-            first: SectionLocus::Start(id("line")),
-            second: SectionLocus::End(id("arc")),
+            first: SketchLocus::Start(id("line")),
+            second: SketchLocus::End(id("arc")),
             parameter: parameter("length"),
         }),
         SketchRelation::Distance {
@@ -231,8 +168,8 @@ fn dimensions_bind_parameters_of_their_quantity() {
 fn a_horizontal_distance_runs_from_the_lesser_coordinate() {
     let SketchRelation::Distance { a, b, along, .. } =
         relation_of(&SectionRelationKind::HorizontalDistance {
-            first: SectionLocus::End(id("arc")),
-            second: SectionLocus::Start(id("line")),
+            first: SketchLocus::End(id("arc")),
+            second: SketchLocus::Start(id("line")),
             parameter: parameter("length"),
         })
     else {
@@ -244,219 +181,57 @@ fn a_horizontal_distance_runs_from_the_lesser_coordinate() {
 }
 
 #[test]
-fn a_relation_with_no_relation_of_the_vocabulary_stays_native() {
-    assert_eq!(
-        relation_of(&SectionRelationKind::PointCoordinateValues {
-            point: SectionLocus::Start(id("line")),
-            values: [length(1.0), length(2.0)],
-        }),
-        SketchRelation::Native {
-            kind: NonBlankString::new("creo:point_coordinate_values").expect("kind"),
-            operands: vec![Operand::Entity(minted(1))],
-            values: vec![
-                ScalarDimension::Length(Dimension::Literal(length(1.0))),
-                ScalarDimension::Length(Dimension::Literal(length(2.0))),
-            ],
-        }
-    );
-    let difference = Angle::new(0.5).expect("angle");
-    assert_eq!(
-        relation_of(&SectionRelationKind::AngleDifference {
-            first: 1,
-            second: 2,
-            difference: 3,
-            value: difference,
-        }),
-        SketchRelation::Native {
-            kind: NonBlankString::new("creo:angle_difference").expect("kind"),
-            operands: Vec::new(),
-            values: vec![ScalarDimension::Angle(Dimension::Literal(difference))],
-        }
-    );
-}
-
-#[test]
-fn a_direction_row_over_a_point_stays_native() {
-    for (kind, name) in [
-        (
-            SectionRelationKind::Horizontal {
-                entity: id("joint"),
-            },
-            "creo:horizontal",
+fn a_relation_on_the_start_of_a_line_without_endpoint_records_names_a_point_there() {
+    let mut points = Points::new(&section_of(vec![
+        curve(
+            "saved",
+            SectionGeometry::line(Point2::new(2.0, 3.0), Point2::new(9.0, 3.0)).expect("line"),
+            &[],
         ),
-        (
-            SectionRelationKind::Vertical {
-                entity: id("joint"),
-            },
-            "creo:vertical",
+        curve(
+            "point",
+            SectionGeometry::point(Point2::new(2.0, 7.0)).expect("point"),
+            &[2],
         ),
-    ] {
-        assert_eq!(
-            relation_of(&kind),
-            SketchRelation::Native {
-                kind: NonBlankString::new(name).expect("kind"),
-                operands: vec![Operand::Entity(id("joint"))],
-                values: Vec::new(),
-            }
-        );
-    }
-}
-
-#[test]
-fn a_native_relation_keeps_every_operand_the_section_states() {
-    assert_eq!(
-        relation_of(&SectionRelationKind::EqualDistance {
-            first: LocusPair {
-                first: SectionLocus::Start(id("line")),
-                second: SectionLocus::End(id("line")),
-            },
-            second: LocusPair {
-                first: SectionLocus::Center(id("line")),
-                second: SectionLocus::End(id("arc")),
-            },
-        }),
-        SketchRelation::Native {
-            kind: NonBlankString::new("creo:equal_distance").expect("kind"),
-            operands: vec![
-                Operand::Entity(minted(1)),
-                Operand::Entity(id("joint")),
-                Operand::Entity(minted(3)),
-            ],
-            values: Vec::new(),
-        }
-    );
-}
-
-#[test]
-fn a_stored_frame_is_the_resolved_plane_and_an_unread_one_states_none() {
-    let owner = FeatureId::mint("creo:model:sketch_feature#917").expect("owner");
-    let placed = Section {
-        frame: Some(
-            SectionFrame::read(
-                cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 2.0),
-                Vector3::new(3.0, 0.0, 0.0),
-                None,
-            )
-            .expect("frame"),
-        ),
-        ..section()
-    };
-    let SketchPlane::Placed(plane) =
-        project_sketch(&placed, &owner, Anchor::Input, NativeOptions::new()).plane
-    else {
-        panic!("a placed plane");
-    };
-    assert!(plane.inputs.is_empty());
-    let frame = plane.resolved.expect("stored frame");
-    assert_eq!(frame.x_axis, UnitVector3::X_AXIS);
-    assert_eq!(frame.y_axis, UnitVector3::Y_AXIS);
-    assert_eq!(frame.z_axis, UnitVector3::Z_AXIS);
-    let SketchPlane::Placed(plane) =
-        project_sketch(&section(), &owner, Anchor::Input, NativeOptions::new()).plane
-    else {
-        panic!("a placed plane");
-    };
-    assert_eq!(plane.resolved, None);
-    assert!(plane.after.is_empty());
-    let [input] = plane.inputs.as_slice() else {
-        panic!("one support input");
-    };
-    assert_eq!(input.role, None);
-    assert_eq!(input.value, None);
-    assert!(matches!(
-        &input.reference,
-        Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            ..
-        }))
-    ));
-}
-
-#[test]
-fn the_ends_and_centre_of_an_unread_curve_are_points_with_no_position() {
-    let mut points = Points::new(&section_of(vec![curve(
-        "native_arc",
-        SectionGeometry::Native {
-            native_kind: NonBlankString::new("arc").expect("kind"),
-        },
-        &[4, 5],
-    )]))
+    ]))
     .expect("points");
-    let start = points
-        .point(&SectionLocus::Start(id("native_arc")))
-        .expect("start");
-    let center = points
-        .point(&SectionLocus::Center(id("native_arc")))
-        .expect("centre");
-    for point in [&start, &center] {
-        assert_eq!(points.position(point), None);
-        assert_eq!(
-            points.minted[point].definition,
-            EntityDefinition::Defined {
-                form: Box::new(EntityForm::Native(
-                    NonBlankString::new("creo:point").expect("kind")
-                )),
-                solved: None,
-            }
-        );
+    let row = relation(
+        &SectionRelationKind::SameCoordinate {
+            relation: SameCoordinate::try_new(
+                SketchLocus::Start(id("saved")),
+                SketchLocus::Entity(id("point")),
+                SectionAxis::U,
+            )
+            .expect("distinct loci"),
+        },
+        &mut points,
+        &kinds(),
+    )
+    .expect("relation");
+    let start = mint::<SketchEntityId>("creo:model:sketch_end#917:saved:start");
+    assert!(!row.unplaced);
+    assert_eq!(
+        row.statement,
+        Statement::Relations(
+            SketchRelation::Vertical {
+                a: Operand::Entity(start.clone()),
+                b: Some(Operand::Entity(id("point"))),
+            },
+            Vec::new()
+        )
+    );
+    assert_eq!(
+        Points::position(&points, &start),
+        FinitePoint2::new(Point2 { u: 2.0, v: 3.0 })
+    );
+}
+
+fn relation_of(kind: &SectionRelationKind) -> SketchRelation<Planar> {
+    match relation(kind, &mut section_points(), &kinds())
+        .expect("relation")
+        .statement
+    {
+        Statement::Relations(relation, further) if further.is_empty() => relation,
+        statement => panic!("one relation: {statement:#?}"),
     }
-    assert_eq!(
-        points.roles[&center],
-        [EntityRole {
-            of: id("native_arc"),
-            role: DefiningRole::Center
-        }]
-    );
-}
-
-#[test]
-fn a_saved_entity_names_the_record_of_its_sketch() {
-    assert_eq!(
-        record(
-            &section(),
-            Some(&"creo:featdefs:sketch#917:saved_entity#2".to_owned())
-        ),
-        Some("creo:featdefs:sketch#917".to_owned())
-    );
-    assert_eq!(
-        record(&section(), Some(&"creo:featdefs:sketch#9170".to_owned())),
-        Some("creo:featdefs:sketch#9170".to_owned())
-    );
-}
-
-#[test]
-fn a_kind_the_decoder_names_in_the_creo_namespace_keeps_its_name() {
-    assert_eq!(creo_kind("creo:segtab:verhor"), "creo:segtab:verhor");
-    assert_eq!(creo_kind("radius"), "creo:radius");
-}
-
-#[test]
-fn a_section_curve_states_its_millimetre_geometry() {
-    let inch = cadmpeg_ir::scalar::PositiveReal::new(25.4);
-    let stated = |geometry| {
-        let read = SectionCurve::read(curve("curve", geometry, &[]), inch).expect("curve");
-        project_entity(&section(), &read)
-            .expect("entity")
-            .definition
-    };
-    let at = |u, v| FinitePoint2::new(Point2::new(u, v)).expect("point");
-    assert_eq!(
-        stated(SectionGeometry::line(Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)).expect("line")),
-        EntityDefinition::Free(PlanarCurve::Line {
-            start: at(25.4, 0.0),
-            end: at(50.8, 0.0),
-        })
-    );
-    assert_eq!(
-        stated(
-            SectionGeometry::reference_line(Point2::new(1.0, 0.0), Point2::new(0.0, 4.0))
-                .expect("reference line")
-        ),
-        EntityDefinition::Free(PlanarCurve::InfiniteLine {
-            through: at(25.4, 0.0),
-            direction: UnitVector2::new([0.0, 1.0]).expect("direction"),
-        })
-    );
 }

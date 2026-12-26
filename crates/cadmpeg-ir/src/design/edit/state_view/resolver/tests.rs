@@ -76,8 +76,6 @@ fn eval_record(key: u32, scope_key: u32, base: StateBase, delta: StateDelta) -> 
     }
 }
 
-/// The state of an evaluation whose chain states every content, with each
-/// delta applied to a whole copy of the state before it.
 fn composed(ir: &CadIr, id: &EvaluationId) -> State {
     fn overlaid<K: Ord + Clone, V: Clone>(
         map: BTreeMap<K, V>,
@@ -252,7 +250,6 @@ fn forward_reverse_repeated_and_sibling_branches_match_independent_resolution() 
     for current_root in [false, true] {
         let n = 60_u32;
         let mut ir = chain_document(n, current_root, 4);
-        // Add sibling branches off evaluations 10 and 30.
         let mut branch_a = eval_record(
             1001,
             1,
@@ -295,22 +292,18 @@ fn forward_reverse_repeated_and_sibling_branches_match_independent_resolution() 
         let limits = ResourceLimits::default();
         let mut resolver = ir.evaluation_resolver().with_max_cached_states(16);
 
-        // Forward order
         for i in 1..=n {
             assert_equivalent_to_independent(&ir, &mut resolver, &id("evaluation", i), &limits)
                 .unwrap();
         }
-        // Repeated requests
         for i in [1, 15, 30, 60, 60, 15] {
             assert_equivalent_to_independent(&ir, &mut resolver, &id("evaluation", i), &limits)
                 .unwrap();
         }
-        // Sibling branches
         for b in [1001, 1002, 1003] {
             assert_equivalent_to_independent(&ir, &mut resolver, &id("evaluation", b), &limits)
                 .unwrap();
         }
-        // Reverse order on a fresh bounded session
         let mut rev_resolver = ir.evaluation_resolver().with_max_cached_states(16);
         for i in (1..=n).rev() {
             assert_equivalent_to_independent(&ir, &mut rev_resolver, &id("evaluation", i), &limits)
@@ -324,7 +317,6 @@ fn forward_reverse_repeated_and_sibling_branches_match_independent_resolution() 
 fn scaling_counters_grow_with_unique_ancestry_not_sum_of_ancestry_lengths() {
     let n = 120_u32;
     let mut ir = chain_document(n, true, 10);
-    // Add 1500 unrelated evaluations to verify O(1) lookup rather than O(E * N^2).
     for k in 5_000..6_500 {
         ir.design
             .evaluations
@@ -332,7 +324,6 @@ fn scaling_counters_grow_with_unique_ancestry_not_sum_of_ancestry_lengths() {
     }
     let limits = ResourceLimits::default();
 
-    // 1) Forward pass over all N evaluations: O(N) deltas and links, 1 extent.
     let mut forward = ir.evaluation_resolver();
     for i in 1..=n {
         forward.resolve(&id("evaluation", i), &limits).unwrap();
@@ -346,7 +337,6 @@ fn scaling_counters_grow_with_unique_ancestry_not_sum_of_ancestry_lengths() {
         f_stats.traversed_links
     );
 
-    // 2) Repeated requests hit cache with 0 extra deltas, 0 traversed links, 0 extents.
     forward.reset_stats();
     for i in (n - 20)..=n {
         forward.resolve(&id("evaluation", i), &limits).unwrap();
@@ -357,7 +347,6 @@ fn scaling_counters_grow_with_unique_ancestry_not_sum_of_ancestry_lengths() {
     assert_eq!(repeat_stats.extent_computations, 0);
     assert_eq!(repeat_stats.cache_hits, 21);
 
-    // 3) Reverse pass with bounded cache (32 slots for N = 120): O(N) deltas, NOT N*(N+1)/2 = 7260.
     let mut reverse = ir.evaluation_resolver().with_max_cached_states(32);
     for i in (1..=n).rev() {
         reverse.resolve(&id("evaluation", i), &limits).unwrap();
@@ -375,7 +364,6 @@ fn scaling_counters_grow_with_unique_ancestry_not_sum_of_ancestry_lengths() {
         r_stats.traversed_links
     );
 
-    // 4) Sibling branches sharing a deep trunk: shared trunk walked/applied once.
     let trunk = 80_u32;
     let branches = 25_u32;
     let mut branched_ir = chain_document(trunk, true, 5);
@@ -408,7 +396,6 @@ fn hashed_identities_scale_with_base_plus_deltas_when_modifying_large_arena() {
     let base_bodies = 200_u32;
     let chain_len = 80_u32;
     let mut ir = chain_document(chain_len, false, base_bodies);
-    // Every delta modifies one existing body in the 200-body arena.
     for i in 2..=chain_len {
         let target = ((i - 2) % base_bodies) + 1;
         ir.design.evaluations[usize::try_from(i - 1).unwrap()]
@@ -421,8 +408,6 @@ fn hashed_identities_scale_with_base_plus_deltas_when_modifying_large_arena() {
     }
     let limits = ResourceLimits::default();
 
-    // Resolving the tip of an 80-step chain over 200 bodies hashes only O(M + N),
-    // NOT O(M * N) from rebuilding arena indexes per delta.
     let mut tip_resolver = ir.evaluation_resolver();
     assert_equivalent_to_independent(
         &ir,
@@ -437,7 +422,6 @@ fn hashed_identities_scale_with_base_plus_deltas_when_modifying_large_arena() {
         "tip hashed identities grew with M * N: {tip_hashed}"
     );
 
-    // Resolving all N outputs scales with O(M + N * output_bodies), NOT O(M * N^2).
     let mut resolver = ir.evaluation_resolver();
     for i in 1..=chain_len {
         assert_equivalent_to_independent(&ir, &mut resolver, &id("evaluation", i), &limits)
@@ -458,7 +442,6 @@ fn bounded_cache_retention_and_structural_sharing_bound_unique_records() {
     let ir = chain_document(chain_len, false, base_records);
     let limits = ResourceLimits::default();
 
-    // Small bounded cache: retains at most 6 snapshots, and regions are structurally shared.
     let mut bounded = ir.evaluation_resolver().with_max_cached_states(6);
     for i in 1..=chain_len {
         bounded.resolve(&id("evaluation", i), &limits).unwrap();
@@ -472,19 +455,16 @@ fn bounded_cache_retention_and_structural_sharing_bound_unique_records() {
         retained.unique_records,
         retained.logical_records
     );
-    // Regions arena is never modified after evaluation 1, so only 1 shared region Vec exists.
     assert!(
         retained.unique_arenas <= 7,
         "expected shared region arena + <= 6 body arenas, got {}",
         retained.unique_arenas
     );
 
-    // Shrinking max_cached_states evicts immediately.
     bounded.set_max_cached_states(2);
     assert!(bounded.cached_state_count() <= 2);
     assert!(bounded.retained_topology_stats().cached_states <= 2);
 
-    // Explicit eviction & clearing drop retained topology records.
     assert!(bounded.evict_state(&id("evaluation", chain_len)));
     bounded.clear_state_cache();
     let cleared = bounded.retained_topology_stats();
@@ -493,7 +473,6 @@ fn bounded_cache_retention_and_structural_sharing_bound_unique_records() {
     assert_eq!(cleared.unique_records, 0);
     assert_eq!(cleared.unique_arenas, 0);
 
-    // Zero cache mode retains nothing across calls while still resolving accurately.
     let mut zero_cache = ir.evaluation_resolver().with_max_cached_states(0);
     let s = assert_equivalent_to_independent(
         &ir,
@@ -549,7 +528,6 @@ fn duplicate_ids_preserve_first_match_semantics() {
         .unwrap();
     assert_eq!(state.records().bodies, vec![body(1, Some("first"))]);
 
-    // First entry without content shadows a later entry that has content.
     let mut unstored_first = eval_record(3, 1, StateBase::Empty, StateDelta::default());
     unstored_first.content = None;
     let stored_later = eval_record(3, 1, StateBase::Empty, StateDelta::default());
@@ -577,7 +555,6 @@ fn duplicate_ids_preserve_first_match_semantics() {
 #[test]
 fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
     let mut ir = CadIr::empty();
-    // 2-cycle (1 <-> 2) plus tail (3 -> 1)
     let e1 = eval_record(
         1,
         1,
@@ -596,7 +573,6 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
         StateBase::Evaluation(id("evaluation", 1)),
         StateDelta::default(),
     );
-    // Missing content (4) and child (5 -> 4)
     let mut e4 = eval_record(4, 1, StateBase::Empty, StateDelta::default());
     e4.content = None;
     let e5 = eval_record(
@@ -605,16 +581,13 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
         StateBase::Evaluation(id("evaluation", 4)),
         StateDelta::default(),
     );
-    // Missing base (6 -> 999)
     let e6 = eval_record(
         6,
         1,
         StateBase::Evaluation(id("evaluation", 999)),
         StateDelta::default(),
     );
-    // Missing current state (7 -> Current(1))
     let e7 = eval_record(7, 1, StateBase::Current(position(1)), StateDelta::default());
-    // Valid chain of depth 3: 10 -> 11 -> 12
     let e10 = eval_record(10, 1, StateBase::Empty, StateDelta::default());
     let e11 = eval_record(
         11,
@@ -647,7 +620,6 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
 
     let mut resolver = ir.evaluation_resolver();
 
-    // Cycles preserve exact starting entry node id across shared session queries.
     assert_eq!(
         assert_equivalent_to_independent(&ir, &mut resolver, &id("evaluation", 1), &limit_one),
         Err(StateResolutionError::ChainDepthExceeded { limit: 1 })
@@ -669,7 +641,6 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
         Err(StateResolutionError::Cycle(id("evaluation", 1)))
     );
 
-    // Missing content and limit=0 boundary.
     assert_eq!(
         assert_equivalent_to_independent(&ir, &mut resolver, &id("evaluation", 4), &limit_zero),
         Err(StateResolutionError::MissingContent(id("evaluation", 4)))
@@ -683,7 +654,6 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
         Err(StateResolutionError::MissingContent(id("evaluation", 4)))
     );
 
-    // Missing evaluation & missing current state across limit boundaries.
     for target in [6, 7] {
         assert_eq!(
             assert_equivalent_to_independent(
@@ -705,8 +675,6 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
         )))
     );
 
-    // Cached deeper chain MUST NOT bypass a subsequent shorter depth ceiling,
-    // and cached failure at shorter ceiling MUST NOT prevent a deeper limit from succeeding.
     assert!(assert_equivalent_to_independent(
         &ir,
         &mut resolver,
@@ -730,7 +698,6 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
     )
     .is_ok());
 
-    // Repeated failure lookups traverse 0 links once cached.
     resolver.reset_stats();
     for _ in 0..5 {
         assert_eq!(
@@ -744,7 +711,6 @@ fn cycles_missing_content_and_depth_limit_boundaries_preserve_all_refusals() {
 #[test]
 fn resolve_with_parent_advances_incrementally_and_preserves_scope_and_limits() {
     let mut ir = chain_document(30, true, 6);
-    // Evaluation 31 is in scope 9 (different from parent 30's scope 1).
     let cross_scope = eval_record(
         31,
         9,
@@ -789,7 +755,6 @@ fn resolve_with_parent_advances_incrementally_and_preserves_scope_and_limits() {
     assert_eq!(resolver.stats().applied_deltas, 31);
     assert_eq!(resolver.stats().extent_computations, 1);
 
-    // Passing a valid parent does NOT bypass a tighter depth ceiling on the child.
     let tight = ResourceLimits {
         max_state_chain_depth: 10,
         ..ResourceLimits::default()
@@ -805,7 +770,6 @@ fn resolve_with_parent_advances_incrementally_and_preserves_scope_and_limits() {
         Err(StateResolutionError::ChainDepthExceeded { limit: 10 })
     );
 
-    // Passing an unrelated parent falls back cleanly to resolving the target.
     let unrelated = resolver.resolve(&id("evaluation", 5), &limits).unwrap();
     let e20 = resolver
         .resolve_with_parent(
@@ -837,7 +801,6 @@ fn resolve_current_reuses_extent_cache_and_matches_resolved_current_state() {
     assert_eq!(resolver.stats().extent_computations, 1);
     assert_eq!(resolver.stats().cache_hits, 1);
 
-    // Evaluation based on the same current state reuses the cached extent too.
     let eval_one = resolver
         .resolve(&id("evaluation", 1), &ResourceLimits::default())
         .unwrap();
@@ -852,7 +815,6 @@ fn resolve_current_reuses_extent_cache_and_matches_resolved_current_state() {
 #[test]
 fn empty_current_state_root_and_direct_compositor_equivalence() {
     let mut ir = chain_document(15, true, 0);
-    // Replace current state with empty bodies and verify empty current root.
     ir.design.scopes[0].current[0].bodies.clear();
     ir.geometry.bodies.clear();
     ir.geometry.regions.clear();

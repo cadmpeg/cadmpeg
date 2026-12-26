@@ -6,7 +6,7 @@ pub(crate) fn reference_plane_document(normal: [f64; 3], length: usize) -> Vec<u
     let mut bytes = vec![0; 526 - 8];
     put_reals(&mut bytes, 13, &[0.025, 0.0, 0.0]);
     put_reals(&mut bytes, 37, &normal);
-    put_words(&mut bytes, 438, &[0]);
+    put_words(&mut bytes, 430, &[0x10, 0x8000_0000, 0]);
     put_words(&mut bytes, 466, &[1]);
     put_words(&mut bytes, 494, &[2]);
     put_words(&mut bytes, 522, &[3]);
@@ -34,6 +34,7 @@ pub(crate) fn reference_plane_document(normal: [f64; 3], length: usize) -> Vec<u
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         (
             "PSMtypetable",
             type_table(&["ReferencePlaneObject", "CLSID_JMFeatureNavigator"], &[]),

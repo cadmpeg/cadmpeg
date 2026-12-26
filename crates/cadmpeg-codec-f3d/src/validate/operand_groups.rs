@@ -2,16 +2,14 @@
 //! Validation of edge identity, body recipe, and operand group carriers.
 
 use super::assembly::body_recipe_reference_table_is_admitted;
-use super::{
-    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
-};
-use crate::{design, history, records};
+use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
+use crate::{design, history};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 
-/// Validate edge identity operands; returns their backing record set.
 pub(super) fn validate_edge_identity_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -23,19 +21,23 @@ pub(super) fn validate_edge_identity_operands<'a>(
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let mut expected_edge_identity_operands = ctx.documents.bind(
-        reload_native_arena::<records::topology::edge_identity::DesignEdgeIdentityOperand>(
-            ctx.decode,
-            ctx.token,
-            ctx.ir,
-            "design_edge_identity_operands",
-        )?,
+        match ctx.ir.native.own(ctx.token) {
+            Some(namespace) => {
+                cadmpeg_f3d_native::native::load_edge_identity_operands_for_validate(
+                    ctx.decode,
+                    namespace,
+                    ctx.ir.fragment,
+                )?
+            }
+            None => Vec::new(),
+        },
         |operand| &operand.id,
         |operands, histories| {
             history::selection::bind_edge_identity_history(
                 operands,
                 &native.design_construction_operand_identities,
                 &native.design_parameter_scopes,
-                history::binding_histories::BindingHistories::Shared(histories),
+                histories,
                 scope_histories,
                 &HashSet::new(),
             );
@@ -90,7 +92,6 @@ pub(super) fn validate_edge_identity_operands<'a>(
     Ok(edge_identity_records)
 }
 
-/// Validate whole-body recipe operands; returns their backing record set.
 pub(super) fn validate_body_recipe_operands<'a>(
     decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
@@ -101,8 +102,14 @@ pub(super) fn validate_body_recipe_operands<'a>(
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
-    let mut expected_operands =
-        reload_native_arena(decode, ctx.token, ctx.ir, "design_body_recipe_operands")?;
+    let mut expected_operands = match ctx.ir.native.own(ctx.token) {
+        Some(namespace) => cadmpeg_f3d_native::native::load_body_recipe_operands_for_validate(
+            decode,
+            namespace,
+            ctx.ir.fragment,
+        )?,
+        None => Vec::new(),
+    };
     design::decode::operands::body_recipes::bind_body_recipe_operand_candidates(
         &mut expected_operands,
         &native.construction_recipes,
@@ -113,8 +120,8 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &mut expected_operands,
         &native.construction_recipes,
         &native.design_parameter_scopes,
-        history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-    )?;
+        &native.asm_histories,
+    );
     history::combine_tools::bind_combine_tools(
         &mut expected_operands,
         &native.construction_recipes,
@@ -152,7 +159,8 @@ pub(super) fn validate_body_recipe_operands<'a>(
             records::topology::body_recipe::DesignOperandOwner::ScopeReference {
                 scope_reference_ordinal,
             } => {
-                (scope.kind() == crate::records::feature::scope::DesignFeatureKind::Hole
+                (scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
                     || (!scope_reference_ordinal.is_multiple_of(2)
                         && scope.combine_operation().is_some_and(|operation| {
                             operation.target_record_index == operand.record_index()
@@ -181,35 +189,11 @@ pub(super) fn validate_body_recipe_operands<'a>(
                 operand,
             )
             && recipe.is_some_and(|recipe| {
-                let selector_is_valid = recipe.design.as_ref().is_some_and(|design| {
-                    let design_id = &design.id;
-                    let design_id_offset = design_id.offset;
-                    let Some(selector) = design.selector else {
-                        return false;
-                    };
-                    u64::try_from(design_id.value.len())
-                        .ok()
-                        .is_some_and(|length| {
-                            let selector_follows_id =
-                                design_id_offset.checked_add(length) == Some(selector.byte_offset);
-                            let prefix_frame =
-                                selector.byte_offset.checked_add(20) == Some(recipe.byte_offset);
-                            let body_suffix_frame = recipe
-                                .byte_offset
-                                .checked_add(u64_from_index(b"body_recipe_data".len()))
-                                .and_then(|offset| offset.checked_add(12))
-                                == Some(design_id_offset)
-                                && selector.value == operand.next_record_index();
-                            selector_follows_id
-                                && selector.value != 0
-                                && (prefix_frame || body_suffix_frame)
-                        })
-                });
                 design_stream(&recipe.id) == native_stream
                     && recipe.kind == records::recipes::ConstructionRecipeKind::Body
                     && recipe.byte_offset > operand.context_id_offset()
                     && recipe.byte_offset < operand.next_byte_offset()
-                    && selector_is_valid
+                    && body_recipe_design_is_framed(recipe, operand.next_record_index())
             })
             && expected_operands.get(operand.id.as_str()) == Some(&operand)
             && member_slots.insert((native_stream, operand.scope_record_index, operand.owner))
@@ -226,7 +210,39 @@ pub(super) fn validate_body_recipe_operands<'a>(
     Ok(operand_records)
 }
 
-/// Report operand groups lacking a typed member carrier.
+/// Whether the Design id and the selector of a body recipe stand in its last
+/// entry, or in the indexed header `next_record_index` that closes a recipe
+/// without entries.
+fn body_recipe_design_is_framed(
+    recipe: &records::recipes::ConstructionRecipe,
+    next_record_index: u32,
+) -> bool {
+    let Some((id, selector)) = recipe
+        .design
+        .as_ref()
+        .and_then(|design| Some((&design.id, design.selector?)))
+    else {
+        return false;
+    };
+    let selector_follows_id = u64::try_from(id.value.len())
+        .ok()
+        .and_then(|length| id.offset.checked_add(length))
+        == Some(selector.byte_offset);
+    // The key, eight zero bytes, the count of further items and the length of
+    // the family name.
+    let entry_frame = selector
+        .byte_offset
+        .checked_add(20)
+        .is_some_and(|name_at| name_at <= recipe.byte_offset);
+    let header_frame = recipe
+        .byte_offset
+        .checked_add(u64_from_index(b"body_recipe_data".len()))
+        .and_then(|offset| offset.checked_add(12))
+        == Some(id.offset)
+        && selector.value == next_record_index;
+    selector_follows_id && selector.value != 0 && (entry_frame || header_frame)
+}
+
 pub(super) fn validate_operand_group_carriers<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -377,8 +393,6 @@ pub(super) fn validate_operand_group_carriers<'a>(
                                 .eq([profile.record_index])
                         })
                 });
-        // A profile group of several sketch-profile operands: each member is an
-        // operand that the scope retains as a native profile.
         let has_exact_native_profile_members = group.extrude_role()
             == Some(records::topology::extrude_selection::DesignExtrudeOperandRole::Profile)
             && ctx
@@ -402,6 +416,19 @@ pub(super) fn validate_operand_group_carriers<'a>(
                         .get(&(native_stream, group.scope_record_index, *record_index))
                         .is_some_and(|ordinal| *ordinal > group.scope_reference_ordinal)
                 });
+        let has_exact_full_round_member = ctx
+            .scopes_by_index
+            .get(&(native_stream, group.scope_record_index))
+            .and_then(|scope| scope.full_rounds())
+            .is_some_and(|list| {
+                list.round(group.record_index).is_none_or(|round| {
+                    group
+                        .members()
+                        .iter()
+                        .map(|member| member.value)
+                        .eq([round.selection.record_index])
+                })
+            });
         let has_exact_trailing_carrier = group.frame.trailing_records().is_empty()
             || operand_identity_groups.contains(&(native_stream, group.record_index))
             || (group.frame.trailing_transforms().len()
@@ -439,6 +466,7 @@ pub(super) fn validate_operand_group_carriers<'a>(
             || has_exact_topology_recipe_members
             || has_exact_sketch_profile_member
             || has_exact_native_profile_members
+            || has_exact_full_round_member
             || has_exact_group_members;
         if !has_exact_member_carrier {
             push_unread_operand_finding(
@@ -459,10 +487,6 @@ pub(super) fn validate_operand_group_carriers<'a>(
     }
 }
 
-/// Bytes from a face recipe header to the recipe program, by recipe kind.
-///
-/// `None` states a recipe kind that carries no face operand: it states no
-/// program offset at all.
 pub(super) fn recipe_program_operand_length(
     kind: records::recipes::ConstructionRecipeKind,
 ) -> Option<u64> {
@@ -494,4 +518,59 @@ pub(super) fn recipe_reference_frames_match(
                 && actual.design_reference == expected.design_reference
                 && actual.design_reference_offset == expected.design_reference_offset
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_recipe_design_is_framed;
+    use cadmpeg_f3d_native::records::identity::RecordedValue;
+    use cadmpeg_f3d_native::records::recipes::{
+        ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
+        ConstructionRecipeSelector,
+    };
+
+    const NAME_AT: u64 = 1000;
+
+    fn recipe(id_at: u64, selector_at: u64, selector: u32) -> ConstructionRecipe {
+        ConstructionRecipe {
+            id: "f3d:Design/BulkStream.dat:construction-recipe#1000".into(),
+            byte_offset: NAME_AT,
+            kind: ConstructionRecipeKind::Body,
+            design: Some(ConstructionRecipeDesign {
+                id: RecordedValue {
+                    value: "111".into(),
+                    offset: id_at,
+                },
+                selector: Some(ConstructionRecipeSelector {
+                    value: selector,
+                    byte_offset: selector_at,
+                }),
+            }),
+            recipe_index: 0,
+            record_index: None,
+        }
+    }
+
+    #[test]
+    fn a_body_recipe_stores_its_design_before_the_family_name_or_in_the_closing_header() {
+        for (selector_at, selector, framed) in [
+            // The last entry, without and with a further item.
+            (NAME_AT - 20, 5, true),
+            (NAME_AT - 44, 5, true),
+            (NAME_AT - 44, 0, false),
+            (NAME_AT - 19, 5, false),
+            (NAME_AT + 31, 104, true),
+            (NAME_AT + 31, 5, false),
+        ] {
+            assert_eq!(
+                body_recipe_design_is_framed(&recipe(selector_at - 3, selector_at, selector), 104),
+                framed,
+                "{selector_at} {selector}"
+            );
+        }
+        assert!(!body_recipe_design_is_framed(
+            &recipe(NAME_AT - 48, NAME_AT - 44, 5),
+            104
+        ));
+    }
 }

@@ -27,8 +27,6 @@ use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein_with_generated_sketch_dimension,
 };
 
-/// A writer of a format that stores one definition per file. It keeps the
-/// document of each output it plans.
 #[derive(Default)]
 struct PlannedDocuments {
     documents: Mutex<Vec<CadIr>>,
@@ -73,7 +71,6 @@ impl EncoderBackend for PlannedDocuments {
     }
 }
 
-/// The ids of the design records and bodies of `ir`.
 fn record_ids(ir: &CadIr) -> BTreeSet<String> {
     let design = &ir.design;
     design
@@ -131,8 +128,7 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
                 ..Default::default()
             },
             &mut Vec::new(),
-        )
-        .unwrap();
+        );
         let unscoped = parameters
             .iter()
             .filter(|parameter| parameter.record.contains("parameters.f3d@"))
@@ -200,7 +196,8 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
         let parameter_definition = names
             .keys()
             .find(|definition| {
-                crate::ids::member_definition_key(definition.as_str()) == Some("parameters.f3d")
+                cadmpeg_f3d_native::ids::member_definition_key(definition.as_str())
+                    == Some("parameters.f3d")
             })
             .expect("parameter member");
         for (include, held) in [(true, true), (false, false)] {
@@ -250,12 +247,13 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
                 .expect("the member's base feature scope");
             assert_eq!(
                 scope.product_owner,
-                Some(crate::records::feature::owner::DesignScopeOwner::Document)
+                Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document)
             );
             let part = outputs
                 .iter()
                 .find(|(definition, _)| {
-                    crate::ids::member_definition_key(definition.as_str()) == Some("part.f3d")
+                    cadmpeg_f3d_native::ids::member_definition_key(definition.as_str())
+                        == Some("part.f3d")
                 })
                 .expect("the member output")
                 .1;

@@ -6,15 +6,16 @@
 use super::record_finding;
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Placed};
-use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::identities::BorrowedIdentities;
 use crate::pmi::PmiTarget;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
-use crate::validate::cycles::cycles;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &mut Vec<Finding>) {
+use cadmpeg_core::graph::keyed_cycles;
+
+pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
     if ir.model.drawings.is_empty() {
         return;
     }
@@ -28,7 +29,11 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
             add(asset.id.as_str(), ());
         }
     });
-    let cyclic = cycles_of(&ir.model.drawings);
+    let cyclic = keyed_cycles(ir.model.drawings.iter().map(|drawing| {
+        let named = drawing.listed().into_iter().chain(drawing.derivation_of());
+        (drawing.id.as_str(), named.map(DrawingId::as_str))
+    }));
+    let cyclic: BTreeSet<&str> = cyclic.members().collect();
     for drawing in &ir.model.drawings {
         let id = drawing.id.as_str();
         let mut error = |message: crate::report::check::Ruled<'_>| {
@@ -48,16 +53,6 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
         let lists = |items: &[Placed], listed: fn(&Drawing) -> bool| {
             items.iter().all(|item| accepts(&item.drawing, listed))
         };
-        if drawing
-            .native_ref
-            .as_ref()
-            .is_some_and(|native| !all_ids.contains(native.as_str()))
-        {
-            error(crate::rule!(
-                "drawings.native-ref-unresolved",
-                "drawing native reference names no record"
-            ));
-        }
         if drawing
             .assets
             .iter()
@@ -135,12 +130,12 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
                 }
             }
             DrawingDefinition::Template(template) => {
-                let mut names = BTreeSet::new();
-                if !template
+                let names = template
                     .fields
                     .iter()
-                    .all(|field| names.insert(field.name.as_str()))
-                {
+                    .map(|field| field.name.as_str())
+                    .collect::<BTreeSet<_>>();
+                if names.len() != template.fields.len() {
                     error(crate::rule!(
                         "drawings.template-field-name-repeats",
                         "template field name repeats"
@@ -154,6 +149,19 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
                     error(crate::rule!(
                         "drawings.template-geometry-invalid",
                         "template geometry is invalid"
+                    ));
+                }
+                let texts = template
+                    .geometry
+                    .iter()
+                    .flat_map(|geometry| &geometry.texts);
+                if texts
+                    .filter_map(|text| text.field.as_ref())
+                    .any(|field| !names.contains(field.as_str()))
+                {
+                    error(crate::rule!(
+                        "drawings.template-text-names-no-field",
+                        "template text names no field of the template"
                     ));
                 }
             }
@@ -211,22 +219,6 @@ pub(super) fn check_drawings(ir: &CadIr, all_ids: &dyn IdentitySet, findings: &m
     }
 }
 
-fn cycles_of(drawings: &[Drawing]) -> BTreeSet<&str> {
-    let held: BTreeSet<&str> = drawings.iter().map(|drawing| drawing.id.as_str()).collect();
-    let mut graph = BTreeMap::<&str, BTreeSet<&str>>::new();
-    for drawing in drawings {
-        graph.entry(drawing.id.as_str()).or_default().extend(
-            drawing
-                .listed()
-                .into_iter()
-                .chain(drawing.derivation_of())
-                .map(DrawingId::as_str)
-                .filter(|named| held.contains(named)),
-        );
-    }
-    cycles(&graph).into_iter().flatten().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::check_drawings;
@@ -252,9 +244,8 @@ mod tests {
     }
 
     fn flagged(ir: &CadIr) -> Vec<String> {
-        let ids = crate::index::identities::BorrowedIdentities::<()>::new();
         let mut findings = Vec::new();
-        check_drawings(ir, &ids, &mut findings);
+        check_drawings(ir, &mut findings);
         findings
             .into_iter()
             .map(|finding| finding.entity.unwrap_or_default())
@@ -307,8 +298,6 @@ mod tests {
         DrawingDefinition::Native { native_type: None }
     }
 
-    /// The names of the records `first` and the records every case holds are
-    /// flagged for.
     fn flagged_beside(first: DrawingDefinition) -> Vec<String> {
         let mut ir = CadIr::empty();
         ir.model.drawings = vec![
@@ -456,13 +445,12 @@ mod tests {
     }
 
     #[test]
-    fn a_native_reference_names_a_record_and_an_asset_an_asset() {
+    fn an_asset_of_a_drawing_names_an_asset() {
         let mut ir = CadIr::empty();
         let mut stated = drawing("view", view());
-        stated.native_ref = Some(crate::ids::Identity::new("test:source:object#gone").unwrap());
         stated.assets = vec![crate::assets::AssetId::mint("test:model:drawing#view").unwrap()];
         ir.model.drawings = vec![stated];
-        assert_eq!(flagged(&ir).len(), 2);
+        assert_eq!(flagged(&ir), ["test:model:drawing#view"]);
     }
 
     #[test]
@@ -497,6 +485,33 @@ mod tests {
             ];
             assert_eq!(flagged(&ir).len(), flags);
         }
+    }
+
+    #[test]
+    fn a_template_text_names_a_field_of_its_template() {
+        let template = |shown: Option<&str>| {
+            DrawingDefinition::Template(Template {
+                fields: vec![crate::drawings::TitleBlockField {
+                    name: cadmpeg_core::nonblank_literal!("Title"),
+                    value: "Bracket".to_owned(),
+                }],
+                geometry: Some(TemplateGeometry {
+                    curves: Vec::new(),
+                    texts: vec![crate::drawings::TemplateText {
+                        text: "Bracket".to_owned(),
+                        position: FiniteVector::new([1.0, 2.0]).unwrap(),
+                        height: None,
+                        field: shown.map(|name| {
+                            cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap()
+                        }),
+                    }],
+                }),
+                ..Template::default()
+            })
+        };
+        assert!(flagged_beside(template(None)).is_empty());
+        assert!(flagged_beside(template(Some("Title"))).is_empty());
+        assert_eq!(flagged_beside(template(Some("Author"))), ["first"]);
     }
 
     #[test]

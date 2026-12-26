@@ -19,15 +19,13 @@ use cadmpeg_ir::CadIr;
 use super::current;
 use super::names::held;
 use super::selections::{picked_record, unread};
+use super::StaleRecords;
 use crate::loss::CatiaLossCode;
 
-/// Pick by its record each target in the current geometry that belongs to a
-/// feature on which no current state depends. A member of an unordered
-/// container can also pick such a datum or sketch, which has no result.
-/// Returns the loss that counts the states without a transferred body.
 pub(super) fn settle(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    stale: &StaleRecords,
 ) -> Result<Option<LossNote>, CodecError> {
     if ir
         .design
@@ -38,7 +36,7 @@ pub(super) fn settle(
         return Ok(None);
     }
     let untransferred = current::unstated_positions(ir);
-    state(ir, &untransferred);
+    state(ir, &untransferred, stale);
     let (mut ordered, mut unordered) = (BTreeSet::new(), BTreeSet::new());
     for container in &ir.design.containers {
         let (members, listed) = match container {
@@ -56,7 +54,7 @@ pub(super) fn settle(
     let mut records = Records::new(ir);
     let dependencies = ir.design_dependencies().map_err(CodecError::malformed)?;
     let states = ir.design.scopes.iter().take(1).flat_map(|it| &it.current);
-    let current_held = held(ir, &dependencies, states.map(|state| &state.at));
+    let current_held = held(&dependencies, states.map(|state| &state.at));
     let Outside { all, with_result } = outside(ir, &current_held)?;
     records.outside = all;
     records.at = Anchor::Input;
@@ -72,18 +70,22 @@ pub(super) fn settle(
     }))
 }
 
-/// Add a current state without a body at each of `positions`.
-fn state(ir: &mut CadIr, positions: &[Position]) {
+fn state(ir: &mut CadIr, positions: &[Position], stale: &StaleRecords) {
+    let states = positions
+        .iter()
+        .cloned()
+        .map(|at| {
+            let status = current::status_of_position(ir, stale, &at);
+            current::without_bodies(at, status)
+        })
+        .collect::<Vec<_>>();
     if let Some(scope) = ir.design.scopes.first_mut() {
-        let states = positions.iter().cloned().map(current::without_bodies);
         scope.current.extend(states);
     }
 }
 
-/// The features on which no current state of the part depends.
 struct Outside {
     all: BTreeSet<FeatureId>,
-    /// Those that have a result.
     with_result: BTreeSet<FeatureId>,
 }
 
@@ -107,15 +109,11 @@ fn outside(ir: &CadIr, held: &BTreeSet<FeatureId>) -> Result<Outside, CodecError
     Ok(outside)
 }
 
-/// The owners and the records of the design's sketches and of their entities.
 struct Records {
     sketches: BTreeMap<SketchId, FeatureId>,
-    /// The record of each sketch.
     declarations: BTreeMap<SketchId, String>,
     entities: BTreeMap<SketchEntityId, (SketchId, Option<String>)>,
-    /// The features whose picks change to the records of their targets.
     outside: BTreeSet<FeatureId>,
-    /// The anchor of a selection that keeps no target.
     at: Anchor,
 }
 
@@ -158,7 +156,6 @@ impl Records {
         }
     }
 
-    /// The selections of `features` and of the sketches that they own.
     fn members(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -235,7 +232,6 @@ impl Records {
             .is_some_and(|owner| self.outside.contains(owner))
     }
 
-    /// `pick` by its record. `None` where no record states its target.
     fn record(&self, pick: &Picked) -> Result<Option<Picked>, CodecError> {
         let target = PickTarget::Native { within: None };
         if pick.native.is_some() {
@@ -302,13 +298,9 @@ impl VisitMut for Records {
     }
 }
 
-/// What a list of picks is after each target outside the states is a record.
 enum Settled {
-    /// The list keeps a target.
     Kept,
-    /// Each pick is a record.
     Native,
-    /// A target has no record.
     Unread,
 }
 
@@ -328,8 +320,6 @@ mod tests {
     use crate::test_support::test_container::outer_container_catpart;
     use crate::test_support::test_feature_tree::{named_part, NamedEntity};
 
-    /// A plane outside the body stays a datum pick where a current state
-    /// depends on the plane, and is picked by its record where none does.
     #[test]
     fn an_unbuilt_member_picks_a_plane_by_its_record() {
         let stream = named_part(
@@ -361,7 +351,8 @@ mod tests {
                 status: EvaluationStatus::Current,
                 native_ref: None,
             }];
-            settle(&service_decode_context(), &mut ir).expect("settled picks");
+            settle(&service_decode_context(), &mut ir, &StaleRecords::default())
+                .expect("settled picks");
             let FeatureOperation::Pattern(pattern) =
                 &ir.design.features[mirror].definition.operation
             else {
@@ -433,6 +424,7 @@ mod tests {
                 rule: None,
                 height_datum: None,
                 position: None,
+                corner: None,
                 outline: None,
             }),
             SheetMetalKind::Connect {
@@ -480,6 +472,7 @@ mod tests {
                 definition: FeatureDefinition {
                     operation: FeatureOperation::SheetMetal(Box::new(SheetMetal {
                         kind,
+                        allowance: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     })),
@@ -537,57 +530,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unbuilt_combine_picks_its_tool_by_its_record() {
-        use cadmpeg_core::serde_erase::json;
-        use cadmpeg_ir::design::selection::SetSelection;
-
-        let outside = FeatureId::try_from("catia:test:outside#1").expect("feature id");
-        let combine = FeatureId::try_from("catia:test:combine#1").expect("feature id");
-        let tool = picked_record(
-            PickTarget::FeatureResult(outside.clone()),
-            "catia:test:record#1",
-        )
-        .expect("picked");
-        let tools: SetSelection =
-            crate::design_v11::selections::named(Anchor::Current, vec![tool]).expect("selection");
-        let mut ir = CadIr::empty();
-        ir.design.features.push(
-            json::from_value(cadmpeg_core::json!({
-                "id": combine,
-                "definition": {"operation": {"kind": "combine", "value": {
-                    "tools": tools, "native_options": {}, "source_settings": {}
-                }}}
-            }))
-            .expect("combine feature"),
-        );
-        let mut records = Records::new(&ir);
-        records.outside = BTreeSet::from([outside]);
-        records.at = Anchor::Input;
-        records
-            .members(
-                &service_decode_context(),
-                &mut ir,
-                &BTreeSet::from([combine]),
-            )
-            .expect("settle the tool");
-        let FeatureOperation::Combine(combine) = &ir.design.features[0].definition.operation else {
-            panic!("a combine");
-        };
-        assert_eq!(combine.tools.at, Anchor::Input);
-        let Picks::Named(picks) = &combine.tools.picks else {
-            panic!("a named tool");
-        };
-        assert!(matches!(
-            picks.as_slice(),
-            [Picked {
-                target: PickTarget::Native { within: None },
-                native: Some(_),
-                ..
-            }]
-        ));
-    }
-
-    #[test]
     fn an_unbuilt_rule_selection_handles_settled_results() {
         use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
         use cadmpeg_ir::design::ids::FeatureId;
@@ -616,14 +558,13 @@ mod tests {
         };
         let outside_id = FeatureId::try_from("catia:test:outside#1").expect("id");
         let inside_id = FeatureId::try_from("catia:test:inside#1").expect("id");
-        let outside_no_native =
-            crate::design_v11::selections::picked(PickTarget::FeatureResult(outside_id.clone()));
+        let outside_no_native = Picked::new(PickTarget::FeatureResult(outside_id.clone()));
         let outside_with_native = picked_record(
             PickTarget::FeatureResult(outside_id.clone()),
             "catia:test:rec#1",
         )
         .expect("picked");
-        let inside = crate::design_v11::selections::picked(PickTarget::FeatureResult(inside_id));
+        let inside = Picked::new(PickTarget::FeatureResult(inside_id));
 
         let cases = [
             make_rule(vec![vec![outside_no_native.clone()]], vec![]),
@@ -789,9 +730,7 @@ mod tests {
         let current_pick = |feature: &FeatureId| {
             crate::design_v11::selections::named(
                 Anchor::Current,
-                vec![crate::design_v11::selections::picked(
-                    PickTarget::FeatureResult(feature.clone()),
-                )],
+                vec![Picked::new(PickTarget::FeatureResult(feature.clone()))],
             )
             .expect("selection")
         };
@@ -825,7 +764,6 @@ mod tests {
                 ));
             }
         }
-        // Only the rolled-back Pad2 references u1 -> neither u1 nor u2 should be pulled in.
         ir.design
             .features
             .iter_mut()
@@ -841,7 +779,12 @@ mod tests {
             native_ref: None,
         }];
         let mut rolled = ir.clone();
-        let loss = settle(&service_decode_context(), &mut rolled).expect("settle");
+        let loss = settle(
+            &service_decode_context(),
+            &mut rolled,
+            &StaleRecords::default(),
+        )
+        .expect("settle");
         assert!(loss.is_none(), "{loss:?}");
         assert!(!rolled.design.scopes[0]
             .current
@@ -863,8 +806,6 @@ mod tests {
         assert_eq!(pad2_source.at, Anchor::Input);
         assert!(matches!(pad2_source.picks, Picks::Unread));
 
-        // When held Pad1 references u1 (which references u2), design dependencies hold both,
-        // so u1 stays a FeatureResult pick without adding an untransferred current state.
         ir.design
             .features
             .iter_mut()
@@ -872,7 +813,8 @@ mod tests {
             .expect("pad1")
             .definition
             .operation = extract_op(current_pick(&u1_id));
-        let loss = settle(&service_decode_context(), &mut ir).expect("settle");
+        let loss =
+            settle(&service_decode_context(), &mut ir, &StaleRecords::default()).expect("settle");
         assert!(loss.is_none(), "{loss:?}");
         let pad1_source = match &ir
             .design

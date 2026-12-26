@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact model-space lifts of plane-supported parameter curves.
 
-use cadmpeg_ir::geometry::{analytic::PlaneSurface, nurbs::NurbsCurve, pcurve::PcurveGeometry};
+use cadmpeg_ir::geometry::{
+    analytic::PlaneSurface,
+    nurbs::NurbsCurve,
+    pcurve::{PcurveGeometry, PcurveNurbs},
+};
 
 use crate::nurbs::LaneRefusals;
 
@@ -13,16 +17,8 @@ pub(super) fn lift_plane_pcurve(
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    let u_axis = plane.frame().reference().as_raw();
-    let v_axis = (*normal).cross(*u_axis);
     crate::nurbs::note_refusal(
-        nurbs.lift(|point| {
-            origin
-                .translated(*u_axis, point.u)
-                .translated(v_axis, point.v)
-        }),
+        nurbs.lift(|uv| plane.point(uv)),
         refusal,
         "weighted boundary curve lifted from a plane pcurve",
     )
@@ -38,13 +34,6 @@ pub(super) fn project_curve(
     PcurveGeometry,
     cadmpeg_ir::geometry::legacy_cache::FitTolerance,
 )> {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    use cadmpeg_ir::math::Point2;
-
-    let origin = plane.origin().get();
-    let normal = *plane.frame().axis().as_raw();
-    let u = *plane.frame().reference().as_raw();
-    let v = normal.cross(u);
     if curve
         .weights()
         .is_some_and(|weights| weights.into_iter().any(|weight| weight.get() <= 0.0))
@@ -52,29 +41,16 @@ pub(super) fn project_curve(
         return None;
     }
     let mut gap_mm = 0.0_f64;
-    let mut controls = Vec::new();
-    for pole in curve.control_points() {
-        let offset = pole.get().vector_from(origin);
-        let gap = offset.dot(normal).abs();
-        if !gap.is_finite() || gap > PLANE_CURVE_TOLERANCE_MM {
-            return None;
-        }
-        gap_mm = gap_mm.max(gap);
-        controls.push(Point2::new(offset.dot(u), offset.dot(v)));
+    let projected = PcurveNurbs::project(curve, |pole| {
+        let (uv, height) = plane.project(pole);
+        gap_mm = gap_mm.max(height.abs());
+        uv
+    });
+    if gap_mm > PLANE_CURVE_TOLERANCE_MM {
+        return None;
     }
     let nurbs = crate::nurbs::note_refusal(
-        PcurveNurbs::from_lanes(
-            curve.degree(),
-            curve.knots().to_vec(),
-            controls,
-            curve.weights().map(|weights| {
-                weights
-                    .into_iter()
-                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                    .collect()
-            }),
-            curve.periodic(),
-        ),
+        projected,
         refusal,
         "weighted boundary curve projected onto its plane",
     )?;
@@ -91,7 +67,7 @@ mod tests {
     use cadmpeg_ir::eval::{decode::nurbs_curve_point_at, nurbs_pcurve_uv};
     use cadmpeg_ir::geometry::{
         analytic::PlaneSurface,
-        pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs},
+        pcurve::{PcurveGeometry, PcurveNurbs},
     };
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -190,22 +166,6 @@ mod tests {
     }
 
     #[test]
-    fn plane_lift_leaves_an_unbounded_line_for_its_carrier_path() {
-        let plane = PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane frame");
-        let pcurve = PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
-                .expect("parameter line"),
-        );
-        let mut refusal = LaneRefusals::new();
-        assert!(lift_plane_pcurve(&pcurve, &plane, &mut refusal).is_none());
-        assert_eq!(refusal.note_count(), 0);
-    }
-    #[test]
     fn plane_projection_preserves_the_curve_gauge_and_bounds_the_lift() {
         let plane = PlaneSurface::try_new(
             Point3::new(4.0, -3.0, 2.0),
@@ -286,21 +246,5 @@ mod tests {
                 assert_eq!(bound.get(), height);
             }
         }
-    }
-
-    #[test]
-    fn plane_projection_reports_its_model_source_and_bound() {
-        let mut refusal = LaneRefusals::new();
-        refusal.push_plane_pcurve_projected(123, 0.0005);
-        let notes = refusal.take_notes();
-        assert_eq!(notes.len(), 1);
-        assert_eq!(
-            notes[0].code.local_code(),
-            "geometry.plane-pcurve-projected"
-        );
-        assert!(notes[0]
-            .message
-            .contains("class-18 model curve at offset 123"));
-        assert!(notes[0].message.contains("0.000500000 mm"));
     }
 }

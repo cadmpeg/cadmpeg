@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Parse Spatial ACIS `BinaryFile` headers and locate solved SAB records.
+//! Parse Spatial ACIS `BinaryFile` headers.
 //!
 //! The admitted ACIS 217 and 218 streams use the 32-bit SAB header layout:
 //! a 15-byte `ACIS BinaryFile` magic, four little-endian `u32` words, three
@@ -7,12 +7,11 @@
 //! record stream begins immediately after the doubles.
 
 use crate::kernel_header::RefWidth;
-use crate::sab::{frame_for_header, normalize_extended_base, ExtendedBaseRemoval, Record};
-use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::CodecError;
+use crate::sab::{lex, Lexed};
+use cadmpeg_core::decode::View;
 
 use crate::kernel_header::{
-    read_string_region, scan_string_region, BinaryHeader, HeaderRegion, KernelHeader,
+    read_string_region, BinaryHeader, HeaderRegion, KernelFamily, KernelHeader,
 };
 use crate::layout::acisheader_binaryfile4 as acis_bf4;
 
@@ -52,128 +51,29 @@ pub fn parse(bytes: &[u8]) -> Option<BinaryHeader> {
     header.linear = linear;
     header.angular = angular;
     Some(BinaryHeader {
+        family: KernelFamily::Acis,
         width: RefWidth::Four,
         metadata: header,
     })
 }
 
-/// Byte offset immediately after the three strings and three doubles.
-pub fn record_stream_start(bytes: &[u8]) -> Option<usize> {
-    if !has_acis_magic(bytes) {
-        return None;
-    }
-    let (strings, doubles, position) = scan_string_region(bytes, acis_bf4::LEN);
-    let version = View::u32_le_at(bytes, acis_bf4::SAVE_FORMAT_VERSION);
-    (strings == 3 && doubles == 3).then(|| skip_key_string(bytes, position, version))
-}
-
-/// Tag of the true flag that announces the key string.
+const KEY_FLAG_FALSE: u8 = 0x0b;
 const KEY_FLAG_TRUE: u8 = 0x0a;
-/// Tag of a one-byte-length string.
-const SHORT_STRING_TAG: u8 = 0x07;
 
-/// Offset past the key string that closes the header of a save format from 1100:
-/// a true flag, then one short string.
-fn skip_key_string(bytes: &[u8], position: usize, version: Option<u32>) -> usize {
-    if !version
-        .is_some_and(|version| crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS.contains(&version))
-    {
-        return position;
+pub(crate) fn skip_key(bytes: &[u8], position: usize) -> usize {
+    match bytes.get(position) {
+        Some(&KEY_FLAG_FALSE) => position + 1,
+        Some(&KEY_FLAG_TRUE) => match lex(bytes, position + 1, RefWidth::Four) {
+            Ok((Lexed::Str(_), end)) => end,
+            _ => position,
+        },
+        _ => position,
     }
-    let (Some(&KEY_FLAG_TRUE), Some(&SHORT_STRING_TAG), Some(&length)) = (
-        bytes.get(position),
-        bytes.get(position + 1),
-        bytes.get(position + 2),
-    ) else {
-        return position;
-    };
-    let end = position + 3 + usize::from(length);
-    if end <= bytes.len() {
-        end
-    } else {
-        position
-    }
-}
-
-/// Byte offset immediately after the three strings and three doubles, using
-/// an already-parsed ACIS header.
-pub fn record_stream_start_with_header(bytes: &[u8], header: &BinaryHeader) -> Option<usize> {
-    if header.width != RefWidth::Four {
-        return None;
-    }
-    let (strings, doubles, position) = scan_string_region(bytes, acis_bf4::LEN);
-    (strings == 3 && doubles == 3)
-        .then(|| skip_key_string(bytes, position, header.metadata.save_format_version))
-}
-
-/// Exact boundary between solved records and a legacy `delta_state` history
-/// partition.
-pub fn solved_record_limit(bytes: &[u8]) -> Option<usize> {
-    let (start, width) = (|| {
-        if !has_acis_magic(bytes) {
-            return None;
-        }
-        let flags = View::u32_le_at(bytes, acis_bf4::FLAGS)?;
-        if u64::from(flags) & crate::kernel_header::HISTORY_PARTITION_FLAG == 0 {
-            return None;
-        }
-        Some((record_stream_start(bytes)?, RefWidth::Four))
-    })()?;
-    crate::sab::scan_history_boundary(bytes, start, width, None)
-}
-
-/// Exact solved-record boundary, using an already-parsed ACIS header.
-pub fn solved_record_limit_with_header(bytes: &[u8], header: &BinaryHeader) -> Option<usize> {
-    if !header.metadata.has_history_partition() {
-        return None;
-    }
-    let start = record_stream_start_with_header(bytes, header)?;
-    crate::sab::scan_history_boundary(bytes, start, header.width, None)
-}
-
-/// Frames the records of the stream at `start`, up to the solved-record
-/// boundary or the end of a history-less stream, and reduces their extended
-/// entity base.
-pub fn frame_records(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    start: usize,
-    header: &BinaryHeader,
-) -> Result<(Vec<Record>, ExtendedBaseRemoval), CodecError> {
-    let limit = solved_record_limit_with_header(bytes, header);
-    let framed = frame_for_header(
-        ctx,
-        bytes,
-        start,
-        limit.unwrap_or(bytes.len()),
-        RefWidth::Four,
-        &header.metadata,
-        limit.is_none(),
-    );
-    let mut records = framed.map_err(|failure| {
-        failure.into_codec_error(ctx, |error| {
-            CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
-        })
-    })?;
-    let removed = normalize_extended_base(&mut records, header.metadata.save_format_version);
-    Ok((records, removed))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, record_stream_start, solved_record_limit, MAGIC};
-
-    #[test]
-    fn acis_header_reads_the_product_string() {
-        let mut bytes = MAGIC.to_vec();
-        bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
-        bytes.extend_from_slice(&[7, 4]);
-        bytes.extend_from_slice(b"ACIS");
-        assert_eq!(
-            parse(&bytes).unwrap().metadata.product_family.as_deref(),
-            Some("ACIS")
-        );
-    }
+    use super::{parse, MAGIC};
 
     #[test]
     fn parses_32_bit_acis_header_and_record_boundary() {
@@ -203,7 +103,7 @@ mod tests {
         assert_eq!(header.metadata.save_format_version, Some(21_800));
         assert_eq!(header.metadata.entity_count, Some(2));
         assert_eq!(header.metadata.flags, Some(13));
-        assert_eq!(record_stream_start(&bytes), Some(record_start));
-        assert_eq!(solved_record_limit(&bytes), Some(history_start));
+        assert_eq!(header.record_stream_start(&bytes), Some(record_start));
+        assert_eq!(header.solved_record_limit(&bytes), Some(history_start));
     }
 }

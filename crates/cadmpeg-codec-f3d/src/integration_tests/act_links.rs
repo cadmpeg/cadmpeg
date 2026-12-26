@@ -4,7 +4,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::export::WritePath;
 
-use crate::test_support::act_links::f3d_with_act_component_links;
+use crate::test_support::act_links::{f3d_with_act_component_links, f3d_with_damaged_act_record};
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::F3dCodec;
 
@@ -48,6 +48,22 @@ fn component_link_root_counts_are_findings_after_a_complete_decode() {
             .unwrap();
         assert!(step.starts_with(b"ISO-10303-21;"));
     }
+}
+
+#[test]
+fn a_damaged_act_segment_is_given_up_and_the_geometry_decodes() {
+    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_damaged_act_record());
+    crate::test_support::charged_part(
+        decoded.ir(),
+        &decoded.report().losses,
+        (
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+            "part archive-entry \"FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat\" ",
+        ),
+        "",
+    );
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(f3d_native(decoded.ir()).act_entities.is_empty());
 }
 
 #[test]

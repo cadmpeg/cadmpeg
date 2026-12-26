@@ -36,7 +36,6 @@ use crate::report::MeasureReport;
 use crate::select::Selection;
 use crate::session::{MeasureError, MeasureInput, MeasureOptions, Measurer};
 
-/// A service-policy decode context for tests that read no source file.
 pub(crate) fn service_context() -> DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
     DecodeContext::from_root_bytes(&[], arena, &DecodePolicy::service())
@@ -44,7 +43,6 @@ pub(crate) fn service_context() -> DecodeContext<'static> {
         .0
 }
 
-/// Measure `ir` with `selection` under the default options, keeping a refusal.
 pub(crate) fn try_measure(
     ir: &CadIr,
     selection: &Selection,
@@ -58,7 +56,6 @@ pub(crate) fn try_measure(
     Measurer::new(input, MeasureOptions::default()).measure(&ctx, selection)
 }
 
-/// Appends a solved curve named `name` to `ir`.
 pub(crate) fn add_curve(ir: &mut CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
     let id = CurveId::mint(format!("test:model:curve#{name}")).unwrap();
     ir.geometry.curves.push(Curve {
@@ -70,7 +67,6 @@ pub(crate) fn add_curve(ir: &mut CadIr, name: &str, geometry: SolvedCurveGeometr
     id
 }
 
-/// Measure `ir` with `selection` under the desktop profile.
 pub(crate) fn measure(ir: &CadIr, selection: &Selection) -> MeasureReport {
     let ctx = service_context();
     let input = MeasureInput {
@@ -85,7 +81,6 @@ pub(crate) fn measure(ir: &CadIr, selection: &Selection) -> MeasureReport {
     report
 }
 
-/// The measured value of a scalar quantity.
 pub(crate) fn value(quantity: &crate::value::Quantity<crate::value::Scalar>) -> f64 {
     match quantity {
         crate::value::Quantity::Measured(measured) => measured.value().value.get(),
@@ -96,11 +91,8 @@ pub(crate) fn value(quantity: &crate::value::Quantity<crate::value::Scalar>) -> 
     }
 }
 
-/// `|computed − expected| ≤ numeric error + TEST_ABSOLUTE_FLOOR × max(|expected|, scale^d)`.
 pub(crate) const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
-/// Assert a measured scalar equals `expected` within its numeric error and
-/// the test floor relative to `scale`.
 pub(crate) fn assert_measured(
     quantity: &crate::value::Quantity<crate::value::Scalar>,
     expected: f64,
@@ -117,7 +109,6 @@ pub(crate) fn assert_measured(
     );
 }
 
-/// An origin with an axis and a reference direction.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Frame {
     pub(crate) origin: [f64; 3],
@@ -126,7 +117,6 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    /// The frame at `origin` with axis `+z` and reference `+x`.
     pub(crate) const fn z_up(origin: [f64; 3]) -> Self {
         Self {
             origin,
@@ -147,7 +137,6 @@ impl Frame {
     }
 }
 
-/// A circle: its frame and radius.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Circle {
     pub(crate) frame: Frame,
@@ -161,8 +150,6 @@ impl Circle {
     }
 }
 
-/// Assert a measured range equals `[min, max]` within its numeric error
-/// and the test floor relative to `scale`.
 pub(crate) fn assert_range(
     quantity: Option<&crate::value::Quantity<crate::value::Range>>,
     [min, max]: [f64; 2],
@@ -184,8 +171,6 @@ pub(crate) fn assert_range(
     }
 }
 
-/// Assert a measured tight box equals `min .. max` within its numeric error
-/// and the test floor relative to `scale`.
 pub(crate) fn assert_tight_box(
     quantity: &crate::value::Quantity<crate::value::BoxValue>,
     min: [f64; 3],
@@ -212,7 +197,6 @@ pub(crate) fn assert_tight_box(
     }
 }
 
-/// Builds a document from vertices, edges and faces.
 pub(crate) struct Builder {
     ir: CadIr,
     next: usize,
@@ -237,7 +221,6 @@ impl Builder {
         self.next
     }
 
-    /// A vertex at `position`.
     pub(crate) fn vertex(&mut self, position: [f64; 3]) -> VertexId {
         let n = self.serial();
         let point = id(PointId::mint, "point", n);
@@ -298,7 +281,6 @@ impl Builder {
         edge
     }
 
-    /// A straight edge from `start` to `end` on `[0, length]`.
     pub(crate) fn line(&mut self, start: &VertexId, end: &VertexId) -> EdgeId {
         let a = self.position(start);
         let b = self.position(end);
@@ -314,7 +296,6 @@ impl Builder {
         )
     }
 
-    /// A closed circle edge through `vertex`, with no parameter range.
     pub(crate) fn circle(
         &mut self,
         center: [f64; 3],
@@ -342,8 +323,6 @@ impl Builder {
         )
     }
 
-    /// A circular arc edge from `start` to `end` on the parameter interval
-    /// `range` of the circle `c + r(cos t·reference + sin t·(axis × reference))`.
     pub(crate) fn arc(
         &mut self,
         circle: Circle,
@@ -359,8 +338,6 @@ impl Builder {
         )
     }
 
-    /// An elliptical arc edge from `start` to `end` on the parameter interval
-    /// `range` of `c + a·cos t·major + b·sin t·(axis × major)`.
     pub(crate) fn ellipse_arc(
         &mut self,
         frame: Frame,
@@ -380,7 +357,6 @@ impl Builder {
         )
     }
 
-    /// A degree-1 NURBS curve through `corners` in order.
     fn polyline_curve<'a>(&mut self, corners: impl IntoIterator<Item = &'a [f64; 3]>) -> CurveId {
         let points: Vec<_> = corners
             .into_iter()
@@ -398,9 +374,6 @@ impl Builder {
         ))
     }
 
-    /// A closed edge on the degree-1 B-spline through `corners` and back to
-    /// the first, on `[0, corners.len()]` with one knot per corner, whose
-    /// one vertex is `vertex`. It stores no parameter range.
     pub(crate) fn closed_polyline(&mut self, corners: &[[f64; 3]], vertex: &VertexId) -> EdgeId {
         let curve = self.polyline_curve(corners.iter().chain(corners.first()));
         self.edge(
@@ -410,8 +383,6 @@ impl Builder {
         )
     }
 
-    /// An edge from `start` to `end` on the degree-1 B-spline through
-    /// `corners`, on `[0, corners.len() − 1]` with one knot per corner.
     pub(crate) fn polyline(
         &mut self,
         corners: &[[f64; 3]],
@@ -428,9 +399,6 @@ impl Builder {
         )
     }
 
-    /// An open edge from `start` to `end` on the degree-1 B-spline through
-    /// `corners`, on `[0, corners.len() - 1]` with one knot per corner. It
-    /// stores no parameter range.
     pub(crate) fn open_polyline(
         &mut self,
         corners: &[[f64; 3]],
@@ -445,9 +413,6 @@ impl Builder {
         )
     }
 
-    /// Append the closed degree-1 pcurve through `corners`, parameterized as
-    /// [`Self::closed_polyline`], on the use interval `range` or on none, to
-    /// the pcurve uses of the coedge at `position` of ring `ring` of `face`.
     pub(crate) fn closed_polyline_pcurve(
         &mut self,
         face: &FaceId,
@@ -470,8 +435,6 @@ impl Builder {
         self.pcurve_use(face, at, PcurveGeometry::Nurbs { nurbs }, range);
     }
 
-    /// An edge with no 3D curve.
-    /// A closed edge whose curve is the degenerate point at `vertex`.
     pub(crate) fn degenerate_edge(&mut self, vertex: &VertexId) -> EdgeId {
         let point = self.position(vertex);
         let curve = self.curve(SolvedCurveGeometry::Degenerate(
@@ -484,8 +447,6 @@ impl Builder {
         )
     }
 
-    /// An edge between two vertices whose curve is the degenerate point at
-    /// `start`.
     pub(crate) fn degenerate_open_edge(&mut self, start: &VertexId, end: &VertexId) -> EdgeId {
         let point = self.position(start);
         let curve = self.curve(SolvedCurveGeometry::Degenerate(
@@ -502,8 +463,6 @@ impl Builder {
         self.edge(EdgeCarrier::unbounded(None), start.clone(), end.clone())
     }
 
-    /// Append the line pcurve `origin + t·direction` on `range` to the
-    /// pcurve uses of the coedge at `position` of ring `ring` of `face`.
     pub(crate) fn line_pcurve(
         &mut self,
         face: &FaceId,
@@ -559,10 +518,6 @@ impl Builder {
         self.pcurve_use(face, at, geometry, Some(range));
     }
 
-    /// Append the polar-harmonic pcurve whose `u` is the principal-branch
-    /// angle of `(cos t, sin t)` and whose `v` has the constant, cosine and
-    /// sine coefficients `axial`, on the use interval `range`, to the pcurve
-    /// uses of the coedge at `position` of ring `ring` of `face`.
     pub(crate) fn polar_harmonic_pcurve(
         &mut self,
         face: &FaceId,
@@ -628,7 +583,6 @@ impl Builder {
         });
     }
 
-    /// A cylinder surface.
     pub(crate) fn cylinder(&mut self, frame: Frame, radius: f64) -> SurfaceId {
         let (origin, axis, reference) = frame.vectors();
         self.surface(SolvedSurfaceGeometry::Cylinder(
@@ -636,7 +590,6 @@ impl Builder {
         ))
     }
 
-    /// A circular cone surface of `radius` at the frame origin.
     pub(crate) fn cone(&mut self, frame: Frame, radius: f64, half_angle: f64) -> SurfaceId {
         let (origin, axis, reference) = frame.vectors();
         self.surface(SolvedSurfaceGeometry::Cone(
@@ -644,7 +597,6 @@ impl Builder {
         ))
     }
 
-    /// A sphere surface of signed `radius` about the frame origin.
     pub(crate) fn sphere(&mut self, frame: Frame, radius: f64) -> SurfaceId {
         let (origin, axis, reference) = frame.vectors();
         self.surface(SolvedSurfaceGeometry::Sphere(
@@ -652,7 +604,6 @@ impl Builder {
         ))
     }
 
-    /// A torus surface about the frame origin.
     pub(crate) fn torus(&mut self, frame: Frame, major: f64, minor: f64) -> SurfaceId {
         let (origin, axis, reference) = frame.vectors();
         self.surface(SolvedSurfaceGeometry::Torus(
@@ -660,8 +611,6 @@ impl Builder {
         ))
     }
 
-    /// A spindle torus about the frame origin with its outer (`select_outer`)
-    /// or inner sheet selected.
     pub(crate) fn degenerate_torus(
         &mut self,
         frame: Frame,
@@ -694,7 +643,6 @@ impl Builder {
         surface
     }
 
-    /// A face on `surface` bounded only by vertex loops at `vertices`.
     pub(crate) fn vertex_face(
         &mut self,
         surface: &SurfaceId,
@@ -727,8 +675,6 @@ impl Builder {
         face
     }
 
-    /// A NURBS surface from its two axes `(degree, knots)` and its pole
-    /// rows `rows[i][j] = (pole, weight)`; all weights 1 make it polynomial.
     pub(crate) fn nurbs(
         &mut self,
         u: (u32, Vec<f64>),
@@ -769,7 +715,6 @@ impl Builder {
         self.surface(SolvedSurfaceGeometry::Nurbs(surface))
     }
 
-    /// A plane surface.
     pub(crate) fn plane(
         &mut self,
         origin: [f64; 3],
@@ -789,7 +734,6 @@ impl Builder {
         ))
     }
 
-    /// A surface of `geometry`.
     pub(crate) fn surface(&mut self, geometry: SolvedSurfaceGeometry) -> SurfaceId {
         let n = self.serial();
         let surface = id(SurfaceId::mint, "surface", n);
@@ -801,8 +745,6 @@ impl Builder {
         surface
     }
 
-    /// A face on `surface` bounded by `rings`, each a list of edges with the
-    /// coedge sense. With `classified`, the first ring is the outer loop.
     pub(crate) fn face(
         &mut self,
         surface: &SurfaceId,
@@ -859,7 +801,6 @@ impl Builder {
         face
     }
 
-    /// Reverse the listed coedge order of `face`'s ring at `index`.
     pub(crate) fn reverse_listing(&mut self, face: &FaceId, index: usize) {
         let loop_id = self
             .ir
@@ -881,8 +822,6 @@ impl Builder {
         face_loop.replace_ring(coedges, Vec::new()).expect("ring");
     }
 
-    /// One body of `kind` whose single shell holds every face built so far,
-    /// or every edge when no face was built.
     pub(crate) fn finish(mut self, kind: BodyKind) -> CadIr {
         let shell = id(ShellId::mint, "shell", 0);
         let region = id(RegionId::mint, "region", 0);
@@ -933,8 +872,6 @@ impl Builder {
     }
 }
 
-/// The clamped degree-1 knots of a closed polyline through `corners`
-/// corners: `0, 0, 1, …, corners, corners`.
 fn polyline_knots(corners: usize) -> Vec<f64> {
     let last = u32::try_from(corners).expect("corner count");
     std::iter::once(0.0)
@@ -943,8 +880,6 @@ fn polyline_knots(corners: usize) -> Vec<f64> {
         .collect()
 }
 
-/// A box face: outward normal, plane origin, `u` axis, and its ring of
-/// edge indices with their forward flags.
 type BoxFace = ([f64; 3], [f64; 3], [f64; 3], [(usize, bool); 4]);
 
 /// The solid box from `min` to `max`: eight corners, twelve line edges and
@@ -954,7 +889,6 @@ pub(crate) fn cuboid(min: [f64; 3], max: [f64; 3]) -> CadIr {
     placed_cuboid(min, max, |point| point, |direction| direction)
 }
 
-/// The rotation by `angle` radians about `axis`, as three rows.
 pub(crate) fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
     let length = axis.iter().map(|c| c * c).sum::<f64>().sqrt();
     let [x, y, z] = axis.map(|c| c / length);
@@ -979,13 +913,10 @@ pub(crate) fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
     ]
 }
 
-/// `rows · vector`.
 fn rotate(rows: &[[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
     rows.map(|row| row[0] * vector[0] + row[1] * vector[1] + row[2] * vector[2])
 }
 
-/// The box from `min` to `max` in a frame turned by `rows` and then moved
-/// by `offset`: the model point of the frame point `p` is `rows · p + offset`.
 pub(crate) fn rotated_cuboid(
     rows: &[[f64; 3]; 3],
     offset: [f64; 3],
@@ -1003,8 +934,6 @@ pub(crate) fn rotated_cuboid(
     )
 }
 
-/// The box from `min` to `max` with each point mapped by `place` and each
-/// direction by `turn`, a rigid motion.
 fn placed_cuboid(
     min: [f64; 3],
     max: [f64; 3],
@@ -1102,10 +1031,6 @@ fn placed_cuboid(
     builder.finish(BodyKind::Solid)
 }
 
-/// The solid right prism over the regular polygon of `sides` corners on the
-/// unit circle in `z = 0`, from `z = 0` to `z = 1`: plane faces whose
-/// carriers face outward, listed bottom, top, then side `i` from corner `i`
-/// to corner `i + 1`.
 pub(crate) fn prism(sides: usize) -> CadIr {
     let mut builder = Builder::new();
     let step = std::f64::consts::TAU / f64::from(u32::try_from(sides).expect("side count"));
@@ -1157,8 +1082,6 @@ pub(crate) fn prism(sides: usize) -> CadIr {
     builder.finish(BodyKind::Solid)
 }
 
-/// The solid right circular cylinder of `radius` about `+z` through the
-/// origin, from `z = 0` to `z = height`: a seam-cut side and two discs.
 pub(crate) fn cylinder_solid(radius: f64, height: f64) -> CadIr {
     let mut builder = Builder::new();
     let low = builder.vertex([radius, 0.0, 0.0]);
@@ -1282,7 +1205,6 @@ pub(crate) fn square_with_split_side(listed_backward: bool) -> (CadIr, CoedgeId,
     (ir, split, face)
 }
 
-/// `ir` with every ID prefix `from` replaced by `to`.
 pub(crate) fn renamed(ir: &CadIr, from: &str, to: &str) -> CadIr {
     let text = ir.to_canonical_json().expect("json").replace(from, to);
     let mut copy = CadIr::from_json(&text).expect("renamed document");
@@ -1290,8 +1212,6 @@ pub(crate) fn renamed(ir: &CadIr, from: &str, to: &str) -> CadIr {
     copy
 }
 
-/// `later`'s list members appended to `earlier`'s same-named lists; every
-/// other field of the two records is equal.
 fn joined(earlier: &mut serde_json::Value, later: &serde_json::Value, arena: &str) {
     let (Some(fields), Some(others)) = (earlier.as_object_mut(), later.as_object()) else {
         panic!("`{arena}` states a record that is no object");
@@ -1316,9 +1236,6 @@ fn joined(earlier: &mut serde_json::Value, later: &serde_json::Value, arena: &st
     }
 }
 
-/// The neutral arenas of `a` and `b` in one document. A record both state
-/// under one id appears once, with the members of its lists joined; `b`'s
-/// other IDs must not collide with `a`'s.
 pub(crate) fn merged(a: &CadIr, b: &CadIr) -> CadIr {
     let mut first: serde_json::Value =
         serde_json::from_str(&a.to_canonical_json().expect("json")).expect("value");

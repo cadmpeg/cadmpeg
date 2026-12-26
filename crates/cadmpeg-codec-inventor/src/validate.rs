@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod records;
 mod sheet_metal;
+
+use records::{check_records, StoredTypes};
 
 use cadmpeg_asm::brep::records::{BodyNativeKey, FaceNativeKey};
 use cadmpeg_core::decode::DecodeContext;
@@ -39,7 +42,8 @@ use crate::native::{
     SegmentMetaIssueRecord, SegmentMetaRecord, SegmentPairRecord, SegmentRegistryRecord,
     StorageBandRecord, StructuralIssueRecord, UnpairedSegmentRecord,
 };
-use crate::pmdc::PmDcReferenceList;
+use crate::pmdc::PmDcReference;
+use crate::record_identity::RecordIdentity;
 use crate::record_issue::RecordIssue;
 
 const ARENAS: &[&str] = &[
@@ -124,6 +128,7 @@ const ARENAS: &[&str] = &[
 const OPTIONAL_ARENAS: &[&str] = &[
     "component_instances",
     "database_references",
+    "pm_dc_sketch_block_definitions",
     "pm_dc_spatial_sketches",
     "pm_dc_spatial_sketch_arcs",
     "pm_dc_spatial_sketch_constraints",
@@ -194,15 +199,10 @@ pub(crate) fn validate_native(
     let data = match NativeData::load(ctx, namespace) {
         Ok(data) => data,
         Err(error) => {
-            let error = CodecError::from(error);
-            if matches!(error, CodecError::ResourceLimit(_)) {
-                return Err(error);
-            }
-            return Ok(vec![finding(
-                Check::NativeLinks,
-                format!("Inventor native arenas are invalid: {error}"),
-                None,
-            )]);
+            return Ok(vec![error.into_finding(
+                cadmpeg_ir::rule_name!("inventor/validate.native-records"),
+                "Inventor native arenas are invalid",
+            )?]);
         }
     };
 
@@ -226,19 +226,10 @@ pub(crate) fn validate_native(
     ) {
         findings.push(finding(Check::NativeLinks, detail, None));
     }
-    let raw_records = data
-        .records
-        .iter()
-        .map(|record| {
-            (
-                (record.token.as_str(), record.ordinal),
-                record.type_id.as_str(),
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    validate_design(&data, &raw_records, &mut findings);
-    validate_sketches_with_raw(&data, &raw_records, &mut findings);
-    validate_features_with_raw(&data, &raw_records, &mut findings);
+    let stored = StoredTypes::new(&data.records);
+    validate_design(&data, &stored, &mut findings);
+    validate_sketches(&data, &stored, &mut findings);
+    validate_features(&data, &stored, &mut findings);
     unique(
         &mut findings,
         data.unknowns.iter().map(|record| record.id.as_str()),
@@ -256,7 +247,7 @@ pub(crate) fn validate_native(
     validate_protein_record_coverage(&data, &mut findings);
     validate_ufrx(ir, &data, &mut findings);
     validate_assembly(ctx, ir, &data, &mut findings)?;
-    validate_presentation(ir, &data, &raw_records, &mut findings);
+    validate_presentation(ir, &data, &stored, &mut findings);
     for issue in &data.structural_issues {
         findings.push(finding(
             Check::NativeLinks,
@@ -280,140 +271,64 @@ pub(crate) fn validate_native(
     Ok(findings)
 }
 
-fn validate_design(
-    data: &NativeData,
-    raw: &HashMap<(&str, u32), &str>,
-    findings: &mut Vec<Finding>,
-) {
-    let resolves =
-        |token: &str, reference: u32| reference == 0 || raw.contains_key(&(token, reference - 1));
-    unique(
+fn validate_design(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
+    check_records(
         findings,
-        data.pm_dc_parameters.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc parameter",
+        stored,
+        "parameter",
+        &data.pm_dc_parameters,
+        |parameter, references| {
+            references.extend([
+                parameter.header.next,
+                parameter.header.context,
+                parameter.unit,
+                parameter.formula,
+            ]);
+        },
+        |_| true,
     );
-    unique(
+    check_records(
         findings,
-        data.pm_dc_expressions.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc expression",
-    );
-    unique(
-        findings,
-        data.pm_dc_units.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc unit",
-    );
-    for parameter in &data.pm_dc_parameters {
-        let references = [
-            parameter.header.next.index(),
-            parameter.header.context.index(),
-            parameter.unit.index(),
-            parameter.formula.index(),
-        ];
-        if raw.get(&(
-            parameter.identity.segment_token.as_str(),
-            parameter.identity.record_ordinal,
-        )) != Some(&parameter.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(parameter.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc parameter record or reference does not resolve".into(),
-                Some(format!(
-                    "inventor:pmdc:parameter#{}-{}",
-                    parameter.identity.segment_token, parameter.identity.record_ordinal
-                )),
-            ));
-        }
-    }
-    for expression in &data.pm_dc_expressions {
-        let mut references = vec![expression.unit.index()];
-        match &expression.kind {
-            PmDcExpressionKind::Value { .. } => {}
-            PmDcExpressionKind::ParameterReference { operand, .. }
-            | PmDcExpressionKind::Unary { operand, .. } => references.push(operand.index()),
-            PmDcExpressionKind::Binary { left, right, .. } => {
-                references.push(left.index());
-                references.push(right.index());
+        stored,
+        "expression",
+        &data.pm_dc_expressions,
+        |expression, references| {
+            references.push(expression.unit);
+            match &expression.kind {
+                PmDcExpressionKind::Value { .. } => {}
+                PmDcExpressionKind::ParameterReference { operand, .. }
+                | PmDcExpressionKind::Unary { operand, .. } => references.push(*operand),
+                PmDcExpressionKind::Binary { left, right, .. } => {
+                    references.extend([*left, *right]);
+                }
+                PmDcExpressionKind::Function { arguments, .. } => {
+                    references.extend(arguments.references());
+                }
             }
-            PmDcExpressionKind::Function { arguments, .. } => {
-                references.extend(
-                    arguments
-                        .references()
-                        .iter()
-                        .map(|argument| argument.index()),
-                );
-            }
-        }
-        if raw.get(&(
-            expression.identity.segment_token.as_str(),
-            expression.identity.record_ordinal,
-        )) != Some(&expression.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(expression.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc expression record or reference does not resolve".into(),
-                Some(format!(
-                    "inventor:pmdc:expression#{}-{}",
-                    expression.identity.segment_token, expression.identity.record_ordinal
-                )),
-            ));
-        }
-    }
-    for unit in &data.pm_dc_units {
-        let references = match &unit.kind {
+        },
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "unit",
+        &data.pm_dc_units,
+        |unit, references| match &unit.kind {
             PmDcUnitKind::Definition {
                 numerators,
                 denominators,
                 derived,
                 ..
-            } => numerators
-                .references()
-                .iter()
-                .chain(denominators.references())
-                .map(|reference| reference.index())
-                .chain(std::iter::once(derived.index()))
-                .collect::<Vec<_>>(),
-            PmDcUnitKind::Base { .. } => Vec::new(),
-        };
-        if raw.get(&(
-            unit.identity.segment_token.as_str(),
-            unit.identity.record_ordinal,
-        )) != Some(&unit.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(unit.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc unit record or reference does not resolve".into(),
-                Some(format!(
-                    "inventor:pmdc:unit#{}-{}",
-                    unit.identity.segment_token, unit.identity.record_ordinal
-                )),
-            ));
-        }
-    }
-    validate_parameter_scopes(data, raw, findings);
+            } => {
+                references.extend(numerators.references());
+                references.extend(denominators.references());
+                references.push(*derived);
+            }
+            PmDcUnitKind::Base { .. } => {}
+        },
+        |_| true,
+    );
+    validate_parameter_scopes(data, stored, findings);
     for issue in &data.design_record_issues {
         findings.push(finding(
             Check::NativeLinks,
@@ -428,358 +343,227 @@ fn validate_design(
 
 fn validate_parameter_scopes(
     data: &NativeData,
-    raw: &HashMap<(&str, u32), &str>,
+    stored: &StoredTypes<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    let resolves = |token: &str, reference: u32, type_id: Option<&str>| {
-        reference == 0
-            || raw
-                .get(&(token, reference - 1))
-                .is_some_and(|raw_type| type_id.is_none_or(|expected| *raw_type == expected))
-    };
     let table_type = crate::pmdc::type_id_string(crate::design::scope::PARAMETER_TABLE_TYPE);
     let root_type = crate::pmdc::type_id_string(crate::design::scope::MODEL_ROOT_TYPE);
-    unique(
+    let names_type = |identity: &RecordIdentity, reference: PmDcReference, expected: &str| {
+        reference.record_ordinal().is_none()
+            || stored.target(identity.segment_token.as_str(), reference) == Some(expected)
+    };
+    check_records(
         findings,
-        data.pm_dc_parameter_tables.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc parameter table",
+        stored,
+        "parameter table",
+        &data.pm_dc_parameter_tables,
+        |table, references| {
+            references.push(table.next);
+            references.extend(table.members.references());
+            references.extend(table.names.iter().map(|named| named.reference));
+        },
+        |table| {
+            table.identity.type_id.as_str() == table_type
+                && names_type(&table.identity, table.context, &root_type)
+        },
     );
-    unique(
+    check_records(
         findings,
-        data.pm_dc_model_roots.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc model root",
+        stored,
+        "model root",
+        &data.pm_dc_model_roots,
+        |root, references| {
+            references.push(root.next);
+            references.extend(root.members.references());
+        },
+        |root| {
+            root.identity.type_id.as_str() == root_type
+                && names_type(&root.identity, root.parameter_table, &table_type)
+        },
     );
-    for table in &data.pm_dc_parameter_tables {
-        let token = table.identity.segment_token.as_str();
-        let exact = raw.get(&(token, table.identity.record_ordinal)).copied()
-            == Some(table.identity.type_id.as_str())
-            && table.identity.type_id.as_str() == table_type;
-        let references_resolve = resolves(token, table.next.index(), None)
-            && resolves(token, table.context.index(), Some(&root_type))
-            && table
-                .members
-                .references()
-                .iter()
-                .chain(table.names.iter().map(|named| &named.reference))
-                .all(|reference| resolves(token, reference.index(), None));
-        if !exact || !references_resolve {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc parameter table record or reference does not resolve".into(),
-                Some(table.id()),
-            ));
-        }
-    }
-    for root in &data.pm_dc_model_roots {
-        let token = root.identity.segment_token.as_str();
-        let exact = raw.get(&(token, root.identity.record_ordinal)).copied()
-            == Some(root.identity.type_id.as_str())
-            && root.identity.type_id.as_str() == root_type;
-        let references_resolve = resolves(token, root.next.index(), None)
-            && resolves(token, root.parameter_table.index(), Some(&table_type))
-            && root
-                .members
-                .references()
-                .iter()
-                .all(|reference| resolves(token, reference.index(), None));
-        if !exact || !references_resolve {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc model root record or reference does not resolve".into(),
-                Some(root.id()),
-            ));
-        }
-    }
 }
 
-#[cfg(test)]
-fn validate_sketches(data: &NativeData, findings: &mut Vec<Finding>) {
-    let raw = data
-        .records
-        .iter()
-        .map(|record| {
-            (
-                (record.token.as_str(), record.ordinal),
-                record.type_id.as_str(),
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    validate_sketches_with_raw(data, &raw, findings);
-}
-
-fn validate_sketches_with_raw(
-    data: &NativeData,
-    raw: &HashMap<(&str, u32), &str>,
-    findings: &mut Vec<Finding>,
-) {
-    let record_is_exact = |token: &str, ordinal: u32, type_id: &str| {
-        raw.get(&(token, ordinal)).copied() == Some(type_id)
-    };
-    let references_resolve = |token: &str, references: &[u32]| {
-        references
-            .iter()
-            .all(|reference| *reference == 0 || raw.contains_key(&(token, reference - 1)))
-    };
-    unique(
-        findings,
-        data.pm_dc_spatial_sketches.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc spatial sketch",
-    );
-    for record in &data.pm_dc_spatial_sketches {
-        let references = std::iter::once(record.header.next.index())
-            .chain(std::iter::once(record.header.context.index()))
-            .chain(
-                record
-                    .entities
-                    .references()
-                    .iter()
-                    .map(|reference| reference.index()),
-            )
-            .collect::<Vec<_>>();
-        // The flags extension word exists from segment major version 28.
-        let extension_ok = if record.save_version_major >= 28 {
-            record.header.flags_extension == Some(0)
-        } else {
-            record.header.flags_extension.is_none()
-        };
-        if !matches!(record.save_version_major, 15..=31)
-            || !extension_ok
-            || record.entities.marker() != 8
-            || !record.header.stamps.is_empty()
-            || record.identity.type_id.as_str()
-                != crate::pmdc::type_id_string(crate::sketch::spatial::TYPE)
-            || !record_is_exact(
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-                record.identity.type_id.as_str(),
-            )
-            || !references_resolve(record.identity.segment_token.as_str(), &references)
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc spatial-sketch record or reference does not resolve".into(),
-                Some(record.id()),
-            ));
-        }
-    }
+fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
     let spatial_type = crate::pmdc::type_id_string(crate::sketch::spatial::TYPE);
-    let names_spatial_sketch = |token: &str, packed: u32| {
-        packed != 0
-            && raw.get(&(token, (packed & 0x7FFF_FFFF) - 1)).copied() == Some(spatial_type.as_str())
+    check_records(
+        findings,
+        stored,
+        "spatial-sketch",
+        &data.pm_dc_spatial_sketches,
+        |record, references| {
+            references.extend([record.header.next, record.header.context]);
+            references.extend(record.entities.references());
+        },
+        |record| {
+            // The flags extension word exists from segment major version 28.
+            let extension = (record.save_version_major >= 28).then_some(0);
+            matches!(record.save_version_major, 15..=31)
+                && record.header.flags_extension == extension
+                && record.entities.marker() == 8
+                && record.header.stamps.is_empty()
+                && record.identity.type_id.as_str() == spatial_type
+        },
+    );
+    let names_spatial_sketch = |identity: &RecordIdentity, reference: PmDcReference| {
+        stored.target(identity.segment_token.as_str(), reference) == Some(spatial_type.as_str())
     };
-    unique(
+    check_records(
         findings,
-        data.pm_dc_spatial_sketch_arcs.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc spatial sketch arc",
+        stored,
+        "spatial-sketch arc",
+        &data.pm_dc_spatial_sketch_arcs,
+        |record, references| {
+            references.extend([
+                record.header.next,
+                record.header.context,
+                record.center_point,
+            ]);
+            references.extend(record.points.references());
+        },
+        |record| {
+            matches!(record.save_version_major, 15..=31)
+                && record.points.marker() == 2
+                && names_spatial_sketch(&record.identity, named_sketch(&record.values))
+        },
     );
-    for record in &data.pm_dc_spatial_sketch_arcs {
-        let token = record.identity.segment_token.as_str();
-        let references = std::iter::once(record.header.next.index())
-            .chain(std::iter::once(record.header.context.index()))
-            .chain(
-                record
-                    .points
-                    .references()
-                    .iter()
-                    .map(|reference| reference.index()),
-            )
-            .chain(std::iter::once(record.center_point.index()))
-            .collect::<Vec<_>>();
-        if !matches!(record.save_version_major, 15..=31)
-            || record.points.marker() != 2
-            || !names_spatial_sketch(
-                token,
-                record.values.get(1).copied().unwrap_or(0) & 0x7FFF_FFFF,
-            )
-            || !record_is_exact(
-                token,
-                record.identity.record_ordinal,
-                record.identity.type_id.as_str(),
-            )
-            || !references_resolve(token, &references)
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc spatial-sketch arc record or reference does not resolve".into(),
-                Some(record.id()),
-            ));
-        }
-    }
-    unique(
+    check_records(
         findings,
-        data.pm_dc_spatial_sketch_constraints.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc spatial sketch constraint",
+        stored,
+        "spatial-sketch constraint",
+        &data.pm_dc_spatial_sketch_constraints,
+        |record, references| {
+            references.extend([
+                record.header.next,
+                record.header.context,
+                record.middle,
+                record.sketch,
+            ]);
+            references.extend(record.entities.references());
+            for list in &record.lists {
+                references.extend(list.references());
+            }
+        },
+        |record| {
+            matches!(record.save_version_major, 15..=31)
+                && record.state == -1
+                && record.entities.marker() == 2
+                && record.lists.iter().all(|list| list.marker() == 6)
+                && names_spatial_sketch(&record.identity, record.sketch)
+        },
     );
-    for record in &data.pm_dc_spatial_sketch_constraints {
-        let token = record.identity.segment_token.as_str();
-        let references = std::iter::once(record.header.next.index())
-            .chain(std::iter::once(record.header.context.index()))
-            .chain(std::iter::once(record.middle.index()))
-            .chain(
-                record
-                    .entities
-                    .references()
-                    .iter()
-                    .map(|reference| reference.index()),
-            )
-            .chain(std::iter::once(record.sketch.index()))
-            .chain(
-                record
-                    .lists
-                    .iter()
-                    .flat_map(|list| list.references().iter().map(|reference| reference.index())),
-            )
-            .collect::<Vec<_>>();
-        if !matches!(record.save_version_major, 15..=31)
-            || record.state != -1
-            || record.entities.marker() != 2
-            || record.lists.iter().any(|list| list.marker() != 6)
-            || !names_spatial_sketch(token, record.sketch.index())
-            || !record_is_exact(
-                token,
-                record.identity.record_ordinal,
-                record.identity.type_id.as_str(),
-            )
-            || !references_resolve(token, &references)
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc spatial-sketch constraint record or reference does not resolve"
-                    .into(),
-                Some(record.id()),
-            ));
-        }
-    }
-    validate_spatial_curve_members(findings, raw, &data.pm_dc_spatial_sketch_splines, "spline");
     validate_spatial_curve_members(
         findings,
-        raw,
+        stored,
+        &data.pm_dc_spatial_sketch_splines,
+        "spline",
+    );
+    validate_spatial_curve_members(
+        findings,
+        stored,
         &data.pm_dc_spatial_sketch_routes,
         "route line",
     );
     validate_spatial_curve_members(
         findings,
-        raw,
+        stored,
         &data.pm_dc_spatial_sketch_ellipse_arcs,
         "ellipse arc",
     );
     validate_spatial_curve_members(
         findings,
-        raw,
+        stored,
         &data.pm_dc_spatial_sketch_copied_curves,
         "copied curve",
     );
-    unique(
+    check_records(
         findings,
-        data.pm_dc_sketches.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc sketch",
+        stored,
+        "sketch",
+        &data.pm_dc_sketches,
+        |sketch, references| {
+            references.extend([
+                sketch.header.next,
+                sketch.header.context,
+                sketch.transform,
+                sketch.direction,
+            ]);
+            references.extend(sketch.entities.references());
+            if let Some(list) = &sketch.auxiliary {
+                references.extend(list.references());
+            }
+        },
+        |_| true,
     );
-    unique(
+    check_records(
         findings,
-        data.pm_dc_sketch_entities.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc sketch entity",
+        stored,
+        "sketch-block-definition",
+        &data.pm_dc_sketch_block_definitions,
+        |definition, references| {
+            references.extend([
+                definition.header.next,
+                definition.header.context,
+                definition.transform,
+                definition.direction,
+                definition.insertion,
+            ]);
+            for list in [
+                &definition.entities,
+                &definition.auxiliary,
+                &definition.instances,
+            ] {
+                references.extend(list.references());
+            }
+        },
+        |_| true,
     );
-    unique(
+    check_records(
         findings,
-        data.pm_dc_transforms.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc transform",
+        stored,
+        "sketch-entity",
+        &data.pm_dc_sketch_entities,
+        add_entity_references,
+        |_| true,
     );
-    unique(
+    validate_point_tails(data, stored, findings);
+    check_records(
         findings,
-        data.pm_dc_sketch_constraints.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc sketch constraint",
+        stored,
+        "transform",
+        &data.pm_dc_transforms,
+        |transform, references| {
+            references.extend([transform.header.next, transform.header.context]);
+        },
+        |_| true,
     );
-    unique(
+    check_records(
         findings,
-        data.pm_dc_directions.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc direction",
+        stored,
+        "sketch-constraint",
+        &data.pm_dc_sketch_constraints,
+        |constraint, references| references.extend(sketch_constraint_references(constraint)),
+        |_| true,
     );
-    for sketch in &data.pm_dc_sketches {
-        let references = [
-            sketch.header.next.index(),
-            sketch.header.context.index(),
-            sketch.transform.index(),
-            sketch.direction.index(),
-        ]
-        .into_iter()
-        .chain(
-            sketch
-                .entities
-                .references()
-                .iter()
-                .map(|reference| reference.index()),
-        )
-        .chain(
-            sketch
-                .auxiliary
-                .iter()
-                .flat_map(super::pmdc::PmDcReferenceList::references)
-                .map(|reference| reference.index()),
-        )
-        .collect::<Vec<_>>();
-        if !record_is_exact(
-            sketch.identity.segment_token.as_str(),
-            sketch.identity.record_ordinal,
-            sketch.identity.type_id.as_str(),
-        ) || !references_resolve(sketch.identity.segment_token.as_str(), &references)
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc sketch record or reference does not resolve".into(),
-                Some(sketch.id()),
-            ));
-        }
+    check_records(
+        findings,
+        stored,
+        "direction",
+        &data.pm_dc_directions,
+        |direction, references| {
+            references.extend([direction.header.next, direction.header.context]);
+        },
+        |_| true,
+    );
+    for issue in &data.sketch_record_issues {
+        findings.push(finding(
+            Check::NativeLinks,
+            format!("Inventor sketch record: {}", issue.detail),
+            Some(issue.id()),
+        ));
     }
+}
+
+fn validate_point_tails(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
     let entities = data
         .pm_dc_sketch_entities
         .iter()
@@ -801,315 +585,138 @@ fn validate_sketches_with_raw(
                 Some(entity.id()),
             ));
         }
-        let mut references = vec![
-            entity.header.next.index(),
-            entity.header.context.index(),
-            entity.sketch.index(),
-        ];
-        let mut add_list = |list: &PmDcReferenceList| {
-            references.extend(list.references().iter().map(|reference| reference.index()));
+        let PmDcSketchEntityKind::Point {
+            tail: PointTail::Paired(paired),
+            ..
+        } = &entity.kind
+        else {
+            continue;
         };
-        match &entity.kind {
-            PmDcSketchEntityKind::Point {
-                endpoint_of,
-                center_of,
-                tail,
-                ..
-            } => {
-                add_list(endpoint_of);
-                add_list(center_of);
-                match tail {
-                    PointTail::Absent => {}
-                    PointTail::Present {
-                        associations,
-                        links,
-                        ..
-                    } => {
-                        add_list(associations);
-                        if let Some(links) = links {
-                            add_list(links);
-                        }
-                    }
-                    PointTail::Paired(paired) => {
-                        let token = entity.identity.segment_token.as_str();
-                        if !paired.operands().iter().all(|reference| {
-                            reference.index().checked_sub(1).is_some_and(|ordinal| {
-                                entities.get(&(token, ordinal)).is_some_and(|operand| {
-                                    let expected_type =
-                                        crate::pmdc::type_id_string(operand.kind.record_type_id());
-                                    record_is_exact(token, ordinal, &expected_type)
-                                        && operand.identity.type_id.as_str() == expected_type
-                                })
-                            })
-                        }) {
-                            findings.push(finding(
-                                Check::NativeLinks,
-                                "Inventor point paired operand does not resolve to a sketch entity"
-                                    .into(),
-                                Some(entity.id()),
-                            ));
-                        }
-                        references
-                            .extend(paired.operands().iter().map(|reference| reference.index()));
-                    }
-                }
-            }
-            PmDcSketchEntityKind::Spline { data } => {
-                add_list(&data.points);
-                for list in &data.auxiliary {
-                    add_list(list);
-                }
-            }
-            PmDcSketchEntityKind::MemberCurve { data } => {
-                add_list(&data.points);
-                for list in &data.auxiliary {
-                    add_list(list);
-                }
-            }
-            PmDcSketchEntityKind::Line {
-                points, auxiliary, ..
-            } => {
-                add_list(points);
-                for list in auxiliary {
-                    add_list(list);
-                }
-            }
-            PmDcSketchEntityKind::Circle {
-                points,
-                auxiliary,
-                center,
-                ..
-            }
-            | PmDcSketchEntityKind::Ellipse {
-                points,
-                auxiliary,
-                center,
-                ..
-            } => {
-                add_list(points);
-                for list in auxiliary {
-                    add_list(list);
-                }
-                references.push(center.index());
-            }
-            PmDcSketchEntityKind::Polygon { reference, .. } => references.push(reference.index()),
-            PmDcSketchEntityKind::BlockInstance {
-                definition, group, ..
-            } => references.extend([definition.index(), group.index()]),
-            PmDcSketchEntityKind::BlockMember { instances, member } => {
-                add_list(instances);
-                references.push(member.index());
-            }
-        }
-        if !record_is_exact(
-            entity.identity.segment_token.as_str(),
-            entity.identity.record_ordinal,
-            entity.identity.type_id.as_str(),
-        ) || !references_resolve(entity.identity.segment_token.as_str(), &references)
-        {
+        let token = entity.identity.segment_token.as_str();
+        let resolves = paired.operands().iter().all(|reference| {
+            reference
+                .record_ordinal()
+                .and_then(|ordinal| entities.get(&(token, ordinal)))
+                .is_some_and(|operand| {
+                    operand.identity.type_id.as_str()
+                        == crate::pmdc::type_id_string(operand.kind.record_type_id())
+                        && stored.stores(&operand.identity)
+                })
+        });
+        if !resolves {
             findings.push(finding(
                 Check::NativeLinks,
-                "Inventor PmDc sketch-entity record or reference does not resolve".into(),
+                "Inventor point paired operand does not resolve to a sketch entity".into(),
                 Some(entity.id()),
             ));
         }
     }
-    for transform in &data.pm_dc_transforms {
-        if !record_is_exact(
-            transform.identity.segment_token.as_str(),
-            transform.identity.record_ordinal,
-            transform.identity.type_id.as_str(),
-        ) || !references_resolve(
-            transform.identity.segment_token.as_str(),
-            &[
-                transform.header.next.index(),
-                transform.header.context.index(),
-            ],
-        ) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc transform record or reference does not resolve".into(),
-                Some(transform.id()),
-            ));
-        }
-    }
-    for constraint in &data.pm_dc_sketch_constraints {
-        let references = sketch_constraint_references(constraint);
-        if !record_is_exact(
-            constraint.identity.segment_token.as_str(),
-            constraint.identity.record_ordinal,
-            constraint.identity.type_id.as_str(),
-        ) || !references_resolve(constraint.identity.segment_token.as_str(), &references)
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc sketch-constraint record or reference does not resolve".into(),
-                Some(constraint.id()),
-            ));
-        }
-    }
-    for direction in &data.pm_dc_directions {
-        if !record_is_exact(
-            direction.identity.segment_token.as_str(),
-            direction.identity.record_ordinal,
-            direction.identity.type_id.as_str(),
-        ) || !references_resolve(
-            direction.identity.segment_token.as_str(),
-            &[
-                direction.header.next.index(),
-                direction.header.context.index(),
-            ],
-        ) {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc direction record or reference does not resolve".into(),
-                Some(direction.id()),
-            ));
-        }
-    }
-    for issue in &data.sketch_record_issues {
-        findings.push(finding(
-            Check::NativeLinks,
-            format!("Inventor sketch record: {}", issue.detail),
-            Some(issue.id()),
-        ));
-    }
 }
 
-#[cfg(test)]
-fn validate_features(data: &NativeData, findings: &mut Vec<Finding>) {
-    let raw = data
-        .records
-        .iter()
-        .map(|record| {
-            (
-                (record.token.as_str(), record.ordinal),
-                record.type_id.as_str(),
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    validate_features_with_raw(data, &raw, findings);
-}
-
-fn validate_features_with_raw(
-    data: &NativeData,
-    raw: &HashMap<(&str, u32), &str>,
-    findings: &mut Vec<Finding>,
+fn add_entity_references(
+    entity: &crate::sketch::PmDcSketchEntityPayload,
+    references: &mut Vec<PmDcReference>,
 ) {
-    sheet_metal::records(data, raw, findings);
-    let resolves =
-        |token: &str, reference: u32| reference == 0 || raw.contains_key(&(token, reference - 1));
-    unique(
-        findings,
-        data.pm_dc_features.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc feature",
-    );
-    unique(
-        findings,
-        data.pm_dc_feature_terminators.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc feature terminator",
-    );
-    unique(
-        findings,
-        data.pm_dc_pattern_features.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc pattern feature",
-    );
-    unique(
-        findings,
-        data.pm_dc_feature_properties.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc feature property",
-    );
-    unique(
-        findings,
-        data.pm_dc_feature_labels.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc feature label",
-    );
-    for feature in &data.pm_dc_features {
-        let references = [feature.header.next.index(), feature.header.context.index()]
-            .into_iter()
-            .chain(
-                feature
-                    .properties
-                    .references()
-                    .iter()
-                    .map(|reference| reference.index()),
-            );
-        if raw.get(&(
-            feature.identity.segment_token.as_str(),
-            feature.identity.record_ordinal,
-        )) != Some(&feature.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(feature.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc feature record or reference does not resolve".into(),
-                Some(feature.id()),
-            ));
+    references.extend([entity.header.next, entity.header.context, entity.sketch]);
+    match &entity.kind {
+        PmDcSketchEntityKind::Point {
+            endpoint_of,
+            center_of,
+            tail,
+            ..
+        } => {
+            references.extend(endpoint_of.references());
+            references.extend(center_of.references());
+            match tail {
+                PointTail::Absent => {}
+                PointTail::Present {
+                    associations,
+                    links,
+                    ..
+                } => {
+                    references.extend(associations.references());
+                    if let Some(links) = links {
+                        references.extend(links.references());
+                    }
+                }
+                PointTail::Paired(paired) => references.extend(paired.operands()),
+            }
+        }
+        PmDcSketchEntityKind::Spline { data } => {
+            references.extend(data.points.references());
+            for list in &data.auxiliary {
+                references.extend(list.references());
+            }
+        }
+        PmDcSketchEntityKind::MemberCurve { data } => {
+            references.extend(data.points.references());
+            for list in &data.auxiliary {
+                references.extend(list.references());
+            }
+        }
+        PmDcSketchEntityKind::Line {
+            points, auxiliary, ..
+        } => {
+            references.extend(points.references());
+            for list in auxiliary {
+                references.extend(list.references());
+            }
+        }
+        PmDcSketchEntityKind::Circle {
+            points,
+            auxiliary,
+            center,
+            ..
+        }
+        | PmDcSketchEntityKind::Ellipse {
+            points,
+            auxiliary,
+            center,
+            ..
+        } => {
+            references.extend(points.references());
+            for list in auxiliary {
+                references.extend(list.references());
+            }
+            references.push(*center);
+        }
+        PmDcSketchEntityKind::Polygon { reference, .. } => references.push(*reference),
+        PmDcSketchEntityKind::BlockInstance {
+            definition, group, ..
+        } => references.extend([*definition, *group]),
+        PmDcSketchEntityKind::BlockMember { instances, member } => {
+            references.extend(instances.references());
+            references.push(*member);
         }
     }
-    for feature in &data.pm_dc_pattern_features {
-        let references = [feature.header.next.index(), feature.header.context.index()]
-            .into_iter()
-            .chain(
-                feature
-                    .properties
-                    .references()
-                    .iter()
-                    .map(|reference| reference.index()),
-            )
-            .chain(
-                feature
-                    .participants
-                    .references()
-                    .iter()
-                    .map(|reference| reference.index()),
-            )
-            .chain(
-                crate::feature::circpat::record_words(feature)
-                    .map(super::pmdc::PmDcReference::index),
-            );
-        if raw.get(&(
-            feature.identity.segment_token.as_str(),
-            feature.identity.record_ordinal,
-        )) != Some(&feature.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(feature.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc pattern-feature record or reference does not resolve".into(),
-                Some(feature.id()),
-            ));
-        }
-    }
+}
+
+fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
+    sheet_metal::records(data, stored, findings);
+    check_records(
+        findings,
+        stored,
+        "feature",
+        &data.pm_dc_features,
+        |feature, references| {
+            references.extend([feature.header.next, feature.header.context]);
+            references.extend(feature.properties.references());
+        },
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "pattern-feature",
+        &data.pm_dc_pattern_features,
+        |feature, references| {
+            references.extend([feature.header.next, feature.header.context]);
+            references.extend(feature.properties.references());
+            references.extend(feature.participants.references());
+            references.extend(crate::feature::circpat::record_words(feature));
+        },
+        |_| true,
+    );
     let properties_by_record = data
         .pm_dc_feature_properties
         .iter()
@@ -1134,190 +741,32 @@ fn validate_features_with_raw(
                 link,
             )
         }));
-    unique(
+    let dimension_type = crate::pmdc::type_id_string(crate::feature::revolve::DIMENSION_TYPE);
+    check_records(
         findings,
-        data.pm_dc_feature_dimensions.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc feature dimension",
+        stored,
+        "feature dimension",
+        &data.pm_dc_feature_dimensions,
+        |dimension, references| references.push(dimension.parameter),
+        |dimension| dimension.identity.type_id.as_str() == dimension_type,
     );
-    for dimension in &data.pm_dc_feature_dimensions {
-        let token = dimension.identity.segment_token.as_str();
-        if raw.get(&(token, dimension.identity.record_ordinal))
-            != Some(&dimension.identity.type_id.as_str())
-            || dimension.identity.type_id.as_str()
-                != crate::pmdc::type_id_string(crate::feature::revolve::DIMENSION_TYPE)
-            || !resolves(token, dimension.parameter.index())
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor feature dimension record or reference does not resolve".into(),
-                Some(dimension.id()),
-            ));
-        }
-    }
-    for property in &data.pm_dc_feature_properties {
-        let mut references = vec![
-            property.header.next.index(),
-            property.header.context.index(),
-        ];
-        match &property.kind {
-            PmDcFeaturePropertyKind::Derived { definition } => {
-                references.extend(
-                    definition
-                        .references()
-                        .iter()
-                        .map(|reference| reference.index()),
-                );
-            }
-            PmDcFeaturePropertyKind::SheetMetal { definition } => {
-                references.extend(
-                    definition
-                        .references()
-                        .iter()
-                        .map(|reference| reference.index()),
-                );
-            }
-            PmDcFeaturePropertyKind::References { items, .. } => {
-                references.extend(items.references().iter().map(|reference| reference.index()));
-            }
-            PmDcFeaturePropertyKind::BodySet { items, .. } => {
-                references.extend(
-                    items
-                        .references()
-                        .iter()
-                        .filter(|reference| reference.qualified())
-                        .map(|reference| reference.index()),
-                );
-            }
-            PmDcFeaturePropertyKind::SurfaceBody { body } => {
-                if body.qualified() {
-                    references.push(body.index());
-                }
-            }
-            PmDcFeaturePropertyKind::ThickenSelection { faces, parameter } => {
-                references.extend([faces.index(), parameter.index()]);
-            }
-            PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } => {
-                references.push(entity_link.index());
-            }
-            PmDcFeaturePropertyKind::LoftSection {
-                entity_link,
-                condition,
-                parameters,
-                option,
-                ..
-            } => references.extend([
-                entity_link.index(),
-                condition.index(),
-                parameters[0].index(),
-                parameters[1].index(),
-                option.index(),
-            ]),
-            PmDcFeaturePropertyKind::MappedPoint { curve, .. } => {
-                references.push(curve.index());
-            }
-            PmDcFeaturePropertyKind::Placement {
-                transform,
-                point,
-                value,
-            } => references.extend([transform.index(), point.index(), value.index()]),
-            PmDcFeaturePropertyKind::VariableFilletSet {
-                edges,
-                stations,
-                control,
-            } => references.extend([edges.index(), stations.index(), control.index()]),
-            PmDcFeaturePropertyKind::FilletStation {
-                point,
-                radius,
-                edge,
-            } => references.extend([point.index(), radius.index(), edge.index()]),
-            PmDcFeaturePropertyKind::FilletStations { items, extra } => references.extend(
-                items
-                    .references()
-                    .iter()
-                    .chain(extra.references())
-                    .map(|r| r.index()),
-            ),
-            PmDcFeaturePropertyKind::FilletEdgeSet {
-                edges,
-                radius,
-                selection,
-                continuity,
-                option,
-            } => references.extend(
-                [
-                    edges.index(),
-                    radius.index(),
-                    selection.index(),
-                    continuity.index(),
-                ]
-                .into_iter()
-                .chain(option.map(crate::pmdc::PmDcReference::index)),
-            ),
-            PmDcFeaturePropertyKind::Mirror { .. }
-            | PmDcFeaturePropertyKind::Enumeration { .. }
-            | PmDcFeaturePropertyKind::WideEnumeration { .. }
-            | PmDcFeaturePropertyKind::CircularPatternMode { .. }
-            | PmDcFeaturePropertyKind::Boolean { .. }
-            | PmDcFeaturePropertyKind::RdxVariable { .. }
-            | PmDcFeaturePropertyKind::EdgeItem { .. }
-            | PmDcFeaturePropertyKind::FaceItem { .. }
-            | PmDcFeaturePropertyKind::TerminationFlag { .. } => {}
-            PmDcFeaturePropertyKind::WorkAxis {
-                references: axis, ..
-            } => {
-                references.extend(axis.references().iter().map(|reference| reference.index()));
-            }
-            PmDcFeaturePropertyKind::PlaneSurface {
-                references: surface,
-                ..
-            }
-            | PmDcFeaturePropertyKind::ParametricSurface {
-                references: surface,
-                ..
-            } => {
-                references.extend(surface.iter().map(|reference| reference.index()));
-            }
-            PmDcFeaturePropertyKind::WorkPoint {
-                references: point, ..
-            } => {
-                references.extend(
-                    point
-                        .iter()
-                        .flat_map(crate::pmdc::PmDcReferenceList::references)
-                        .map(|reference| reference.index()),
-                );
-            }
-        }
-        if raw.get(&(
-            property.identity.segment_token.as_str(),
-            property.identity.record_ordinal,
-        )) != Some(&property.identity.type_id.as_str())
-            || !crate::feature::thicken::property_kind_matches_class(
+    check_records(
+        findings,
+        stored,
+        "feature-property",
+        &data.pm_dc_feature_properties,
+        add_property_references,
+        |property| {
+            crate::feature::thicken::property_kind_matches_class(
                 property.identity.type_id.as_str(),
                 &property.kind,
-            )
-            || !crate::feature::motion::property_is_valid(property, |reference| {
-                raw.get(&(
-                    property.identity.segment_token.as_str(),
-                    reference.record_ordinal()?,
-                ))
-                .copied()
+            ) && crate::feature::motion::property_is_valid(property, |reference| {
+                stored.target(property.identity.segment_token.as_str(), reference)
             })
-            || references
-                .into_iter()
-                .any(|reference| !resolves(property.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc feature-property record or reference does not resolve".into(),
-                Some(property.id()),
-            ));
-        }
+        },
+    );
+    for property in &data.pm_dc_feature_properties {
+        let type_at = |ordinal| stored.type_at(property.identity.segment_token.as_str(), ordinal);
         if !face_property_is_admitted(property, |ordinal| {
             properties_by_record
                 .get(&(property.identity.segment_token.as_str(), ordinal))
@@ -1329,49 +778,33 @@ fn validate_features_with_raw(
                 Some(property.id()),
             ));
         }
-        if !crate::feature::sheet_metal::valid_references(property, |ordinal| {
-            raw.get(&(property.identity.segment_token.as_str(), ordinal))
-                .copied()
-        }) {
+        if !crate::feature::sheet_metal::valid_references(property, type_at) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor sheet-metal property has an invalid record or operand type".into(),
                 Some(property.id()),
             ));
         }
-        if !crate::feature::loft_sweep::valid_references(
-            property,
-            |ordinal| {
-                raw.get(&(property.identity.segment_token.as_str(), ordinal))
-                    .copied()
-            },
-            |ordinal| {
-                kernel_links
-                    .get(&(property.identity.segment_token.as_str(), ordinal))
-                    .and_then(Option::as_ref)
-                    .copied()
-            },
-        ) {
+        if !crate::feature::loft_sweep::valid_references(property, type_at, |ordinal| {
+            kernel_links
+                .get(&(property.identity.segment_token.as_str(), ordinal))
+                .and_then(Option::as_ref)
+                .copied()
+        }) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor loft section control or reference type is invalid".into(),
                 Some(property.id()),
             ));
         }
-        if let Some(message) = fillet_continuity_type_error(&property.kind, |ordinal| {
-            raw.get(&(property.identity.segment_token.as_str(), ordinal))
-                .copied()
-        }) {
+        if let Some(message) = fillet_continuity_type_error(&property.kind, type_at) {
             findings.push(finding(
                 Check::NativeLinks,
                 message.into(),
                 Some(property.id()),
             ));
         }
-        if !fillet_option_is_admitted(&property.kind, |ordinal| {
-            raw.get(&(property.identity.segment_token.as_str(), ordinal))
-                .copied()
-        }) {
+        if !fillet_option_is_admitted(&property.kind, type_at) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmDc fillet edge-set option is not a Boolean record".into(),
@@ -1393,136 +826,67 @@ fn validate_features_with_raw(
             ));
         }
     }
-    for link in &data.pm_dc_entity_style_links {
-        let references = [
-            link.header.owner.index(),
-            link.header.parent.index(),
-            link.header.next.index(),
-        ];
-        if raw.get(&(
-            link.identity.segment_token.as_str(),
-            link.identity.record_ordinal,
-        )) != Some(&link.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(link.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc entity-style-link record or reference does not resolve".into(),
-                Some(link.id()),
-            ));
-        }
-    }
-    unique(
+    check_records(
         findings,
-        data.pm_dc_thread_definitions.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        "Inventor PmDc thread definition",
+        stored,
+        "entity-style-link",
+        &data.pm_dc_entity_style_links,
+        |link, references| {
+            references.extend([link.header.owner, link.header.parent, link.header.next]);
+        },
+        |_| true,
     );
-    for definition in &data.pm_dc_thread_definitions {
-        let token = definition.identity.segment_token.as_str();
-        if raw.get(&(token, definition.identity.record_ordinal))
-            != Some(&definition.identity.type_id.as_str())
-            || [
-                definition.header.owner,
-                definition.header.parent,
-                definition.header.next,
-            ]
-            .iter()
-            .any(|reference| !resolves(token, reference.index()))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc thread-definition record or reference does not resolve".into(),
-                Some(definition.id()),
-            ));
-        }
-    }
-    for label in &data.pm_dc_feature_labels {
-        let references = [
-            label.header.owner.index(),
-            label.header.parent.index(),
-            label.header.next.index(),
-        ]
-        .into_iter()
-        .chain(
-            label
-                .participants
-                .references()
-                .iter()
-                .map(|reference| reference.index()),
-        );
-        if raw.get(&(
-            label.identity.segment_token.as_str(),
-            label.identity.record_ordinal,
-        )) != Some(&label.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(label.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc feature-label record or reference does not resolve".into(),
-                Some(label.id()),
-            ));
-        }
-    }
-    for link in &data.pm_dc_kernel_entity_links {
-        if raw.get(&(
-            link.identity.segment_token.as_str(),
-            link.identity.record_ordinal,
-        )) != Some(&link.identity.type_id.as_str())
-            || !resolves(link.identity.segment_token.as_str(), link.body.index())
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc kernel entity link record or reference does not resolve".into(),
-                Some(link.id()),
-            ));
-        }
-    }
-    for plane in &data.pm_dc_work_planes {
-        let references = [plane.header.next.index(), plane.header.context.index()];
-        if raw.get(&(
-            plane.identity.segment_token.as_str(),
-            plane.identity.record_ordinal,
-        )) != Some(&plane.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(plane.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc work plane record or reference does not resolve".into(),
-                Some(plane.id()),
-            ));
-        }
-    }
-    for terminator in &data.pm_dc_feature_terminators {
-        let references = [
-            terminator.header.next.index(),
-            terminator.header.context.index(),
-        ];
-        if raw.get(&(
-            terminator.identity.segment_token.as_str(),
-            terminator.identity.record_ordinal,
-        )) != Some(&terminator.identity.type_id.as_str())
-            || references
-                .into_iter()
-                .any(|reference| !resolves(terminator.identity.segment_token.as_str(), reference))
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                "Inventor PmDc feature-terminator record or reference does not resolve".into(),
-                Some(terminator.id()),
-            ));
-        }
-    }
+    check_records(
+        findings,
+        stored,
+        "thread-definition",
+        &data.pm_dc_thread_definitions,
+        |thread, references| {
+            references.extend([
+                thread.header.owner,
+                thread.header.parent,
+                thread.header.next,
+            ]);
+        },
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "feature-label",
+        &data.pm_dc_feature_labels,
+        |label, references| {
+            references.extend([label.header.owner, label.header.parent, label.header.next]);
+            references.extend(label.participants.references());
+        },
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "kernel entity link",
+        &data.pm_dc_kernel_entity_links,
+        |link, references| references.push(link.body),
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "work plane",
+        &data.pm_dc_work_planes,
+        |plane, references| references.extend([plane.header.next, plane.header.context]),
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
+        "feature-terminator",
+        &data.pm_dc_feature_terminators,
+        |terminator, references| {
+            references.extend([terminator.header.next, terminator.header.context]);
+        },
+        |_| true,
+    );
     let labels = data
         .pm_dc_feature_labels
         .iter()
@@ -1544,7 +908,7 @@ fn validate_features_with_raw(
                 crate::feature::loft_sweep::slots::Family::from_class_id(label.class_id())
             });
         if family.is_some_and(|family| {
-            !family.valid_slots(source, |ordinal| raw.get(&(token, ordinal)).copied())
+            !family.valid_slots(source, |ordinal| stored.type_at(token, ordinal))
         }) {
             findings.push(finding(
                 Check::NativeLinks,
@@ -1589,6 +953,114 @@ fn validate_features_with_raw(
     }
 }
 
+fn add_property_references(
+    property: &crate::feature::PmDcFeaturePropertyPayload,
+    references: &mut Vec<PmDcReference>,
+) {
+    references.extend([property.header.next, property.header.context]);
+    match &property.kind {
+        PmDcFeaturePropertyKind::Derived { definition } => {
+            references.extend(definition.references());
+        }
+        PmDcFeaturePropertyKind::SheetMetal { definition } => {
+            references.extend(definition.references());
+        }
+        PmDcFeaturePropertyKind::References { items, .. } => {
+            references.extend(items.references());
+        }
+        PmDcFeaturePropertyKind::BodySet { items, .. } => {
+            references.extend(
+                items
+                    .references()
+                    .iter()
+                    .filter(|reference| reference.qualified()),
+            );
+        }
+        PmDcFeaturePropertyKind::SurfaceBody { body } => {
+            if body.qualified() {
+                references.push(*body);
+            }
+        }
+        PmDcFeaturePropertyKind::ThickenSelection { faces, parameter } => {
+            references.extend([*faces, *parameter]);
+        }
+        PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } => {
+            references.push(*entity_link);
+        }
+        PmDcFeaturePropertyKind::LoftSection {
+            entity_link,
+            condition,
+            parameters,
+            option,
+            ..
+        } => {
+            references.extend([*entity_link, *condition, *option]);
+            references.extend(parameters);
+        }
+        PmDcFeaturePropertyKind::MappedPoint { curve, .. } => references.push(*curve),
+        PmDcFeaturePropertyKind::Placement {
+            transform,
+            point,
+            value,
+        } => references.extend([*transform, *point, *value]),
+        PmDcFeaturePropertyKind::VariableFilletSet {
+            edges,
+            stations,
+            control,
+        } => references.extend([*edges, *stations, *control]),
+        PmDcFeaturePropertyKind::FilletStation {
+            point,
+            radius,
+            edge,
+        } => references.extend([*point, *radius, *edge]),
+        PmDcFeaturePropertyKind::FilletStations { items, extra } => {
+            references.extend(items.references());
+            references.extend(extra.references());
+        }
+        PmDcFeaturePropertyKind::FilletEdgeSet {
+            edges,
+            radius,
+            selection,
+            continuity,
+            option,
+        } => {
+            references.extend([*edges, *radius, *selection, *continuity]);
+            references.extend(option);
+        }
+        PmDcFeaturePropertyKind::Mirror { .. }
+        | PmDcFeaturePropertyKind::Enumeration { .. }
+        | PmDcFeaturePropertyKind::WideEnumeration { .. }
+        | PmDcFeaturePropertyKind::CircularPatternMode { .. }
+        | PmDcFeaturePropertyKind::Boolean { .. }
+        | PmDcFeaturePropertyKind::RdxVariable { .. }
+        | PmDcFeaturePropertyKind::EdgeItem { .. }
+        | PmDcFeaturePropertyKind::FaceItem { .. }
+        | PmDcFeaturePropertyKind::TerminationFlag { .. } => {}
+        PmDcFeaturePropertyKind::WorkAxis {
+            references: axis, ..
+        } => {
+            references.extend(axis.references());
+        }
+        PmDcFeaturePropertyKind::PlaneSurface {
+            references: surface,
+            ..
+        }
+        | PmDcFeaturePropertyKind::ParametricSurface {
+            references: surface,
+            ..
+        } => {
+            references.extend(surface);
+        }
+        PmDcFeaturePropertyKind::WorkPoint {
+            references: point, ..
+        } => {
+            for list in point {
+                references.extend(list.references());
+            }
+        }
+    }
+}
+
 fn face_property_is_admitted<'a>(
     property: &PmDcFeatureProperty,
     property_at: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
@@ -1625,7 +1097,7 @@ fn face_property_is_admitted<'a>(
 fn validate_presentation(
     ir: &CadIr,
     data: &NativeData,
-    raw_records: &HashMap<(&str, u32), &str>,
+    stored: &StoredTypes<'_>,
     findings: &mut Vec<Finding>,
 ) {
     unique(
@@ -1728,7 +1200,6 @@ fn validate_presentation(
         }
     }
 
-    let raw_keys = raw_records.keys().copied().collect::<HashSet<_>>();
     let mut stored_ordinals = HashMap::<&str, Vec<u32>>::new();
     for record in &data.records {
         stored_ordinals
@@ -1736,8 +1207,6 @@ fn validate_presentation(
             .or_default()
             .push(record.ordinal);
     }
-    // The segments whose records hold presentation references, with their
-    // segment major versions.
     let referencing_segments = data
         .pm_app_default_styles
         .iter()
@@ -1761,7 +1230,6 @@ fn validate_presentation(
             stored_ordinals.get(token).into_iter().flatten().copied(),
         );
     }
-    // The record ordinal that a one-based presentation reference selects.
     let target = |token: &str, index: u32| reference_targets.resolve(token, index);
     let rendering_keys = data
         .pm_app_rendering_styles
@@ -1770,7 +1238,7 @@ fn validate_presentation(
         .collect::<HashSet<_>>();
     for record in &data.pm_app_default_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if raw_records.get(&key) != Some(&"cdecfb11d1116b250008ebbb21eddc09") {
+        if stored.type_at(key.0, key.1) != Some("cdecfb11d1116b250008ebbb21eddc09") {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp default style does not resolve to its RSe record".into(),
@@ -1794,7 +1262,7 @@ fn validate_presentation(
     }
     for record in &data.pm_app_rendering_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if raw_records.get(&key) != Some(&"6fd85967d2113878600094b70b02ecb0") {
+        if stored.type_at(key.0, key.1) != Some("6fd85967d2113878600094b70b02ecb0") {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp rendering style does not resolve to its RSe record".into(),
@@ -1804,7 +1272,7 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_faces {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if raw_records.get(&key) != Some(&"a3e99451d2119b2860006ab72c39cdb0") {
+        if stored.type_at(key.0, key.1) != Some("a3e99451d2119b2860006ab72c39cdb0") {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics face does not resolve to its RSe record".into(),
@@ -1824,7 +1292,9 @@ fn validate_presentation(
         {
             let resolves =
                 target(record.segment_token.as_str(), reference).is_some_and(|ordinal| {
-                    raw_keys.contains(&(record.segment_token.as_str(), ordinal))
+                    stored
+                        .type_at(record.segment_token.as_str(), ordinal)
+                        .is_some()
                 });
             if !resolves {
                 findings.push(finding(
@@ -1836,8 +1306,8 @@ fn validate_presentation(
         }
         if record.styles.index() != 0 {
             let collection = target(record.segment_token.as_str(), record.styles.index())
-                .and_then(|ordinal| raw_records.get(&(record.segment_token.as_str(), ordinal)));
-            if collection != Some(&"0786eb48d2110c076000f99ac5361ab0") {
+                .and_then(|ordinal| stored.type_at(record.segment_token.as_str(), ordinal));
+            if collection != Some("0786eb48d2110c076000f99ac5361ab0") {
                 findings.push(finding(
                     Check::NativeLinks,
                     "Inventor PmGraphics face style reference does not resolve to a style collection"
@@ -1849,7 +1319,7 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_style_collections {
         let key = (record.segment_token(), record.record_ordinal());
-        if raw_records.get(&key) != Some(&"0786eb48d2110c076000f99ac5361ab0") {
+        if stored.type_at(key.0, key.1) != Some("0786eb48d2110c076000f99ac5361ab0") {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics style collection does not resolve to its RSe record".into(),
@@ -1858,7 +1328,7 @@ fn validate_presentation(
         }
         for reference in record.style_references.references() {
             let resolves = target(record.segment_token(), reference.index())
-                .is_some_and(|ordinal| raw_keys.contains(&(record.segment_token(), ordinal)));
+                .is_some_and(|ordinal| stored.type_at(record.segment_token(), ordinal).is_some());
             if !resolves {
                 findings.push(finding(
                     Check::NativeLinks,
@@ -1873,7 +1343,7 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_primary_color_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if raw_records.get(&key) != Some(&"0f5648afd411c78d1000d58dc04a0ab5") {
+        if stored.type_at(key.0, key.1) != Some("0f5648afd411c78d1000d58dc04a0ab5") {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics primary-color style does not resolve to its RSe record".into(),
@@ -1961,6 +1431,7 @@ struct NativeData {
     pm_dc_model_roots: Vec<crate::design::scope::PmDcModelRoot>,
     design_record_issues: Vec<RecordIssue>,
     pm_dc_sketches: Vec<PmDcSketch>,
+    pm_dc_sketch_block_definitions: Vec<crate::sketch::block::PmDcBlockDefinition>,
     pm_dc_spatial_sketches: Vec<crate::sketch::spatial::Record>,
     pm_dc_spatial_sketch_arcs: Vec<crate::sketch::spatial::LocatedArc>,
     pm_dc_spatial_sketch_constraints: Vec<crate::sketch::spatial::LocatedConstraint>,
@@ -2060,6 +1531,8 @@ impl NativeData {
             pm_dc_model_roots: namespace.arena_as_for_decode(ctx, "pm_dc_model_roots")?,
             design_record_issues: namespace.arena_as_for_decode(ctx, "design_record_issues")?,
             pm_dc_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_sketches")?,
+            pm_dc_sketch_block_definitions: namespace
+                .arena_as_for_decode(ctx, "pm_dc_sketch_block_definitions")?,
             pm_dc_spatial_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_spatial_sketches")?,
             pm_dc_spatial_sketch_arcs: namespace
                 .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_arcs")?,
@@ -2858,14 +2331,8 @@ fn validate_assembly(
     Ok(())
 }
 
-/// The header value of a segment metadata record whose low byte is the major
-/// version of the segment's registry entry. Header values 4 through 7 hold the
-/// registry entry's version tuple: `revision`, `minor`, `major`, and state.
 const META_HEADER_REGISTRY_MAJOR: usize = 5;
 
-/// The segment major version of each segment whose metadata record joins
-/// exactly one registry record, by segment token. These are the segments that
-/// the decoder joins to a registry entry.
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
     let mut entries = HashMap::<&str, usize>::new();
     for entry in &data.registry {
@@ -2881,10 +2348,6 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
         .collect()
 }
 
-/// The assembly design scope against the one the typed grounding records
-/// project: the same occurrences, grounding, and unproduced bodies. A history
-/// or a user parameter states the scope without grounding, and the history
-/// adds the roots and current states.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
     grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
@@ -2924,61 +2387,37 @@ fn document_kind(ir: &CadIr) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// Check the spatial curve members that list their points in a type-2 list
-/// and name the owning spatial sketch in their second value word.
+fn named_sketch(values: &[u32]) -> PmDcReference {
+    PmDcReference::from_packed(values.get(1).copied().unwrap_or(0))
+}
+
 fn validate_spatial_curve_members<T>(
     findings: &mut Vec<Finding>,
-    raw: &HashMap<(&str, u32), &str>,
+    stored: &StoredTypes<'_>,
     records: &[crate::record_identity::Located<T>],
     kind: &str,
 ) where
     T: crate::sketch::spatial::SpatialCurveMember + crate::record_identity::RecordPayload,
 {
     let spatial_type = crate::pmdc::type_id_string(crate::sketch::spatial::TYPE);
-    unique(
+    check_records(
         findings,
-        records.iter().map(|record| {
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            )
-        }),
-        &format!("Inventor PmDc spatial sketch {kind}"),
+        stored,
+        &format!("spatial-sketch {kind}"),
+        records,
+        |member, references| {
+            references.extend([member.header().next, member.header().context]);
+            references.extend(member.points().references());
+        },
+        |record| {
+            matches!(record.save_version_major(), 15..=31)
+                && record.points().marker() == 2
+                && stored.target(
+                    record.identity.segment_token.as_str(),
+                    named_sketch(record.values()),
+                ) == Some(spatial_type.as_str())
+        },
     );
-    for record in records {
-        let token = record.identity.segment_token.as_str();
-        let member: &T = record;
-        let references = std::iter::once(member.header().next.index())
-            .chain(std::iter::once(member.header().context.index()))
-            .chain(
-                member
-                    .points()
-                    .references()
-                    .iter()
-                    .map(|reference| reference.index()),
-            )
-            .collect::<Vec<_>>();
-        let packed = member.values().get(1).copied().unwrap_or(0) & 0x7FFF_FFFF;
-        let names_sketch =
-            packed != 0 && raw.get(&(token, packed - 1)).copied() == Some(spatial_type.as_str());
-        let exact = raw.get(&(token, record.identity.record_ordinal)).copied()
-            == Some(record.identity.type_id.as_str());
-        let resolves = references
-            .iter()
-            .all(|reference| *reference == 0 || raw.contains_key(&(token, reference - 1)));
-        if !matches!(member.save_version_major(), 15..=31)
-            || member.points().marker() != 2
-            || !names_sketch
-            || !exact
-            || !resolves
-        {
-            findings.push(finding(
-                Check::NativeLinks,
-                format!("Inventor PmDc spatial-sketch {kind} record or reference does not resolve"),
-                Some(record.id()),
-            ));
-        }
-    }
 }
 
 fn unique<T: Eq + std::hash::Hash>(
@@ -3009,30 +2448,25 @@ fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
     }
 }
 
-/// Record references a sketch constraint stores, in its header, maps, and kind.
-pub(crate) fn sketch_constraint_references(constraint: &PmDcSketchConstraint) -> Vec<u32> {
+pub(crate) fn sketch_constraint_references(
+    constraint: &crate::sketch::PmDcSketchConstraintPayload,
+) -> Vec<PmDcReference> {
     let header = &constraint.header;
-    let mut references = vec![
-        header.content.next.index(),
-        header.content.context.index(),
-        header.group.index(),
-        header
-            .parameter
-            .map_or(0, crate::pmdc::PmDcReference::index),
-    ];
+    let mut references = vec![header.content.next, header.content.context, header.group];
+    references.extend(header.parameter);
     for (key, _) in header.scalar_map.entries() {
-        references.push(key.index());
+        references.push(*key);
     }
-    // A tangent or perpendicular solver hint stores an unqualified code, not a
-    // reference, as its value.
     let hint_codes = matches!(
         constraint.kind,
-        PmDcSketchConstraintKind::Tangent { .. } | PmDcSketchConstraintKind::Perpendicular { .. }
+        PmDcSketchConstraintKind::Coincident { .. }
+            | PmDcSketchConstraintKind::Tangent { .. }
+            | PmDcSketchConstraintKind::Perpendicular { .. }
     );
     for (key, value) in header.reference_map.entries() {
-        references.push(key.index());
+        references.push(*key);
         if !hint_codes {
-            references.push(value.index());
+            references.push(*value);
         }
     }
     match constraint.kind {
@@ -3040,11 +2474,11 @@ pub(crate) fn sketch_constraint_references(constraint: &PmDcSketchConstraint) ->
         | PmDcSketchConstraintKind::Parallel { first, second, .. }
         | PmDcSketchConstraintKind::Perpendicular { first, second, .. }
         | PmDcSketchConstraintKind::Tangent { first, second, .. } => {
-            references.extend([first.index(), second.index()]);
+            references.extend([first, second]);
         }
         PmDcSketchConstraintKind::Horizontal { entity, .. }
         | PmDcSketchConstraintKind::Vertical { entity, .. } => {
-            references.push(entity.index());
+            references.push(entity);
         }
         PmDcSketchConstraintKind::HorizontalDistance {
             first,
@@ -3057,16 +2491,16 @@ pub(crate) fn sketch_constraint_references(constraint: &PmDcSketchConstraint) ->
             second,
             parameter,
             ..
-        } => references.extend([first.index(), second.index(), parameter.index()]),
+        } => references.extend([first, second, parameter]),
         PmDcSketchConstraintKind::Radius { entity, .. }
         | PmDcSketchConstraintKind::CircleParameter { entity, .. } => {
-            references.push(entity.index());
+            references.push(entity);
         }
         PmDcSketchConstraintKind::Diameter {
             reference, entity, ..
-        } => references.extend([reference.index(), entity.index()]),
+        } => references.extend([reference, entity]),
         PmDcSketchConstraintKind::CircleCenter { entity, center } => {
-            references.extend([entity.index(), center.index()]);
+            references.extend([entity, center]);
         }
         PmDcSketchConstraintKind::EqualRadius { first, second }
         | PmDcSketchConstraintKind::EqualLength { first, second }
@@ -3075,50 +2509,40 @@ pub(crate) fn sketch_constraint_references(constraint: &PmDcSketchConstraint) ->
         | PmDcSketchConstraintKind::HorizontalAlignment { first, second }
         | PmDcSketchConstraintKind::VerticalAlignment { first, second }
         | PmDcSketchConstraintKind::Collinear { first, second, .. } => {
-            references.extend([first.index(), second.index()]);
+            references.extend([first, second]);
         }
         PmDcSketchConstraintKind::SplinePoint { spline, point } => {
-            references.extend([spline.index(), point.index()]);
+            references.extend([spline, point]);
         }
         PmDcSketchConstraintKind::Midpoint { entity, point, .. } => {
-            references.extend([entity.index(), point.index()]);
+            references.extend([entity, point]);
         }
-        PmDcSketchConstraintKind::Fix { entity } => references.push(entity.index()),
+        PmDcSketchConstraintKind::Fix { entity } => references.push(entity),
         PmDcSketchConstraintKind::Symmetric {
             first,
             second,
             axis,
-        } => references.extend([first.index(), second.index(), axis.index()]),
+        } => references.extend([first, second, axis]),
         PmDcSketchConstraintKind::EqualDistance { first, second } => {
-            references.extend(first.iter().chain(&second).map(|entity| entity.index()));
+            references.extend(first.iter().chain(&second));
         }
         PmDcSketchConstraintKind::BlockGroup { ref members } => {
-            references.extend(members.references().iter().map(|member| member.index()));
+            references.extend(members.references());
         }
         PmDcSketchConstraintKind::PolygonControl {
             reference, vertex, ..
-        } => references.extend([reference.index(), vertex[0].index(), vertex[1].index()]),
+        } => references.extend([reference, vertex[0], vertex[1]]),
         PmDcSketchConstraintKind::PolygonRelation {
             first,
             second,
             reference,
             polygon,
             ..
-        } => references.extend([
-            first.index(),
-            second.index(),
-            reference.index(),
-            polygon[0].index(),
-            polygon[1].index(),
-        ]),
+        } => references.extend([first, second, reference, polygon[0], polygon[1]]),
     }
     references
 }
 
-/// Whether a fillet edge set's fifth reference is null or selects a Boolean
-/// record. `type_at` gives the type identifier of the record at an ordinal. A
-/// reference that selects no record is reported by the reference check, so it
-/// is admitted here.
 pub(crate) fn fillet_option_is_admitted<'a>(
     kind: &PmDcFeaturePropertyKind,
     type_at: impl Fn(u32) -> Option<&'a str>,
@@ -3153,7 +2577,6 @@ fn fillet_continuity_type_error<'a>(
 
 #[cfg(test)]
 impl NativeData {
-    /// Native data with every arena empty.
     pub(crate) fn empty() -> Self {
         Self {
             storage_bands: Vec::new(),
@@ -3209,6 +2632,7 @@ impl NativeData {
             pm_dc_model_roots: Vec::new(),
             design_record_issues: Vec::new(),
             pm_dc_sketches: Vec::new(),
+            pm_dc_sketch_block_definitions: Vec::new(),
             pm_dc_sketch_entities: Vec::new(),
             pm_dc_sketch_constraints: Vec::new(),
             pm_dc_transforms: Vec::new(),

@@ -4,8 +4,8 @@ use super::{bind_sketch_text_extrude_profiles, SketchTextExtrudeCandidate, Sketc
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_geometry::SketchText;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 
@@ -54,13 +54,13 @@ fn plate() -> ProfileRef {
     ProfileRef::Planar(PlanarProfileRef::Sketch(sketch("plate")))
 }
 
-/// The profile that the extrusion of the picks binds, and its losses.
 fn bind(
     picks: &[(u64, u32)],
     texts: &[SketchText],
     entities: &[SketchEntity],
 ) -> (ProfileRef, Vec<String>) {
-    let scope = DesignParameterScope::empty(SCOPE, DesignScopePayload::Extrude(None), 12);
+    let scope =
+        DesignParameterScope::try_empty(SCOPE, DesignScopePayload::Extrude(None), 12).unwrap();
     let mut extrusion = crate::test_support::extrusion::new_body(&scope, plate());
     let extrusions = std::slice::from_mut(&mut extrusion);
     let losses =

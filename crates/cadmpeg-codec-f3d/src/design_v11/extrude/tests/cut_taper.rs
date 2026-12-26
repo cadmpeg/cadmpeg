@@ -9,8 +9,6 @@ fn removing(operation: DesignExtrudeOperation) -> Form {
     }
 }
 
-/// An extrusion by 8 mm of one region of a sketch, with `holes` inner loops,
-/// tapered by `taper` radians.
 fn region_document(operation: DesignExtrudeOperation, holes: usize, taper: f64) -> Document {
     let mut document = over_face(removing(operation), UP, false);
     let sketch = add_sketch(&mut document);
@@ -37,8 +35,6 @@ fn of_region(operation: DesignExtrudeOperation, holes: usize, taper: f64) -> Sta
     region_document(operation, holes, taper).stated()
 }
 
-/// The taper of a cut widens its profile away from the profile plane, as the
-/// taper of added material does. An inner loop leaves that an assumption.
 #[test]
 fn a_cut_states_its_taper_with_the_sign_of_added_material() {
     let assumed = F3dLossCode::FeatureExtrudeToolTaperAssumed;
@@ -73,7 +69,6 @@ fn a_cut_states_its_taper_with_the_sign_of_added_material() {
     }
 }
 
-/// A profile whose loops are not known can have an inner loop.
 #[test]
 fn the_taper_of_a_cut_of_an_unresolved_profile_is_an_assumption() {
     let cut = document(removing(DesignExtrudeOperation::Cut));
@@ -82,9 +77,6 @@ fn the_taper_of_a_cut_of_an_unresolved_profile_is_an_assumption() {
     assert!(stated.noted(F3dLossCode::FeatureExtrudeToolTaperAssumed));
 }
 
-/// The wall of a cut has an inner side, as an inner loop has. A wall-thickness
-/// parameter makes the wall without a wall record, and a record without the
-/// thin flag makes no wall.
 #[test]
 fn the_taper_of_a_walled_cut_is_an_assumption() {
     for (thin, held, charged) in [
@@ -99,7 +91,7 @@ fn the_taper_of_a_walled_cut_is_an_assumption() {
         scope.extrude_mut().unwrap().extrude_walls = thin.map(|thin| DesignExtrudeWalls {
             thin,
             thin_offset: 0,
-            sides: [crate::records::feature::extrude::DesignExtrudeWall {
+            sides: [cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeWall {
                 location: DesignExtrudeWallLocation::Side1,
                 location_offset: 0,
                 owner: None,

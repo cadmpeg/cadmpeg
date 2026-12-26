@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bound construction-history fixtures.
 
-use crate::history_records::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
     AsmHistoricalCurveAxis, AsmHistoricalEdge, AsmHistoricalEntityDelta,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
     AsmHistoricalRowsDelta, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
     AsmHistoricalTransition, AsmHistory, AsmPreamble, AsmStateSnapshot,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
 
-/// The wire form of a construction operand group of `members`, their offsets
-/// eleven bytes apart.
 pub(crate) fn operand_group_wire(
     id: &str,
     scope_record_index: u32,
@@ -50,19 +48,12 @@ pub(crate) fn operand_group_wire(
     })
 }
 
-/// A sample of `edge` at `interior` with no sample box and no carrier.
 pub(crate) fn edge_sample(
     edge: i64,
     interior: cadmpeg_ir::math::Point3,
     tangent: Option<cadmpeg_ir::math::Vector3>,
-) -> crate::history_records::AsmHistoricalEdgeSample {
-    crate::history_records::AsmHistoricalEdgeSample {
-        edge,
-        interior,
-        tangent,
-        bounds: None,
-        carrier: None,
-    }
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample {
+    cadmpeg_f3d_native::history_records::AsmHistoricalEdgeSample::compact(edge, interior, tangent)
 }
 
 pub(crate) type State = (
@@ -71,8 +62,6 @@ pub(crate) type State = (
     Vec<AsmEntityVersion>,
 );
 
-/// Version-1 state `state_id` at node `state_id`, with no links, records or
-/// transition.
 pub(crate) fn delta_state(id: String, parent: &str, state_id: i64) -> AsmDeltaState {
     AsmDeltaState {
         id,
@@ -92,8 +81,6 @@ pub(crate) fn delta_state(id: String, parent: &str, state_id: i64) -> AsmDeltaSt
     }
 }
 
-/// A state `state_id` with an empty topology whose header links to
-/// `previous_state_id`.
 pub(crate) fn linked_state(state_id: i64, previous_state_id: Option<i64>) -> State {
     (
         AsmDeltaState {
@@ -105,7 +92,6 @@ pub(crate) fn linked_state(state_id: i64, previous_state_id: Option<i64>) -> Sta
     )
 }
 
-/// Compute transitions from fixture topologies and full record-version maps.
 pub(crate) fn history(
     id: String,
     byte_offset: u64,
@@ -113,7 +99,6 @@ pub(crate) fn history(
     budget_exceeded: bool,
     mut states: Vec<State>,
 ) -> AsmHistory {
-    // A fixture without link metadata names its states from newest to oldest.
     if states.len() > 1 && states.iter().all(|s| s.0.next_ref.is_none()) {
         for index in 0..states.len() - 1 {
             states[index].0.next_ref = Some(states[index + 1].0.node_index);
@@ -167,7 +152,6 @@ pub(crate) fn history(
     AsmHistory::new(id, byte_offset, preamble, budget_exceeded, states)
 }
 
-/// Recompute a fixture chain after changing one state's decode inputs.
 pub(crate) fn edit(
     target: &mut AsmHistory,
     ordinal: usize,
@@ -197,8 +181,6 @@ pub(crate) fn edit(
     target.topology_scope = scope;
 }
 
-/// Top 10, front 20, back 30 and bottom 40 of a box with vertices 1 to 8,
-/// face 50 with no loop, and face 60 apart from the box on vertices 9 to 12.
 pub(crate) fn box_topology() -> AsmHistoricalTopology {
     let faces: [(i64, [i64; 4]); 5] = [
         (10, [1, 2, 3, 4]),
@@ -209,7 +191,7 @@ pub(crate) fn box_topology() -> AsmHistoricalTopology {
     ];
     let mut topology = AsmHistoricalTopology {
         vertices: (1..=12).collect(),
-        faces: vec![10, 20, 30, 40, 50, 60],
+        faces: vec![10, 20, 30, 40, 50, 60].into(),
         ..AsmHistoricalTopology::default()
     };
     for (face, vertices) in faces {
@@ -247,15 +229,13 @@ pub(crate) fn box_topology() -> AsmHistoricalTopology {
     topology
 }
 
-/// A version-neutral recipe reference that names `faces` under `token`, with
-/// zero source offsets.
 pub(crate) fn unlocated_recipe_reference(
     selector: i64,
     token: &str,
     design_reference: i64,
     faces: &[i64],
-) -> crate::records::dimensions::DesignRecipeReference {
-    crate::records::dimensions::DesignRecipeReference {
+) -> cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
+    cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
         selector,
         selector_offset: 0,
         token: token.into(),
@@ -266,7 +246,7 @@ pub(crate) fn unlocated_recipe_reference(
         design_reference_offset: 0,
         candidate_faces: faces
             .iter()
-            .map(|face| crate::ids::brep_face_id(*face))
+            .map(|face| cadmpeg_f3d_native::ids::brep_face_id(*face))
             .collect(),
         candidate_edges: Vec::new(),
         alternate_selector_faces: Vec::new(),
@@ -275,71 +255,46 @@ pub(crate) fn unlocated_recipe_reference(
     }
 }
 
-/// A face reference of recipe operand `operand` that names `faces` under
-/// `token`.
 pub(crate) fn recipe_operand_reference(
     operand: u64,
     token: &str,
     design_reference: i64,
     faces: &[i64],
-) -> crate::records::dimensions::DesignRecipeReference {
-    crate::records::dimensions::DesignRecipeReference {
+) -> cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
+    cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
         token_offset: 10,
         operand_offset: Some(100 * operand),
         ..unlocated_recipe_reference(1, token, design_reference, faces)
     }
 }
 
-/// A bounded-face member `record_index` of group `group_record_index` in scope
-/// 42 with no recipe references and an empty counted program.
 pub(crate) fn bounded_face_member(
     group_record_index: u32,
     record_index: u32,
     ordinal: u32,
-) -> crate::records::topology::face::DesignFaceOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:Design/BulkStream.dat:design-face-operand#{record_index}"),
-        "scope_record_index": 42,
-        "scope_reference_ordinal": ordinal + 1,
-        "group_record_index": group_record_index,
-        "group_member_ordinal": ordinal,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "310",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": format!(
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
+    crate::design::test_support::bounded_face_operand_with(
+        &format!("f3d:Design/BulkStream.dat:design-face-operand#{record_index}"),
+        42,
+        group_record_index,
+        record_index,
+        ordinal,
+        &format!(
             "f3d:Design/BulkStream.dat:construction-recipe#{}",
             record_index + 3
         ),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_kind": "bounded_face",
-        "recipe_program_offset": 0,
-        "recipe_program": [0],
-        "recipe_node_offsets": [],
-        "recipe_nodes": [],
-        "next_record_index": record_index + 4,
-        "next_byte_offset": 160
-    }))
-    .unwrap()
+        &cadmpeg_core::json!({}),
+    )
 }
 
-/// A bounded-face member 110 of group 100 in scope 42 with the given recipe
-/// references and an empty counted program.
 pub(crate) fn bounded_face_operand(
-    references: Vec<crate::records::dimensions::DesignRecipeReference>,
-) -> crate::records::topology::face::DesignFaceOperand {
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = bounded_face_member(100, 110, 0);
     operand.recipe_references = references;
     operand
 }
 
-/// The ASM histories of `ir` with the bulletin boards and history records
-/// that their BREP streams in the F3D archive `f3d` hold.
 pub(crate) fn with_state_children(f3d: &[u8], ir: &cadmpeg_ir::document::CadIr) -> Vec<AsmHistory> {
     let mut histories = crate::test_support::native_fixture::f3d_native(ir).asm_histories;
     crate::test_support::zip_fixture::with_scan(f3d, |scan| {
@@ -351,16 +306,12 @@ pub(crate) fn with_state_children(f3d: &[u8], ir: &cadmpeg_ir::document::CadIr) 
     histories
 }
 
-/// A planar face parallel to the XY sketch: its slot, its height, and its
-/// loops as corner rings.
 pub(crate) type PlaneFace = (i64, f64, Vec<Vec<(f64, f64)>>);
 
-/// Faces whose edges all have straight carriers.
 pub(crate) fn plane_faces(faces: &[PlaneFace]) -> AsmHistoricalTopology {
     plane_faces_from(faces, 10_000)
 }
 
-/// [`plane_faces`] with the slots of the other entities after `next`.
 pub(crate) fn plane_faces_from(faces: &[PlaneFace], mut next: i64) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology::default();
     let mut mint = || {
@@ -377,7 +328,7 @@ pub(crate) fn plane_faces_from(faces: &[PlaneFace], mut next: i64) -> AsmHistori
         });
         topology
             .surface_planes
-            .push(crate::history_records::AsmHistoricalPlane {
+            .push(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
                 surface,
                 origin: Point3::new(0.0, 0.0, *height),
                 normal: Vector3::new(0.0, 0.0, 1.0),
@@ -450,12 +401,10 @@ pub(crate) fn plane_faces_from(faces: &[PlaneFace], mut next: i64) -> AsmHistori
     topology
 }
 
-/// Face operand 21 of group 20 in scope 10, at `scope_reference_ordinal`, with
-/// no recipe references.
 pub(crate) fn face_operand_21(
     scope_reference_ordinal: u32,
     recipe_program: &[i64],
-) -> crate::records::topology::face::DesignFaceOperand {
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:face-operand#21", "scope_record_index": 10,
         "scope_reference_ordinal": scope_reference_ordinal, "group_record_index": 20,
@@ -471,20 +420,19 @@ pub(crate) fn face_operand_21(
     .unwrap()
 }
 
-/// [`face_operand_21`] with four face references and three recipe nodes that
-/// fan over the faces of a tetrahedron.
-pub(crate) fn four_face_bounded_operand() -> crate::records::topology::face::DesignFaceOperand {
+pub(crate) fn four_face_bounded_operand(
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = face_operand_21(1, &[0, -1, 3]);
     for ordinal in 0..4 {
         let number = i64::try_from(ordinal).unwrap();
-        operand
-            .recipe_references
-            .push(crate::records::dimensions::DesignRecipeReference {
+        operand.recipe_references.push(
+            cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
                 selector_offset: ordinal,
                 token_offset: ordinal,
                 design_reference_offset: ordinal,
                 ..unlocated_recipe_reference(1, &format!("face{ordinal}"), number, &[100 + number])
-            });
+            },
+        );
     }
     for (other, fans) in [
         (1, [[0, 1, 3], [0, 1, 2]]),
@@ -503,20 +451,20 @@ pub(crate) fn four_face_bounded_operand() -> crate::records::topology::face::Des
         let mut program = vec![-1, -1, 2];
         program.extend(fields);
         operand.recipe_program.extend(&program);
-        operand
-            .recipe_nodes
-            .push(crate::records::topology::face::DesignFaceRecipeNode {
+        operand.recipe_nodes.push(
+            cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode {
                 byte_offset: 0,
                 end_byte_offset: 12,
                 program,
                 recipe_structure: Some(structure),
-            });
+            },
+        );
     }
     operand
 }
 
-/// [`four_face_bounded_operand`] with a standard recipe prefix.
-pub(crate) fn standard_prefix_operand() -> crate::records::topology::face::DesignFaceOperand {
+pub(crate) fn standard_prefix_operand(
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = four_face_bounded_operand();
     let mut prefix = vec![0; 10];
     for value in [1u32, 3, 4] {
@@ -526,41 +474,37 @@ pub(crate) fn standard_prefix_operand() -> crate::records::topology::face::Desig
     operand
 }
 
-/// [`standard_prefix_operand`] where the third prefix operand names a face
-/// that the topology does not hold: the nodes bind two of the three edges of
-/// face 100.
-pub(crate) fn changed_boundary_operand() -> crate::records::topology::face::DesignFaceOperand {
+pub(crate) fn changed_boundary_operand(
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
     let mut operand = standard_prefix_operand();
     operand.recipe_references[2].token = "gone".into();
     operand.recipe_references[2].candidate_faces.clear();
     operand
 }
 
-/// The tag group with which `face` carries the name `token` of `references`.
 pub(crate) fn face_name_tag(
     face: i64,
     token: &str,
     references: &[i64],
-) -> crate::history_records::AsmHistoricalPersistentSubentityTag {
-    crate::history_records::AsmHistoricalPersistentSubentityTag {
-        entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+    cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag {
+        entity_kind:
+            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
         entity_ref: face,
         selector: 1,
         token: token.into(),
         token_integer: 0,
         discriminator: 0,
-        design_references: references.to_vec(),
+        design_references: references.to_vec().into(),
         ordinal: 0,
     }
 }
 
-/// A cylinder of the faces `cap`, `wall` and `opposite`, where edge 10 bounds
-/// `cap` and edge 20 bounds `opposite`.
 pub(crate) fn cylinder_topology(cap: i64, wall: i64, opposite: i64) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
-        faces: vec![wall, opposite, cap],
-        edges: vec![10, 20],
-        vertices: vec![1, 2],
+        faces: vec![wall, opposite, cap].into(),
+        edges: vec![10, 20].into(),
+        vertices: vec![1, 2].into(),
         edge_vertices: [(10, 1), (20, 2)]
             .into_iter()
             .map(|(edge, vertex)| AsmHistoricalEdge {
@@ -603,7 +547,6 @@ pub(crate) fn cylinder_topology(cap: i64, wall: i64, opposite: i64) -> AsmHistor
     topology
 }
 
-/// A history of two states: `before`, then `after`.
 pub(crate) fn cut_history(
     before: AsmHistoricalTopology,
     after: AsmHistoricalTopology,
@@ -628,8 +571,6 @@ pub(crate) fn cut_history(
     )
 }
 
-/// A parameter scope of `kind` that states the history states `current` and
-/// `previous`.
 pub(crate) fn history_scope(
     id: &str,
     kind: DesignFeatureKind,
@@ -637,7 +578,7 @@ pub(crate) fn history_scope(
     current: Option<i64>,
     previous: Option<i64>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(id, kind, record_index);
+    let mut scope = DesignParameterScope::try_empty(id, kind, record_index).unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = current;
@@ -648,7 +589,6 @@ pub(crate) fn history_scope(
     scope
 }
 
-/// A topology whose faces each have one loop over the listed edges.
 pub(crate) fn single_loop_faces(boundaries: &[(i64, &[i64])]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology::default();
     for &(face, edges) in boundaries {
@@ -685,8 +625,6 @@ pub(crate) fn single_loop_faces(boundaries: &[(i64, &[i64])]) -> AsmHistoricalTo
     topology
 }
 
-/// The transition from state 1 that inserts the faces `inserted` and deletes
-/// the edges `deleted_edges`.
 pub(crate) fn face_edge_transition(
     inserted: &[i64],
     deleted_edges: &[i64],
@@ -711,8 +649,6 @@ pub(crate) fn face_edge_transition(
     }
 }
 
-/// A history `parent` whose state `index` has the topology `topologies[index]`
-/// and follows the state before it. State ids are `{id_prefix}:state#{index}`.
 pub(crate) fn history_of_topologies(
     id_prefix: &str,
     parent: &str,
@@ -734,8 +670,6 @@ pub(crate) fn history_of_topologies(
     history(parent.into(), 0, None, false, states)
 }
 
-/// A scope of `kind` between the history states `previous` and `current` whose
-/// reference members are `members`.
 pub(crate) fn referencing_history_scope(
     id: &str,
     kind: DesignFeatureKind,
@@ -744,7 +678,7 @@ pub(crate) fn referencing_history_scope(
     previous: i64,
     members: Vec<u32>,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(id, kind, record_index);
+    let mut scope = DesignParameterScope::try_empty(id, kind, record_index).unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(current);
@@ -752,12 +686,13 @@ pub(crate) fn referencing_history_scope(
             let offsets = (0..members.len())
                 .map(|ordinal| 14 + 11 * cadmpeg_core::decode::u64_from_index(ordinal))
                 .collect();
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                members,
-                offsets,
-                "reference_members",
-            )
-            .unwrap();
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                    members,
+                    offsets,
+                    "reference_members",
+                )
+                .unwrap();
             draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
             draft.layout_fixture_frame();
         })
@@ -765,9 +700,6 @@ pub(crate) fn referencing_history_scope(
     scope
 }
 
-/// Faces 100, 101 and so on over the vertices 1 to 4. Face `n` has loop
-/// `n + 100`, whose three coedges count up from `n * 10` in the order of its
-/// edges. No coedge has a radial neighbour.
 pub(crate) fn triangle_face_topology(
     edge_vertices: &[(i64, i64, i64)],
     faces: &[[i64; 3]],
@@ -775,7 +707,7 @@ pub(crate) fn triangle_face_topology(
     let mut topology = AsmHistoricalTopology {
         faces: (100..).take(faces.len()).collect(),
         edges: edge_vertices.iter().map(|&(edge, _, _)| edge).collect(),
-        vertices: vec![1, 2, 3, 4],
+        vertices: vec![1, 2, 3, 4].into(),
         edge_vertices: edge_vertices
             .iter()
             .map(|&(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
@@ -813,7 +745,6 @@ pub(crate) fn triangle_face_topology(
     topology
 }
 
-/// The closed tetrahedron of faces 100 to 103 and edges 10 to 15.
 pub(crate) fn tetrahedron_topology() -> AsmHistoricalTopology {
     triangle_face_topology(
         &[
@@ -828,8 +759,6 @@ pub(crate) fn tetrahedron_topology() -> AsmHistoricalTopology {
     )
 }
 
-/// The closed tetrahedron of [`tetrahedron_topology`] beside a second one of
-/// faces 104 to 107 and edges 20 to 25.
 pub(crate) fn two_tetrahedra_topology() -> AsmHistoricalTopology {
     let mut topology = triangle_face_topology(
         &[
@@ -861,128 +790,146 @@ pub(crate) fn two_tetrahedra_topology() -> AsmHistoricalTopology {
     topology
 }
 
-/// Three faces that meet at vertex 40 only, at model point (40, 30, 0) mm.
-pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
-    use crate::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalPoint};
-    use cadmpeg_ir::math::Point3;
+pub(crate) type FaceLoopSpec<'a> = (i64, i64, &'a [(i64, i64)]);
 
-    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
-        owner_ref,
-        member_refs,
-    };
-    let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
-        coedge,
-        owner_loop,
-        edge,
-        next: coedge,
-        previous: coedge,
-        radial_next: coedge,
-    };
-    let edge = |edge, start_vertex, end_vertex| AsmHistoricalEdge {
-        edge,
-        start_vertex,
-        end_vertex,
-    };
+pub(crate) fn topology_from_loops(
+    face_loops: &[FaceLoopSpec<'_>],
+    edge_vertices: &[(i64, i64, i64)],
+    vertex_point: (i64, i64, cadmpeg_ir::math::Point3),
+) -> AsmHistoricalTopology {
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistoricalPoint};
+
+    let mut coedges = Vec::new();
+    let mut coedge_topology = Vec::new();
+    let mut loop_coedges = Vec::new();
+    for &(_, loop_id, entries) in face_loops {
+        let mut loop_members = Vec::new();
+        for &(coedge_id, edge_id) in entries {
+            coedges.push(coedge_id);
+            loop_members.push(coedge_id);
+            coedge_topology.push(AsmHistoricalCoedge {
+                coedge: coedge_id,
+                owner_loop: loop_id,
+                edge: edge_id,
+                next: coedge_id,
+                previous: coedge_id,
+                radial_next: coedge_id,
+            });
+        }
+        loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: loop_id,
+            member_refs: loop_members,
+        });
+    }
+    let mut vertices = Vec::new();
+    for &(_, start, end) in edge_vertices {
+        for vertex in [start, end] {
+            if !vertices.contains(&vertex) {
+                vertices.push(vertex);
+            }
+        }
+    }
     AsmHistoricalTopology {
-        faces: vec![10, 11, 12],
-        loops: vec![110, 111, 112],
-        coedges: (1000..1009).collect(),
-        edges: (2000..2009).collect(),
-        vertices: vec![40, 41, 42, 43, 44, 45, 46],
-        points: vec![50],
-        face_loops: vec![
-            relation(10, vec![110]),
-            relation(11, vec![111]),
-            relation(12, vec![112]),
-        ]
-        .into(),
-        loop_coedges: vec![
-            relation(110, vec![1000, 1001, 1002]),
-            relation(111, vec![1003, 1004, 1005]),
-            relation(112, vec![1006, 1007, 1008]),
-        ]
-        .into(),
-        coedge_topology: vec![
-            coedge(1000, 110, 2000),
-            coedge(1001, 110, 2001),
-            coedge(1002, 110, 2002),
-            coedge(1003, 111, 2003),
-            coedge(1004, 111, 2004),
-            coedge(1005, 111, 2005),
-            coedge(1006, 112, 2006),
-            coedge(1007, 112, 2007),
-            coedge(1008, 112, 2008),
-        ]
-        .into(),
-        edge_vertices: vec![
-            edge(2000, 40, 41),
-            edge(2001, 41, 42),
-            edge(2002, 42, 40),
-            edge(2003, 40, 43),
-            edge(2004, 43, 44),
-            edge(2005, 44, 40),
-            edge(2006, 40, 45),
-            edge(2007, 45, 46),
-            edge(2008, 46, 40),
-        ]
-        .into(),
+        faces: face_loops.iter().map(|&(f, ..)| f).collect(),
+        loops: face_loops.iter().map(|&(_, l, _)| l).collect(),
+        coedges: coedges.into(),
+        edges: edge_vertices.iter().map(|&(e, ..)| e).collect(),
+        vertices: vertices.into(),
+        points: vec![vertex_point.1].into(),
+        face_loops: face_loops
+            .iter()
+            .map(|&(face, loop_id, _)| AsmHistoricalRelation {
+                owner_ref: face,
+                member_refs: vec![loop_id],
+            })
+            .collect(),
+        loop_coedges: loop_coedges.into(),
+        coedge_topology: coedge_topology.into(),
+        edge_vertices: edge_vertices
+            .iter()
+            .map(|&(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
+                edge,
+                start_vertex,
+                end_vertex,
+            })
+            .collect(),
         vertex_points: vec![AsmHistoricalCarrierBinding {
-            entity: 40,
-            carrier: 50,
+            entity: vertex_point.0,
+            carrier: vertex_point.1,
         }]
         .into(),
         point_positions: vec![AsmHistoricalPoint {
-            point: 50,
-            position: Point3::new(40.0, 30.0, 0.0),
+            point: vertex_point.1,
+            position: vertex_point.2,
         }]
         .into(),
         ..AsmHistoricalTopology::default()
     }
 }
 
-/// History state 4, which holds [`three_faces_at_one_vertex`].
-pub(crate) fn three_face_history() -> AsmHistory {
+pub(crate) fn three_faces_at_one_vertex() -> AsmHistoricalTopology {
+    topology_from_loops(
+        &[
+            (10, 110, &[(1000, 2000), (1001, 2001), (1002, 2002)]),
+            (11, 111, &[(1003, 2003), (1004, 2004), (1005, 2005)]),
+            (12, 112, &[(1006, 2006), (1007, 2007), (1008, 2008)]),
+        ],
+        &[
+            (2000, 40, 41),
+            (2001, 41, 42),
+            (2002, 42, 40),
+            (2003, 40, 43),
+            (2004, 43, 44),
+            (2005, 44, 40),
+            (2006, 40, 45),
+            (2007, 45, 46),
+            (2008, 46, 40),
+        ],
+        (40, 50, cadmpeg_ir::math::Point3::new(40.0, 30.0, 0.0)),
+    )
+}
+
+pub(crate) fn set_history_state(feature: &mut DesignParameterScope, state_id: i64) {
+    feature
+        .try_edit(|draft| draft.history_state_id = Some(state_id))
+        .unwrap();
+}
+
+pub(crate) fn three_face_history(
+    id: &str,
+    state_id: i64,
+    names: [&str; 3],
+    reference: i64,
+) -> AsmHistory {
+    let mut topology = three_faces_at_one_vertex();
+    topology.persistent_subentity_tags = [10, 11, 12]
+        .into_iter()
+        .zip(names)
+        .map(|(face, name)| face_name_tag(face, name, &[reference]))
+        .collect();
+    let state = AsmDeltaState {
+        node_index: 0,
+        ..delta_state(format!("{id}:state#{state_id}"), id, state_id)
+    };
     history(
-        "f3d:history".into(),
+        id.into(),
         0,
         None,
         false,
-        vec![(
-            AsmDeltaState {
-                node_index: 0,
-                ..delta_state("f3d:history:state#4".into(), "f3d:history", 4)
-            },
-            Some(three_faces_at_one_vertex()),
-            Vec::new(),
-        )],
+        vec![(state, Some(topology), Vec::new())],
     )
 }
 
-/// An authored timeline of the two scopes at `records`, in that order.
-pub(crate) fn two_scope_timeline(
+pub(crate) fn authored_timeline(
     stream: &str,
-    records: [u64; 2],
-) -> crate::records::entity_header::DesignFeatureTimeline {
-    crate::records::entity_header::DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(stream, 0),
-        crate::records::entity_header::DesignTimelineFrame::test_items(
-            0,
-            records
-                .map(|value| crate::records::identity::Located { value, offset: 0 })
-                .to_vec(),
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
-        0,
-        std::num::NonZeroU64::new(1).unwrap(),
-    )
-    .unwrap()
+    records: &[u64],
+) -> cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline {
+    crate::design::test_support::timeline_with(stream, 0, 1, 0, 1, records)
 }
 
-/// A topology that holds `bodies`, each with no region.
 pub(crate) fn bodies_topology(bodies: &[i64]) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        bodies: bodies.to_vec(),
+        bodies: bodies.to_vec().into(),
         body_regions: bodies
             .iter()
             .map(|&owner_ref| AsmHistoricalRelation {

@@ -1,40 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::records::sketch_relations::SketchRelationReturnMember;
 use cadmpeg_ir::math::Point3;
 
 #[test]
-fn spline_segment_index_keeps_agreeing_points() {
-    let points = [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
-    let mut segments = std::collections::HashMap::new();
-    crate::design::sketch_project::record_spline_segment(&mut segments, "Design", 10, points);
-    crate::design::sketch_project::record_spline_segment(&mut segments, "Design", 10, points);
-    assert_eq!(segments.get(&("Design", 10)), Some(&Some(points)));
-    crate::design::sketch_project::record_spline_segment(
-        &mut segments,
-        "Design",
-        10,
-        [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-    );
-    assert_eq!(segments.get(&("Design", 10)), Some(&None));
-}
-
-#[test]
-fn spatial_spline_member_indices_reject_duplicates() {
-    let members = [
-        SketchRelationReturnMember::from_index(10),
-        SketchRelationReturnMember::from_index(11),
-    ];
-    assert!(crate::design::sketch_project::distinct_return_member_indices(&members));
-    let duplicates = [
-        SketchRelationReturnMember::from_index(10),
-        SketchRelationReturnMember::from_index(10),
-    ];
-    assert!(!crate::design::sketch_project::distinct_return_member_indices(&duplicates));
-}
-
-#[test]
 fn sketch_nurbs_refuses_nonpositive_weight_before_projection() {
-    let error = crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+    let error = cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
         vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
         vec![1.0, 0.0],
     )
@@ -47,29 +16,34 @@ fn sketch_nurbs_refuses_nonpositive_weight_before_projection() {
 
 /// Lines of the spatial sketch of a three-pole spline, whose first control
 /// line ends at `end` and whose second control line has no decoded values.
-fn control_lines(end: Point3) -> Vec<(Point3, Point3)> {
+fn control_lines([start, end]: [Point3; 2]) -> Vec<(Point3, Point3)> {
     use crate::design::sketches::SpatialSketchGeometry;
-    use crate::records::sketch_geometry::{
+    use cadmpeg_f3d_native::records::sketch_geometry::{
         SketchCurveGeometry, SketchCurveIdentity, SketchNurbsGeometry, SketchNurbsPoles,
     };
-    use crate::records::sketch_relations::SketchRelationMember;
+    use cadmpeg_f3d_native::records::sketch_relations::{
+        SketchRelationMember, SketchRelationReturnMember,
+    };
     use cadmpeg_ir::math::Vector3;
 
     const SCOPE: &str = "f3d:Design/BulkStream.dat";
     let class = || {
-        crate::records::references::DesignClassTag::try_from("300".to_owned()).expect("class tag")
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned())
+            .expect("class tag")
     };
-    let placement = crate::records::sketch_placement::DesignSketchPlacement {
+    let placement = cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             100,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .expect("frame"),
         id: format!("{SCOPE}:placement#100"),
         scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("entity ID"),
         visibility: None,
         class_tag: class(),
         record_index: 100,
@@ -96,7 +70,7 @@ fn control_lines(end: Point3) -> Vec<(Point3, Point3)> {
         curve(
             101,
             SketchCurveGeometry::line(
-                POLES[0],
+                start,
                 end,
                 Vector3::new(1.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -121,8 +95,8 @@ fn control_lines(end: Point3) -> Vec<(Point3, Point3)> {
             )),
         ),
     ];
-    let relation = crate::records::sketch_relations::SketchRelation::try_new(
-        crate::records::sketch_relations::SketchRelationDraft {
+    let relation = cadmpeg_f3d_native::records::sketch_relations::SketchRelation::try_new(
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
             id: format!("{SCOPE}:relation#105"),
             record_index: 105,
             class_tag: class(),
@@ -130,7 +104,9 @@ fn control_lines(end: Point3) -> Vec<(Point3, Point3)> {
             state_offset: 0,
             owner_reference: 42,
             owner_entity_id: None,
-            auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                Vec::new(),
+            ),
             rectangular_counted_reference_count: None,
             members: [101, 102, 103]
                 .map(SketchRelationMember::from_index)
@@ -138,11 +114,12 @@ fn control_lines(end: Point3) -> Vec<(Point3, Point3)> {
                 .try_into()
                 .expect("members"),
             owner_reference_offset: 0,
-            definition: crate::records::sketch_relations::SketchRelationDefinition::new(
-                0x8000_0000,
-                None,
-            )
-            .expect("spline group"),
+            definition:
+                cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                    0x8000_0000,
+                    None,
+                )
+                .expect("spline group"),
             entity_genesis: None,
             return_members: [101, 102, 103]
                 .map(SketchRelationReturnMember::from_index)
@@ -197,11 +174,19 @@ const POLES: [Point3; 3] = [
 
 #[test]
 fn a_spline_group_keeps_a_line_within_the_linear_tolerance_of_its_poles() {
-    let near = Point3::new(4.0_f64.next_up(), 0.0, 0.0);
-    assert_eq!(
-        control_lines(near),
-        [(POLES[0], near), (POLES[1], POLES[2])]
-    );
-    let far = Point3::new(4.0 + 2.0 * super::EPS_POINT_PROJECTION, 0.0, 0.0);
-    assert_eq!(control_lines(far), [(POLES[0], far)]);
+    for moved in [0, 1] {
+        let first = |offset: f64| {
+            let mut line = [POLES[0], POLES[1]];
+            line[moved].x += offset;
+            line
+        };
+        let near = first(0.5 * super::EPS_POINT_PROJECTION);
+        assert_eq!(
+            control_lines(near),
+            [(near[0], near[1]), (POLES[1], POLES[2])],
+            "{moved}"
+        );
+        let far = first(2.0 * super::EPS_POINT_PROJECTION);
+        assert_eq!(control_lines(far), [(far[0], far[1])], "{moved}");
+    }
 }

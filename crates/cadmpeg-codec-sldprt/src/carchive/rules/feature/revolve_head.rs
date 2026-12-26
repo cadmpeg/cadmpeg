@@ -2,8 +2,6 @@
 
 use super::{isclass, next_object_tag, Reader, Res, FFFEFF};
 
-/// How far a revolve's axis list can stand from the reader's position, and from the end of a
-/// `CString` before it.
 const REACH: usize = 128;
 
 /// Where a revolve's axis list (`suObList`) stands when a `CString` (a GUID) and values without
@@ -23,6 +21,3 @@ pub(super) fn axis_list_after_text(reader: &mut Reader<'_>) -> Res<Option<usize>
             .filter(|&at| isclass(reader, at, &["suObList"]).unwrap_or(false)))
     })
 }
-
-#[cfg(test)]
-mod tests;

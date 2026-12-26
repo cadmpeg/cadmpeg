@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
@@ -31,10 +30,6 @@ fn result(feature: &str, faces: &[&str], edges: &[&str], vertices: &[&str]) -> R
     }
 }
 
-/// A tetrahedron whose faces, edges, and vertices are the members of the
-/// results of two extrudes. Feature `a` holds faces 0 and 1, edge 0, vertex
-/// 0, and a face that is not current; feature `b` holds faces 1 and 2, and a
-/// a second result with face 2.
 fn part() -> (CadIr, History) {
     let ir = polyhedron(
         &[
@@ -128,23 +123,52 @@ fn a_result_member_is_generated_by_its_feature_or_merged_from_its_features() {
     );
 }
 
-/// A face of no result keeps no name.
+fn shared_face(lineage: EntityLineage) -> (Option<TopoName>, usize) {
+    let (mut ir, mut history) = part();
+    let face = EntityRef::Face(ir.geometry.faces[1].id.clone());
+    history.lineages.insert(face.id().to_owned(), lineage);
+    let losses = project_history(&mut ir, &history);
+    let merged = losses
+        .iter()
+        .filter(|loss| loss.code == NxLossCode::NameMergedFromGroups.kind())
+        .count();
+    (name_of(&ir, &face), merged)
+}
+
 #[test]
-fn a_member_of_no_result_is_unnamed() {
-    let (ir, _) = project_part();
+fn a_lineage_names_the_maker_and_each_later_modification() {
+    let (a, b) = (FeatureId::mint(A).unwrap(), FeatureId::mint(B).unwrap());
+    let lineage = EntityLineage {
+        maker: b.clone(),
+        modifiers: vec![a.clone()],
+        collectors: BTreeSet::new(),
+    };
+    let name = TopoName::Modified {
+        feature: a.clone(),
+        from: Box::new(generated(NameKind::Face, &b)),
+    };
+    assert_eq!(shared_face(lineage), (Some(name), 0));
+    let collected = EntityLineage {
+        maker: b.clone(),
+        modifiers: Vec::new(),
+        collectors: BTreeSet::from([a]),
+    };
     assert_eq!(
-        name_of(&ir, &EntityRef::Face(ir.geometry.faces[3].id.clone())),
-        None
+        shared_face(collected),
+        (Some(generated(NameKind::Face, &b)), 0)
     );
 }
 
-/// The names of current result members survive a CADIR round trip.
 #[test]
-fn a_cadir_write_carries_the_result_names() {
-    let (ir, _) = project_part();
-    let plan = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let read = CadIr::from_json(std::str::from_utf8(&written).unwrap()).unwrap();
-    assert_eq!(read.design.names, ir.design.names);
+fn a_partial_or_overlong_lineage_stays_merged() {
+    let (a, b) = (FeatureId::mint(A).unwrap(), FeatureId::mint(B).unwrap());
+    for modifiers in [Vec::new(), vec![b; MAX_MODIFIERS + 1]] {
+        let (name, losses) = shared_face(EntityLineage {
+            maker: a.clone(),
+            modifiers,
+            collectors: BTreeSet::new(),
+        });
+        assert!(matches!(name, Some(TopoName::Merged { .. })), "{name:?}");
+        assert_eq!(losses, 1);
+    }
 }

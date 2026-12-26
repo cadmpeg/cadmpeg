@@ -140,6 +140,7 @@ that gate.
 | Quarter-turn positional cylinders | Shared compact rotation gate, stateful envelope scalars, positive radius, agreeing axial/radial intervals, and following canonical linkage references on closed compact plane frames. Coaxial circle boundaries select bounded intervals from the stored cylinder domain; planar circle pcurves retain the full arc with native endpoint constraints and full source compounds. | Synthetic checks cover carrier admission, conflicting-radius refusal, neutral validation, linkage framing, domain-bound circle intervals, and attributed losses. |
 | Nonvisible plane and rotation-frame carriers | Complete held-coordinate `NovisGeom` plane envelopes transfer under their `NovisGeom` surface identity with the neutral positive basis reference direction; torus prototypes and positional torus rows admit the complete right-handed rotation-matrix production, and cone/torus inline compact rotation images admit the complete compact basis with the compact origin. | Synthetic checks cover the `NovisGeom` identity and chart, the rotation-matrix torus row, the compact rotation cone suffix, and the oblique angular plane-envelope close. |
 | Bounded cylinder instances | Twelve-slot matrix, coordinate-axis, positive-radius, radial-envelope, and axial-bound gate; complete ten-slot envelopes bound following named cylinder prototypes; complete angular sample fields admit seven-byte `1d` and eight-byte `1e` scalar forms. | Synthetic checks cover both geometry namespaces, sample-field completion, extent/radius conflicts, neutral validation, and attributed refusals. |
+| Complete cylinder rows | Positional rows, envelopes that a named prototype follows, and first rows with named `envlp` and `outline` fields are read in one scalar lane; a right-handed orthonormal frame, a positive radius, increasing limits, and an outline equal to the bounding box of the patch admit the cylinder for any axis direction; a one-point outline admits a half turn under the reported `geometry.cylinder-point-outline-assumed` assumption. | Synthetic checks cover an oblique frame, each token group, constant-low-byte forms, references, one-point outlines, reversed limits, a left-handed frame, conflicting outlines, precedence over per-layout frames, both named forms, and both geometry namespaces. |
 | Hole owners and generators | Explicit hole owners pair plane/cylinder samples to prove circular edge intervals and complete cap pcurves under bounded-carrier, sample-agreement, endpoint, and strict-ordering predicates. Hole generators pair two partial cylinder domains with matching endpoints, a shared angular boundary, opposing interiors, bounded full-chart travel, and the rotation placement gate. | `geometry.hole-circle-interval-unresolved` (curve and offset); `geometry.hole-generator-unresolved`; remaining small scalar forms in SE-15. |
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
 | Angular endpoint bodies | Shared reader for native scalar tokens and endpoint tuples (`tiny` and `low-byte` literals, exact field consumption, truncated/trailing-byte refusal). | `creo/geometry.angular-endpoint-literal-unresolved` (curve and payload offset) for unresolved full-width subunit literals; source body remains native. |
@@ -174,10 +175,13 @@ that gate.
   visible row, excluding a carrier face whose admitted loops do not connect it
   to a body-owned face and dropping its exclusive loop curves; packed
   surface-row owner `list_id` values at least `0x4000` keep quilt components
-  separate from material bodies.
+  separate from material bodies. An unused legacy quilt that shares no surface
+  row or loop curve with another body transfers as its own sheet body.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
-  directions, and bounded `crv_pnt_arr` endpoint witnesses. These rows use the
+  directions, and complete `crv_pnt_arr` sample paths. A path with samples
+  between its endpoints supplies the same two-chart evidence for a curve
+  carrier as a binary canonical two-chart body. These rows use the
   common guarded half-edge, vertex, and face-loop transfer path; incomplete or
   ambiguous curve objects remain native.
 - Legacy ASCII topology admission filters persistence components by admitted
@@ -397,7 +401,8 @@ that gate.
   `Version`/`Release` product token, including the concatenated `Release` form,
   are preserved as source metadata. Legacy `@Toc` rows enumerate exact
   banner-relative named-section extents; monolithic framing markers are not
-  exposed as sections. Attribute declarations, locally resolved depth/value
+  exposed as sections. A body that the file stores as Unix `compress` streams
+  expands before these records are read. Attribute declarations, locally resolved depth/value
   rows, and immediate `$` continuations are structurally enumerated. A unique
   legacy type-10 `principal_sys_units` scalar transfers the active length
   system and its canonical millimeter scale. The neutral unit boundary applies
@@ -419,10 +424,11 @@ that gate.
   inline, and array nodes transfer with depth-defined parent links and direct
   array-element identities. Incomplete object arrays retain their headers and
   existing elements and produce a typed-record loss. Type-10 null,
-  UTF-8, opaque-byte, and direct-row array values transfer as exact native
-  records. Incomplete string arrays retain their headers and present elements.
-  Non-UTF-8 values retain their exact bytes and report the missing character
-  encoding.
+  UTF-8, EUC-JP, opaque-byte, and direct-row array values transfer as exact
+  native records. Incomplete string arrays retain their headers and present elements.
+  EUC-JP values retain their exact bytes beside the decoded text. Values with no
+  proved character set retain their exact bytes and report the missing
+  character encoding.
 - Compressed `THMB_IMG_MAIN` payloads expand to the JPEG marker before preview
   detection and retain the JPEG bytes as a derived native record.
 - Primitive triangle strips accept position-only and normal-position arrays in
@@ -1034,6 +1040,16 @@ never reaches admission leaves the loss in place. Synthetic coverage admits a
 sampled line, refuses an endpoint chord with a displaced interior sample, and
 checks the paired-cylinder loss withdrawal and retention cases.
 
+Legacy `Sld_BasicData` part accuracy places a vertex whose chart images agree
+only within that accuracy, and admits a sampled edge curve whose two chart paths
+agree only within it. It opens a vertex that carrier intersections place outside
+that accuracy from a chart image. The edge and vertex tolerances record the
+measured gaps. It also trims a line or an open spline edge at the places nearest
+to its vertices. A legacy sampled path on one placed surface supplies the edge
+curve and that surface's pcurve. Synthetic coverage checks each accuracy bound,
+an intersection that an image refutes, a contradicted far end, an edge shorter
+than the accuracy, and an endpoint off the one-surface path.
+
 Sampled two-chart mapping, endpoint evidence, and vertex-domain agreement use
 a `1e-5` relative tolerance on the largest coordinate, including non-angular
 paths whose stored chart samples carry rounding. A parallel-axis circular
@@ -1236,7 +1252,7 @@ boundary-interval loss. Synthetic checks refuse full-turn travel and a missing
 constant path.
 A mixed cap requires a strictly convex line perimeter and disjoint complete
 circular holes. An unresolved stored-domain interval retains
-`geometry.revolution-boundary-interval-unresolved`, and its connected faces
+`geometry.revolution-boundary-interval-unresolved`, and the faces it bounds
 remain native. Synthetic checks cover
 frame completion, shared carrier refusal, directed circle intervals, bounded
 generator paths, and cap containment.
@@ -1257,8 +1273,12 @@ before it transfer, and the decoder gives up the rest of the section as one
 `component-rows` part. A table that closes with a row count other than its
 declared count retains `assembly.member-table-incomplete`. A `members` field
 whose table does not transfer is given up from the field to the end of its
-section as a `component-table` part. An `ASSEMBLY` header with no `members`
-field in a `NeuAsmSld` section retains `assembly.member-table-unread`.
+section as a `component-table` part. The component features of a legacy ASCII
+assembly transfer in the same way, with the suppressed state of the component
+and the family-table instance that its model reference names. An `ASSEMBLY`
+header with neither a `members` field in a `NeuAsmSld` section nor a legacy
+feature list retains `assembly.member-table-unread`, and so does a component
+feature that does not read or that is not placed.
 `assembly.components-external` counts the external occurrences and files, and
 `assembly.constraints-not-transferred` records that placement constraints do
 not transfer. Synthetic checks cover each frame-slot form, repeat runs, row

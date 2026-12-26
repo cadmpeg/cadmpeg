@@ -18,8 +18,8 @@ use crate::design::ops::sketch::{
 use crate::design::ops::swept::Revolve;
 use crate::design::options::{BodyForm, CornerRound, SolidOutput, Thickness, ThinWall, WallSide};
 use crate::design::selection::{
-    Anchor, BoundaryUse, MemberOrder, Members, OrderedSelection, PickTarget, Picked, Picks,
-    Selection, SketchRegion,
+    Anchor, BoundaryUse, MemberOrder, Members, OrderedSelection, PickDomain, PickTarget, Picked,
+    Picks, Selection, SketchRegion,
 };
 use crate::document::CadIr;
 use crate::geometry::analytic::{CircleCurve, LineCurve};
@@ -27,13 +27,11 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::math::{Point2, Point3, Vector3};
-use crate::scalar::{Angle, PositiveLength};
+use crate::scalar::{Angle, FiniteReal, PositiveLength};
 use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint3;
 use crate::units::{UnitVector2, UnitVector3};
 
-/// The square of side 10 at the sketch origin, counterclockwise from the
-/// origin.
 fn square() -> Vec<PlanarCurve> {
     vec![
         line([0.0, 0.0], [10.0, 0.0]),
@@ -43,7 +41,6 @@ fn square() -> Vec<PlanarCurve> {
     ]
 }
 
-/// The free entities `c0`, `c1`, … of `sketch`, one for each curve in order.
 fn free_entities<S>(
     kind: &str,
     sketch: &S::Sketch,
@@ -72,8 +69,6 @@ where
         .collect()
 }
 
-/// Gives the fixture the current sketch of the extrude that holds `curves`,
-/// keyed by their place.
 fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
     ir.design.sketches = vec![Sketch {
         loops: Vec::new(),
@@ -99,18 +94,7 @@ fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
 }
 
 fn selection<O: MemberOrder>(targets: Vec<PickTarget>) -> Selection<O> {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect();
+    let picks = targets.into_iter().map(Picked::new).collect();
     Selection {
         at: Anchor::Input,
         picks: Picks::Named(Members::new(picks).unwrap()),
@@ -234,7 +218,6 @@ fn a_contour_flange_sketch_profile_is_one_open_chain() {
     assert_eq!(ruled(&ir, open).len(), 1);
 }
 
-/// The clamped quadratic NURBS curve through three control points.
 fn quadratic<P>(
     points: [P; 3],
     build: impl FnOnce(Vec<f64>, Vec<P>) -> PlanarCurve,
@@ -315,8 +298,6 @@ fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
     assert!(ruled(&ir, side).is_empty());
 }
 
-/// Gives the fixture the current spatial sketch of the extrude that holds
-/// `pieces`, keyed by their place.
 fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarget> {
     ir.design.spatial_sketches = vec![SpatialSketch {
         id: id("spatial-sketch", "path"),
@@ -349,8 +330,6 @@ fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
         carrier,
         range: Some(IncreasingParameterInterval::new(range).unwrap()),
     };
-    // The half circle of radius 5 about (10, 5, 1), from (10, 0, 1) through
-    // (15, 5, 1), closed by three lines of the plane z = 1.
     let half = CircleCurve::try_new(
         Point3::new(10.0, 5.0, 1.0),
         Vector3::new(0.0, 0.0, 1.0),
@@ -393,5 +372,29 @@ fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
     with(&mut ir, |_| chain(4, WallSide::Inside));
     assert!(ruled(&ir, side).is_empty());
     with(&mut ir, |_| chain(3, WallSide::Left));
+    assert!(ruled(&ir, side).is_empty());
+}
+
+#[test]
+fn a_piece_of_a_curve_states_no_closed_or_open_chain() {
+    let side = "design.wall-side-profile-closure";
+    let mut ir = fixture::document();
+    let around = sketched(&mut ir, square());
+    with(&mut ir, |_| revolve(curves(&around), WallSide::Left, None));
+    assert_eq!(ruled(&ir, side).len(), 1);
+    with(&mut ir, |_| {
+        let mut picks: Vec<_> = around
+            .iter()
+            .cloned()
+            .map(|id| Picked::new(PickTarget::SketchEntity(id)))
+            .collect();
+        picks[0].domain = Some(PickDomain::EdgeInterval {
+            start: FiniteReal::new(0.0).unwrap(),
+            end: FiniteReal::new(0.5).unwrap(),
+        });
+        let mut profile: OrderedSelection = curves(&around);
+        profile.picks = Picks::Named(Members::new(picks).unwrap());
+        revolve(profile, WallSide::Left, None)
+    });
     assert!(ruled(&ir, side).is_empty());
 }

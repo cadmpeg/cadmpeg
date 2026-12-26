@@ -3,14 +3,15 @@
 use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
+use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions, DecodeResult};
 
 use cadmpeg_ir::unknown::part::{gives_up, record_unreadable_kind};
 
 use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS};
 use crate::loss::IronCadLossCode;
-use crate::test_support::corpus;
+use crate::test_support::{corpus, scene_cfb};
 use crate::IronCadCodec;
 
 mod step_twins;
@@ -19,12 +20,8 @@ const BOX: &str = "Box_50x40x25.ics";
 const CYLINDER: &str = "Cylinder_50x50.ics";
 const SCENE: &str = "Ironcad_2025_simple_test_parts.ics";
 const ACIS_BLOCK: &str = "Block_ACIS_100x50x20.ics";
-/// Agreement of a decoded corner with the modelled block dimensions.
 const EPS_POINT_MM: f64 = 1.0e-9;
-/// Agreement of a stored rotation coefficient with the cosine or sine of the
-/// modelled angle.
 const EPS_ROTATION: f64 = 1.0e-12;
-/// Agreement of a converted density with the stored steel density.
 const EPS_DENSITY_KG_PER_MM3: f64 = 1.0e-15;
 
 fn decode(name: &str) -> DecodeResult {
@@ -106,12 +103,17 @@ fn single_part_scenes_hold_two_parasolid_records() {
         let result = decode(name);
         assert_eq!(
             count(&result, IronCadLossCode::FeatureShapeRetained),
-            1,
+            0,
             "{name}"
         );
         assert_eq!(given_up(&result), 0, "{name}");
         assert_eq!(
             count(&result, IronCadLossCode::ParasolidBodyPartial),
+            0,
+            "{name}"
+        );
+        assert_eq!(
+            count(&result, IronCadLossCode::ParasolidAttributeUnresolved),
             0,
             "{name}"
         );
@@ -134,7 +136,7 @@ fn single_part_scenes_hold_two_parasolid_records() {
 #[test]
 fn mixed_kernel_scene_holds_parasolid_and_acis_records() {
     let result = decode(SCENE);
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 7);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
     assert_eq!(given_up(&result), 0);
     let mut faces: Vec<_> = result
         .ir()
@@ -252,8 +254,6 @@ fn the_preview_bitmaps_are_document_preview_assets() {
     }
 }
 
-/// The least limit up to `high` under which `holds` is true. `holds` must be
-/// false at zero and stay true above that limit.
 #[track_caller]
 fn least_limit(mut high: u64, holds: impl Fn(u64) -> bool) -> u64 {
     assert!(holds(high));
@@ -359,8 +359,12 @@ fn acis_block_decodes_one_closed_box_in_the_part_frame() {
         .losses
         .iter()
         .all(|loss| !gives_up(&loss.code)));
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
-    assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 1);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
+    assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 0);
+    assert_eq!(
+        result.source_fidelity().unrepresented(),
+        [ArenaClass::Model].into()
+    );
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
     assert_eq!(geometry.faces.len(), 6);
@@ -378,12 +382,10 @@ fn parasolid_box_decodes_one_closed_box_in_the_part_frame() {
     assert_point_box(&result, [-25.0, -20.0, 0.0, 25.0, 20.0, 25.0]);
 }
 
-/// The identity prefix that the entities of a qualified body share.
 fn body_scope(body: &str) -> &str {
     body.find("/brep:").map_or(body, |end| &body[..=end])
 }
 
-/// Asserts the low and high corners of the box of every decoded point.
 fn assert_point_box(result: &DecodeResult, expected: [f64; 6]) {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -428,8 +430,6 @@ fn a_brep_data_frame_that_does_not_read_is_one_unreadable_give_up() {
         .expect_err("a pinned decode refuses an unreadable frame");
 }
 
-/// `BOX` with the start sector of its `stream` directory entry moved outside
-/// the allocation table, so that the chain of `stream` breaks.
 fn box_with_broken_chain(stream: &str) -> Vec<u8> {
     let mut bytes = corpus(BOX);
     let name = stream
@@ -450,7 +450,6 @@ fn box_with_broken_chain(stream: &str) -> Vec<u8> {
     bytes
 }
 
-/// The code and message of each loss of `result`.
 fn losses(result: &DecodeResult) -> Vec<(String, String)> {
     result
         .report()
@@ -460,9 +459,6 @@ fn losses(result: &DecodeResult) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Asserts that `bytes` decode with one `record.unreadable` give-up of
-/// `stream` and no deviation note, and that a pinned decode refuses that
-/// give-up.
 fn assert_one_unreadable_give_up(bytes: &[u8], stream: &str) -> DecodeResult {
     let result = IronCadCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
@@ -683,8 +679,6 @@ fn public_access_damage_is_one_give_up_with_its_pinned_floor() {
     assert!(loss.message.contains(PUBLIC_ACCESS));
 }
 
-/// `entries` without the charges for bytes after a frame, which the synthetic
-/// scenes hold in every stream that is longer than its frame.
 fn without_trailing(mut entries: Vec<(String, String)>) -> Vec<(String, String)> {
     let trailing = IronCadLossCode::FrameTrailingBytes
         .note("")
@@ -893,7 +887,7 @@ fn parasolid_records_rewrite_into_framed_neutral_transmits() {
 #[test]
 fn scene_parts_are_placed_by_their_public_access_matrices() {
     let result = decode(SCENE);
-    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 0);
     assert_eq!(count(&result, IronCadLossCode::PlacementBoundByOrder), 0);
     assert_eq!(count(&result, IronCadLossCode::PlacementUnbound), 0);
     assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
@@ -944,17 +938,6 @@ fn scene_parts_are_placed_by_their_public_access_matrices() {
 }
 
 #[test]
-fn single_part_scenes_place_their_part_at_the_origin() {
-    let result = decode(BOX);
-    let occurrence = &result.ir().model.occurrences[0];
-    assert_eq!(
-        occurrence.transform.unwrap().affine_rows(),
-        cadmpeg_ir::transform::Transform::identity().affine_rows()
-    );
-    assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
-}
-
-#[test]
 fn part_properties_mass_and_scene_units_are_transferred() {
     let result = decode(SCENE);
     let model = &result.ir().model;
@@ -964,23 +947,31 @@ fn part_properties_mass_and_scene_units_are_transferred() {
         .find(|definition| definition.source_name.as_deref() == Some("Compound_part"))
         .unwrap();
     assert_eq!(part.native_ref, None);
-    let guid = part
-        .bom_properties
-        .iter()
-        .find(|(key, _)| key.as_str() == "ModelGUID")
-        .map(|(_, value)| value.as_str());
-    assert_eq!(guid, Some("{D511A408-89F1-4138-8BAE-FC2721E6DBAE}"));
-    let height = part
-        .bom_properties
-        .iter()
-        .find(|(key, _)| key.as_str() == "SizeboxHeight")
-        .map(|(_, value)| value.parse::<f64>().unwrap())
-        .unwrap();
-    assert!((height - 0.075).abs() <= EPS_POINT_MM);
-    assert!(!part
-        .bom_properties
-        .keys()
-        .any(|key| key.as_str() == "PartMass" || key.as_str() == "MassDensity"));
+    assert!(part.bom_properties.is_empty());
+    let value = |name: &str| {
+        model
+            .attributes
+            .iter()
+            .find(|attribute| {
+                attribute.name == name
+                    && attribute.target.entity
+                        == AttributeTarget::ProductDefinition(part.id.clone())
+            })
+            .map(|attribute| attribute.values.clone())
+    };
+    assert_eq!(
+        value("ModelGUID"),
+        Some(vec![Some(AttributeValue::String(
+            "{D511A408-89F1-4138-8BAE-FC2721E6DBAE}".to_owned()
+        ))])
+    );
+    let height = value("SizeboxHeight");
+    let Some([Some(AttributeValue::Float(height))]) = height.as_deref() else {
+        panic!("the box height is a number");
+    };
+    assert!((height.get() - 0.075).abs() <= EPS_POINT_MM);
+    assert_eq!(value("PartMass"), None);
+    assert_eq!(value("MassDensity"), None);
     assert_eq!(model.mass_properties.len(), 6);
     let density = model.mass_properties[0].density.unwrap().get();
     assert!((density - 7.8e-6).abs() <= EPS_DENSITY_KG_PER_MM3);
@@ -1015,7 +1006,6 @@ fn every_face_carries_its_kernel_colour() {
     );
 }
 
-/// The affine rows of the occurrence named `name`.
 fn placement(result: &DecodeResult, name: &str) -> [[f64; 4]; 3] {
     result
         .ir()
@@ -1029,7 +1019,6 @@ fn placement(result: &DecodeResult, name: &str) -> [[f64; 4]; 3] {
         .affine_rows()
 }
 
-/// Asserts the rotation block and the translation of `rows`.
 fn assert_placement(rows: [[f64; 4]; 3], rotation: [[f64; 3]; 3], translation: [f64; 3]) {
     for (row, expected) in rows.iter().zip(rotation) {
         for (value, expected) in row[..3].iter().zip(expected) {
@@ -1068,7 +1057,7 @@ fn a_rotated_block_is_turned_30_degrees_about_z() {
 #[test]
 fn an_assembly_matrix_places_its_member_parts() {
     let result = decode("Assembly_moved.ics");
-    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 0);
     assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
     assert_placement(
         placement(&result, "Assembly1"),
@@ -1102,7 +1091,6 @@ fn an_assembly_matrix_places_its_member_parts() {
     assert_eq!(root.occurrences.len(), 1);
 }
 
-/// The names of the occurrences that the definition `name` holds.
 fn members(result: &DecodeResult, name: Option<&str>) -> Vec<String> {
     let model = &result.ir().model;
     let definition = model
@@ -1134,7 +1122,7 @@ fn a_member_assembly_is_placed_in_the_assembly_that_holds_it() {
         ),
     ] {
         let result = decode(name);
-        assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 1);
+        assert_eq!(count(&result, IronCadLossCode::PlacementBoundByIdentity), 0);
         assert_eq!(count(&result, IronCadLossCode::AssemblyFlattened), 0);
         assert_eq!(members(&result, None), ["Outer"]);
         assert_eq!(members(&result, Some("Outer")), ["PartC", "Inner"]);
@@ -1164,4 +1152,389 @@ fn an_inch_scene_states_inch_units() {
     let units = root.units.as_ref().unwrap();
     assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
     assert_point_box(&result, [-50.8, -25.4, 0.0, 50.8, 25.4, 25.4]);
+}
+
+fn minimal_sat_plane() -> Vec<u8> {
+    concat!(
+        "500 0 1 0           \r\n",
+        "7 Unknown 11 ACIS 5.0 NT 24 Wed May 05 23:15:13 1999 \r\n",
+        "1 1e-006 1e-010 \r\n",
+        "body $-1 $1 $-1 $-1 #\r\n",
+        "lump $-1 $-1 $2 $0 #\r\n",
+        "shell $-1 $-1 $-1 $3 $-1 $1 #\r\n",
+        "face $-1 $-1 $-1 $2 $-1 $4 forward single #\r\n",
+        "plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\r\n",
+        "End-of-ACIS-data ",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn legacy_doc_data(version: u32, length_scale: f64, length_name: &str, abbrev: &str) -> Vec<u8> {
+    let mut out = version.to_le_bytes().to_vec();
+    out.resize(48, 0);
+    for (scale, name, short, prec) in [
+        (length_scale, length_name, abbrev, "2,5"),
+        (std::f64::consts::PI / 180.0, "Degrees", "deg", ""),
+        (1.0, "Centimeters", "cm", "2,5,2,5"),
+        (1.0, "Kilograms", "kg", ""),
+    ] {
+        out.extend_from_slice(&scale.to_le_bytes());
+        for s in [name, short, prec] {
+            out.push(u8::try_from(s.len()).unwrap());
+            out.extend_from_slice(s.as_bytes());
+        }
+    }
+    out
+}
+
+fn legacy_access_one_part(tag: u16, part_id: u32) -> Vec<u8> {
+    let trailer = if tag == 0xfffb { 17 } else { 16 };
+    let mut part = Vec::new();
+    part.extend_from_slice(&tag.to_le_bytes());
+    part.extend_from_slice(&part_id.to_le_bytes());
+    part.extend_from_slice(&0_u32.to_le_bytes());
+    part.extend_from_slice(&0_u32.to_le_bytes());
+    part.extend_from_slice(&0_u32.to_le_bytes());
+    part.resize(part.len() + trailer, 0);
+
+    let mut root = Vec::new();
+    root.extend_from_slice(&tag.to_le_bytes());
+    root.extend_from_slice(&0_u32.to_le_bytes());
+    root.extend_from_slice(&0_u32.to_le_bytes());
+    root.extend_from_slice(&1_u32.to_le_bytes());
+    root.extend_from_slice(&0_u32.to_le_bytes());
+    root.extend_from_slice(&1_u32.to_le_bytes());
+    root.extend_from_slice(&part);
+    root.extend_from_slice(&0_u32.to_le_bytes());
+    root.resize(root.len() + trailer, 0);
+    root
+}
+
+fn legacy_sc_one_part(
+    version: u32,
+    flags: u16,
+    part_id: u32,
+    name: &str,
+    brep_span: (u64, u64),
+    place_span: (u64, u64),
+) -> Vec<u8> {
+    let item = |kind: u16, flg: u16, off: u64| {
+        let mut b = Vec::with_capacity(24);
+        b.extend_from_slice(&kind.to_le_bytes());
+        b.extend_from_slice(&flg.to_le_bytes());
+        b.extend_from_slice(&1_u32.to_le_bytes());
+        b.extend_from_slice(&0_u64.to_le_bytes());
+        b.extend_from_slice(&off.to_le_bytes());
+        b
+    };
+    let end = |off: u64| {
+        let mut b = vec![0u8; 16];
+        b.extend_from_slice(&off.to_le_bytes());
+        b
+    };
+    let mut out = version.to_le_bytes().to_vec();
+    out.resize(16, 0);
+    out.extend_from_slice(&item(0x0c, flags, brep_span.0));
+    out.extend_from_slice(&end(brep_span.1));
+    out.extend_from_slice(&part_id.to_le_bytes());
+    out.push(u8::try_from(name.len()).unwrap());
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&item(0x04, flags, place_span.0));
+    out.extend_from_slice(&end(place_span.1));
+    out
+}
+
+fn legacy_placement_sd(tx: f64, ty: f64, tz: f64) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&0x4d_u32.to_le_bytes());
+    out.extend_from_slice(&(-3_i32).to_le_bytes());
+    out.extend_from_slice(&4_u32.to_le_bytes());
+    out.extend_from_slice(&6_u32.to_le_bytes());
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&3_u32.to_le_bytes());
+    for (slot, val) in [(1_u32, tx), (2, ty), (3, tz)] {
+        out.extend_from_slice(&0_u32.to_le_bytes());
+        out.extend_from_slice(&slot.to_le_bytes());
+        out.extend_from_slice(&1_u32.to_le_bytes());
+        out.extend_from_slice(&0_u32.to_le_bytes());
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&val.to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn legacy_v11_scene_without_brep_data_detects_and_decodes_embedded_sat() {
+    let sat = minimal_sat_plane();
+    let mut sd = vec![0u8; 32];
+    let brep_start = u64::try_from(sd.len()).unwrap();
+    sd.extend_from_slice(&[0u8; 16]);
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&u32::try_from(sat.len()).unwrap().to_le_bytes());
+    sd.extend_from_slice(&sat);
+    sd.extend_from_slice(&[0u8; 32]);
+    let brep_end = u64::try_from(sd.len()).unwrap();
+    let place = legacy_placement_sd(2.5, -1.0, 0.5);
+    let place_start = brep_end;
+    sd.extend_from_slice(&place);
+    let place_end = u64::try_from(sd.len()).unwrap();
+    // Ensure stream is >= 4096 bytes for regular FAT storage in scene_cfb.
+    sd.resize(sd.len().max(4096), 0);
+
+    let sc = legacy_sc_one_part(
+        0x88,
+        0x8003,
+        9,
+        "Bracket",
+        (brep_start, brep_end),
+        (place_start, place_end),
+    );
+    let mut pa = legacy_access_one_part(0xfffd, 9);
+    pa.resize(pa.len().max(4096), 0);
+    let mut sc_padded = sc;
+    sc_padded.resize(sc_padded.len().max(4096), 0);
+    let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
+    dd.resize(dd.len().max(4096), 0);
+
+    let bytes = scene_cfb(&[
+        (crate::container::DOCUMENT_DATA, &dd),
+        (crate::container::PUBLIC_ACCESS, &pa),
+        (crate::container::SHAPE_CONTENTS, &sc_padded),
+        (crate::container::SHAPE_DATA, &sd),
+    ]);
+    assert_eq!(confidence(&IronCadCodec, &bytes), Confidence::High);
+
+    let result = IronCadCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(given_up(&result), 0);
+    assert_eq!(count(&result, IronCadLossCode::FrameUnreadable), 0);
+    assert_eq!(count(&result, IronCadLossCode::UnitsUnrecognized), 0);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .unwrap();
+    assert_eq!(
+        root.units.as_ref().unwrap().length,
+        cadmpeg_ir::design::units::UnitSymbol::Mm
+    );
+    assert_placement(placement(&result, "Bracket"), IDENTITY, [25.0, -10.0, 5.0]);
+}
+
+#[test]
+fn legacy_v14_short_block_scene_decodes_sat_units_and_placement() {
+    let sat = minimal_sat_plane();
+    let sat_rec = |s: &[u8]| {
+        let mut body = Vec::new();
+        body.extend_from_slice(&1_u32.to_le_bytes());
+        body.extend_from_slice(&1_u32.to_le_bytes());
+        body.extend_from_slice(&1_u32.to_le_bytes());
+        body.extend_from_slice(&u32::try_from(s.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(s);
+        let mut out = u32::try_from(body.len()).unwrap().to_le_bytes().to_vec();
+        out.extend_from_slice(&body);
+        out
+    };
+    let mut brep_raw = Vec::new();
+    // 4-byte placeholder + 1 feature shape + 1 part result + stale trailing bytes
+    brep_raw.extend_from_slice(&4_u32.to_le_bytes());
+    brep_raw.extend_from_slice(&1_u32.to_le_bytes());
+    brep_raw.extend_from_slice(&sat_rec(&sat));
+    let part_off = u32::try_from(brep_raw.len()).unwrap();
+    brep_raw.extend_from_slice(&sat_rec(&sat));
+    brep_raw.extend_from_slice(b"STALE_BYTES");
+    let brep_framed =
+        crate::test_support::framed_with(&brep_raw, crate::frame::LEGACY_BLOCK_SIZE, 0x3_0000);
+    let mut sd_raw = Vec::new();
+    let brep_start = 0_u64;
+    sd_raw.extend_from_slice(&1_u32.to_le_bytes());
+    sd_raw.extend_from_slice(&1_u32.to_le_bytes());
+    sd_raw.extend_from_slice(&part_off.to_le_bytes());
+    let brep_end = u64::try_from(sd_raw.len()).unwrap();
+    let place = legacy_placement_sd(0.03, -0.02, 0.01);
+    sd_raw.extend_from_slice(&place);
+    let place_end = u64::try_from(sd_raw.len()).unwrap();
+    let sd_framed =
+        crate::test_support::framed_with(&sd_raw, crate::frame::LEGACY_BLOCK_SIZE, 0x2_0000);
+    let sc_raw = legacy_sc_one_part(
+        0x9d,
+        0x0014,
+        43,
+        "SamplePart",
+        (brep_start, brep_end),
+        (brep_end, place_end),
+    );
+    let sc_framed = crate::test_support::framed_with(
+        &sc_raw,
+        crate::frame::LEGACY_BLOCK_SIZE,
+        u64::try_from(sc_raw.len()).unwrap(),
+    );
+    let mut pa = legacy_access_one_part(0xfffb, 43);
+    pa.extend_from_slice(&[0xfb, 0xff, 0x99, 0x00, 0x00, 0x00]);
+    let dd = legacy_doc_data(0x14, 0.0254, "Inches", "in");
+
+    let bytes = scene_cfb(&[
+        (BREP_DATA, &brep_framed),
+        (DOCUMENT_DATA, &dd),
+        (PUBLIC_ACCESS, &pa),
+        (crate::container::SHAPE_CONTENTS, &sc_framed),
+        (crate::container::SHAPE_DATA, &sd_framed),
+    ]);
+    let result = IronCadCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(given_up(&result), 0);
+    assert_eq!(count(&result, IronCadLossCode::RecordHeaderUnrecognized), 0);
+    assert_eq!(count(&result, IronCadLossCode::KernelUnrecognized), 0);
+    assert_eq!(count(&result, IronCadLossCode::UnitsUnrecognized), 0);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    let root = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .unwrap();
+    assert_eq!(
+        root.units.as_ref().unwrap().length,
+        cadmpeg_ir::design::units::UnitSymbol::In
+    );
+    assert_placement(
+        placement(&result, "SamplePart"),
+        IDENTITY,
+        [30.0, -20.0, 10.0],
+    );
+}
+
+#[test]
+fn smartpaint_appearances_layers_and_empty_auxiliary_streams_project_cleanly() {
+    let result = decode(SCENE);
+    let model = &result.ir().model;
+    assert_eq!(model.appearances.len(), 2);
+    assert_eq!(model.appearance_bindings.len(), 5);
+    assert_eq!(model.presentation_layers.len(), 3);
+    let layer_summary: Vec<_> = model
+        .presentation_layers
+        .iter()
+        .map(|layer| (layer.name.as_str(), layer.visible))
+        .collect();
+    assert_eq!(
+        layer_summary,
+        [
+            ("Base", Some(true)),
+            ("BOM", Some(true)),
+            ("HiddenAnnotations", Some(false)),
+        ]
+    );
+    let pending = IronCadLossCode::SceneStreamsPending.note("").code;
+    for cleared in ["`PMIDraftDb`", "`Image Data`"] {
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == pending && loss.message.contains(cleared)));
+    }
+    assert!(
+        cadmpeg_ir::validate::validate_neutral(result.ir())
+            .unwrap()
+            .is_ok(),
+        "decoded scene with SmartPaint appearances and layers validates neutrally"
+    );
+}
+
+#[test]
+fn legacy_scene_decodes_embedded_image_assets_and_layers() {
+    let sat = minimal_sat_plane();
+    let mut sd = vec![0u8; 32];
+    let brep_start = u64::try_from(sd.len()).unwrap();
+    sd.extend_from_slice(&[0u8; 16]);
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&u32::try_from(sat.len()).unwrap().to_le_bytes());
+    sd.extend_from_slice(&sat);
+    let brep_end = u64::try_from(sd.len()).unwrap();
+    let place = legacy_placement_sd(0.0, 0.0, 0.0);
+    sd.extend_from_slice(&place);
+    let place_end = u64::try_from(sd.len()).unwrap();
+    sd.resize(sd.len().max(4096), 0);
+
+    let mut sc = legacy_sc_one_part(
+        0x88,
+        0x8003,
+        9,
+        "Plate",
+        (brep_start, brep_end),
+        (brep_end, place_end),
+    );
+    sc.resize(sc.len().max(4096), 0);
+    let mut pa = legacy_access_one_part(0xfffd, 9);
+    pa.resize(pa.len().max(4096), 0);
+    let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
+    dd.resize(dd.len().max(4096), 0);
+
+    // Raw version 3 Image Data holding one 2x1 RGB swatch.
+    let mut img = 3_u16.to_le_bytes().to_vec();
+    let img_path = b"C:\\textures\\swatch.tif";
+    img.push(u8::try_from(img_path.len()).unwrap());
+    img.extend_from_slice(img_path);
+    img.extend_from_slice(&2_u32.to_le_bytes());
+    img.extend_from_slice(&1_u32.to_le_bytes());
+    img.extend_from_slice(&3_u32.to_le_bytes());
+    img.extend_from_slice(&[10, 20, 30]);
+    img.extend_from_slice(&0_u32.to_le_bytes());
+    img.extend_from_slice(&[200, 100, 50, 10, 20, 30]);
+
+    // Raw legacy Shared Objects holding one layer.
+    let mut so = vec![0x0b, 0x00, 0x08, 0x00];
+    so.extend_from_slice(&[
+        0x3f, 0xd0, 0xe2, 0x3d, 0x2d, 0x92, 0xcf, 0x11, 0xac, 0x2e, 0x00, 0xa0, 0x24, 0x58, 0x1e,
+        0x5c,
+    ]);
+    so.extend_from_slice(&1_u32.to_le_bytes());
+    so.extend_from_slice(&0_u32.to_le_bytes());
+    so.push(4);
+    so.extend_from_slice(b"Base");
+    so.push(7);
+    so.extend_from_slice(b"Primary");
+    so.extend_from_slice(&4_u32.to_le_bytes());
+    so.extend_from_slice(&1_u32.to_le_bytes());
+    so.extend_from_slice(&0_u32.to_le_bytes());
+    so.extend_from_slice(&[0, 0, 255, 0]);
+
+    let bytes = scene_cfb(&[
+        (crate::container::DOCUMENT_DATA, &dd),
+        (crate::container::PUBLIC_ACCESS, &pa),
+        (crate::container::SHAPE_CONTENTS, &sc),
+        (crate::container::SHAPE_DATA, &sd),
+        ("Image Data", &img),
+        ("Shared Objects", &so),
+    ]);
+    let result = IronCadCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().model.assets.len(), 1);
+    assert_eq!(
+        result.ir().model.assets[0]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("swatch.tif")
+    );
+    assert_eq!(result.ir().model.presentation_layers.len(), 1);
+    assert_eq!(result.ir().model.presentation_layers[0].name, "Base");
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
 }

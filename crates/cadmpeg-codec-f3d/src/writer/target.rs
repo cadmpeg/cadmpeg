@@ -1,47 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 //! F3D target resolution, preservation dispatch, and export reporting.
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    carried_source_losses, target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput,
-    ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
+    edits::{dropped_edits, DesignEdit},
+    kept_source::{new_or_patched, KeptSource},
+    target::ResolvedWrite,
+    ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions,
+    PatchConsumption, WritePath,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::ids;
 use crate::loss::F3dLossCode;
-use crate::writer::patch::design::{dropped_losses, Dropped};
+use crate::writer::KeptArchive;
+use cadmpeg_f3d_native::ids;
 
-/// Plan the export the resolved request names.
-///
-/// `Explicit(id)` refuses an id outside the synthesis catalog, and is
-/// otherwise the replay law's compare: preserving the retained archive is
-/// eligible exactly when `id` is the source's dialect.
-///
-/// `Inherit` asks for preservation instead: a valid retained baseline
-/// replays or patches whatever dialect the source is, the F3Z
-/// multi-document row and the recovery row included, which the generator
-/// could never synthesize. Where the baseline is not usable, or the patch
-/// cannot carry an edit, the document is synthesized; an off-catalog source
-/// is then written as the catalog default, and the sealed encoder charges
-/// the displacement.
-///
-/// The catalog default supplies the target only when there is nothing to
-/// inherit: the document has no source, or a source of another format.
-///
-/// The sealed encoder stamps the target identity and maps
-/// [`Consumption`] onto the report; this body states only what was done.
+const LABEL: &str = "F3D";
+
 pub(crate) fn plan(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     token: NativeToken,
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
+    let arena = DecodeArena::new();
+    let source = input
+        .kept_image(ids::FILE_SOURCE_IMAGE_ID)
+        .map(|bytes| KeptArchive::new(bytes, &arena));
     let off_catalog = target.entry().is_none();
     if off_catalog || target.preserves_source() {
-        let consumption = match preserve(ctx, token, input) {
+        let consumption = match preserve(ctx, token, input, source.as_ref()) {
             Ok(Preservation::Written(preserved)) if preserved.dropped.is_empty() => {
                 return Ok(preserved_body(input, preserved));
             }
@@ -51,42 +42,29 @@ pub(crate) fn plan(
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>();
-                let consumption = Consumption::Degraded {
-                    reason: format!(
-                        "the F3D patch holds no byte patch for these design edits: {}",
+                return new_or_patched(
+                    format!(
+                        "the F3D patch does not write these design edits: {}",
                         edits.join(", ")
                     ),
-                };
-                return match synthesized_body(ctx, token, input, consumption) {
-                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-                    Err(_) => Ok(preserved_body(input, preserved)),
-                    Ok(body) => Ok(body),
-                };
+                    |consumption| synthesized_body(ctx, token, input, source, consumption),
+                    || Ok(preserved_body(input, preserved)),
+                );
             }
-            Ok(Preservation::SourceImageUnavailable) => source_image_unavailable(),
+            Ok(Preservation::SourceImageUnavailable) => Consumption::source_unavailable(LABEL),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => Consumption::Degraded {
                 reason: error.to_string(),
             },
         };
-        return synthesized_body(ctx, token, input, consumption);
+        return synthesized_body(ctx, token, input, source, consumption);
     }
-    let consumption = if target.source_preservation_eligible()
-        && input
-            .fidelity
-            .and_then(|fidelity| fidelity.retained_record(ids::FILE_SOURCE_IMAGE_ID))
-            .is_none()
-    {
-        source_image_unavailable()
-    } else {
-        Consumption::NotConsumed
-    };
-    synthesized_body(ctx, token, input, consumption)
+    let consumption = input.without_source(target, ids::FILE_SOURCE_IMAGE_ID, LABEL);
+    synthesized_body(ctx, token, input, source, consumption)
 }
 
 enum Preservation {
     Written(Preserved),
-    /// No retained source image, or one without bytes.
     SourceImageUnavailable,
 }
 
@@ -100,45 +78,42 @@ struct Preserved {
     bytes: Vec<u8>,
     write_path: PreservedWritePath,
     notes: Vec<String>,
-    /// What the patch writes otherwise than the document states.
     losses: Vec<LossNote>,
-    /// The design edits that the patch leaves as the archive stores them.
-    dropped: Vec<Dropped>,
+    dropped: Vec<DesignEdit>,
 }
 
 /// Replays the retained source bytes when the document is the one the decode
 /// returned (§3.1, Rule B). Otherwise patches them, and states what the patch
 /// writes otherwise and the design edits that it leaves as the archive stores
 /// them.
-fn preserve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+fn preserve<'c: 'a, 'a>(
+    ctx: &DecodeContext<'c>,
     token: NativeToken,
     input: EncodeInput<'_>,
+    source: Option<&KeptArchive<'a>>,
 ) -> Result<Preservation, CodecError> {
-    let Some(record) = input
-        .fidelity
-        .and_then(|sidecar| sidecar.retained_record(ids::FILE_SOURCE_IMAGE_ID))
-    else {
-        return Ok(Preservation::SourceImageUnavailable);
-    };
-    let Some(data) = record.data() else {
-        return Ok(Preservation::SourceImageUnavailable);
-    };
     let (mut bytes, mut notes, mut losses) = (Vec::new(), Vec::new(), Vec::new());
-    let (write_path, dropped) = if input.edited(ctx)? {
-        let dropped = super::patch::write_semantic(
-            ctx,
-            token,
-            input.ir,
-            data,
-            &mut bytes,
-            &mut notes,
-            &mut losses,
-        )?;
-        (PreservedWritePath::Patched, dropped)
-    } else {
-        bytes.extend_from_slice(data);
-        (PreservedWritePath::VerbatimReplay, Vec::new())
+    let kept = input.kept_source(ctx, ids::FILE_SOURCE_IMAGE_ID)?;
+    let (write_path, dropped) = match (kept, source) {
+        (KeptSource::Unavailable, _) | (KeptSource::Edited(_), None) => {
+            return Ok(Preservation::SourceImageUnavailable)
+        }
+        (KeptSource::Unedited(image), _) => {
+            bytes.extend_from_slice(image);
+            (PreservedWritePath::VerbatimReplay, Vec::new())
+        }
+        (KeptSource::Edited(_), Some(archive)) => {
+            let dropped = super::patch::write_semantic(
+                ctx,
+                token,
+                input.ir,
+                archive,
+                &mut bytes,
+                &mut notes,
+                &mut losses,
+            )?;
+            (PreservedWritePath::Patched, dropped)
+        }
     };
     Ok(Preservation::Written(Preserved {
         bytes,
@@ -156,15 +131,8 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
         },
         PreservedWritePath::VerbatimReplay => WritePath::VerbatimReplay,
     };
-    // Replay runs only while the document digest matches its decode baseline.
-    // The patcher refuses unless the patched baseline digests equal to the
-    // target document outside the design, and names each design edit it leaves
-    // out, so every arena is carried; the configuration tables it writes
-    // report what they state otherwise. Bytes the decode kept without decoding
-    // are carried too, and reported.
-    let mut losses = carried_source_losses(input.fidelity, &write_path);
-    losses.extend(preserved.losses);
-    losses.extend(dropped_losses(&preserved.dropped));
+    let mut losses = preserved.losses;
+    losses.extend(dropped_edits(LABEL, &preserved.dropped));
     let mut native = NativeDispositions::dropped("which the F3D writer does not write");
     native.namespace("f3d", NativeDisposition::Written);
     let mut body = body(
@@ -179,121 +147,82 @@ fn preserved_body(input: EncodeInput<'_>, preserved: Preserved) -> ExportBody {
     body
 }
 
-/// How a synthesis consumed a fidelity that holds no F3D source image. The
-/// export wrapper takes the reason as the synthesis cause of a same-format
-/// source.
-fn source_image_unavailable() -> Consumption {
-    Consumption::Degraded {
-        reason: "the source fidelity holds no F3D source image".into(),
-    }
-}
-
-/// `ir` with any source-image-backed native arenas (including ASM history
-/// bulletin boards, entity changes, and history records) restored from the
-/// retained `source_image` for the generator; `None` where `ir` already holds
-/// them or has no source image.
-pub(super) fn with_history_children(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+pub(crate) fn with_source_native<'c: 'a, 'a>(
+    ctx: &DecodeContext<'c>,
     token: NativeToken,
-    input: EncodeInput<'_>,
+    ir: &CadIr,
+    source: Option<&KeptArchive<'a>>,
 ) -> Result<Option<CadIr>, CodecError> {
-    with_source_image_native(ctx, token, input)
-}
-
-pub(crate) fn with_source_image_native(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    token: NativeToken,
-    input: EncodeInput<'_>,
-) -> Result<Option<CadIr>, CodecError> {
-    let Some(namespace) = input.ir.native.own(token) else {
+    let (Some(namespace), Some(source)) = (ir.native.own(token), source) else {
         return Ok(None);
     };
     let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
     let needs_history_children =
         arena_len("asm_histories") != 0 && arena_len("asm_history_records") == 0;
-    let maybe_compacted = crate::native::F3dNative::is_namespace_compacted(namespace);
+    let maybe_compacted = cadmpeg_f3d_native::native::F3dNative::is_namespace_compacted(namespace);
     if !needs_history_children && !maybe_compacted {
         return Ok(None);
     }
-    let Some(source_image) = input
-        .fidelity
-        .and_then(|fidelity| fidelity.retained_record(ids::FILE_SOURCE_IMAGE_ID))
-        .and_then(cadmpeg_ir::source_fidelity::RetainedSourceRecord::data)
-    else {
-        return Ok(None);
+    let headers_only = |native: &cadmpeg_f3d_native::native::F3dNative| {
+        native
+            .asm_histories
+            .iter()
+            .all(cadmpeg_f3d_native::history_records::AsmHistory::holds_state_headers_only)
     };
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    ctx.with_arena(&arena, |ctx| {
-        if maybe_compacted {
-            let source = match super::RetainedArchive::read(ctx, token, source_image) {
-                Ok(source) => source,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => return Ok(None),
-            };
-            let Some(baseline_native) =
-                crate::writer::primitives::f3d_native(ctx, token, source.decoded.ir())?
-            else {
-                return Ok(None);
-            };
-            let compacted =
-                crate::native::F3dNative::is_source_image_compacted(&baseline_native, namespace);
-            let mut native = crate::native::F3dNative::load_inner(ctx, namespace)?;
-            let mut changed = false;
-            if compacted {
-                native.merge_missing_source_backed(&baseline_native);
-                changed = true;
-            }
-            if needs_history_children {
-                crate::history::restore_state_children(
-                    ctx,
-                    &source.scan,
-                    &mut native.asm_histories,
-                )?;
-                if !native
-                    .asm_histories
-                    .iter()
-                    .all(crate::history_records::AsmHistory::holds_state_headers_only)
-                {
-                    changed = true;
-                }
-            }
-            if !changed {
-                return Ok(None);
-            }
-            let mut ir = input.ir.clone();
-            native.store(ctx, ir.native.own_mut(token))?;
-            return Ok(Some(ir));
-        }
-        let scan = match ctx
-            .open_input(source_image, "F3D retained source archive")
-            .and_then(|root| crate::container::scan_for_write(ctx, root))
-        {
-            Ok(scan) => scan,
+    if maybe_compacted {
+        let baseline = match source.decoded(ctx, token) {
+            Ok(baseline) => baseline,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => return Ok(None),
         };
-        let mut native = crate::native::F3dNative::load_inner(ctx, namespace)?;
-        crate::history::restore_state_children(ctx, &scan, &mut native.asm_histories)?;
-        if native
-            .asm_histories
-            .iter()
-            .all(crate::history_records::AsmHistory::holds_state_headers_only)
-        {
+        let Some(baseline) = crate::writer::primitives::f3d_native(ctx, token, baseline.ir())?
+        else {
+            return Ok(None);
+        };
+        let compacted =
+            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(&baseline, namespace);
+        let mut native = cadmpeg_f3d_native::native::F3dNative::load_inner(ctx, namespace)?;
+        if compacted {
+            native.merge_missing_source_backed(&baseline);
+        }
+        if needs_history_children {
+            crate::history::restore_state_children(
+                ctx,
+                source.scan(ctx)?,
+                &mut native.asm_histories,
+            )?;
+        }
+        if !compacted && (!needs_history_children || headers_only(&native)) {
             return Ok(None);
         }
-        let mut ir = input.ir.clone();
-        native.store_history_children(ctx, ir.native.own_mut(token))?;
-        Ok(Some(ir))
-    })
+        let mut ir = ir.clone();
+        native.store(ctx, ir.native.own_mut(token))?;
+        return Ok(Some(ir));
+    }
+    let scan = match source.scan(ctx) {
+        Ok(scan) => scan,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(None),
+    };
+    let mut native = cadmpeg_f3d_native::native::F3dNative::load_inner(ctx, namespace)?;
+    crate::history::restore_state_children(ctx, scan, &mut native.asm_histories)?;
+    if headers_only(&native) {
+        return Ok(None);
+    }
+    let mut ir = ir.clone();
+    native.store_history_children(ctx, ir.native.own_mut(token))?;
+    Ok(Some(ir))
 }
 
-fn synthesized_body(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+fn synthesized_body<'c: 'a, 'a>(
+    ctx: &DecodeContext<'c>,
     token: NativeToken,
     input: EncodeInput<'_>,
+    source: Option<KeptArchive<'a>>,
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
-    let restored = with_history_children(ctx, token, input)?;
+    let restored = with_source_native(ctx, token, input.ir, source.as_ref())?;
+    drop(source);
     let mut input = input;
     if let Some(restored) = &restored {
         input.ir = restored;
@@ -302,6 +231,7 @@ fn synthesized_body(
     let generated =
         super::generate::write_new(ctx, token, input.ir, input.missing_states, &mut bytes)?;
     let geometry_true = generated.geometry_true;
+    let lowering = generated.lowering;
     let mut losses = generated.losses;
     let toleranced: Vec<_> = input
         .ir
@@ -352,6 +282,7 @@ fn synthesized_body(
         losses,
         bytes,
     );
+    body.lowering = lowering;
     if geometry_true {
         body.notes.push(
             "the F3D writer writes no design timeline, so the file holds the current geometry \

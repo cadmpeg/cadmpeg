@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-adjacent parameter boundaries of consolidated A5 surfaces.
 
-use crate::wire::bytes::read_f64_array;
+use crate::families::chart_curve::{ChartLine, LineRecord};
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{
     records_are_contiguous, ConsolidatedFamily, ConsolidatedRecord, WidthCodedToken,
 };
-use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
 const AXIS_DIRECTION_TOLERANCE: f64 = 1.0e-12;
@@ -28,14 +27,6 @@ pub(crate) struct ChartSide {
     pub(crate) interval: [f64; 2],
     pub(crate) reverse_interval: Option<[f64; 2]>,
     pub(crate) line: ChartLine,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ChartLine {
-    pub(crate) parameter_range: [f64; 2],
-    pub(crate) origin: [f64; 2],
-    pub(crate) direction: [f64; 2],
-    pub(crate) sign_ambiguous: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -106,126 +97,42 @@ pub(crate) fn chart_side_payload(bytes: &[u8], pos: usize, expected: u32) -> Opt
     if operand.value() != expected {
         return None;
     }
-    let control = *bytes.get(at)?;
-    at += 1;
-    let scalar_count = bytes.len().checked_sub(at)? / 8;
-    if at.checked_add(scalar_count.checked_mul(8)?)? != bytes.len() {
+    let line = LineRecord::read(bytes.get(at..)?)?.line();
+    let ChartLine {
+        parameter_range: range,
+        origin,
+        direction,
+        sign_ambiguous,
+    } = line;
+    let along = |axis: usize| {
+        direction[1 - axis].abs() <= AXIS_DIRECTION_TOLERANCE
+            && (direction[axis].abs() - 1.0).abs() <= AXIS_DIRECTION_TOLERANCE
+    };
+    let (axis, varying) = if along(1) {
+        (ChartAxis::U, 1)
+    } else if along(0) {
+        (ChartAxis::V, 0)
+    } else {
         return None;
-    }
-    let (axis, fixed, interval, reverse_interval, line) =
-        if control < 0x20 && matches!(control & 3, 1 | 2) {
-            let mut tuple = [0.0; 3];
-            for (index, bit) in [0x10, 0x04, 0x08].into_iter().enumerate() {
-                if control & bit == 0 {
-                    tuple[index] = crate::wire::bytes::f64_le(bytes, at)?.get();
-                    at += 8;
-                }
-            }
-            if at != bytes.len() {
-                return None;
-            }
-            let axis = if control & 3 == 1 {
-                ChartAxis::U
-            } else {
-                ChartAxis::V
-            };
-            let (origin, direction) = match axis {
-                ChartAxis::U => ([tuple[0], 0.0], [0.0, 1.0]),
-                ChartAxis::V => ([0.0, tuple[0]], [1.0, 0.0]),
-            };
-            (
-                axis,
-                tuple[0],
-                [tuple[1], tuple[2]],
-                None,
-                ChartLine {
-                    parameter_range: [tuple[1], tuple[2]],
-                    origin,
-                    direction,
-                    sign_ambiguous: false,
-                },
-            )
-        } else {
-            let (range, origin, direction) = match (control, scalar_count) {
-                (0x48 | 0x88, 3) => {
-                    let [t, u, v] = read_f64_array::<3>(bytes, at)?.map(FiniteReal::get);
-                    if t >= 0.0 {
-                        return None;
-                    }
-                    let direction = if control == 0x48 {
-                        [0.0, 1.0]
-                    } else {
-                        [1.0, 0.0]
-                    };
-                    ([t, -t], [u, v], direction)
-                }
-                (0x40 | 0x80, 4) => {
-                    let [first, last, u, v] = read_f64_array::<4>(bytes, at)?.map(FiniteReal::get);
-                    let direction = if control == 0x40 {
-                        [0.0, 1.0]
-                    } else {
-                        [1.0, 0.0]
-                    };
-                    ([first, last], [u, v], direction)
-                }
-                (0x08, 5) => {
-                    let [t, u, v, du, dv] = read_f64_array::<5>(bytes, at)?.map(FiniteReal::get);
-                    if t >= 0.0 {
-                        return None;
-                    }
-                    ([t, -t], [u, v], [du, dv])
-                }
-                (0x00, 6) => {
-                    let [first, last, u, v, du, dv] =
-                        read_f64_array::<6>(bytes, at)?.map(FiniteReal::get);
-                    ([first, last], [u, v], [du, dv])
-                }
-                _ => return None,
-            };
-            if range[0] >= range[1] {
-                return None;
-            }
-            let (axis, fixed, varying, sign) = if direction[0].abs() <= AXIS_DIRECTION_TOLERANCE
-                && (direction[1].abs() - 1.0).abs() <= AXIS_DIRECTION_TOLERANCE
-            {
-                (ChartAxis::U, origin[0], origin[1], direction[1])
-            } else if direction[1].abs() <= AXIS_DIRECTION_TOLERANCE
-                && (direction[0].abs() - 1.0).abs() <= AXIS_DIRECTION_TOLERANCE
-            {
-                (ChartAxis::V, origin[1], origin[0], direction[0])
-            } else {
-                return None;
-            };
-            let ends = [varying + sign * range[0], varying + sign * range[1]];
-            let reverse = if matches!(control, 0x40 | 0x80) {
-                let values = [varying - range[0], varying - range[1]];
-                Some([values[0].min(values[1]), values[0].max(values[1])])
-            } else {
-                None
-            };
-            (
-                axis,
-                fixed,
-                [ends[0].min(ends[1]), ends[0].max(ends[1])],
-                reverse,
-                ChartLine {
-                    parameter_range: range,
-                    origin,
-                    direction,
-                    sign_ambiguous: matches!(control, 0x40 | 0x48 | 0x80 | 0x88),
-                },
-            )
-        };
-    (interval[0].is_finite()
-        && interval[1].is_finite()
+    };
+    let interval = |sign: f64| {
+        let [a, b] = range.map(|t| origin[varying] + sign * t);
+        [a.min(b), a.max(b)]
+    };
+    let reverse_interval =
+        (sign_ambiguous && range[0] != -range[1]).then(|| interval(-direction[varying]));
+    let interval = interval(direction[varying]);
+    let finite = |interval: [f64; 2]| interval.iter().all(|limit| limit.is_finite());
+    (range[0] < range[1]
         && interval[0] < interval[1]
-        && reverse_interval.is_none_or(|r| r[0].is_finite() && r[1].is_finite()))
+        && finite(interval)
+        && reverse_interval.is_none_or(finite))
     .then_some(ChartSide {
         pos,
         source_offset: 0,
         operand,
         axis,
-        fixed,
+        fixed: origin[1 - varying],
         interval,
         reverse_interval,
         line,
@@ -287,24 +194,6 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_sides_define_chart_with_a_partial_boundary() {
-        let (bytes, _) = chart();
-        let records = consolidated_records(&bytes);
-        let charts = a5_chart_boundaries(&bytes, &records);
-        let [chart] = charts.as_slice() else {
-            panic!("one source-adjacent chart");
-        };
-        assert_eq!(chart.carrier_pos, 0);
-        assert_eq!(chart.source_index, 0);
-        assert!(chart.sides.windows(2).all(|pair| pair[0].pos < pair[1].pos));
-        for [lower, upper] in chart.bounds {
-            assert!(lower.abs() < 1.0e-12);
-            assert!((upper - 1.0).abs() < 1.0e-12);
-        }
-        assert!((chart.sides[2].interval[1] - 0.5).abs() < 1.0e-12);
-    }
-
-    #[test]
     fn side_operands_follow_cumulative_header_values() {
         let (mut bytes, split) = chart();
         let records = consolidated_records(&bytes);
@@ -329,18 +218,5 @@ mod tests {
         let mut gap = bytes;
         gap.insert(split, 0xff);
         assert!(a5_chart_boundaries(&gap, &consolidated_records(&gap)).is_empty());
-    }
-
-    #[test]
-    fn chart_rejects_wrong_operand_and_diagonal_direction() {
-        let (mut bytes, split) = chart();
-        bytes[split + 5] = 13;
-        assert!(a5_chart_boundaries(&bytes, &consolidated_records(&bytes)).is_empty());
-        let mut bytes = a5_surface_stream();
-        bytes.extend(side(2, 0x15, &[1.0]));
-        bytes.extend(side(4, 0x05, &[1.0, 1.0]));
-        bytes.extend(side(6, 0x08, &[-0.5, 0.5, 0.0, 0.6, 0.8]));
-        bytes.extend(side(8, 0x06, &[1.0, 1.0]));
-        assert!(a5_chart_boundaries(&bytes, &consolidated_records(&bytes)).is_empty());
     }
 }

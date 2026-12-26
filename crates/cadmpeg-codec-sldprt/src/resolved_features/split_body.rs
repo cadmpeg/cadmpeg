@@ -22,10 +22,7 @@ mod tests;
 
 const DOCUMENT_CLASS: &str = "moExtObject_c";
 const STRING_HANDLE_CLASS: &str = "moCStringHandle_c";
-/// A class declaration takes one map index and the object it opens the next.
 const DECLARATION_INDICES: u16 = 2;
-/// Map index at which a confirmation read numbers its own objects, above every
-/// 15-bit class index.
 const CONFIRMATION_COUNTER: u32 = 0x8000;
 
 type Head = (u16, u32, [u8; 18]);
@@ -54,12 +51,8 @@ fn first_values(payload: &[u8]) -> Option<Head> {
     payload.windows(head::LEN).find_map(values)
 }
 
-/// How the class tag of a `moExtObject_c` object written after the class's
-/// declaration reads in one lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DocumentTag {
-    /// The lane declares no `moExtObject_c` with an adjacent
-    /// `moCStringHandle_c`, or holds no tagged object of that shape.
     Absent,
     /// One class tag opens a complete `moExtObject_c` object.
     Known(u16),
@@ -68,8 +61,6 @@ enum DocumentTag {
     Unproven,
 }
 
-/// Offset of the `moCStringHandle_c` declaration that the `moExtObject_c`
-/// declaration at `offset` opens its first object with.
 fn adjacent_handle(offset: usize) -> Option<usize> {
     offset.checked_add(class_head::LEN + DOCUMENT_CLASS.len())
 }
@@ -80,9 +71,6 @@ fn declares_handle_at(classes: &[FeatureInputClass], at: usize) -> bool {
         .any(|class| class.name == STRING_HANDLE_CLASS && usize::try_from(class.offset) == Ok(at))
 }
 
-/// The class tag at `at` when the bytes there are a class tag `t`, the tag
-/// `t + 2` and a `CString` marker: a tagged `moExtObject_c` whose first
-/// `moCStringHandle_c` object is tagged as well.
 fn tagged_pair(payload: &[u8], at: usize) -> Option<u16> {
     let tag = View::u16_le_at(payload, at)?;
     if tag & CLASS_TAG_BIT == 0 || (tag & !CLASS_TAG_BIT) > 0x7fff - DECLARATION_INDICES - 1 {
@@ -93,7 +81,6 @@ fn tagged_pair(payload: &[u8], at: usize) -> Option<u16> {
     (handle == tag + DECLARATION_INDICES && marker == STRING_MARKER).then_some(tag)
 }
 
-/// Whether a `moExtObject_c` object tagged `tag` reads completely at `at`.
 fn complete_document(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -118,7 +105,6 @@ fn complete_document(
     }
 }
 
-/// The class tag of the lane's tagged `moExtObject_c` objects.
 fn document_tag(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -176,8 +162,6 @@ fn cstring_at(
     }
 }
 
-/// The document paths of the `moExtObject_c` objects in `start..end`, in byte
-/// order, and the number of such objects whose path is unread.
 fn document_paths(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -215,8 +199,6 @@ fn document_paths(
             };
             let path = match tag {
                 DocumentTag::Known(known) if known == pair => cstring_at(ctx, payload, at + 4)?,
-                // A complete document under another tag is a document whose
-                // path this reading does not take: it is counted unread.
                 DocumentTag::Known(_) if complete_document(ctx, payload, at, pair)? => None,
                 DocumentTag::Known(_) | DocumentTag::Absent => continue,
                 DocumentTag::Unproven => None,
@@ -235,14 +217,10 @@ fn document_paths(
     Ok((paths, unread))
 }
 
-/// What the lanes hold for one split-body feature id.
 #[derive(Debug, Default)]
 struct Reading {
-    /// Distinct document paths in lane and byte order.
     paths: Vec<String>,
-    /// Most unread document objects in one lane.
     unread: usize,
-    /// A lane names the feature but proves no object start after it.
     unbounded: bool,
     head: Option<Head>,
 }
@@ -267,8 +245,6 @@ fn read_lanes(
             };
             seen.insert(feature.id.clone());
             let reading = readings.entry(feature.id.clone()).or_default();
-            // The last feature object ends at the next name of any object. A
-            // lane with no later name proves no end.
             let end = if objects.next_start(start).is_none() {
                 lane.names
                     .iter()

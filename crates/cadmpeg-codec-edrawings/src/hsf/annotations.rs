@@ -1,0 +1,1842 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Projection of non-geometry, non-colour model data from a [`SegmentTree`]:
+//!
+//! - 3D annotations (`dim_annot` children) into neutral PMI dimensions and
+//!   presentation notes;
+//! - hole markers (`hole markers/axisN`) into diameter PMI dimensions and
+//!   center-mark presentations;
+//! - mass properties (`massprops`, SI units) into [`MassProperties`],
+//!   [`PhysicalMaterial`], and [`DeclaredMeasure`];
+//! - stream-level document properties (`documentproperties`) and node metadata
+//!   options into [`SourceAttribute`] records;
+//! - sketch picture carriers (`sketchbitmaps/sketchbitmap*`) into embedded
+//!   [`Asset`]s and image presentations without creating geometry bodies;
+//! - saved views, cameras, section planes, markups, exploded states,
+//!   animations, unmapped texts, and remaining side geometry/image records as
+//!   explicit per-kind loss notes.
+
+mod attachments;
+
+pub(crate) use attachments::apply_package_extras;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::declared_measures::{
+    DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
+};
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{
+    AttributeId, DeclaredMeasureId, IdentityKey, MassPropertiesId, OccurrenceId,
+    PhysicalMaterialId, PmiId, ProductDefinitionId,
+};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget, PrincipalInertia};
+use cadmpeg_ir::pmi::{
+    MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
+    PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
+};
+use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{
+    FinitePoint3, FiniteVector3, NonzeroVector, ProperRigidTransform, UnitVector3,
+};
+
+use super::shape::MILLIMETRES_PER_METRE;
+use super::structure::{
+    column_transform, compose_row, is_identity_matrix, is_numbered, unit_to_mm, Structure,
+    IDENTITY_MATRIX, RIGID_MATRIX_TOL,
+};
+use super::tree::{
+    apply_text_font, decode_text, for_each_option, image_media_type, latin1, slot_segment,
+    ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
+};
+use super::walk::{Image, Record};
+use crate::loss::EdrawingsLossCode;
+
+const ADMIT_ANNOTATIONS: &str = "edrawings_annotations";
+const RETAIN_IMAGE: &str = "edrawings_sketch_image";
+const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;
+const CUBIC_MM_PER_CUBIC_M: f64 = 1.0e9;
+const KG_MM2_PER_KG_M2: f64 = 1.0e6;
+const PROPERTY_KEYS: &[&str] = &[
+    "componentdescription",
+    "componentreference",
+    "refconfigname",
+    "mbd_comp_name",
+    "fulldescriptionname",
+    "display name",
+    "hx3d_type",
+    "__step/productname",
+    "__step/productid",
+    "defaultdisplaymode",
+];
+const DIM_NATIVE_KEYS: &[&str] = &[
+    "annot_view_id",
+    "annotdimcategory",
+    "entitytype",
+    "faceids",
+    "edgeendpts",
+    "3dviewname",
+    "mbvname",
+];
+const DIM_SETTING_KEYS: &[&str] = &["annottextscalefactor"];
+const ADMIT_BATCH: usize = 256;
+
+#[derive(Default)]
+struct Counters {
+    named_views: usize,
+    annot_views: usize,
+    pz_matrices: usize,
+    cameras: usize,
+    section_planes: usize,
+    reviews: usize,
+    sheet_reviews: usize,
+    comments: usize,
+    exploded_states: usize,
+    animations: usize,
+    extra_mass_configs: usize,
+    duplicate_massprops: usize,
+    assumed_encoding: usize,
+    unattached_node_properties: usize,
+    dropped_sketch_bitmaps: usize,
+    inactive_sketch_bitmaps: usize,
+    inactive_hole_markers: usize,
+    empty_annotations: usize,
+    ambiguous_axis_links: usize,
+    duplicate_images: usize,
+    non_rigid_text_matrices: usize,
+    non_rigid_picture_matrices: usize,
+    extra_matrices: usize,
+    undecoded_texts: usize,
+    other_config_dim_texts: usize,
+    other_config_node_texts: usize,
+    privacy_path_texts: usize,
+    animation_texts: usize,
+    config_name_texts: usize,
+}
+
+struct ImageTable<'a> {
+    by_name: BTreeMap<String, Option<(u32, Image<'a>)>>,
+    duplicate_count: usize,
+}
+
+struct Projector<'a, 'r> {
+    ctx: &'r DecodeContext<'a>,
+    active_config: Option<SegmentId>,
+    length_to_mm: Option<f64>,
+    angle_is_degrees: bool,
+    root_def: Option<ProductDefinitionId>,
+    single_part_node: Option<usize>,
+    emitted_occurrences: BTreeSet<OccurrenceId>,
+    axis_to_node: BTreeMap<u32, Option<usize>>,
+    node_ids: BTreeMap<SegmentId, usize>,
+    images: ImageTable<'a>,
+    emitted_massprops: bool,
+    next_pmi: usize,
+    next_asset: usize,
+    next_attr: usize,
+    admitted: u64,
+    pending_entities: usize,
+    counters: Counters,
+}
+
+pub(super) fn apply<'a>(
+    ctx: &DecodeContext<'a>,
+    tree: &SegmentTree<'a>,
+    structure: &Structure,
+    ir: &mut CadIr,
+    claimed: &mut ClaimedSide,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    if ir.model.product_definitions.is_empty() {
+        ir.state_root_definition(
+            ctx,
+            crate::ids::definition(0),
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?;
+    }
+    let root_def = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.is_root())
+        .map(|def| def.id.clone());
+    let emitted_occurrences: BTreeSet<OccurrenceId> =
+        ir.model.occurrences.iter().map(|o| o.id.clone()).collect();
+    let single_part_node = (structure.nodes.len() == 1
+        && structure.nodes[0].is_instance
+        && emitted_occurrences.is_empty())
+    .then_some(0);
+    let mut node_ids = BTreeMap::new();
+    let mut axis_to_node: BTreeMap<u32, Option<usize>> = BTreeMap::new();
+    for (idx, node) in structure.nodes.iter().enumerate() {
+        node_ids.insert(node.seg_id, idx);
+        if let Some(axis) = node.axis_line_seg {
+            axis_to_node
+                .entry(axis)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(idx));
+        }
+    }
+    let images = collect_images(tree);
+    let duplicate_images = images.duplicate_count;
+    let mut projector = Projector {
+        ctx,
+        active_config: structure.active_config,
+        length_to_mm: structure.display_length_unit.and_then(unit_to_mm),
+        angle_is_degrees: structure.display_angle_degrees,
+        root_def,
+        single_part_node,
+        emitted_occurrences,
+        axis_to_node,
+        node_ids,
+        images,
+        emitted_massprops: false,
+        next_pmi: ir.model.pmi.len(),
+        next_asset: ir.model.assets.len(),
+        next_attr: ir.model.attributes.len(),
+        admitted: u64_from_index(ir.entity_count()),
+        pending_entities: 0,
+        counters: Counters {
+            assumed_encoding: structure.assumed_option_encodings,
+            duplicate_images,
+            ..Counters::default()
+        },
+    };
+    projector.visit(tree, structure, ir, claimed, tree.root(), false)?;
+    projector.emit_losses(tree, claimed, losses);
+    projector.ctx.admit_entities(
+        u64_from_index(ir.entity_count()),
+        &mut projector.admitted,
+        ADMIT_ANNOTATIONS,
+    )?;
+    Ok(())
+}
+
+impl Projector<'_, '_> {
+    fn maybe_admit(&mut self, ir: &CadIr) -> Result<(), CodecError> {
+        self.pending_entities += 1;
+        if self.pending_entities >= ADMIT_BATCH {
+            self.pending_entities = 0;
+            self.ctx.admit_entities(
+                u64_from_index(ir.entity_count()),
+                &mut self.admitted,
+                ADMIT_ANNOTATIONS,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn root_targets(&self) -> Vec<InstanceTarget<PmiTarget>> {
+        self.root_def
+            .iter()
+            .cloned()
+            .map(|product| PmiTarget::Product { product }.into())
+            .collect()
+    }
+
+    fn next_pmi_id(&mut self, prefix: &str) -> PmiId {
+        let key = format!("{prefix}-{}", self.next_pmi);
+        self.next_pmi += 1;
+        PmiId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "pmi"),
+            IdentityKey::encode_segment(&key),
+        )
+    }
+
+    fn next_attr_id(&mut self, prefix: &str) -> AttributeId {
+        let key = format!("{prefix}-{}", self.next_attr);
+        self.next_attr += 1;
+        AttributeId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "attribute"),
+            IdentityKey::encode_segment(&key),
+        )
+    }
+
+    fn visit(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        structure: &Structure,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        seg_id: SegmentId,
+        in_primary_or_root: bool,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let parent_name = segment
+            .parent
+            .and_then(|pid| tree.segment(pid))
+            .map(|s| s.name.as_str());
+        let here_primary = if seg_id == tree.root() {
+            self.active_config.is_none()
+        } else if is_numbered(&segment.name, "config") && segment.parent == Some(tree.root()) {
+            self.active_config == Some(seg_id)
+        } else {
+            in_primary_or_root
+        };
+        let name = segment.name.as_str();
+
+        for record in &segment.records {
+            match record.kind {
+                RecordKind::ViewCamera => self.counters.cameras += 1,
+                RecordKind::Slot {
+                    id,
+                    kind: SlotKind::Text,
+                    closed_segment,
+                } => {
+                    let closed_name = slot_segment(closed_segment)
+                        .and_then(|cid| tree.segment(cid))
+                        .map(|s| s.name.as_str());
+                    match closed_name {
+                        Some("path") => {
+                            if claimed.texts.insert(id) {
+                                self.counters.privacy_path_texts += 1;
+                            }
+                        }
+                        Some("config name") => {
+                            if claimed.texts.insert(id) {
+                                self.counters.config_name_texts += 1;
+                            }
+                        }
+                        _ if (parent_name == Some("animations")
+                            || name.starts_with("animation"))
+                            && claimed.texts.insert(id) =>
+                        {
+                            self.counters.animation_texts += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if parent_name == Some("namedviews") && name.starts_with("nmvw_") {
+            self.counters.named_views += 1;
+        } else if parent_name == Some("annotviews") && name.starts_with("anvw_") {
+            self.counters.annot_views += 1;
+        } else if name == "pzmatrix" {
+            self.counters.pz_matrices += 1;
+        } else if name == "sectionplanedata" {
+            self.counters.section_planes += 1;
+        } else if name == "reviews" {
+            if segment_has_markup_content(segment) {
+                self.counters.reviews += 1;
+            }
+        } else if name == "sheetreviews" {
+            if segment_has_markup_content(segment) {
+                self.counters.sheet_reviews += 1;
+            }
+        } else if name.starts_with("comment")
+            && matches!(parent_name, Some("sheetreviews" | "reviews"))
+        {
+            self.counters.comments += 1;
+        } else if parent_name == Some("animations") && name.starts_with("animation") {
+            self.counters.animations += 1;
+            if animation_has_explode(tree, seg_id) {
+                self.counters.exploded_states += 1;
+            }
+            self.counters.animation_texts += claim_subtree_texts(tree, claimed, seg_id);
+        }
+
+        if let Some(&node_idx) = self.node_ids.get(&seg_id) {
+            self.emit_node_properties(tree, structure, ir, claimed, seg_id, node_idx)?;
+        }
+
+        if matches!(name, "includes" | "displaystates") && !here_primary {
+            let (paths, texts) = claim_inactive_includes_texts(tree, claimed, seg_id);
+            self.counters.privacy_path_texts += paths;
+            self.counters.other_config_node_texts += texts;
+            return Ok(());
+        }
+
+        if name == "documentproperties" {
+            self.emit_document_properties(tree, ir, seg_id)?;
+        }
+
+        if name == "massprops" {
+            if here_primary {
+                if self.emitted_massprops {
+                    self.counters.duplicate_massprops += 1;
+                } else {
+                    self.emitted_massprops = true;
+                    self.emit_mass_properties(tree, ir, seg_id)?;
+                }
+            } else {
+                self.counters.extra_mass_configs += 1;
+            }
+            return Ok(());
+        }
+
+        if name == "dim_annot" {
+            if here_primary {
+                for &child in &segment.children {
+                    self.emit_dim_annotation(tree, ir, claimed, child)?;
+                }
+            } else {
+                self.counters.other_config_dim_texts += claim_subtree_texts(tree, claimed, seg_id);
+            }
+            return Ok(());
+        }
+
+        if name == "hole markers" {
+            if here_primary {
+                let mut axis_line_slots: BTreeMap<SegmentId, u32> = BTreeMap::new();
+                for record in &segment.records {
+                    if let RecordKind::Slot {
+                        id, closed_segment, ..
+                    } = record.kind
+                    {
+                        if let Some(closed) = slot_segment(closed_segment) {
+                            axis_line_slots.entry(closed).or_insert(id);
+                        }
+                    }
+                }
+                for &child in &segment.children {
+                    let line_slot = axis_line_slots.get(&child).copied();
+                    self.emit_hole_marker(tree, ir, claimed, child, line_slot)?;
+                }
+            } else {
+                for &child in &segment.children {
+                    if tree
+                        .segment(child)
+                        .is_some_and(|s| s.name.starts_with("axis"))
+                    {
+                        self.counters.inactive_hole_markers += 1;
+                    }
+                }
+                claim_hole_marker_objects(tree, claimed, seg_id);
+            }
+            return Ok(());
+        }
+
+        if name == "sketchbitmaps" {
+            if here_primary {
+                for &child in &segment.children {
+                    self.emit_sketch_bitmap(tree, ir, claimed, child)?;
+                }
+            } else {
+                self.counters.inactive_sketch_bitmaps += segment.children.len();
+            }
+            return Ok(());
+        }
+
+        for &child in &segment.children {
+            self.visit(tree, structure, ir, claimed, child, here_primary)?;
+        }
+        Ok(())
+    }
+
+    fn emit_document_properties(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        ir: &mut CadIr,
+        seg_id: SegmentId,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = tree.segment(seg_id) else {
+            return Ok(());
+        };
+        for record in &segment.records {
+            let mut record_assumed = false;
+            let mut pairs = Vec::new();
+            for_each_option(record.kind, |key, value, assumed| {
+                let value = value.trim();
+                if !key.is_empty() && !value.is_empty() {
+                    record_assumed |= assumed && (!key.is_ascii() || !value.is_ascii());
+                    pairs.push((key.to_owned(), value.to_owned()));
+                }
+            });
+            if record_assumed {
+                self.counters.assumed_encoding += 1;
+            }
+            for (key, value) in pairs {
+                ir.model.attributes.push(SourceAttribute {
+                    id: self.next_attr_id("doc"),
+                    target: AttributeTarget::Document.into(),
+                    name: key,
+                    values: vec![Some(AttributeValue::String(value))],
+                });
+                self.maybe_admit(ir)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_node_properties(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        structure: &Structure,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        seg_id: SegmentId,
+        node_idx: usize,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let occ = crate::ids::occurrence(node_idx);
+        let target = if self.emitted_occurrences.contains(&occ) {
+            Some(AttributeTarget::Occurrence(occ))
+        } else if self.single_part_node == Some(node_idx) {
+            self.root_def
+                .clone()
+                .map(AttributeTarget::ProductDefinition)
+        } else {
+            None
+        };
+        let mut emitted_keys = BTreeSet::new();
+        for record in &segment.records {
+            let mut record_assumed = false;
+            let mut pairs = Vec::new();
+            for_each_option(record.kind, |key, value, assumed| {
+                if !PROPERTY_KEYS.contains(&key) {
+                    return;
+                }
+                let trimmed = value.trim();
+                if !trimmed.is_empty() && emitted_keys.insert(key.to_owned()) {
+                    record_assumed |= assumed && (!key.is_ascii() || !trimmed.is_ascii());
+                    pairs.push((key.to_owned(), trimmed.to_owned()));
+                }
+            });
+            let Some(ref target) = target else {
+                self.counters.unattached_node_properties += pairs.len();
+                continue;
+            };
+            if record_assumed {
+                self.counters.assumed_encoding += 1;
+            }
+            for (key, value) in pairs {
+                ir.model.attributes.push(SourceAttribute {
+                    id: self.next_attr_id("node"),
+                    target: target.clone().into(),
+                    name: key,
+                    values: vec![Some(AttributeValue::String(value))],
+                });
+                self.maybe_admit(ir)?;
+            }
+        }
+        if let Some(node) = structure.nodes.get(node_idx) {
+            for (slot_opt, attr_name) in [
+                (node.config_name_slot, "refconfigname"),
+                (node.full_description_slot, "fulldescriptionname"),
+                (node.component_description_slot, "componentdescription"),
+            ] {
+                let Some(slot_id) = slot_opt else {
+                    continue;
+                };
+                let Some(value) = tree.text(slot_id).map(str::trim).filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                if let Some(ref target) = target {
+                    claimed.texts.insert(slot_id);
+                    if emitted_keys.insert(attr_name.to_owned()) {
+                        ir.model.attributes.push(SourceAttribute {
+                            id: self.next_attr_id("node"),
+                            target: target.clone().into(),
+                            name: attr_name.to_owned(),
+                            values: vec![Some(AttributeValue::String(value.to_owned()))],
+                        });
+                        self.maybe_admit(ir)?;
+                    }
+                } else {
+                    claimed.texts.insert(slot_id);
+                    self.counters.unattached_node_properties += 1;
+                }
+            }
+            if let Some(name_slot) = node.name_slot {
+                if !claimed.texts.contains(&name_slot) {
+                    if let Some(name_text) = tree
+                        .text(name_slot)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let refname_text = node
+                            .refname_slot
+                            .and_then(|s| tree.text(s))
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        if let Some(ref target) = target {
+                            if refname_text == Some(name_text) {
+                                claimed.texts.insert(name_slot);
+                            } else if emitted_keys.insert("display name".to_owned()) {
+                                claimed.texts.insert(name_slot);
+                                ir.model.attributes.push(SourceAttribute {
+                                    id: self.next_attr_id("node"),
+                                    target: target.clone().into(),
+                                    name: "display name".to_owned(),
+                                    values: vec![Some(AttributeValue::String(
+                                        name_text.to_owned(),
+                                    ))],
+                                });
+                                self.maybe_admit(ir)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_dim_annotation(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        seg_id: SegmentId,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let mut native_options = NativeOptions::new();
+        let mut source_settings = NativeOptions::new();
+        let mut normal_opt: Option<Vector3> = None;
+        let mut entity_type: Option<String> = None;
+        let mut dim_category: Option<String> = None;
+        for record in &segment.records {
+            let mut record_assumed = false;
+            for_each_option(record.kind, |key, value, assumed| {
+                let trimmed = value.trim();
+                if key == "n" {
+                    normal_opt = parse_vec3(value);
+                } else if DIM_NATIVE_KEYS.contains(&key) && !trimmed.is_empty() {
+                    record_assumed |= assumed && !trimmed.is_ascii();
+                    if key == "entitytype" {
+                        entity_type = Some(trimmed.to_owned());
+                    } else if key == "annotdimcategory" {
+                        dim_category = Some(trimmed.to_owned());
+                    }
+                    if let (Ok(k), Some(v)) = (
+                        CodecName::try_from(format!("edrawings:{key}")),
+                        NonBlankString::new(trimmed.to_owned()),
+                    ) {
+                        native_options.insert(k, NativeOption::Text(Dimension::Literal(v)));
+                    }
+                } else if DIM_SETTING_KEYS.contains(&key) && !trimmed.is_empty() {
+                    record_assumed |= assumed && !trimmed.is_ascii();
+                    if let (Ok(k), Some(v)) = (
+                        CodecName::try_from(format!("edrawings:{key}")),
+                        NonBlankString::new(trimmed.to_owned()),
+                    ) {
+                        source_settings.insert(k, NativeOption::Text(Dimension::Literal(v)));
+                    }
+                }
+            });
+            if record_assumed {
+                self.counters.assumed_encoding += 1;
+            }
+        }
+
+        let mut collected = DimCollect::default();
+        collect_dim_subtree(tree, claimed, seg_id, None, &mut collected);
+        self.counters.undecoded_texts += collected.undecoded_texts;
+        self.counters.non_rigid_text_matrices += collected.non_rigid_matrices;
+        self.counters.extra_matrices += collected.extra_matrices;
+        let plane_normal = collected.r_normal.or(normal_opt);
+        let text_lines: Vec<String> = collected
+            .texts
+            .iter()
+            .map(|t| t.text.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let joined = (!text_lines.is_empty()).then(|| text_lines.join("\n"));
+        let anchor_mm = collected.texts.first().and_then(|t| t.anchor_mm);
+        let matrix = collected
+            .texts
+            .first()
+            .and_then(|t| t.matrix)
+            .or(collected.fallback_matrix);
+        let placement = anchor_mm
+            .map(|anchor| build_placement(anchor, collected.r_u, plane_normal, matrix.as_ref()));
+
+        if joined.is_none() && placement.is_none() {
+            self.counters.empty_annotations += 1;
+            return Ok(());
+        }
+
+        let targets = self.root_targets();
+        let is_stated_dimension = is_numbered(&segment.name, "dim")
+            && entity_type.as_deref() == Some("0:")
+            && matches!(dim_category.as_deref(), Some("1:" | "2:"));
+        let line_refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
+        let classified = if is_stated_dimension {
+            classify_dimension_text(&line_refs, self.length_to_mm, self.angle_is_degrees)
+        } else {
+            None
+        };
+        let mut semantics = Vec::new();
+
+        if let Some((kind, value)) = classified {
+            let dim_id = self.next_pmi_id("dim");
+            let mut dim = PmiDimension::new(kind);
+            dim.nominal = Some(Dimension::Literal(value));
+            dim.measured = Some(MeasuredIn::Model);
+            let mut dim_ann = PmiAnnotation::new(
+                dim_id.clone(),
+                targets.clone(),
+                PmiDefinition::Dimension(dim),
+            );
+            dim_ann.name = Some(segment.name.clone());
+            dim_ann.native_options = native_options.clone();
+            dim_ann.source_settings = source_settings.clone();
+            ir.model.pmi.push(dim_ann);
+            semantics.push(dim_id);
+            self.maybe_admit(ir)?;
+        }
+
+        let pres_id = self.next_pmi_id("pres");
+        let form = if semantics.is_empty() {
+            Some(PresentationForm::Note)
+        } else {
+            None
+        };
+        let mut presentation = Presentation::new(joined, placement, semantics);
+        presentation.form = form;
+        presentation.text_style = collected.text_font.to_text_style();
+        let mut pres_ann =
+            PmiAnnotation::new(pres_id, targets, PmiDefinition::Presentation(presentation));
+        pres_ann.name = Some(segment.name.clone());
+        pres_ann.native_options = native_options;
+        pres_ann.source_settings = source_settings;
+        ir.model.pmi.push(pres_ann);
+        self.maybe_admit(ir)?;
+        Ok(())
+    }
+
+    fn emit_hole_marker(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        seg_id: SegmentId,
+        axis_line_slot: Option<u32>,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let Some(axis_num_str) = segment.name.strip_prefix("axis") else {
+            return Ok(());
+        };
+        let axis_num = axis_num_str.parse::<u32>().ok();
+        let mut diameter_m: Option<f64> = None;
+        let mut line_mm: Option<(Point3, Vector3)> = None;
+        let mut star_mm: Option<Point3> = None;
+
+        if let Some(slot_id) = axis_line_slot {
+            if let Some(found) = read_line_object(tree, slot_id) {
+                claimed.objects.insert(slot_id);
+                line_mm = Some(found);
+            }
+        }
+
+        for record in &segment.records {
+            if for_each_option(record.kind, |k, v, _| {
+                if k == "diameter" {
+                    diameter_m = v.trim().parse::<f64>().ok().or(diameter_m);
+                }
+            }) {
+                continue;
+            }
+            if let RecordKind::Slot { id, .. } = record.kind {
+                if let Some(found) = read_line_object(tree, id) {
+                    claimed.objects.insert(id);
+                    if line_mm.is_none() {
+                        line_mm = Some(found);
+                    }
+                }
+                if let Some(pt) = read_marker_object(tree, id) {
+                    claimed.objects.insert(id);
+                    if star_mm.is_none() {
+                        star_mm = Some(pt);
+                    }
+                }
+            }
+        }
+        for &child in &segment.children {
+            let Some(child_seg) = tree.segment(child) else {
+                continue;
+            };
+            for record in &child_seg.records {
+                if let RecordKind::Slot { id, .. } = record.kind {
+                    if let Some(pt) = read_marker_object(tree, id) {
+                        claimed.objects.insert(id);
+                        if star_mm.is_none() {
+                            star_mm = Some(pt);
+                        }
+                    }
+                }
+            }
+        }
+
+        let pos_mm = line_mm.map(|(p, _)| p).or(star_mm);
+        let dir = line_mm.and_then(|(_, d)| NonzeroVector::new([d.x, d.y, d.z]));
+        let diameter_mm = diameter_m
+            .map(|d| d * MILLIMETRES_PER_METRE)
+            .filter(|d| d.is_finite() && *d > 0.0);
+        if diameter_mm.is_none() && pos_mm.is_none() {
+            self.counters.empty_annotations += 1;
+            return Ok(());
+        }
+
+        let targets = match axis_num.and_then(|n| self.axis_to_node.get(&n).copied()) {
+            Some(Some(node_idx)) => {
+                let occ = crate::ids::occurrence(node_idx);
+                if self.emitted_occurrences.contains(&occ) {
+                    vec![PmiTarget::Occurrence { occurrence: occ }.into()]
+                } else {
+                    self.root_targets()
+                }
+            }
+            Some(None) => {
+                self.counters.ambiguous_axis_links += 1;
+                self.root_targets()
+            }
+            None => self.root_targets(),
+        };
+
+        let mut semantics = Vec::new();
+        if let Some(d_mm) = diameter_mm {
+            if let Some(value) = PmiValue::new(d_mm, PmiQuantity::Length) {
+                let dim_id = self.next_pmi_id("hole");
+                let mut dim = PmiDimension::new(PmiDimensionKind::Diameter);
+                dim.nominal = Some(Dimension::Literal(value));
+                dim.measured = Some(MeasuredIn::Model);
+                dim.along = dir.map(MeasuredAlong::Direction);
+                let mut ann = PmiAnnotation::new(
+                    dim_id.clone(),
+                    targets.clone(),
+                    PmiDefinition::Dimension(dim),
+                );
+                ann.name = Some(segment.name.clone());
+                ir.model.pmi.push(ann);
+                semantics.push(dim_id);
+                self.maybe_admit(ir)?;
+            }
+        }
+
+        let placement = pos_mm.and_then(FinitePoint3::new).map(Placement::Point);
+        let radius = diameter_mm.and_then(|d| NonNegativeLength::new(d * 0.5));
+        let pres_id = self.next_pmi_id("hole-mark");
+        let mut presentation = Presentation::new(None, placement, semantics);
+        presentation.form = Some(PresentationForm::CenterMark { radius });
+        let mut ann =
+            PmiAnnotation::new(pres_id, targets, PmiDefinition::Presentation(presentation));
+        ann.name = Some(segment.name.clone());
+        ir.model.pmi.push(ann);
+        self.maybe_admit(ir)?;
+        Ok(())
+    }
+
+    fn emit_mass_properties(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        ir: &mut CadIr,
+        seg_id: SegmentId,
+    ) -> Result<(), CodecError> {
+        let Some(ref root_def) = self.root_def.clone() else {
+            return Ok(());
+        };
+        let Some(segment) = tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let mut fields: BTreeMap<String, String> = BTreeMap::new();
+        let mut material_assumed = false;
+        for record in &segment.records {
+            for_each_option(record.kind, |k, v, assumed| {
+                let trimmed = v.trim();
+                if k == "material" {
+                    material_assumed = assumed && !trimmed.is_ascii();
+                }
+                fields.insert(k.to_owned(), trimmed.to_owned());
+            });
+        }
+        let get_f64 = |k: &str| fields.get(k).and_then(|v| v.parse::<f64>().ok());
+
+        let mass = get_f64("mass").and_then(PositiveReal::new);
+        let center_of_mass = match (
+            get_f64("grav_center_x"),
+            get_f64("grav_center_y"),
+            get_f64("grav_center_z"),
+        ) {
+            (Some(x), Some(y), Some(z)) => FinitePoint3::new(Point3::new(
+                x * MILLIMETRES_PER_METRE,
+                y * MILLIMETRES_PER_METRE,
+                z * MILLIMETRES_PER_METRE,
+            )),
+            _ => None,
+        };
+        let inertia = match (get_f64("px"), get_f64("py"), get_f64("pz")) {
+            (Some(px), Some(py), Some(pz)) => {
+                let moments = [
+                    NonNegativeReal::new(px * KG_MM2_PER_KG_M2),
+                    NonNegativeReal::new(py * KG_MM2_PER_KG_M2),
+                    NonNegativeReal::new(pz * KG_MM2_PER_KG_M2),
+                ];
+                if let [Some(mx), Some(my), Some(mz)] = moments {
+                    let axes = match (
+                        vec3_fields(&fields, "lx"),
+                        vec3_fields(&fields, "ly"),
+                        vec3_fields(&fields, "lz"),
+                    ) {
+                        (Some(lx), Some(ly), Some(lz)) => Transform::affine([
+                            [lx[0], lx[1], lx[2], 0.0],
+                            [ly[0], ly[1], ly[2], 0.0],
+                            [lz[0], lz[1], lz[2], 0.0],
+                        ])
+                        .filter(Transform::is_proper_rigid),
+                        _ => None,
+                    };
+                    Some(PrincipalInertia {
+                        moments: [mx, my, mz],
+                        axes,
+                    })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        let material = fields
+            .get("material")
+            .map(|raw| raw.trim_matches('"').trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                if material_assumed {
+                    self.counters.assumed_encoding += 1;
+                }
+                let id = PhysicalMaterialId::compose(
+                    &cadmpeg_ir::identity_namespace!("edrawings", "model", "physical_material"),
+                    ir.model.physical_materials.len(),
+                );
+                ir.model.physical_materials.push(PhysicalMaterial {
+                    id: id.clone(),
+                    name: Some(name),
+                    density: None,
+                    static_friction: None,
+                    dynamic_friction: None,
+                    restitution: None,
+                });
+                id
+            });
+
+        if mass.is_some() || center_of_mass.is_some() || inertia.is_some() || material.is_some() {
+            let id = MassPropertiesId::compose(
+                &cadmpeg_ir::identity_namespace!("edrawings", "model", "mass_properties"),
+                ir.model.mass_properties.len(),
+            );
+            ir.model.mass_properties.push(MassProperties {
+                id,
+                target: PhysicsTarget::Definition {
+                    definition: root_def.clone(),
+                }
+                .into(),
+                mass,
+                density: None,
+                center_of_mass,
+                inertia,
+                material,
+            });
+        }
+
+        let target = DeclaredTarget::Definition {
+            definition: root_def.clone(),
+        };
+        if let Some(volume) =
+            get_f64("volume").and_then(|v| FiniteReal::new(v * CUBIC_MM_PER_CUBIC_M))
+        {
+            ir.model.declared_measures.push(
+                DeclaredMeasure::new(
+                    DeclaredMeasureId::compose(
+                        &cadmpeg_ir::identity_namespace!("edrawings", "model", "declared_measure"),
+                        IdentityKey::encode_segment("massprops-volume"),
+                    ),
+                    target.clone(),
+                    DeclaredQuantity::Volume { value: volume },
+                )
+                .with_basis(MeasureBasis::Cache),
+            );
+        }
+        if let Some(area) =
+            get_f64("area").and_then(|a| FiniteReal::new(a * SQUARE_MM_PER_SQUARE_M))
+        {
+            ir.model.declared_measures.push(
+                DeclaredMeasure::new(
+                    DeclaredMeasureId::compose(
+                        &cadmpeg_ir::identity_namespace!("edrawings", "model", "declared_measure"),
+                        IdentityKey::encode_segment("massprops-area"),
+                    ),
+                    target.clone(),
+                    DeclaredQuantity::SolidArea { value: area },
+                )
+                .with_basis(MeasureBasis::Cache),
+            );
+        }
+        if let Some(centroid) = center_of_mass {
+            ir.model.declared_measures.push(
+                DeclaredMeasure::new(
+                    DeclaredMeasureId::compose(
+                        &cadmpeg_ir::identity_namespace!("edrawings", "model", "declared_measure"),
+                        IdentityKey::encode_segment("massprops-centroid"),
+                    ),
+                    target,
+                    DeclaredQuantity::SolidCentroid { value: centroid },
+                )
+                .with_basis(MeasureBasis::Cache),
+            );
+        }
+        self.maybe_admit(ir)?;
+        Ok(())
+    }
+
+    fn emit_sketch_bitmap(
+        &mut self,
+        tree: &SegmentTree<'_>,
+        ir: &mut CadIr,
+        claimed: &mut ClaimedSide,
+        seg_id: SegmentId,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let (matrix, extra_mats) = first_segment_matrix(tree, segment);
+        self.counters.extra_matrices += extra_mats;
+        let image_name = find_texture_image_name(tree, seg_id);
+        let Some((reopened_id, image)) = image_name
+            .as_deref()
+            .and_then(|name| self.images.by_name.get(name).copied())
+            .flatten()
+        else {
+            self.counters.dropped_sketch_bitmaps += 1;
+            return Ok(());
+        };
+        let Some(media_type) = image_media_type(image.data) else {
+            self.counters.dropped_sketch_bitmaps += 1;
+            return Ok(());
+        };
+        claimed.objects.insert(reopened_id);
+        let asset_id = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
+            IdentityKey::encode_segment(&format!("sketch-{}", self.next_asset)),
+        );
+        let name = latin1(image.name);
+        let asset = Asset::embed(
+            self.ctx,
+            RETAIN_IMAGE,
+            asset_id.clone(),
+            Some(name.as_str()).filter(|name| !name.trim().is_empty()),
+            Some(media_type),
+            image.data,
+        )?;
+        if let Some(asset) = asset {
+            self.next_asset += 1;
+            ir.model.assets.push(asset);
+            let placement = matrix.and_then(|matrix| {
+                let [.., x, y, z] = matrix.map(|value| f64::from(value) * MILLIMETRES_PER_METRE);
+                let origin = FinitePoint3::new(Point3::new(x, y, z))?;
+                Some(build_placement(origin, None, None, Some(&matrix)))
+            });
+            if matrix.is_some() && !matches!(placement, Some(Placement::Plane { .. })) {
+                self.counters.non_rigid_picture_matrices += 1;
+            }
+            let pres_id = self.next_pmi_id("sketch-image");
+            let mut presentation = Presentation::new(None, placement, Vec::new());
+            presentation.form = Some(PresentationForm::Image);
+            presentation.assets.push(asset_id);
+            let mut ann = PmiAnnotation::new(
+                pres_id,
+                self.root_targets(),
+                PmiDefinition::Presentation(presentation),
+            );
+            ann.name = Some(segment.name.clone());
+            ir.model.pmi.push(ann);
+            self.maybe_admit(ir)?;
+        } else {
+            self.counters.dropped_sketch_bitmaps += 1;
+        }
+        Ok(())
+    }
+
+    fn emit_losses(
+        &self,
+        tree: &SegmentTree<'_>,
+        claimed: &ClaimedSide,
+        losses: &mut Vec<LossNote>,
+    ) {
+        let c = &self.counters;
+        if c.assumed_encoding > 0 {
+            losses.push(EdrawingsLossCode::PropertyEncodingAssumed.note(format!(
+                "{} narrow user option strings contain non-ASCII bytes without a stated code page; Latin-1 decoding was assumed",
+                c.assumed_encoding
+            )));
+        }
+        if c.unattached_node_properties > 0 {
+            losses.push(EdrawingsLossCode::PropertyNotTransferred.note(format!(
+                "{} node metadata properties had no emitted occurrence and were not attached to the root product",
+                c.unattached_node_properties
+            )));
+        }
+        if c.dropped_sketch_bitmaps > 0 || c.inactive_sketch_bitmaps > 0 {
+            let mut parts = Vec::new();
+            if c.dropped_sketch_bitmaps > 0 {
+                parts.push(format!(
+                    "{} sketch picture carriers lacked a unique supported embedded image payload",
+                    c.dropped_sketch_bitmaps
+                ));
+            }
+            if c.inactive_sketch_bitmaps > 0 {
+                parts.push(format!(
+                    "{} sketch picture carriers in non-active configurations were skipped",
+                    c.inactive_sketch_bitmaps
+                ));
+            }
+            losses.push(EdrawingsLossCode::SketchBitmapNotTransferred.note(parts.join("; ")));
+        }
+        if c.inactive_hole_markers > 0
+            || c.empty_annotations > 0
+            || c.ambiguous_axis_links > 0
+            || c.duplicate_images > 0
+            || c.non_rigid_text_matrices > 0
+            || c.non_rigid_picture_matrices > 0
+        {
+            let mut parts = Vec::new();
+            if c.inactive_hole_markers > 0 {
+                parts.push(format!(
+                    "{} hole markers in non-active configurations",
+                    c.inactive_hole_markers
+                ));
+            }
+            if c.empty_annotations > 0 {
+                parts.push(format!(
+                    "{} annotations without text or position",
+                    c.empty_annotations
+                ));
+            }
+            if c.ambiguous_axis_links > 0 {
+                parts.push(format!(
+                    "{} hole markers with ambiguous shared axislineseg links attached to root",
+                    c.ambiguous_axis_links
+                ));
+            }
+            if c.duplicate_images > 0 {
+                parts.push(format!(
+                    "{} duplicate image names with differing payloads",
+                    c.duplicate_images
+                ));
+            }
+            if c.non_rigid_text_matrices > 0 {
+                parts.push(format!(
+                    "{} annotation text matrices with non-unit scale or reflection",
+                    c.non_rigid_text_matrices
+                ));
+            }
+            if c.non_rigid_picture_matrices > 0 {
+                parts.push(format!(
+                    "{} sketch picture matrices with non-unit scale or reflection",
+                    c.non_rigid_picture_matrices
+                ));
+            }
+            losses.push(
+                EdrawingsLossCode::AnnotationNotTransferred
+                    .note(format!("{}; not transferred as stated", parts.join(", "))),
+            );
+        }
+        if c.named_views > 0 || c.annot_views > 0 || c.pz_matrices > 0 {
+            let mut parts = Vec::new();
+            if c.named_views > 0 {
+                parts.push(format!("{} named views", c.named_views));
+            }
+            if c.annot_views > 0 {
+                parts.push(format!("{} annotation views", c.annot_views));
+            }
+            if c.pz_matrices > 0 {
+                parts.push(format!("{} zoom matrices", c.pz_matrices));
+            }
+            losses.push(EdrawingsLossCode::SavedViewsDropped.note(format!(
+                "{} have no neutral IR type and were not transferred",
+                parts.join(", ")
+            )));
+        }
+        if c.cameras > 0 {
+            losses.push(EdrawingsLossCode::CamerasDropped.note(format!(
+                "{} cameras have no neutral IR type and were not transferred",
+                c.cameras
+            )));
+        }
+        if c.section_planes > 0 {
+            losses.push(EdrawingsLossCode::SectionPlanesDropped.note(format!(
+                "{} section planes have no neutral IR type and were not transferred",
+                c.section_planes
+            )));
+        }
+        if c.reviews > 0 || c.sheet_reviews > 0 || c.comments > 0 {
+            let mut parts = Vec::new();
+            if c.reviews > 0 {
+                parts.push(format!("{} review segments", c.reviews));
+            }
+            if c.sheet_reviews > 0 {
+                parts.push(format!("{} sheet review segments", c.sheet_reviews));
+            }
+            if c.comments > 0 {
+                parts.push(format!("{} comments", c.comments));
+            }
+            losses.push(EdrawingsLossCode::MarkupsDropped.note(format!(
+                "{} have no neutral IR type and were not transferred",
+                parts.join(", ")
+            )));
+        }
+        if c.exploded_states > 0 {
+            losses.push(EdrawingsLossCode::ExplodedStatesDropped.note(format!(
+                "{} exploded view references were not transferred",
+                c.exploded_states
+            )));
+        }
+        if c.animations > 0 {
+            losses.push(EdrawingsLossCode::AnimationsDropped.note(format!(
+                "{} animations have no neutral IR type and were not transferred",
+                c.animations
+            )));
+        }
+        if c.extra_matrices > 0 {
+            losses.push(EdrawingsLossCode::StructurePlacementIgnored.note(format!(
+                "{} extra non-identity modelling matrix(es) in annotation segment(s) were not applied",
+                c.extra_matrices
+            )));
+        }
+        if c.extra_mass_configs > 0 || c.duplicate_massprops > 0 {
+            let mut parts = Vec::new();
+            if c.extra_mass_configs > 0 {
+                parts.push(format!(
+                    "{} mass property records for non-active configurations",
+                    c.extra_mass_configs
+                ));
+            }
+            if c.duplicate_massprops > 0 {
+                parts.push(format!(
+                    "{} duplicate mass property records in the active scope",
+                    c.duplicate_massprops
+                ));
+            }
+            losses.push(EdrawingsLossCode::MassPropertiesConfigDropped.note(format!(
+                "{} have no separate target and were not transferred",
+                parts.join(", ")
+            )));
+        }
+
+        let unmapped_texts = tree
+            .texts
+            .keys()
+            .filter(|id| !claimed.texts.contains(id))
+            .count();
+        let unclaimed_undecoded = tree
+            .reopened
+            .values()
+            .filter(|obj| !claimed.texts.contains(&obj.id))
+            .flat_map(|obj| obj.records.iter())
+            .filter(|rec| match rec.kind {
+                RecordKind::Text(span) => matches!(
+                    tree.parse_record(span),
+                    Some(Record::Text { encoding, text, .. }) if decode_text(encoding, text).is_none()
+                ),
+                _ => false,
+            })
+            .count();
+        let undecoded_texts = c.undecoded_texts + unclaimed_undecoded;
+        let total_dropped_texts = c.privacy_path_texts
+            + c.config_name_texts
+            + c.animation_texts
+            + c.other_config_dim_texts
+            + c.other_config_node_texts
+            + undecoded_texts
+            + unmapped_texts;
+        if total_dropped_texts > 0 {
+            let other_cfg_nodes_clause = if c.other_config_node_texts > 0 {
+                format!(
+                    ", {} non-active configuration texts",
+                    c.other_config_node_texts
+                )
+            } else {
+                String::new()
+            };
+            let undecoded_clause = if undecoded_texts > 0 {
+                format!(", {undecoded_texts} undecodable texts")
+            } else {
+                String::new()
+            };
+            losses.push(EdrawingsLossCode::TextNotTransferred.note(format!(
+                "{total_dropped_texts} text objects were not transferred ({} source paths omitted, {} configuration names, {} animation texts, {} non-active configuration annotations{other_cfg_nodes_clause}{undecoded_clause}, {} unlinked texts)",
+                c.privacy_path_texts,
+                c.config_name_texts,
+                c.animation_texts,
+                c.other_config_dim_texts,
+                unmapped_texts
+            )));
+        }
+    }
+}
+
+fn segment_has_markup_content(segment: &Segment<'_>) -> bool {
+    !segment.children.is_empty()
+        || segment.records.iter().any(|record| {
+            matches!(
+                record.kind,
+                RecordKind::Slot { .. }
+                    | RecordKind::UserOption(_)
+                    | RecordKind::UserOptionWide(_)
+                    | RecordKind::UserIndexData(_)
+                    | RecordKind::Include { .. }
+                    | RecordKind::Text(_)
+                    | RecordKind::Image(_)
+                    | RecordKind::Marker(_)
+                    | RecordKind::Line { .. }
+                    | RecordKind::Polyline(_)
+                    | RecordKind::Polygon(_)
+                    | RecordKind::Circle { .. }
+                    | RecordKind::CircularArc { .. }
+                    | RecordKind::Ellipse { .. }
+                    | RecordKind::EllipticalArc(_)
+                    | RecordKind::PolyPolyline(_)
+                    | RecordKind::NurbsCurve(_)
+                    | RecordKind::Grid
+            )
+        })
+}
+
+fn claim_hole_marker_objects(tree: &SegmentTree<'_>, claimed: &mut ClaimedSide, seg_id: SegmentId) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return;
+    };
+    for record in &segment.records {
+        if let RecordKind::Slot {
+            id, closed_segment, ..
+        } = record.kind
+        {
+            if slot_segment(closed_segment)
+                .and_then(|cid| tree.segment(cid))
+                .is_some_and(|s| s.name.starts_with("axis"))
+            {
+                claimed.objects.insert(id);
+            }
+        }
+    }
+    for &child in &segment.children {
+        let Some(child_seg) = tree.segment(child) else {
+            continue;
+        };
+        if !child_seg.name.starts_with("axis") {
+            continue;
+        }
+        claim_subtree_objects(tree, claimed, child);
+    }
+}
+
+fn claim_subtree_objects(tree: &SegmentTree<'_>, claimed: &mut ClaimedSide, seg_id: SegmentId) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return;
+    };
+    for record in &segment.records {
+        if let RecordKind::Slot { id, .. } = record.kind {
+            claimed.objects.insert(id);
+        }
+    }
+    for &child in &segment.children {
+        claim_subtree_objects(tree, claimed, child);
+    }
+}
+
+fn claim_inactive_includes_texts(
+    tree: &SegmentTree<'_>,
+    claimed: &mut ClaimedSide,
+    seg_id: SegmentId,
+) -> (usize, usize) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return (0, 0);
+    };
+    let mut paths = 0;
+    let mut others = 0;
+    for record in &segment.records {
+        if let RecordKind::Slot {
+            id,
+            kind: SlotKind::Text,
+            closed_segment,
+        } = record.kind
+        {
+            let closed_name = slot_segment(closed_segment)
+                .and_then(|cid| tree.segment(cid))
+                .map(|s| s.name.as_str());
+            if tree.texts.contains_key(&id) && claimed.texts.insert(id) {
+                if closed_name == Some("path") {
+                    paths += 1;
+                } else {
+                    others += 1;
+                }
+            }
+        }
+    }
+    for &child in &segment.children {
+        let (p, o) = claim_inactive_includes_texts(tree, claimed, child);
+        paths += p;
+        others += o;
+    }
+    (paths, others)
+}
+
+fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
+    let Some(segment) = tree.segment(seg_id) else {
+        return false;
+    };
+    let mut found = false;
+    for record in &segment.records {
+        for_each_option(record.kind, |k, v, _| {
+            if k == "explviewname" && !v.trim().is_empty() {
+                found = true;
+            }
+        });
+        if found {
+            return true;
+        }
+    }
+    if let Some(child) = tree.child_named(seg_id, "explviewname") {
+        if segment.records.iter().any(|record| match record.kind {
+            RecordKind::Slot {
+                id,
+                kind: SlotKind::Text,
+                closed_segment,
+            } if slot_segment(closed_segment) == Some(child) => {
+                tree.text(id).is_some_and(|t| !t.trim().is_empty())
+            }
+            _ => false,
+        }) {
+            return true;
+        }
+        if let Some(child_seg) = tree.segment(child) {
+            for record in &child_seg.records {
+                if let RecordKind::Slot {
+                    id,
+                    kind: SlotKind::Text,
+                    ..
+                } = record.kind
+                {
+                    if tree.text(id).is_some_and(|t| !t.trim().is_empty()) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn first_segment_matrix(
+    tree: &SegmentTree<'_>,
+    segment: &Segment<'_>,
+) -> (Option<[f32; 12]>, usize) {
+    let mut first = None;
+    let mut extra = 0_usize;
+    for record in &segment.records {
+        if let RecordKind::ModellingMatrix(span) = record.kind {
+            if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
+                if first.is_none() {
+                    first = Some(m);
+                } else if !is_identity_matrix(&m) {
+                    extra += 1;
+                }
+            }
+        }
+    }
+    (first, extra)
+}
+
+fn collect_dim_subtree(
+    tree: &SegmentTree<'_>,
+    claimed: &mut ClaimedSide,
+    seg_id: SegmentId,
+    inherited_matrix: Option<[f32; 12]>,
+    out: &mut DimCollect,
+) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return;
+    };
+    let name = segment.name.as_str();
+    let mut saw_local_matrix = false;
+    let mut local_matrix = inherited_matrix;
+    let version = tree.grammar.version();
+    for record in &segment.records {
+        if name == "r"
+            && for_each_option(record.kind, |k, v, _| match k {
+                "n" => out.r_normal = parse_vec3(v).or(out.r_normal),
+                "u" => out.r_u = parse_vec3(v).or(out.r_u),
+                _ => {}
+            })
+        {
+            continue;
+        }
+        match record.kind {
+            RecordKind::ModellingMatrix(span) => {
+                if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
+                    if saw_local_matrix {
+                        if !is_identity_matrix(&m) {
+                            out.extra_matrices += 1;
+                        }
+                        continue;
+                    }
+                    saw_local_matrix = true;
+                    local_matrix = Some(match inherited_matrix {
+                        Some(outer) => compose_row(&m, &outer),
+                        None => m,
+                    });
+                    if name.starts_with("textseg") && out.fallback_matrix.is_none() {
+                        out.fallback_matrix = local_matrix;
+                    }
+                }
+            }
+            RecordKind::TextFont(span) => {
+                if let Some(Record::TextFont(font)) = tree.parse_record(span) {
+                    apply_text_font(&font, version, &mut out.text_font);
+                }
+            }
+            RecordKind::Slot {
+                id, closed_segment, ..
+            } => {
+                let closed = slot_segment(closed_segment);
+                let closed_is_text = closed
+                    .and_then(|cid| tree.segment(cid))
+                    .is_some_and(|s| s.name.starts_with("textseg"));
+                if closed_is_text || name.starts_with("textseg") || name.starts_with("text") {
+                    let child_matrix = closed
+                        .and_then(|cid| tree.segment(cid))
+                        .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
+                    let mat = match (child_matrix, local_matrix) {
+                        (Some(child_m), Some(outer)) => Some(compose_row(&child_m, &outer)),
+                        (Some(child_m), None) => Some(child_m),
+                        (None, outer) => outer,
+                    };
+                    if mat.is_some_and(|m| rigid_matrix(&m).is_none()) {
+                        out.non_rigid_matrices += 1;
+                    }
+                    let (entry, undecoded) = read_text_slot(tree, id, mat);
+                    out.undecoded_texts += undecoded;
+                    if let Some(entry) = entry {
+                        claimed.texts.insert(id);
+                        out.texts.push(entry);
+                    } else if undecoded > 0 {
+                        claimed.texts.insert(id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for &child in &segment.children {
+        collect_dim_subtree(tree, claimed, child, local_matrix, out);
+    }
+}
+
+/// Claims the texts of a segment subtree and returns how many of them no
+/// earlier reader claimed.
+fn claim_subtree_texts(
+    tree: &SegmentTree<'_>,
+    claimed: &mut ClaimedSide,
+    seg_id: SegmentId,
+) -> usize {
+    let Some(segment) = tree.segment(seg_id) else {
+        return 0;
+    };
+    let mut texts = 0;
+    for record in &segment.records {
+        if let RecordKind::Slot {
+            id,
+            kind: SlotKind::Text,
+            ..
+        } = record.kind
+        {
+            texts += usize::from(claimed.texts.insert(id));
+        }
+    }
+    for &child in &segment.children {
+        texts += claim_subtree_texts(tree, claimed, child);
+    }
+    texts
+}
+
+fn read_text_slot(
+    tree: &SegmentTree<'_>,
+    id: u32,
+    matrix: Option<[f32; 12]>,
+) -> (Option<DimText>, usize) {
+    let mut undecoded = 0_usize;
+    if let Some(reopened) = tree.reopened_object(id) {
+        for record in &reopened.records {
+            if let RecordKind::Text(span) = record.kind {
+                let Some(Record::Text {
+                    encoding,
+                    anchor,
+                    text,
+                    ..
+                }) = tree.parse_record(span)
+                else {
+                    continue;
+                };
+                let Some(decoded) = decode_text(encoding, text) else {
+                    undecoded += 1;
+                    continue;
+                };
+                let anchor_mm = transform_point_mm(anchor, matrix.unwrap_or(IDENTITY_MATRIX));
+                return (
+                    Some(DimText {
+                        text: decoded,
+                        anchor_mm,
+                        matrix,
+                    }),
+                    undecoded,
+                );
+            }
+        }
+    }
+    let fallback = tree.text(id).map(|text| DimText {
+        text: text.to_owned(),
+        anchor_mm: None,
+        matrix,
+    });
+    (fallback, undecoded)
+}
+
+fn read_line_object(tree: &SegmentTree<'_>, id: u32) -> Option<(Point3, Vector3)> {
+    let reopened = tree.reopened_object(id)?;
+    for record in &reopened.records {
+        if let RecordKind::Line { points } = record.kind {
+            let x0 = f64::from(View::f32_le_at(points, 0)?) * MILLIMETRES_PER_METRE;
+            let y0 = f64::from(View::f32_le_at(points, 4)?) * MILLIMETRES_PER_METRE;
+            let z0 = f64::from(View::f32_le_at(points, 8)?) * MILLIMETRES_PER_METRE;
+            let x1 = f64::from(View::f32_le_at(points, 12)?) * MILLIMETRES_PER_METRE;
+            let y1 = f64::from(View::f32_le_at(points, 16)?) * MILLIMETRES_PER_METRE;
+            let z1 = f64::from(View::f32_le_at(points, 20)?) * MILLIMETRES_PER_METRE;
+            let start = Point3::new(x0, y0, z0);
+            let delta = Vector3::new(x1 - x0, y1 - y0, z1 - z0);
+            let len = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
+            let dir = if len.is_finite() && len > 0.0 {
+                Vector3::new(delta.x / len, delta.y / len, delta.z / len)
+            } else {
+                Vector3::new(0.0, 0.0, 0.0)
+            };
+            if start.x.is_finite() && start.y.is_finite() && start.z.is_finite() {
+                return Some((start, dir));
+            }
+        }
+    }
+    None
+}
+
+fn read_marker_object(tree: &SegmentTree<'_>, id: u32) -> Option<Point3> {
+    let reopened = tree.reopened_object(id)?;
+    for record in &reopened.records {
+        if let RecordKind::Marker([x, y, z]) = record.kind {
+            let p = Point3::new(
+                f64::from(x) * MILLIMETRES_PER_METRE,
+                f64::from(y) * MILLIMETRES_PER_METRE,
+                f64::from(z) * MILLIMETRES_PER_METRE,
+            );
+            if p.x.is_finite() && p.y.is_finite() && p.z.is_finite() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn find_texture_image_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Option<String> {
+    let segment = tree.segment(seg_id)?;
+    for record in &segment.records {
+        if let RecordKind::Texture(span) = record.kind {
+            if let Some(Record::Texture(tex)) = tree.parse_record(span) {
+                if !tex.image.is_empty() {
+                    return Some(latin1(tex.image));
+                }
+            }
+        }
+    }
+    for &child in &segment.children {
+        if let Some(found) = find_texture_image_name(tree, child) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+struct DimCollect {
+    r_normal: Option<Vector3>,
+    r_u: Option<Vector3>,
+    text_font: DecodedFont,
+    fallback_matrix: Option<[f32; 12]>,
+    texts: Vec<DimText>,
+    undecoded_texts: usize,
+    non_rigid_matrices: usize,
+    extra_matrices: usize,
+}
+
+struct DimText {
+    text: String,
+    anchor_mm: Option<FinitePoint3>,
+    matrix: Option<[f32; 12]>,
+}
+
+fn parse_vec3(text: &str) -> Option<Vector3> {
+    let mut it = text.split_whitespace().map(|part| part.parse::<f64>().ok());
+    let (Some(x), Some(y), Some(z)) = (it.next()?, it.next()?, it.next()?) else {
+        return None;
+    };
+    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
+}
+
+fn vec3_fields(fields: &BTreeMap<String, String>, prefix: &str) -> Option<[f64; 3]> {
+    let x = fields.get(&format!("{prefix}_x"))?.parse::<f64>().ok()?;
+    let y = fields.get(&format!("{prefix}_y"))?.parse::<f64>().ok()?;
+    let z = fields.get(&format!("{prefix}_z"))?.parse::<f64>().ok()?;
+    (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
+}
+
+fn transform_point_mm(anchor: [f32; 3], matrix: [f32; 12]) -> Option<FinitePoint3> {
+    let [x, y, z] = anchor.map(f64::from);
+    let m = matrix.map(f64::from);
+    let px = (x * m[0] + y * m[3] + z * m[6] + m[9]) * MILLIMETRES_PER_METRE;
+    let py = (x * m[1] + y * m[4] + z * m[7] + m[10]) * MILLIMETRES_PER_METRE;
+    let pz = (x * m[2] + y * m[5] + z * m[8] + m[11]) * MILLIMETRES_PER_METRE;
+    FinitePoint3::new(Point3::new(px, py, pz))
+}
+
+/// The rigid transform, in millimetres, that a stream matrix states.
+fn rigid_matrix(matrix: &[f32; 12]) -> Option<ProperRigidTransform> {
+    column_transform(matrix, MILLIMETRES_PER_METRE)?.nearest_rigid(RIGID_MATRIX_TOL)
+}
+
+/// The plane through `anchor` that the normal and the u axis state, or else
+/// the rotation of `matrix`. Without either it is the point.
+fn build_placement(
+    anchor: FinitePoint3,
+    u_axis: Option<Vector3>,
+    normal: Option<Vector3>,
+    matrix: Option<&[f32; 12]>,
+) -> Placement {
+    let stated = u_axis.zip(normal).and_then(|(u_axis, normal)| {
+        let normal = UnitVector3::normalized(normal)?;
+        let u_axis = normal.perpendicular_direction(u_axis)?;
+        FrameValue::from_axes(anchor, normal, u_axis)
+    });
+    stated
+        .map(|frame| frame.to_transform())
+        .or_else(|| {
+            let [x, y, z] = anchor.coordinates();
+            let anchor = FiniteVector3::from_components(x, y, z);
+            Some(rigid_matrix(matrix?)?.with_translation(anchor).into())
+        })
+        .map_or(Placement::Point(anchor), Placement::plane)
+}
+
+fn parse_strict_decimal(text: &str) -> Option<f64> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut digits = 0usize;
+    let mut dots = 0usize;
+    for b in text.bytes() {
+        if b.is_ascii_digit() {
+            digits += 1;
+        } else if b == b'.' {
+            dots += 1;
+            if dots > 1 {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    text.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn classify_dimension_text(
+    lines: &[&str],
+    length_to_mm: Option<f64>,
+    angle_is_degrees: bool,
+) -> Option<(PmiDimensionKind, PmiValue)> {
+    let [only] = lines else {
+        return None;
+    };
+    let s = only.trim();
+    if let Some(num) = s.strip_suffix('°') {
+        if angle_is_degrees {
+            let deg = parse_strict_decimal(num.trim())?;
+            return PmiValue::new(deg.to_radians(), PmiQuantity::Angle)
+                .map(|value| (PmiDimensionKind::Angular, value));
+        }
+        return None;
+    }
+    let scale = length_to_mm?;
+    if let Some(num) = s.strip_prefix(['Ø', 'ø', 'Φ', 'φ']) {
+        let val = parse_strict_decimal(num.trim())?;
+        return PmiValue::new(val * scale, PmiQuantity::Length)
+            .map(|value| (PmiDimensionKind::Diameter, value));
+    }
+    if let Some(num) = s.strip_prefix('R') {
+        let val = parse_strict_decimal(num.trim())?;
+        return PmiValue::new(val * scale, PmiQuantity::Length)
+            .map(|value| (PmiDimensionKind::Radius, value));
+    }
+    let val = parse_strict_decimal(s)?;
+    PmiValue::new(val * scale, PmiQuantity::Length).map(|value| (PmiDimensionKind::Linear, value))
+}
+
+fn collect_images<'a>(tree: &SegmentTree<'a>) -> ImageTable<'a> {
+    let mut by_name: BTreeMap<String, Option<(u32, Image<'a>)>> = BTreeMap::new();
+    let mut duplicate_count = 0_usize;
+    for (&id, reopened) in &tree.reopened {
+        for record in &reopened.records {
+            if let RecordKind::Image(span) = record.kind {
+                if let Some(Record::Image(image)) = tree.parse_record(span) {
+                    let name = latin1(image.name);
+                    if !name.is_empty() {
+                        by_name
+                            .entry(name)
+                            .and_modify(|slot| {
+                                if let Some((_, existing)) = slot {
+                                    if existing.compression != image.compression
+                                        || existing.data != image.data
+                                    {
+                                        *slot = None;
+                                        duplicate_count += 1;
+                                    }
+                                } else {
+                                    duplicate_count += 1;
+                                }
+                            })
+                            .or_insert(Some((id, image)));
+                    }
+                }
+            }
+        }
+    }
+    ImageTable {
+        by_name,
+        duplicate_count,
+    }
+}
+
+#[cfg(test)]
+mod tests;

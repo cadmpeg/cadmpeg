@@ -1,176 +1,241 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Seekable directory evidence without acquiring archive payloads.
 
-use super::preflight_central_directory;
-use crate::layout::{central_header, digital_signature, end_record, zip64_end, zip64_locator};
+use super::locate::{
+    self, before_signature, candidates, sole, Candidate, Sole, ZipBytes, FOOTER_WINDOW,
+};
+use super::records::{directory_signature_len, CentralHeader, LocalHeader};
+use super::{central_header_at, index, preflight_central_directory, ZipCompression};
+use crate::compression::PROBE_BYTES;
+use crate::layout::{
+    central_header, digital_signature, end_record, local_header, zip64_end, zip64_locator,
+};
 use cadmpeg_core::{
-    decode::{u64_from_index, DecodeContext, View},
+    decode::{u64_from_index, DecodeContext},
     CodecError, ReadSeek,
 };
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
 use std::io::SeekFrom;
 
-const FOOTER_WINDOW: usize = end_record::LEN + 65_535 + zip64_locator::LEN;
+pub(super) struct SeekBytes<'source, 'ctx, 'a> {
+    pub(super) ctx: &'ctx DecodeContext<'a>,
+    pub(super) source: &'source mut dyn ReadSeek,
+}
+
+impl ZipBytes for SeekBytes<'_, '_, '_> {
+    type Error = CodecError;
+
+    fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, CodecError> {
+        let mut bytes = self
+            .ctx
+            .alloc_filled(length, 0_u8, "ZIP detection metadata bytes")?;
+        self.source.seek(SeekFrom::Start(start))?;
+        self.source.read_exact(&mut bytes)?;
+        Ok(Cow::Owned(bytes))
+    }
+}
+
+pub(super) struct Directory {
+    /// The directory records with offsets rebased to the image.
+    pub(super) image: Vec<u8>,
+    /// Source offset of the first byte of the archive, which the local-header
+    /// offsets of the directory count from.
+    archive_offset: Option<u64>,
+}
 
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     source: &mut dyn ReadSeek,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<Option<Directory>, CodecError> {
+    at_same_position(source, |source| read_inner(ctx, source))
+}
+
+fn at_same_position<T>(
+    source: &mut dyn ReadSeek,
+    read: impl FnOnce(&mut dyn ReadSeek) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
     let position = source.stream_position()?;
-    let result = read_inner(ctx, source);
+    let result = read(source);
     source.seek(SeekFrom::Start(position))?;
     result
+}
+
+pub(super) fn has_member(
+    ctx: &DecodeContext<'_>,
+    source: &mut dyn ReadSeek,
+    mut matches: impl FnMut(&str, Option<&[u8]>) -> bool,
+) -> Result<bool, CodecError> {
+    at_same_position(source, |source| {
+        let Some(Directory {
+            image,
+            archive_offset: Some(archive_offset),
+        }) = read_inner(ctx, source)?
+        else {
+            return Ok(false);
+        };
+        let mut central = 0;
+        while let Some((header, next)) = central_header_at(&image, central) {
+            let (name, _) = index::declaration_name(&image, central, next)?;
+            let extra = locate::bytes_at(&image, central).get(header.extra());
+            let start = member_start(
+                ctx,
+                source,
+                &header,
+                extra.unwrap_or_default(),
+                archive_offset,
+            )?;
+            if matches(&name, start.as_deref()) {
+                return Ok(true);
+            }
+            central = next;
+        }
+        Ok(false)
+    })
+}
+
+fn member_start(
+    ctx: &DecodeContext<'_>,
+    source: &mut dyn ReadSeek,
+    central: &CentralHeader,
+    extra: &[u8],
+    archive_offset: u64,
+) -> Result<Option<Vec<u8>>, CodecError> {
+    let Some((local, compressed)) = central
+        .extent(extra)
+        .ok()
+        .filter(|_| central.flags & 1 == 0)
+        .and_then(|extent| Some((extent.local.checked_add(archive_offset)?, extent.compressed)))
+    else {
+        return Ok(None);
+    };
+    let mut head = [0_u8; local_header::LEN];
+    let length = read_up_to(source, local, &mut head)?;
+    let Some(data) = LocalHeader::read(&head[..length])
+        .and_then(|header| local.checked_add(u64_from_index(header.len())))
+    else {
+        return Ok(None);
+    };
+    let mut stored = [0_u8; PROBE_BYTES];
+    let cap = usize::try_from(compressed).map_or(PROBE_BYTES, |size| size.min(PROBE_BYTES));
+    let length = read_up_to(source, data, &mut stored[..cap])?;
+    Ok(ZipCompression::of(central.method)
+        .start(ctx, &stored[..length], PROBE_BYTES)?
+        .map(Cow::into_owned))
+}
+
+fn read_up_to(
+    source: &mut dyn ReadSeek,
+    start: u64,
+    output: &mut [u8],
+) -> Result<usize, CodecError> {
+    source.seek(SeekFrom::Start(start))?;
+    let mut filled = 0;
+    while filled < output.len() {
+        match source.read(&mut output[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(filled)
 }
 
 fn read_inner(
     ctx: &DecodeContext<'_>,
     source: &mut dyn ReadSeek,
-) -> Result<Option<Vec<u8>>, CodecError> {
+) -> Result<Option<Directory>, CodecError> {
     let length = source.seek(SeekFrom::End(0))?;
-    let tail_len = usize::try_from(length.min(u64_from_index(FOOTER_WINDOW)))
-        .map_err(|_| CodecError::malformed("ZIP probe tail does not fit memory"))?;
+    let mut bytes = SeekBytes { ctx, source };
+    let tail_len =
+        usize::try_from(length).map_or(FOOTER_WINDOW, |length| length.min(FOOTER_WINDOW));
     let tail_start = length - u64_from_index(tail_len);
-    let tail = read_range(ctx, source, tail_start, tail_len)?;
-    let Some(last_end) = tail.len().checked_sub(end_record::LEN) else {
-        return Ok(None);
+    let (candidates, mut records) = candidates(&bytes.read(tail_start, tail_len)?, tail_start);
+    let directory = sole(&candidates, |candidate| {
+        let Some(claim) = candidate.claim(&mut bytes, &mut records)? else {
+            return Ok(Err(CodecError::malformed("ZIP64 end record is absent")));
+        };
+        let Some(start) = directory_start(&mut bytes, claim.entries, claim.size, claim.end)? else {
+            return Ok(Err(CodecError::malformed("ZIP directory is not framed")));
+        };
+        let image = directory_image(&mut bytes, candidate, start, claim.end)?;
+        match preflight_central_directory(ctx, &image) {
+            Ok(_) => Ok(Ok(Directory {
+                image,
+                archive_offset: start.checked_sub(claim.position),
+            })),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) => Ok(Err(error)),
+        }
+    })?;
+    Ok(match directory {
+        Sole::One(directory) => Some(directory),
+        Sole::Absent(_) | Sole::Ambiguous => None,
+    })
+}
+
+fn directory_image(
+    bytes: &mut SeekBytes<'_, '_, '_>,
+    candidate: &Candidate,
+    start: u64,
+    end: u64,
+) -> Result<Vec<u8>, CodecError> {
+    let offset_in_image = |offset: u64| {
+        usize::try_from(offset - start)
+            .map_err(|_| CodecError::malformed("ZIP probe offset does not fit memory"))
     };
-    let candidates = (0..=last_end)
-        .rev()
-        .filter(|&end| {
-            tail.get(end..end + 4) == Some(b"PK\x05\x06".as_slice())
-                && View::u16_le_at(&tail, end + end_record::COMMENT_LENGTH).is_some_and(|comment| {
-                    end.checked_add(end_record::LEN + usize::from(comment)) == Some(tail.len())
-                })
-        })
-        .collect::<Vec<_>>();
-    let locator_at = |end: usize| {
-        end.checked_sub(zip64_locator::LEN)
-            .filter(|start| tail.get(*start..*start + 4) == Some(b"PK\x06\x07".as_slice()))
+    let end_record = offset_in_image(candidate.end)?;
+    let mut image = bytes
+        .read(start, end_record + end_record::LEN)?
+        .into_owned();
+    let mut put = |at: usize, value: &[u8]| {
+        if let Some(field) = image.get_mut(at..at + value.len()) {
+            field.copy_from_slice(value);
+        }
     };
-    let mut zip64_records = Zip64Records::new(
-        candidates
-            .iter()
-            .filter_map(|&end| locator_at(end))
-            .map(|locator| tail_start + u64_from_index(locator))
-            .collect(),
+    put(
+        end_record + end_record::DIRECTORY_POSITION,
+        &0_u32.to_le_bytes(),
     );
-    for end in candidates {
-        let directory_end = tail_start + u64_from_index(end);
-        let (size, count, directory_end, zip64) = if let Some(locator) = locator_at(end) {
-            let Some(hint) = View::u64_le_at(&tail, locator + zip64_locator::END_RECORD_POSITION)
-            else {
-                continue;
-            };
-            let locator_position = tail_start + u64_from_index(locator);
-            let Some(record) = zip64_records.find(ctx, source, locator_position, hint)? else {
-                continue;
-            };
-            let header = read_range(ctx, source, record, zip64_end::LEN)?;
-            let Some(size) = View::u64_le_at(&header, zip64_end::DIRECTORY_SIZE) else {
-                continue;
-            };
-            let Some(count) = View::u64_le_at(&header, zip64_end::ENTRIES) else {
-                continue;
-            };
-            (size, count, record, Some((record, locator_position)))
-        } else {
-            let Some(size) = View::u32_le_at(&tail, end + end_record::DIRECTORY_SIZE) else {
-                continue;
-            };
-            let Some(count) = View::u16_le_at(&tail, end + end_record::ENTRIES) else {
-                continue;
-            };
-            (u64::from(size), u64::from(count), directory_end, None)
-        };
-        let Some(start) = directory_start(ctx, source, directory_end, size, count)? else {
-            continue;
-        };
-        let selected_end = tail_start + u64_from_index(end + end_record::LEN);
-        let Some(image_len) = selected_end
-            .checked_sub(start)
-            .and_then(|n| usize::try_from(n).ok())
-        else {
-            continue;
-        };
-        let mut image = read_range(ctx, source, start, image_len)?;
-        let end = usize::try_from(tail_start + u64_from_index(end) - start)
-            .map_err(|_| CodecError::malformed("ZIP probe end offset does not fit memory"))?;
-        image[end + end_record::DIRECTORY_POSITION..end + end_record::DIRECTORY_POSITION + 4]
-            .copy_from_slice(&0_u32.to_le_bytes());
-        // An opaque comment can contain signatures. It is not namespace
-        // evidence and must not make the dependency select another footer.
-        image[end + end_record::COMMENT_LENGTH..end + end_record::COMMENT_LENGTH + 2]
-            .copy_from_slice(&0_u16.to_le_bytes());
-        if let Some((record, locator)) = zip64 {
-            let record = usize::try_from(record - start).map_err(|_| {
-                CodecError::malformed("ZIP64 probe record offset does not fit memory")
-            })?;
-            let locator = usize::try_from(locator - start).map_err(|_| {
-                CodecError::malformed("ZIP64 probe locator offset does not fit memory")
-            })?;
-            image[record + zip64_end::DIRECTORY_POSITION
-                ..record + zip64_end::DIRECTORY_POSITION + 8]
-                .copy_from_slice(&0_u64.to_le_bytes());
-            image[locator + zip64_locator::END_RECORD_POSITION
-                ..locator + zip64_locator::END_RECORD_POSITION + 8]
-                .copy_from_slice(&u64_from_index(record).to_le_bytes());
-        }
-        if let Err(error) = preflight_central_directory(ctx, &image) {
-            if matches!(error, CodecError::ResourceLimit(_)) {
-                return Err(error);
-            }
-            continue;
-        }
-        return Ok(Some(image));
+    put(
+        end_record + end_record::COMMENT_LENGTH,
+        &0_u16.to_le_bytes(),
+    );
+    if let Some(locator) = candidate.locator() {
+        put(
+            offset_in_image(end)? + zip64_end::DIRECTORY_POSITION,
+            &0_u64.to_le_bytes(),
+        );
+        put(
+            offset_in_image(locator)? + zip64_locator::END_RECORD_POSITION,
+            &(end - start).to_le_bytes(),
+        );
     }
-    Ok(None)
+    Ok(image)
 }
 
 fn directory_start(
-    ctx: &DecodeContext<'_>,
-    source: &mut dyn ReadSeek,
-    end: u64,
-    size: u64,
+    source: &mut SeekBytes<'_, '_, '_>,
     count: u64,
+    size: u64,
+    end: u64,
 ) -> Result<Option<u64>, CodecError> {
     let Some(start) = end.checked_sub(size) else {
         return Ok(None);
     };
-    if directory_is_framed(ctx, source, start, end, count)? {
+    if directory_is_framed(source, start, end, count)? {
         return Ok(Some(start));
     }
-    // Some directories exclude the following digital signature from their
-    // declared size. Its u16 length bounds the only additional boundary search.
-    let length = usize::try_from(end.min(u64_from_index(digital_signature::LEN + 65_535)))
-        .map_err(|_| CodecError::malformed("ZIP signature window does not fit memory"))?;
-    let window_start = end - u64_from_index(length);
-    let window = read_range(ctx, source, window_start, length)?;
-    if let Some(last) = length.checked_sub(digital_signature::LEN) {
-        for offset in (0..=last).rev() {
-            if window.get(offset..offset + 4) != Some(b"PK\x05\x05".as_slice()) {
-                continue;
-            }
-            if View::u16_le_at(&window, offset + digital_signature::DATA_LENGTH)
-                .and_then(|size| offset.checked_add(digital_signature::LEN + usize::from(size)))
-                != Some(length)
-            {
-                continue;
-            }
-            let entries_end = window_start + u64_from_index(offset);
-            let Some(start) = entries_end.checked_sub(size) else {
-                continue;
-            };
-            if directory_is_framed(ctx, source, start, entries_end, count)? {
-                return Ok(Some(start));
-            }
+    for (start, entries_end) in before_signature(source, size, end)? {
+        if directory_is_framed(source, start, entries_end, count)? {
+            return Ok(Some(start));
         }
     }
     Ok(None)
 }
 
 fn directory_is_framed(
-    ctx: &DecodeContext<'_>,
-    source: &mut dyn ReadSeek,
+    source: &mut SeekBytes<'_, '_, '_>,
     mut position: u64,
     end: u64,
     count: u64,
@@ -186,23 +251,10 @@ fn directory_is_framed(
         if end - position < prefix {
             return Ok(false);
         }
-        let header = read_range(ctx, source, position, central_header::LEN)?;
-        if !header.starts_with(b"PK\x01\x02") {
-            return Ok(false);
-        }
-        let fields = [
-            central_header::NAME_LENGTH,
-            central_header::EXTRA_LENGTH,
-            central_header::COMMENT_LENGTH,
-        ];
-        let mut length = prefix;
-        for field in fields {
-            let Some(value) = View::u16_le_at(&header, field) else {
-                return Ok(false);
-            };
-            length += u64::from(value);
-        }
-        let Some(next) = position.checked_add(length).filter(|next| *next <= end) else {
+        let Some(next) = CentralHeader::read(&source.read(position, central_header::LEN)?)
+            .and_then(|header| position.checked_add(u64_from_index(header.len())))
+            .filter(|next| *next <= end)
+        else {
             return Ok(false);
         };
         position = next;
@@ -213,116 +265,8 @@ fn directory_is_framed(
     if end - position < u64_from_index(digital_signature::LEN) {
         return Ok(false);
     }
-    let header = read_range(ctx, source, position, digital_signature::LEN)?;
-    Ok(header.starts_with(b"PK\x05\x05")
-        && View::u16_le_at(&header, digital_signature::DATA_LENGTH).and_then(|size| {
-            position
-                .checked_add(u64_from_index(digital_signature::LEN))?
-                .checked_add(u64::from(size))
-        }) == Some(end))
-}
-
-/// The ZIP64 end records that end at the locator of a candidate end record.
-///
-/// Every candidate locator lies in the footer window, so all of them are
-/// known before the first lookup. Embedded archives can displace the
-/// locator's relative offset; one backward scan of the source, resumed by
-/// each lookup that needs it, proves the declared record boundary for every
-/// candidate.
-pub(super) struct Zip64Records {
-    locators: HashSet<u64>,
-    found: HashMap<u64, u64>,
-    scan_end: Option<u64>,
-}
-
-impl Zip64Records {
-    pub(super) fn new(locators: HashSet<u64>) -> Self {
-        Self {
-            scan_end: locators.iter().max().copied(),
-            locators,
-            found: HashMap::new(),
-        }
-    }
-
-    /// The record that ends at the locator at `end`: the one at `hint` when
-    /// it declares that end, else the last record before `end` that does.
-    pub(super) fn find(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        source: &mut dyn ReadSeek,
-        end: u64,
-        hint: u64,
-    ) -> Result<Option<u64>, CodecError> {
-        if hint
-            .checked_add(u64_from_index(zip64_end::LEN))
-            .is_some_and(|offset| offset <= end)
-        {
-            let header = read_range(ctx, source, hint, zip64_end::LEN)?;
-            if header.starts_with(b"PK\x06\x06") && declared_end(&header, 0, hint) == Some(end) {
-                return Ok(Some(hint));
-            }
-        }
-        while !self.found.contains_key(&end) {
-            let Some(scan_end) = self.scan_end else {
-                break;
-            };
-            self.scan_window(ctx, source, scan_end)?;
-        }
-        Ok(self.found.get(&end).copied())
-    }
-
-    /// Scan the window ending at `scan_end` backwards, keeping the last
-    /// record before each candidate locator that declares it as its end.
-    fn scan_window(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        source: &mut dyn ReadSeek,
-        scan_end: u64,
-    ) -> Result<(), CodecError> {
-        let start = scan_end - scan_end.min(u64_from_index(FOOTER_WINDOW));
-        let bytes = read_range(
-            ctx,
-            source,
-            start,
-            usize::try_from(scan_end - start)
-                .map_err(|_| CodecError::malformed("ZIP64 probe window does not fit memory"))?,
-        )?;
-        if let Some(last_record) = bytes.len().checked_sub(12) {
-            for offset in (0..=last_record).rev() {
-                if bytes.get(offset..offset + 4) != Some(b"PK\x06\x06".as_slice()) {
-                    continue;
-                }
-                let position = start + u64_from_index(offset);
-                if let Some(end) =
-                    declared_end(&bytes, offset, position).filter(|end| self.locators.contains(end))
-                {
-                    self.found.entry(end).or_insert(position);
-                }
-            }
-        }
-        self.scan_end = (start != 0).then_some(start + 11);
-        Ok(())
-    }
-}
-
-/// The end that the ZIP64 record at `offset` of `bytes`, found at source
-/// position `position`, declares through its size field.
-fn declared_end(bytes: &[u8], offset: usize, position: u64) -> Option<u64> {
-    View::u64_le_at(bytes, offset + zip64_end::RECORD_SIZE)
-        .filter(|size| *size >= u64_from_index(zip64_end::LEN - 12))
-        .and_then(|size| position.checked_add(12)?.checked_add(size))
-}
-
-fn read_range(
-    ctx: &DecodeContext<'_>,
-    source: &mut dyn ReadSeek,
-    start: u64,
-    length: usize,
-) -> Result<Vec<u8>, CodecError> {
-    let mut bytes = ctx.alloc_filled(length, 0_u8, "ZIP detection metadata bytes")?;
-    source.seek(SeekFrom::Start(start))?;
-    source.read_exact(&mut bytes)?;
-    Ok(bytes)
+    let length = directory_signature_len(&source.read(position, digital_signature::LEN)?);
+    Ok(length.and_then(|length| position.checked_add(u64_from_index(length))) == Some(end))
 }
 
 #[cfg(test)]

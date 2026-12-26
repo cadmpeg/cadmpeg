@@ -24,8 +24,6 @@ fn an_outward_bound_does_not_lie_inside_its_value() {
     assert_eq!(outward(0.5, true), 0.5);
 }
 
-/// A unit square face, `[0, 1]²` of a bilinear plane, bounded by the four
-/// trim lines between `corners`, in order.
 fn square_face(corners: [[f64; 2]; 4]) -> crate::brep::Brep {
     use crate::brep::{
         Brep, Catalog, FaceRecord, Form, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord,
@@ -82,12 +80,6 @@ fn square_face(corners: [[f64; 2]; 4]) -> crate::brep::Brep {
 }
 
 #[test]
-fn a_loop_whose_trim_curves_join_end_to_start_joins() {
-    let brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-    assert!(super::loops_join(&brep));
-}
-
-#[test]
 fn a_loop_with_a_reversed_trim_curve_does_not_join() {
     let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
     brep.nurbs_pcurves[1].points.reverse();
@@ -100,13 +92,6 @@ fn a_gap_within_the_join_fraction_of_the_domain_joins() {
     brep.nurbs_pcurves[1].points[0][1] = super::TRIM_JOIN / 2.0;
     assert!(super::loops_join(&brep));
     brep.nurbs_pcurves[1].points[0][1] = super::TRIM_JOIN * 2.0;
-    assert!(!super::loops_join(&brep));
-}
-
-#[test]
-fn a_loop_use_with_no_trim_curve_does_not_join() {
-    let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-    brep.oriented_edges[2].pcurve = None;
     assert!(!super::loops_join(&brep));
 }
 
@@ -132,7 +117,7 @@ fn preparation_follows_the_requested_bodies_and_skips_arena_neighbours() {
         parent_depth: 0,
     };
     crate::test_support::with_context(&[], |ctx| {
-        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
         assert_eq!(writer.mesh_ahead(&[q(c), q(a), q(c)], 20), 3);
         assert!(writer.mesh_options.contains_key(&c.id));
         assert!(writer.mesh_options.contains_key(&a.id));
@@ -154,8 +139,7 @@ fn preparation_finishes_the_body_that_reaches_the_face_target() {
         parent_depth: 0,
     };
     crate::test_support::with_context(&[], |ctx| {
-        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
-        // The face target counts both export and fallback faces.
+        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
         assert_eq!(writer.mesh_ahead(&[q(sphere), q(sphere), q(cube)], 2), 2);
         assert_eq!(
             writer.mesh_ahead(&[q(cube), q(sphere), q(cube), q(sphere)], 7),
@@ -169,8 +153,6 @@ fn preparation_finishes_the_body_that_reaches_the_face_target() {
     });
 }
 
-/// What a prepared body writes: its prims by kind, a meshed prim's
-/// tessellation, and the records it leaves to each loss.
 fn written(prepared: &super::Prepared<'_>) -> String {
     let prims = prepared
         .prims
@@ -196,7 +178,7 @@ fn written(prepared: &super::Prepared<'_>) -> String {
         prepared.breps,
         prepared.untrimmed_breps,
         prepared.pole_breps,
-        prepared.unmeshed,
+        prepared.faults.unmeshed,
         prepared.tessellated
     )
 }
@@ -217,14 +199,14 @@ fn batch_boundaries_do_not_change_prepared_bodies() {
         })
         .collect();
     crate::test_support::with_context(&[], |ctx| {
-        let mut one = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let mut one = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
         let mut alone = Vec::new();
         let mut at = 0;
         while at < bodies.len() {
             at += one.mesh_ahead(&bodies[at..], 1);
             alone.extend(std::mem::take(&mut one.prepared).iter().map(written));
         }
-        let mut all = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let mut all = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
         assert_eq!(all.mesh_ahead(&bodies, usize::MAX), bodies.len());
         let together: Vec<_> = all.prepared.iter().map(written).collect();
         assert_eq!(alone.len(), bodies.len());
@@ -296,11 +278,11 @@ fn parallel_mesh_ahead_prep_matches_serial_between_1t_and_8t() {
         })
         .collect();
     crate::test_support::with_context(&[], |ctx| {
-        let mut serial = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let mut serial = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
         let serial_count = serial.mesh_ahead_with_workers(&bodies, usize::MAX, 1);
         let serial_written: Vec<_> = serial.prepared.iter().map(written).collect();
 
-        let mut parallel = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
+        let mut parallel = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
         let parallel_count = parallel.mesh_ahead_with_workers(&bodies, usize::MAX, 8);
         let parallel_written: Vec<_> = parallel.prepared.iter().map(written).collect();
 

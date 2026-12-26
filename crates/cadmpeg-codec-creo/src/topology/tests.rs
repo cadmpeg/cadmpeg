@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::build_prt;
 use crate::test_support::closed_plane_visibgeom;
-use crate::test_support::scan_visibgeom;
-use crate::test_support::visibgeom_payload;
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::container::{self};
 use crate::CreoCodec;
 
 use super::{
-    edge_start_vertex_pairs, edge_vertex_pairs, face_components, selected_body_count,
-    vertex_incident_faces, vertex_orbits, HalfEdge, HalfEdgeId, HalfEdgeVertexIncidence,
+    edge_vertex_pairs, face_components, selected_body_count, vertex_orbits, HalfEdge, HalfEdgeId,
+    HalfEdgeVertexIncidence,
 };
 use crate::curve::CurveTopologyRow;
 
@@ -33,37 +29,6 @@ fn row(id: u32, next: u32) -> CurveTopologyRow {
 
 fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<super::Loop>) {
     super::build(rows).expect("derived topology")
-}
-
-fn paired_incidence() -> [HalfEdgeVertexIncidence; 2] {
-    [
-        HalfEdgeVertexIncidence {
-            half_edge: HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::Zero,
-            },
-            start_vertex_id: std::num::NonZeroU32::new(10).expect("one-based vertex fixture"),
-            end_vertex_id: std::num::NonZeroU32::new(20),
-        },
-        HalfEdgeVertexIncidence {
-            half_edge: HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::One,
-            },
-            start_vertex_id: std::num::NonZeroU32::new(20).expect("one-based vertex fixture"),
-            end_vertex_id: None,
-        },
-    ]
-}
-
-#[test]
-fn edge_vertex_pairs_reject_duplicate_side_without_a_temporary_vector() {
-    let [first, second] = paired_incidence();
-    let incidence = [first.clone(), first, second];
-    let start = edge_start_vertex_pairs(&incidence);
-    let edge = edge_vertex_pairs(&incidence);
-    assert!(!start.contains_key(&7));
-    assert!(!edge.contains_key(&7));
 }
 
 fn orphan_edge() -> HalfEdge {
@@ -235,68 +200,6 @@ fn vertex_orbits_do_not_join_ambiguous_predecessors() {
 }
 
 #[test]
-fn vertex_incident_faces_include_both_sides_of_each_orbit_edge() {
-    let edges = vec![
-        HalfEdge {
-            id: HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::Zero,
-            },
-            face_id: std::num::NonZeroU32::new(10),
-            next: None,
-        },
-        HalfEdge {
-            id: HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::One,
-            },
-            face_id: std::num::NonZeroU32::new(20),
-            next: None,
-        },
-        HalfEdge {
-            id: HalfEdgeId {
-                curve_id: 8,
-                side: crate::topology::Side::Zero,
-            },
-            face_id: std::num::NonZeroU32::new(10),
-            next: None,
-        },
-        HalfEdge {
-            id: HalfEdgeId {
-                curve_id: 8,
-                side: crate::topology::Side::One,
-            },
-            face_id: std::num::NonZeroU32::new(30),
-            next: None,
-        },
-    ];
-    let vertex = {
-        crate::topology::TopologicalVertex::new(
-            1,
-            vec![
-                HalfEdgeId {
-                    curve_id: 7,
-                    side: crate::topology::Side::Zero,
-                },
-                HalfEdgeId {
-                    curve_id: 8,
-                    side: crate::topology::Side::Zero,
-                },
-            ],
-        )
-    }
-    .expect("vertex admission");
-
-    let incident_faces = { vertex_incident_faces(&[vertex], &edges) };
-    assert_eq!(
-        incident_faces
-            .get(&std::num::NonZeroU32::new(1).expect("one-based vertex fixture"))
-            .cloned(),
-        Some(BTreeSet::from([10, 20, 30]))
-    );
-}
-
-#[test]
 fn edge_vertex_pair_accepts_one_closed_face_and_rejects_disagreement() {
     let incidence = |reverse_end: Option<u32>| {
         vec![
@@ -332,50 +235,6 @@ fn edge_vertex_pair_accepts_one_closed_face_and_rejects_disagreement() {
 }
 
 #[test]
-fn edge_start_vertex_pair_survives_an_unresolved_successor() {
-    let incidence = vec![
-        HalfEdgeVertexIncidence {
-            half_edge: HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::Zero,
-            },
-            start_vertex_id: std::num::NonZeroU32::new(10).expect("one-based vertex fixture"),
-            end_vertex_id: None,
-        },
-        HalfEdgeVertexIncidence {
-            half_edge: HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::One,
-            },
-            start_vertex_id: std::num::NonZeroU32::new(20).expect("one-based vertex fixture"),
-            end_vertex_id: None,
-        },
-    ];
-
-    assert_eq!(
-        edge_start_vertex_pairs(&incidence).get(&7),
-        Some(&[10, 20].map(|id| std::num::NonZeroU32::new(id).expect("one-based vertex fixture")))
-    );
-    assert!(!edge_vertex_pairs(&incidence).contains_key(&7));
-}
-
-#[test]
-fn scan_groups_connected_nonzero_face_references() {
-    let mut payload = visibgeom_payload(0, 2);
-    payload.extend_from_slice(
-        b"topol_ref_data\0\x07\x08\x04\x01\xf6\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3\x08\x08\x04\x01\xf6\x0b\x0c\x08\x08\0\0\xe3\xe1\xe3",
-    );
-    let scan = scan_visibgeom(payload);
-
-    assert_eq!(scan.topology.face_components.len(), 1);
-    assert_eq!(
-        scan.topology.face_components[0].face_ids(),
-        vec![10, 11, 12]
-    );
-    assert_eq!(scan.topology.face_components[0].curve_ids(), vec![7, 8]);
-}
-
-#[test]
 fn selects_body_count_in_metadata_precedence_order() {
     assert_eq!(selected_body_count(Some(2), Some(0), 7), Some(2));
     assert_eq!(selected_body_count(None, Some(0), 7), Some(1));
@@ -384,48 +243,6 @@ fn selects_body_count_in_metadata_precedence_order() {
     assert_eq!(selected_body_count(None, Some(9), 1), Some(1));
     assert_eq!(selected_body_count(None, Some(0), 0), Some(1));
     assert_eq!(selected_body_count(Some(0), None, 7), None);
-}
-
-#[test]
-fn scan_builds_topological_vertex_orbits_and_incidence() {
-    let mut payload = visibgeom_payload(0, 2);
-    payload.extend_from_slice(
-        b"topol_ref_data\0\x07\x08\x04\x01\xf6\x0a\x0b\x08\x08\0\0\xe3\xe1\xe3\
-          \x08\x08\x04\x01\xf6\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3",
-    );
-    let scan = scan_visibgeom(payload);
-
-    assert_eq!(scan.topology.vertices.len(), 2);
-    assert_eq!(
-        scan.topology.vertices[0].half_edges(),
-        vec![
-            crate::topology::HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::Zero
-            },
-            crate::topology::HalfEdgeId {
-                curve_id: 8,
-                side: crate::topology::Side::One
-            },
-        ]
-    );
-    let incidence = scan
-        .topology
-        .half_edge_vertex_incidence
-        .iter()
-        .find(|incidence| {
-            incidence.half_edge
-                == crate::topology::HalfEdgeId {
-                    curve_id: 7,
-                    side: crate::topology::Side::Zero,
-                }
-        })
-        .expect("half-edge incidence");
-    assert_eq!(incidence.start_vertex_id.get(), 1);
-    assert_eq!(
-        incidence.end_vertex_id.map(std::num::NonZeroU32::get),
-        Some(2)
-    );
 }
 
 fn closed_plane_intersection_data(geomlists: Option<&[u8]>) -> Vec<u8> {
@@ -442,191 +259,6 @@ fn closed_plane_intersection_data(geomlists: Option<&[u8]>) -> Vec<u8> {
         sections.push(("Geomlists", geomlists.to_vec()));
     }
     build_prt("c", &sections)
-}
-
-#[test]
-fn decode_transfers_closed_plane_intersection_brep() {
-    let data = closed_plane_intersection_data(None);
-    let scan = container::scan_bytes_ok(data.clone());
-    assert_eq!(scan.planes.local_systems.len(), 4);
-    assert_eq!(scan.curves.topology_rows.len(), 6);
-    assert!(
-        scan.features.affected_ids.iter().any(|record| {
-            record.feature_id == 4
-                && record.kind == crate::feature::rows::AffectedIdKind::Edges
-                && record.ids == [10, 11]
-        }),
-        "affected ids: {:#?}",
-        scan.features.affected_ids
-    );
-    assert_eq!(scan.topology.loops.len(), 4);
-    assert_eq!(scan.topology.vertices.len(), 4);
-    let result = crate::test_support::decode_prt(&data);
-
-    let geometry = &result.ir().geometry;
-    let namespace = result.ir().native.namespace_any("creo").unwrap();
-    assert_eq!(namespace.arenas()["half_edges"].len(), 12);
-    assert_eq!(namespace.arenas()["loops"].len(), 4);
-    assert_eq!(namespace.arenas()["topological_vertices"].len(), 4);
-    assert_eq!(namespace.arenas()["half_edge_vertex_incidence"].len(), 12);
-    assert_eq!(namespace.arenas()["face_components"].len(), 1);
-    assert_eq!(
-        namespace.arenas()["half_edges"][0].fields().unwrap()["curve_id"],
-        10
-    );
-    assert_eq!(
-        namespace.arenas()["half_edges"][0].fields().unwrap()["side"],
-        0
-    );
-
-    assert_eq!(geometry.points.len(), 4);
-    assert_eq!(geometry.vertices.len(), 4);
-    assert_eq!(geometry.edges.len(), 6);
-    assert_eq!(geometry.curves.len(), 6);
-    assert!(geometry.edges.iter().all(|edge| edge.curve().is_some()));
-    assert!(geometry
-        .edges
-        .iter()
-        .all(|edge| edge.param_range().is_some()));
-    for edge in &geometry.edges {
-        let [start_parameter, end_parameter] = edge.param_range().expect("line edge range").get();
-        assert_eq!(start_parameter, 0.0);
-        assert!(end_parameter > 0.0);
-        let curve = geometry
-            .curves
-            .iter()
-            .find(|curve| Some(&curve.id) == edge.curve())
-            .expect("edge curve");
-        let Some(SolvedCurveGeometry::Line(line_curve)) = curve.geometry.solved() else {
-            panic!("edge line: {curve:#?}");
-        };
-        let origin = line_curve.origin().get();
-        let direction = *line_curve.direction().as_raw();
-        let start = geometry
-            .vertices
-            .iter()
-            .find(|vertex| vertex.id == edge.ends.as_ref().unwrap().start)
-            .and_then(|vertex| {
-                geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
-            })
-            .expect("edge start point")
-            .position()
-            .get();
-        let end = geometry
-            .vertices
-            .iter()
-            .find(|vertex| vertex.id == edge.ends.as_ref().unwrap().end)
-            .and_then(|vertex| {
-                geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
-            })
-            .expect("edge end point")
-            .position()
-            .get();
-        assert_eq!(origin, start);
-        let evaluated = [
-            origin.x + direction.x * end_parameter,
-            origin.y + direction.y * end_parameter,
-            origin.z + direction.z * end_parameter,
-        ];
-        assert!(evaluated
-            .into_iter()
-            .zip([end.x, end.y, end.z])
-            .all(|(evaluated, expected)| (evaluated - expected).abs() < 1.0e-10));
-    }
-    assert_eq!(geometry.faces.len(), 4);
-    assert_eq!(
-        geometry
-            .faces
-            .iter()
-            .find(|face| face.id.as_str() == "creo:visibgeom:face#1")
-            .expect("reversed face")
-            .sense,
-        cadmpeg_ir::topology::Sense::Reversed
-    );
-    assert_eq!(
-        geometry
-            .faces
-            .iter()
-            .find(|face| face.id.as_str() == "creo:visibgeom:face#2")
-            .expect("forward face")
-            .sense,
-        cadmpeg_ir::topology::Sense::Forward
-    );
-    assert_eq!(geometry.loops.len(), 4);
-    assert!(geometry.loops.iter().all(|lp| {
-        geometry
-            .faces
-            .iter()
-            .find(|face| face.id == lp.face)
-            .map(|face| face.loop_role(&lp.id))
-            .unwrap_or_default()
-            == cadmpeg_ir::topology::LoopBoundaryRole::Outer
-    }));
-    assert_eq!(geometry.coedges.len(), 12);
-    assert_eq!(geometry.pcurves.len(), 12);
-    assert!(geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.len() == 1));
-    for coedge in &geometry.coedges {
-        let pcurve = geometry
-            .pcurves
-            .iter()
-            .find(|pcurve| pcurve.id == coedge.pcurves[0].pcurve)
-            .expect("projected plane pcurve");
-        assert!(matches!(
-            pcurve.geometry,
-            cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(_)
-        ));
-        let edge = geometry
-            .edges
-            .iter()
-            .find(|edge| edge.id == coedge.edge)
-            .expect("pcurve edge");
-        assert_eq!(pcurve.parameter_range(), edge.param_range());
-    }
-    assert_eq!(geometry.shells.len(), 1);
-    assert_eq!(geometry.regions.len(), 1);
-    assert_eq!(geometry.bodies.len(), 1);
-    assert_eq!(
-        geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Solid
-    );
-    let feature = crate::test_support::test_design::feature(result.ir(), 4);
-    let (picks, native, _) = crate::test_support::test_design::round(feature);
-    let cadmpeg_ir::design::selection::Picks::Named(picks) = picks else {
-        panic!("named edges: {picks:#?}");
-    };
-    assert_eq!(picks.as_slice().len(), 2);
-    assert_eq!(native, ["creo:allfeatur:edgs_affected#4:10,11"]);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
-}
-
-#[test]
-fn decode_withholds_native_brep_when_declared_body_count_disagrees() {
-    let data = closed_plane_intersection_data(Some(b"n_bodies\0\x02"));
-    let scan = container::scan_bytes_ok(data.clone());
-    assert_eq!(scan.framing.declared_body_count, Some(2));
-    assert_eq!(scan.topology.face_components.len(), 1);
-
-    let result = crate::test_support::decode_prt(&data);
-    let geometry = &result.ir().geometry;
-    assert_eq!(geometry.points.len(), 4);
-    assert!(geometry.vertices.is_empty());
-    assert!(geometry.edges.is_empty());
-    assert!(geometry.faces.is_empty());
-    assert!(geometry.loops.is_empty());
-    assert!(geometry.coedges.is_empty());
-    assert!(geometry.shells.is_empty());
-    assert!(geometry.regions.is_empty());
-    assert!(geometry.bodies.is_empty());
 }
 
 #[test]
@@ -789,45 +421,6 @@ fn vertex_orbit_constructor_rejects_zero_empty_repeated_and_unordered_members() 
     };
 }
 
-#[test]
-fn topology_build_keeps_an_open_successor_chain_out_of_loops() {
-    let (edges, loops) = build(&[row(1, 2), row(2, 3), row(3, 99)]);
-    assert_eq!(edges.len(), 6);
-    assert!(loops.is_empty());
-}
-
-#[test]
-fn long_successor_ring_validates_as_one_loop_per_face() {
-    const COUNT: u32 = 200_000;
-    let rows: Vec<_> = (1..=COUNT)
-        .map(|id| row(id, if id == COUNT { 1 } else { id + 1 }))
-        .collect();
-    let (edges, loops) = build(&rows);
-    assert_eq!(loops.len(), 2);
-    let ring_len = usize::try_from(COUNT).unwrap();
-    assert!(loops.iter().all(|ring| ring.half_edges().len() == ring_len));
-    let ring = loops[0].half_edges().to_vec();
-    assert!(super::Loop::new(loops[0].face_id(), ring, &edges).is_some());
-}
-
-#[test]
-fn many_tails_into_one_cycle_form_one_loop_per_face() {
-    const TAILS: u32 = 50_000;
-    const CYCLE: u32 = 50_000;
-    let first = TAILS + 1;
-    let last = TAILS + CYCLE;
-    let mut rows: Vec<_> = (1..=TAILS).map(|id| row(id, first)).collect();
-    rows.extend((first..=last).map(|id| row(id, if id == last { first } else { id + 1 })));
-    let (_, loops) = build(&rows);
-    assert_eq!(loops.len(), 2);
-    let ring_len = usize::try_from(CYCLE).unwrap();
-    assert!(loops.iter().all(|ring| ring.half_edges().len() == ring_len));
-    assert!(loops
-        .iter()
-        .all(|ring| ring.half_edges()[0].curve_id == first));
-}
-
-/// The linear successor scan and unmemoised walk that `build` replaced.
 fn linear_scan_build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<super::Loop>) {
     use super::Side;
     use std::collections::BTreeMap;

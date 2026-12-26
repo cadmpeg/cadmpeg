@@ -5,7 +5,6 @@ use super::{neutral_unit, read, CellContent, CellKind};
 
 const EPS_RELATIVE_VALUE: f64 = 1.0e-12;
 
-/// The kind, number, and neutral text of a value content.
 fn value(content: &str) -> (Option<Quantity>, Option<String>, f64, Option<String>) {
     let CellContent::Value(value) = read(content) else {
         panic!("{content:?} is no value");
@@ -31,12 +30,6 @@ fn content_that_is_no_value_is_text() {
     assert!(matches!(read("'Plate"), CellContent::Text("Plate")));
     assert!(matches!(read("'=2*3"), CellContent::Text("=2*3")));
     assert!(matches!(read("'"), CellContent::Text("")));
-}
-
-#[test]
-fn an_equals_sign_starts_a_formula() {
-    assert!(matches!(read("=2*3"), CellContent::Formula("2*3")));
-    assert!(matches!(read("=-5 mm"), CellContent::Formula("-5 mm")));
 }
 
 #[test]

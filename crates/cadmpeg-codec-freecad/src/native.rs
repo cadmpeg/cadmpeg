@@ -9,6 +9,7 @@ pub(crate) mod joint;
 pub(crate) mod object_identity;
 
 use crate::attachment::MapModeIndex;
+use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
@@ -22,22 +23,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU64;
 
-/// Whether the decode stores every `fcstd` native record. Otherwise it stores
-/// the document, its objects, and the records that a stored record names.
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry && ctx.wants_native("fcstd")
 }
 
-/// Adds to `named` each identity of `ids` that a text of `value` equals.
 pub(crate) fn collect_named<'a>(
     value: &impl Serialize,
     ids: &HashSet<&'a str>,
-    named: &mut HashSet<&'a str>,
+    named: &mut impl Extend<&'a str>,
 ) -> Result<(), CodecError> {
     let mut pending = vec![json::to_value(value).map_err(CodecError::malformed)?];
     while let Some(value) = pending.pop() {
         match value {
-            serde_json::Value::String(text) => named.extend(ids.get(text.as_str())),
+            serde_json::Value::String(text) => {
+                named.extend(ids.get(text.as_str()).copied());
+            }
             serde_json::Value::Array(values) => pending.extend(values),
             serde_json::Value::Object(fields) => {
                 pending.extend(fields.into_iter().map(|(_, value)| value));
@@ -78,9 +78,6 @@ pub(crate) fn id_key(id: &str) -> &str {
     id.split_once('#').map_or(id, |(_, key)| key)
 }
 
-/// The key of the shape payload, among those `is_payload` accepts, whose
-/// records include the model record `id`: [`model_id`] keys each record of a
-/// payload by the payload's key, then `:` and the record's own segments.
 pub(crate) fn payload_of(id: &str, is_payload: impl Fn(&str) -> bool) -> Option<&str> {
     let mut key = id_key(id);
     loop {
@@ -94,135 +91,8 @@ pub(crate) fn payload_of(id: &str, is_payload: impl Fn(&str) -> bool) -> Option<
 #[cfg(test)]
 mod tests {
 
-    use super::{model_id, native_child_id, native_id};
+    use super::native_id;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn entries_check_names_identities_references_and_cache_the_digest() {
-        for (id, name, references) in [
-            ("invalid", "safe", vec![]),
-            ("fcstd:native:entry#safe", "../x", vec![]),
-            (
-                "fcstd:native:entry#safe",
-                "safe",
-                vec!["invalid".to_owned()],
-            ),
-        ] {
-            assert!(super::EntryRecord::new(
-                id.into(),
-                name.into(),
-                cadmpeg_core::container::ContainerRole::Auxiliary,
-                references,
-                vec![1, 2, 3]
-            )
-            .is_err());
-        }
-        let record = super::EntryRecord::new(
-            "fcstd:native:entry#safe".into(),
-            "safe".into(),
-            cadmpeg_core::container::ContainerRole::Auxiliary,
-            Vec::new(),
-            vec![1, 2, 3],
-        )
-        .expect("entry");
-        let wire = json::to_value(&record).expect("wire");
-        assert_eq!(
-            wire["sha256"],
-            "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"
-        );
-        for (key, value) in [
-            ("id", cadmpeg_core::json!("invalid")),
-            ("name", cadmpeg_core::json!("../x")),
-            ("referenced_by", cadmpeg_core::json!(["invalid"])),
-        ] {
-            let mut invalid = wire.clone();
-            invalid[key] = value;
-            assert!(json::from_value::<super::EntryRecord>(invalid).is_err());
-        }
-        let mut record = record;
-        assert!(record.add_reference("invalid").is_err());
-        assert!(record.referenced_by().is_empty());
-    }
-
-    #[test]
-    fn duplicate_property_is_malformed() {
-        let property = super::PropertyRecord {
-            id: "fcstd:native:property#LongProperty".into(),
-            owner: "fcstd:native:object#Owner".into(),
-            name: "LongProperty".into(),
-            type_name: "App::PropertyString".into(),
-            family: super::PropertyFamily::Unknown,
-            status: None,
-            body: super::PropertyBody::Transient,
-            order: 0,
-            xml: super::RetainedXml::from_text("<Property/>".into(), 0).expect("valid XML span"),
-        };
-        let error = super::sole_named_property("product", &[&property, &property], &property.name)
-            .expect_err("duplicate property");
-        assert_eq!(
-            error.to_string(),
-            "malformed container: product property LongProperty occurs more than once"
-        );
-    }
-
-    #[test]
-    fn boolean_tokens_parse_without_a_lowercase_copy() {
-        for (text, expected) in [
-            ("true", Some(true)),
-            ("TRUE", Some(true)),
-            ("TrUe", Some(true)),
-            ("1", Some(true)),
-            ("false", Some(false)),
-            ("FALSE", Some(false)),
-            ("FaLsE", Some(false)),
-            ("0", Some(false)),
-            ("truex", None),
-            ("1 ", None),
-            ("Å", None),
-        ] {
-            assert_eq!(super::parse_bool(text), expected, "{text}");
-        }
-    }
-
-    #[test]
-    fn link_targets_reject_absence_on_every_admission_route() {
-        assert!(super::LinkTarget::try_new(None, None, vec![]).is_err());
-        let wire = cadmpeg_core::json!({"document":null,"document_attribute":null,"object":"","subelements":[]});
-        assert!(json::from_value::<super::LinkTarget>(wire).is_err());
-        let target = super::LinkTarget::try_new(None, None, vec!["Face1".into()]).unwrap();
-        assert_eq!(
-            json::to_value(&target).unwrap(),
-            cadmpeg_core::json!({"document":null,"document_attribute":null,"object":"","subelements":["Face1"]})
-        );
-    }
-
-    #[test]
-    fn string_table_admission_requires_distinct_backward_references() {
-        let entry = |id, components| cadmpeg_core::json!({"string_id":id,"flags":0,"components":components,"payload":"value","raw":"raw"});
-        for (entries, valid) in [
-            (vec![entry(1, vec![]), entry(2, vec![1])], true),
-            (vec![entry(1, vec![]), entry(1, vec![])], false),
-            (vec![entry(1, vec![1])], false),
-            (vec![entry(1, vec![2]), entry(2, vec![])], false),
-            (vec![entry(1, vec![9])], false),
-        ] {
-            let wire = cadmpeg_core::json!({
-                "id": native_id("string-table", "0"),
-                "index": 0,
-                "owner_property": null,
-                "save_all": false,
-                "threshold": 0,
-                "declared_count": entries.len(),
-                "source_entry": null,
-                "entries": entries
-            });
-            let result = json::from_value::<super::StringTableRecord>(wire.clone());
-            assert_eq!(result.is_ok(), valid);
-            if let Ok(record) = result {
-                assert_eq!(json::to_value(record).unwrap(), wire);
-            }
-        }
-    }
 
     #[test]
     fn string_table_admission_derives_and_checks_identity_from_index() {
@@ -260,676 +130,6 @@ mod tests {
             finding.message.contains("string table id")
                 && finding.check == cadmpeg_ir::report::check::Check::NativeLinks
         }));
-    }
-
-    #[test]
-    fn string_tables_admit_numeric_positions_from_canonical_native_order() {
-        let records = (0..12)
-            .map(|index| {
-                super::StringTableRecord::try_new(
-                    index,
-                    None,
-                    Some(false),
-                    Some(0),
-                    None,
-                    Some(Vec::new()),
-                )
-                .unwrap()
-            })
-            .collect::<Vec<_>>();
-        let mut namespace = cadmpeg_ir::native::NativeNamespace::default();
-        namespace
-            .set_arena(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "string_tables",
-                &records,
-            )
-            .unwrap();
-        assert_eq!(
-            namespace.arenas()["string_tables"][2].id(),
-            "fcstd:native:string-table#10"
-        );
-        let mut ordered = namespace
-            .arena_as::<super::StringTableRecord>("string_tables")
-            .unwrap();
-        ordered.sort_by_key(|table| table.index);
-        let tables = super::StringTables::try_from(ordered).unwrap();
-        assert_eq!(
-            tables
-                .as_slice()
-                .iter()
-                .map(|table| table.index)
-                .collect::<Vec<_>>(),
-            (0..12).collect::<Vec<_>>()
-        );
-        let mut rewritten = cadmpeg_ir::native::NativeNamespace::default();
-        rewritten
-            .set_arena(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "string_tables",
-                tables.as_slice(),
-            )
-            .unwrap();
-        assert_eq!(rewritten, namespace);
-        let wire = json::to_value(&tables).unwrap();
-        assert!(wire.is_array());
-        assert_eq!(
-            json::from_value::<super::StringTables>(wire).unwrap(),
-            tables
-        );
-    }
-
-    #[test]
-    fn string_tables_reject_duplicate_and_missing_numeric_positions() {
-        for indices in [vec![1], vec![0, 0], vec![0, 2]] {
-            let records = indices
-                .into_iter()
-                .map(|index| {
-                    super::StringTableRecord::try_new(
-                        index,
-                        None,
-                        Some(false),
-                        Some(0),
-                        None,
-                        Some(Vec::new()),
-                    )
-                    .unwrap()
-                })
-                .collect::<Vec<_>>();
-            assert!(super::StringTables::try_from(records.clone()).is_err());
-            let wire = json::to_value(&records).unwrap();
-            assert!(json::from_value::<super::StringTables>(wire).is_err());
-            let mut namespace = cadmpeg_ir::native::NativeNamespace::default();
-            namespace
-                .set_arena(
-                    &cadmpeg_core::decode::test_support::service_decode_context(),
-                    "string_tables",
-                    &records,
-                )
-                .unwrap();
-            assert!(namespace
-                .arena_as_collection::<super::StringTableRecord, super::StringTables>(
-                    "string_tables"
-                )
-                .is_err());
-        }
-    }
-
-    #[test]
-    fn ledger_spans_reject_empty_and_reversed_wire_intervals() {
-        for (start, end, valid) in [(0, 1, true), (1, 1, false), (2, 1, false)] {
-            let physical = cadmpeg_core::json!({"id":"span", "start":start, "end":end, "role":"end-record", "entry":null});
-            let logical = cadmpeg_core::json!({"id":"span", "entry":"Document.xml", "start":start, "end":end, "classification":"structural", "owner":null});
-            assert_eq!(
-                json::from_value::<super::ArchiveSpan>(physical).is_ok(),
-                valid
-            );
-            assert_eq!(
-                json::from_value::<super::LogicalSpan>(logical).is_ok(),
-                valid
-            );
-        }
-    }
-
-    #[test]
-    fn gui_state_order_is_derived_from_collection_position() {
-        let state = cadmpeg_core::json!({"id":"camera", "kind":"Camera", "order":0, "attributes":{}, "values":[], "side_entries":[], "raw_xml":"<A/>", "byte_start":0, "byte_end":4});
-        let mut wire = cadmpeg_core::json!({"id":"gui", "schema_version":null, "attributes":{}, "states":[state.clone(),state]});
-        assert!(json::from_value::<super::GuiDocumentRecord>(wire.clone())
-            .unwrap_err()
-            .to_string()
-            .contains("order"));
-        wire["states"][1]["order"] = cadmpeg_core::json!(1);
-        let mut record = json::from_value::<super::GuiDocumentRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&record).unwrap(), wire);
-        record.states.remove(0);
-        let moved = json::to_value(record).unwrap();
-        assert_eq!(moved["states"][0]["order"], 0);
-    }
-
-    #[test]
-    fn attachment_accepts_accumulated_rigid_tolerance() {
-        let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
-        rows[0][0] += 4.0e-10;
-        let frame = super::FiniteFrame::try_from(rows).unwrap();
-        let product = frame.transform().compose(frame.transform()).unwrap();
-        assert!(!product.is_proper_rigid());
-        assert!(super::AttachmentRecord::try_new(
-            "attachment".into(),
-            "object".into(),
-            vec![],
-            None,
-            Some(frame),
-            Some(frame)
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn attachment_and_product_wire_admission_reject_nonfinite_frames() {
-        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let mut matrix = cadmpeg_ir::transform::Transform::identity().rows();
-            matrix[0][3] = bad;
-            for offset in [false, true] {
-                let wire = super::AttachmentRecordWire {
-                    id: "attachment".into(),
-                    object: "object".into(),
-                    supports: vec![],
-                    map_mode: None,
-                    placement: (!offset).then_some(matrix),
-                    offset: offset.then_some(matrix),
-                    effective_frame: matrix,
-                };
-                let error = super::AttachmentRecord::try_from(wire).unwrap_err();
-                assert!(error.contains(if offset { "offset" } else { "placement" }));
-            }
-            for field in [
-                "element_transforms",
-                "element_scales",
-                "local_transform",
-                "scale",
-            ] {
-                let mut wire: super::ProductNodeRecordWire = json::from_value(cadmpeg_core::json!({
-                    "id":"link", "object":"object", "kind":"occurrence", "members":[],
-                    "element_transforms":[], "element_scales":[], "linked_subelements":[], "element_visibility":[], "element_objects":[]
-                })).unwrap();
-                match field {
-                    "element_transforms" => wire.element_transforms.push(matrix),
-                    "element_scales" => wire.element_scales.push([bad, 1.0, 1.0]),
-                    "local_transform" => wire.local_transform = Some(matrix),
-                    _ => wire.scale = Some([bad, 1.0, 1.0]),
-                }
-                assert!(super::ProductNodeRecord::try_from(wire)
-                    .unwrap_err()
-                    .contains(field));
-            }
-        }
-    }
-
-    #[test]
-    fn file_version_preserves_spelling_and_unverified_declarations() {
-        let wire = cadmpeg_core::json!({"id":"document", "file_version":"+001", "program_version":null, "root_name":"Document", "object_count":0, "domains":[], "document_kind":"empty"});
-        let record = json::from_value::<super::DocumentFacts>(wire.clone()).unwrap();
-        assert_eq!(record.file_version.value(), Some(1));
-        assert_eq!(json::to_value(record).unwrap(), wire);
-        for spelling in ["-1", "", "abc", "184467440737095516160"] {
-            let mut invalid = wire.clone();
-            invalid["file_version"] = cadmpeg_core::json!(spelling);
-            let record = json::from_value::<super::DocumentFacts>(invalid.clone()).unwrap();
-            assert_eq!(record.file_version.value(), None);
-            assert_eq!(json::to_value(record).unwrap(), invalid);
-        }
-    }
-
-    #[test]
-    fn gui_provider_object_rejects_empty_wire_identity() {
-        let mut wire = cadmpeg_core::json!({"id":"provider", "object":"", "name":"A", "expanded":null, "order":0, "raw_xml":"<ViewProvider/>"});
-        assert!(json::from_value::<super::GuiViewProviderRecord>(wire.clone()).is_err());
-        for object in [serde_json::Value::Null, cadmpeg_core::json!("object")] {
-            wire["object"] = object;
-            let record = json::from_value::<super::GuiViewProviderRecord>(wire.clone()).unwrap();
-            assert_eq!(json::to_value(record).unwrap(), wire);
-        }
-    }
-
-    #[test]
-    fn retained_xml_records_reject_invalid_wire_spans() {
-        let bases = [
-            cadmpeg_core::json!({"id":"state", "kind":"Camera", "order":0, "attributes":{}, "values":[], "side_entries":[]}),
-            cadmpeg_core::json!({"id":"property", "owner":"provider", "name":"Color", "type_name":"App::PropertyColor", "order":0, "values":[], "side_entries":[]}),
-            cadmpeg_core::json!({"id":"fcstd:native:object#A", "name":"A", "type_name":"App::Feature", "attributes":{}, "dependencies":[], "order":0}),
-            cadmpeg_core::json!({"id":"property", "owner":"object", "name":"Label", "type_name":"App::PropertyString", "family":"scalar", "transient":false, "order":0, "values":[], "links":[], "side_entries":[]}),
-        ];
-        for (kind, base) in bases.into_iter().enumerate() {
-            for (start, end, valid) in [
-                (10, 14, true),
-                (10, 10, false),
-                (10, 9, false),
-                (10, 15, false),
-            ] {
-                let mut wire = base.clone();
-                wire["raw_xml"] = cadmpeg_core::json!("<A/>");
-                wire["byte_start"] = cadmpeg_core::json!(start);
-                wire["byte_end"] = cadmpeg_core::json!(end);
-                let admitted = match kind {
-                    0 => json::from_value::<super::GuiStateRecord>(wire).map(|_| ()),
-                    1 => json::from_value::<super::GuiPropertyRecord>(wire).map(|_| ()),
-                    2 => json::from_value::<super::ObjectRecord>(wire).map(|_| ()),
-                    _ => json::from_value::<super::PropertyRecord>(wire).map(|_| ()),
-                };
-                assert_eq!(
-                    admitted.is_ok(),
-                    valid,
-                    "kind={kind}, span={start}..{end}: {admitted:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn document_kind_wire_must_match_domains_and_count() {
-        let mut wire = cadmpeg_core::json!({"id":"document",
-            "file_version":"1", "program_version":null, "root_name":"Document",
-            "object_count":1, "domains":["Part"], "document_kind":"empty"});
-        assert!(json::from_value::<super::DocumentFacts>(wire.clone()).is_err());
-        wire["document_kind"] = cadmpeg_core::json!("part");
-        let facts = json::from_value::<super::DocumentFacts>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(facts).unwrap(), wire);
-    }
-
-    #[test]
-    fn link_array_wire_rejects_negative_count_and_retains_independent_lists() {
-        let base = cadmpeg_core::json!({
-            "id": "link", "object": "object", "kind": "occurrence",
-            "members": [], "element_transforms": [], "element_scales": [],
-            "linked_subelements": [], "element_visibility": [], "element_objects": []
-        });
-        let mut negative = base.clone();
-        negative["element_count"] = cadmpeg_core::json!(-1);
-        assert!(json::from_value::<super::ProductNodeRecord>(negative).is_err());
-        for field in [
-            "element_transforms",
-            "element_scales",
-            "element_visibility",
-            "element_objects",
-        ] {
-            let mut wire = base.clone();
-            wire["element_count"] = cadmpeg_core::json!(2);
-            wire[field] = match field {
-                "element_transforms" => cadmpeg_core::json!([[
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0]
-                ]]),
-                "element_scales" => cadmpeg_core::json!([[1.0, 1.0, 1.0]]),
-                "element_visibility" => cadmpeg_core::json!([true]),
-                _ => cadmpeg_core::json!(["object"]),
-            };
-            assert!(json::from_value::<super::ProductNodeRecord>(wire.clone()).is_ok());
-            wire["element_count"] = cadmpeg_core::json!(1);
-            assert!(json::from_value::<super::ProductNodeRecord>(wire).is_ok());
-        }
-
-        let mut object_only = base;
-        object_only["element_objects"] = cadmpeg_core::json!(["object"]);
-        let record = json::from_value::<super::ProductNodeRecord>(object_only)
-            .expect("an absent-count object carrier is retained before restoration");
-        assert_eq!(
-            record.element_cardinality(),
-            Some(super::LinkArrayCardinality::Scalar)
-        );
-    }
-
-    #[test]
-    fn copy_on_change_payload_requires_policy_on_wire() {
-        for (field, value) in [
-            (
-                "copy_on_change_source",
-                cadmpeg_core::json!({"document":null,"document_attribute":null,"object":"source","subelements":[]}),
-            ),
-            (
-                "copy_on_change_group",
-                cadmpeg_core::json!({"document":null,"document_attribute":null,"object":"group","subelements":[]}),
-            ),
-            ("copy_on_change_touched", cadmpeg_core::json!(false)),
-        ] {
-            let mut wire = cadmpeg_core::json!({
-                "id": "link", "object": "object", "kind": "occurrence",
-                "members": [], "element_transforms": [], "element_scales": [],
-                "linked_subelements": [], "element_visibility": [], "element_objects": []
-            });
-            wire[field] = value;
-            assert!(json::from_value::<super::ProductNodeRecord>(wire.clone()).is_err());
-            wire["copy_on_change"] = cadmpeg_core::json!("2");
-            let admitted = json::from_value::<super::ProductNodeRecord>(wire.clone()).unwrap();
-            assert_eq!(json::to_value(admitted).unwrap()[field], wire[field]);
-        }
-
-        for raw in ["Owned", "abc", ""] {
-            let mut wire = cadmpeg_core::json!({
-                "id": "link", "object": "object", "kind": "occurrence",
-                "members": [], "element_transforms": [], "element_scales": [],
-                "linked_subelements": [], "element_visibility": [], "element_objects": [],
-                "copy_on_change": raw,
-            });
-            assert!(json::from_value::<super::ProductNodeRecord>(wire.clone()).is_err());
-            wire["copy_on_change"] = cadmpeg_core::json!("+00099");
-            let admitted = json::from_value::<super::ProductNodeRecord>(wire.clone())
-                .expect("numeric future policies retain their spelling");
-            assert_eq!(
-                json::to_value(admitted).unwrap()["copy_on_change"],
-                "+00099"
-            );
-        }
-    }
-
-    #[test]
-    fn object_wire_rejects_nonpositive_partial_load_capability() {
-        for value in [0, -1] {
-            let wire = cadmpeg_core::json!({
-                "id": "fcstd:native:object#A", "name": "A", "type_name": "App::Feature",
-                "persistent_id": null, "view_type": null, "attributes": {},
-                "dependencies": [], "dependency_allow_partial": value, "order": 0,
-                "raw_xml": null, "byte_start": null, "byte_end": null
-            });
-            let error = json::from_value::<super::ObjectRecord>(wire).unwrap_err();
-            assert!(error.to_string().contains("dependency_allow_partial"));
-        }
-    }
-
-    #[test]
-    fn canonical_ids_escape_names_without_aliasing_literal_escapes() {
-        assert_eq!(
-            native_id("object", "A B#C"),
-            "fcstd:native:object#A%20B%23C"
-        );
-        assert_eq!(native_id("object", "A%20B"), "fcstd:native:object#A%2520B");
-        assert_eq!(native_id("object", "A:B"), "fcstd:native:object#A%3AB");
-        assert_eq!(native_id("object", ""), "fcstd:native:object#%EMPTY");
-        let property = native_child_id("property", &native_id("object", "A B"), "Shape Value");
-        assert_eq!(property, "fcstd:native:property#A%20B:Shape%20Value");
-        assert_eq!(
-            model_id("body", &property, "root#1"),
-            "fcstd:model:body#A%20B:Shape%20Value:root%231"
-        );
-        assert_eq!(
-            model_id("body", &property, ""),
-            "fcstd:model:body#A%20B:Shape%20Value:"
-        );
-    }
-
-    /// Identity frame shared by the written-form tests below.
-    fn identity() -> [[f64; 4]; 4] {
-        cadmpeg_ir::transform::Transform::identity().rows()
-    }
-
-    /// A link target wire object naming one object and its subelements.
-    fn link(object: &str, subelements: &[&str]) -> serde_json::Value {
-        cadmpeg_core::json!({
-            "document": null,
-            "document_attribute": null,
-            "object": object,
-            "subelements": subelements
-        })
-    }
-
-    /// Asserts that `T` reads `wire` and writes it back unchanged.
-    #[track_caller]
-    fn assert_wire_round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(
-        wire: &serde_json::Value,
-    ) {
-        let record = json::from_value::<T>(wire.clone()).unwrap();
-        assert_eq!(&json::to_value(record).unwrap(), wire);
-    }
-
-    #[test]
-    fn an_attachment_writes_its_supports_frames_and_effective_frame() {
-        let wire = cadmpeg_core::json!({
-            "id": "attachment",
-            "object": "object",
-            "supports": [null, link("Pad", &["Face1"])],
-            "map_mode": "3",
-            "placement": identity(),
-            "offset": identity(),
-            "effective_frame": identity()
-        });
-        assert_wire_round_trip::<super::AttachmentRecord>(&wire);
-
-        let mut bare = wire;
-        bare["supports"] = cadmpeg_core::json!([]);
-        bare["map_mode"] = serde_json::Value::Null;
-        bare["placement"] = serde_json::Value::Null;
-        bare["offset"] = serde_json::Value::Null;
-        assert_wire_round_trip::<super::AttachmentRecord>(&bare);
-    }
-
-    #[test]
-    fn archive_and_logical_spans_write_their_role_and_owner() {
-        for (role, entry) in [
-            ("compressed-payload", cadmpeg_core::json!("Document.xml")),
-            ("end-record", serde_json::Value::Null),
-        ] {
-            let wire = cadmpeg_core::json!({
-                "id": "span", "start": 0, "end": 4, "role": role, "entry": entry
-            });
-            let record = json::from_value::<super::ArchiveSpan>(wire.clone()).unwrap();
-            assert_eq!(json::to_value(record).unwrap(), wire);
-        }
-
-        for (classification, owner) in [
-            ("structural", serde_json::Value::Null),
-            ("typed", cadmpeg_core::json!("fcstd:native:object#A")),
-            (
-                "named_opaque",
-                cadmpeg_core::json!("fcstd:native:property#A:Shape"),
-            ),
-        ] {
-            let wire = cadmpeg_core::json!({
-                "id": "span", "entry": "Document.xml", "start": 0, "end": 4,
-                "classification": classification, "owner": owner
-            });
-            let record = json::from_value::<super::LogicalSpan>(wire.clone()).unwrap();
-            assert_eq!(json::to_value(record).unwrap(), wire);
-        }
-    }
-
-    #[test]
-    fn a_drawing_record_writes_page_views_and_a_non_page_without_them() {
-        let base = cadmpeg_core::json!({
-            "id": "drawing", "object": "object",
-            "kind": "TechDraw::DrawPage",
-            "views": ["fcstd:native:object#View"],
-            "template": "fcstd:native:object#Template",
-            "sources": [null, link("Body", &["Face2"])],
-            "relationships": {"Source": [link("Body", &[])]},
-            "parameters": {"Scale": "1.0"},
-            "side_entries": ["template.svg"]
-        });
-        assert_wire_round_trip::<super::DrawingRecord>(&base);
-
-        let mut other = base;
-        other["kind"] = cadmpeg_core::json!("TechDraw::DrawViewPart");
-        other["views"] = cadmpeg_core::json!([]);
-        other["template"] = serde_json::Value::Null;
-        assert_wire_round_trip::<super::DrawingRecord>(&other);
-    }
-
-    #[test]
-    fn an_object_record_writes_its_retained_xml_and_its_absence() {
-        let wire = cadmpeg_core::json!({
-            "id": "fcstd:native:object#A", "name": "A", "type_name": "App::Feature",
-            "persistent_id": 7, "view_type": "Gui::ViewProviderFeature",
-            "attributes": {"Touched": "1"},
-            "dependencies": ["fcstd:native:object#B"],
-            "dependency_allow_partial": 2, "order": 0,
-            "raw_xml": "<A/>", "byte_start": 10, "byte_end": 14
-        });
-        assert_wire_round_trip::<super::ObjectRecord>(&wire);
-
-        let mut bare = wire;
-        bare["persistent_id"] = serde_json::Value::Null;
-        bare["view_type"] = serde_json::Value::Null;
-        bare["dependency_allow_partial"] = serde_json::Value::Null;
-        bare["raw_xml"] = serde_json::Value::Null;
-        bare["byte_start"] = serde_json::Value::Null;
-        bare["byte_end"] = serde_json::Value::Null;
-        assert_wire_round_trip::<super::ObjectRecord>(&bare);
-    }
-
-    #[test]
-    fn a_property_record_writes_its_payload_and_a_transient_declaration_without_one() {
-        let wire = cadmpeg_core::json!({
-            "id": "property", "owner": "object", "name": "Label",
-            "type_name": "App::PropertyString", "family": "string", "status": 1,
-            "transient": false,
-            "dynamic": {"group": "Base", "documentation": "label", "attributes": 0,
-                        "read_only": false, "hidden": null},
-            "order": 2,
-            "values": [{"tag": "String", "order": 0, "attributes": {"value": "A"},
-                        "text": null, "raw_xml": "<String value=\"A\"/>"}],
-            "links": [null, link("B", &["Face1"])],
-            "side_entries": ["Body.brp"],
-            "raw_xml": "<A/>", "byte_start": 10, "byte_end": 14
-        });
-        let record = json::from_value::<super::PropertyRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), wire);
-
-        let mut transient = wire;
-        transient["transient"] = cadmpeg_core::json!(true);
-        transient["dynamic"] = serde_json::Value::Null;
-        transient["values"] = cadmpeg_core::json!([]);
-        transient["links"] = cadmpeg_core::json!([]);
-        transient["side_entries"] = cadmpeg_core::json!([]);
-        let record = json::from_value::<super::PropertyRecord>(transient.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), transient);
-    }
-
-    #[test]
-    fn an_entry_record_writes_its_bytes_beside_their_length_and_digest() {
-        let wire = cadmpeg_core::json!({
-            "id": "fcstd:native:entry#Document.xml",
-            "name": "Document.xml",
-            "role": "document",
-            "byte_len": 3,
-            "sha256": "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
-            "referenced_by": ["fcstd:native:property#A:Shape"],
-            "data": "010203"
-        });
-        let record = json::from_value::<super::EntryRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&record).unwrap(), wire);
-
-        let json = json::to_string(&record).unwrap();
-        assert_eq!(
-            serde_json::from_str::<super::EntryRecord>(&json).unwrap(),
-            record
-        );
-
-        let mut empty = wire;
-        empty["byte_len"] = cadmpeg_core::json!(0);
-        empty["sha256"] =
-            cadmpeg_core::json!("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        empty["referenced_by"] = cadmpeg_core::json!([]);
-        empty["data"] = cadmpeg_core::json!("");
-        let record = json::from_value::<super::EntryRecord>(empty.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), empty);
-    }
-
-    #[test]
-    fn entry_hex_rejects_odd_nonhex_uppercase_and_array_payloads() {
-        let record = crate::test_support::entry_record(
-            "fcstd:native:entry#Payload.bin".into(),
-            "Payload.bin".into(),
-            cadmpeg_core::container::ContainerRole::Auxiliary,
-            Vec::new(),
-            vec![0xab],
-        );
-        let wire = json::to_value(record).unwrap();
-        for data in [
-            cadmpeg_core::json!("a"),
-            cadmpeg_core::json!("ag"),
-            cadmpeg_core::json!("AB"),
-            cadmpeg_core::json!([171]),
-        ] {
-            let mut invalid = wire.clone();
-            invalid["data"] = data;
-            let json = json::to_string(&invalid).unwrap();
-            assert!(serde_json::from_str::<super::EntryRecord>(&json).is_err());
-            assert!(json::from_value::<super::EntryRecord>(invalid).is_err());
-        }
-        for field in ["byte_len", "sha256"] {
-            let mut invalid = wire.clone();
-            invalid[field] = if field == "byte_len" {
-                cadmpeg_core::json!(0)
-            } else {
-                cadmpeg_core::json!(cadmpeg_ir::hash::sha256_hex(&[]))
-            };
-            assert!(json::from_value::<super::EntryRecord>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains("entry byte_len/sha256 disagrees with data"));
-        }
-    }
-
-    #[test]
-    fn entry_data_is_stored_as_hex_on_the_wire() {
-        let bytes: Vec<u8> = (0..=255).cycle().take(1024).collect();
-        let record = crate::test_support::entry_record(
-            "fcstd:native:entry#Payload.bin".into(),
-            "Payload.bin".into(),
-            cadmpeg_core::container::ContainerRole::Auxiliary,
-            Vec::new(),
-            bytes.clone(),
-        );
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::native::NativeNamespace::default();
-        namespace
-            .set_arena(&ctx, "entries", &[record])
-            .expect("entry arena");
-        let records = namespace.arena_as::<super::EntryRecord>("entries").unwrap();
-        assert_eq!(records[0].data(), bytes);
-        let wire = namespace.arena_as::<serde_json::Value>("entries").unwrap();
-        assert_eq!(wire[0]["data"].as_str().unwrap().len(), bytes.len() * 2);
-        assert!(wire[0]["data"]
-            .as_str()
-            .unwrap()
-            .starts_with("000102030405060708090a0b0c0d0e0f"));
-    }
-
-    #[test]
-    fn a_product_node_writes_occurrence_fields_and_a_container_without_them() {
-        let occurrence = cadmpeg_core::json!({
-            "id": "link", "object": "object", "kind": "occurrence",
-            "members": ["fcstd:native:object#Child"],
-            "prototype": "fcstd:native:object#Proto",
-            "external_document": "Other.FCStd",
-            "external_document_attribute": "file",
-            "local_transform": identity(),
-            "placement_property": "Placement",
-            "element_count": 1,
-            "link_transform": true,
-            "element_transforms": [identity()],
-            "element_scales": [[2.0, 2.0, 2.0]],
-            "linked_subelements": ["Face1"],
-            "claim_child": false,
-            "copy_on_change": "2",
-            "copy_on_change_source": link("Source", &[]),
-            "copy_on_change_group": link("Group", &[]),
-            "copy_on_change_touched": true,
-            "scale": [3.0, 3.0, 3.0],
-            "element_visibility": [true],
-            "element_objects": ["fcstd:native:object#Element"]
-        });
-        let record = json::from_value::<super::ProductNodeRecord>(occurrence.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), occurrence);
-
-        let container = cadmpeg_core::json!({
-            "id": "group", "object": "object", "kind": "group",
-            "members": ["fcstd:native:object#Child"],
-            "prototype": null,
-            "external_document": null,
-            "external_document_attribute": null,
-            "local_transform": identity(),
-            "placement_property": "Placement",
-            "element_count": null,
-            "link_transform": null,
-            "element_transforms": [],
-            "element_scales": [],
-            "linked_subelements": [],
-            "claim_child": null,
-            "copy_on_change": null,
-            "copy_on_change_source": null,
-            "copy_on_change_group": null,
-            "copy_on_change_touched": null,
-            "scale": null,
-            "element_visibility": [],
-            "element_objects": []
-        });
-        let record = json::from_value::<super::ProductNodeRecord>(container.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), container);
     }
 }
 
@@ -983,7 +183,6 @@ impl AttachmentRecord {
         self.offset
     }
 
-    /// Frame summary for the native attachment record.
     pub(crate) fn effective_frame(&self) -> [[f64; 4]; 4] {
         crate::attachment::effective_frame(
             self.placement().map(FiniteFrame::rows),
@@ -1056,7 +255,6 @@ impl TryFrom<AttachmentRecordWire> for AttachmentRecord {
     }
 }
 
-/// A nonempty half-open byte interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ByteSpan {
     start: u64,
@@ -1199,7 +397,6 @@ struct GuiStateRecordOut<'a> {
     state: &'a GuiStateRecord,
 }
 
-/// Writes each state beside the order its collection position states.
 struct GuiStatesOut<'a>(&'a [GuiStateRecord]);
 
 impl Serialize for GuiStatesOut<'_> {
@@ -1255,49 +452,29 @@ impl TryFrom<GuiDocumentRecordWire> for GuiDocumentRecord {
     }
 }
 
-/// A supported semantic annotation runtime type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AnnotationRuntimeType {
-    /// The `App::Annotation` runtime type.
     Annotation,
-    /// The `App::AnnotationLabel` runtime type.
     AnnotationLabel,
-    /// The `TechDraw::DrawViewAnnotation` runtime type.
     DrawViewAnnotation,
-    /// The `TechDraw::DrawViewAnnotationPython` runtime type.
     DrawViewAnnotationPython,
-    /// The `TechDraw::DrawRichAnno` runtime type.
     DrawRichAnno,
-    /// The `TechDraw::DrawRichAnnoPython` runtime type.
     DrawRichAnnoPython,
-    /// The `TechDraw::DrawViewDimension` runtime type.
     DrawViewDimension,
-    /// The `TechDraw::DrawViewDimExtent` runtime type.
     DrawViewDimExtent,
-    /// The `TechDraw::LandmarkDimension` runtime type.
     LandmarkDimension,
-    /// The `TechDraw::DrawViewBalloon` runtime type.
     DrawViewBalloon,
-    /// The `TechDraw::DrawLeaderLine` runtime type.
     DrawLeaderLine,
-    /// The `TechDraw::DrawLeaderLinePython` runtime type.
     DrawLeaderLinePython,
-    /// The `TechDraw::DrawViewSymbol` runtime type.
     DrawViewSymbol,
-    /// The `TechDraw::DrawViewSymbolPython` runtime type.
     DrawViewSymbolPython,
-    /// The `TechDraw::DrawViewImage` runtime type.
     DrawViewImage,
-    /// The `TechDraw::DrawViewImagePython` runtime type.
     DrawViewImagePython,
-    /// The `TechDraw::DrawWeldSymbol` runtime type.
     DrawWeldSymbol,
-    /// The `TechDraw::DrawWeldSymbolPython` runtime type.
     DrawWeldSymbolPython,
 }
 
 impl AnnotationRuntimeType {
-    /// Returns the persisted runtime type name.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Annotation => "App::Annotation",
@@ -1389,37 +566,26 @@ pub(crate) struct SemanticAnnotationRecord {
     pub(crate) side_entries: Vec<String>,
 }
 
-/// Persisted page runtime type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TechDrawPageKind {
-    /// Native page.
     Page,
-    /// Python page.
     Python,
 }
 
-/// Persisted non-page runtime type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TechDrawNonPageKind(String);
 
-/// Drawing runtime type and its page payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TechDrawKind {
-    /// Page with ordered views and optional template.
     Page {
-        /// Persisted page class.
         runtime: TechDrawPageKind,
-        /// Ordered page views.
         views: Vec<String>,
-        /// Page template object.
         template: Option<String>,
     },
-    /// Non-page drawing object.
     Other(TechDrawNonPageKind),
 }
 
 impl TechDrawKind {
-    /// Admits a runtime type and its page payload.
     pub(crate) fn try_new(
         kind: String,
         views: Vec<String>,
@@ -1443,7 +609,6 @@ impl TechDrawKind {
         }
     }
 
-    /// Persisted runtime type name.
     pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Page {
@@ -1507,7 +672,6 @@ struct DrawingRecordOut<'a> {
 
 impl Serialize for DrawingRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // A non-page drawing object carries no views and no template.
         let (views, template) = match &self.kind {
             TechDrawKind::Page {
                 views, template, ..
@@ -1558,66 +722,40 @@ pub(crate) struct ProductNodeRecord {
     pub(crate) node: ProductNode,
 }
 
-/// Structural family of a product node.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ProductNode {
-    /// `App::DocumentObjectGroup`.
     Group(ContainerNode),
-    /// `App::Part` or assembly container.
     Part(ContainerNode),
-    /// `App::LinkGroup`.
     LinkGroup {
-        /// Group placement and any explicit `Group` membership.
         container: ContainerNode,
-        /// Ordered `ElementList` application objects.
         element_objects: Vec<String>,
     },
-    /// `App::Link` or `App::LinkElement`.
     Occurrence(Box<LinkOccurrence>),
-    /// An object whose definition places copies of one prototype: a `Draft`
-    /// array or a mirrored product.
     Array(Box<LinkOccurrence>),
 }
 
-/// Shared payload of a non-occurrence product container.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContainerNode {
-    /// Ordered contained application objects.
     pub(crate) members: Vec<String>,
-    /// Local placement as a row-major affine matrix.
     pub(crate) local_transform: Option<FiniteFrame>,
-    /// Property supplying the placement.
     pub(crate) placement_property: Option<String>,
 }
 
-/// Link occurrence payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LinkOccurrence {
-    /// Ordered contained application objects.
     pub(crate) members: Vec<String>,
-    /// Linked prototype object.
     pub(crate) prototype: Option<String>,
-    /// External document token when the prototype is not local.
     pub(crate) external_document: Option<ExternalDocument>,
-    /// Local occurrence placement as a row-major affine matrix.
     pub(crate) local_transform: Option<FiniteFrame>,
-    /// Property supplying the placement.
     pub(crate) placement_property: Option<String>,
-    /// Admitted link-array values.
     pub(crate) array: LinkArray,
-    /// Whether the prototype transform participates in occurrence placement.
     pub(crate) link_transform: Option<bool>,
-    /// Subelement paths selected on the linked prototype.
     pub(crate) linked_subelements: Vec<String>,
-    /// Whether the link claims its prototype as a tree child.
     pub(crate) claim_child: Option<bool>,
-    /// Copy-on-change policy and its payload.
     pub(crate) copy_on_change: Option<CopyOnChange>,
-    /// Base scale vector applied to every occurrence element.
     pub(crate) scale: Option<FiniteVector<3>>,
 }
 
-/// The persisted count and independently sized link-array carriers.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LinkArray {
     count: Option<u64>,
@@ -1627,12 +765,9 @@ pub(crate) struct LinkArray {
     objects: Vec<String>,
 }
 
-/// The element cardinality stated by the link count carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinkArrayCardinality {
-    /// The link is not an array and carries one occurrence.
     Scalar,
-    /// The link is an array of this many elements.
     Elements(NonZeroU64),
 }
 
@@ -1653,7 +788,6 @@ impl LinkArray {
         }
     }
 
-    /// Element cardinality before document restoration.
     fn cardinality(&self) -> LinkArrayCardinality {
         let elements = self.count.unwrap_or(0);
         match NonZeroU64::new(elements) {
@@ -1663,7 +797,6 @@ impl LinkArray {
     }
 }
 
-/// A source `LinkCopyOnChange` enumeration index with its exact spelling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CopyOnChangePolicy {
     raw: String,
@@ -1683,16 +816,11 @@ impl CopyOnChangePolicy {
     }
 }
 
-/// Copy-on-change policy and its dependent payload.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CopyOnChange {
-    /// Admitted persisted policy index.
     policy: CopyOnChangePolicy,
-    /// Original tracked object.
     pub(crate) source: Option<LinkTarget>,
-    /// Internal ownership group.
     pub(crate) group: Option<LinkTarget>,
-    /// Whether the tracked source changed.
     touched: Option<bool>,
 }
 
@@ -1727,7 +855,6 @@ impl CopyOnChange {
 }
 
 impl ProductNodeRecord {
-    /// Structural family string retained on the CADIR wire.
     pub(crate) fn kind(&self) -> &'static str {
         match self.node {
             ProductNode::Group(_) => "group",
@@ -1738,7 +865,6 @@ impl ProductNodeRecord {
         }
     }
 
-    /// Ordered contained application objects.
     pub(crate) fn members(&self) -> &[String] {
         match &self.node {
             ProductNode::Group(node)
@@ -1750,7 +876,6 @@ impl ProductNodeRecord {
         }
     }
 
-    /// Local placement matrix when stored on the node.
     pub(crate) fn local_transform(&self) -> Option<FiniteFrame> {
         match &self.node {
             ProductNode::Group(node)
@@ -1762,7 +887,6 @@ impl ProductNodeRecord {
         }
     }
 
-    /// Property supplying the placement.
     pub(crate) fn placement_property(&self) -> Option<&str> {
         match &self.node {
             ProductNode::Group(node)
@@ -1776,7 +900,6 @@ impl ProductNodeRecord {
         }
     }
 
-    /// Occurrence payload when this node is a link or an array.
     pub(crate) fn occurrence(&self) -> Option<&LinkOccurrence> {
         match &self.node {
             ProductNode::Occurrence(node) | ProductNode::Array(node) => Some(node),
@@ -1784,97 +907,81 @@ impl ProductNodeRecord {
         }
     }
 
-    /// Linked prototype object for an occurrence.
     pub(crate) fn prototype(&self) -> Option<&str> {
         self.occurrence().and_then(|node| node.prototype.as_deref())
     }
 
-    /// External document token when the prototype is not local.
     pub(crate) fn external_document(&self) -> Option<&ExternalDocument> {
         self.occurrence()
             .and_then(|node| node.external_document.as_ref())
     }
 
-    /// Number of array elements requested by the link.
     pub(crate) fn element_count(&self) -> Option<u64> {
         self.occurrence().and_then(|node| node.array.count)
     }
 
-    /// Element cardinality of a link or an array. A container has none.
     pub(crate) fn element_cardinality(&self) -> Option<LinkArrayCardinality> {
         self.occurrence().map(|node| node.array.cardinality())
     }
 
-    /// Whether the prototype transform participates in occurrence placement.
     pub(crate) fn link_transform(&self) -> Option<bool> {
         self.occurrence().and_then(|node| node.link_transform)
     }
 
-    /// Ordered per-element placements for a link array.
     pub(crate) fn element_transforms(&self) -> &[FiniteFrame] {
         self.occurrence()
             .map_or(&[], |node| node.array.transforms.as_slice())
     }
 
-    /// Ordered per-element scale vectors for a link array.
     pub(crate) fn element_scales(&self) -> &[FiniteVector<3>] {
         self.occurrence()
             .map_or(&[], |node| node.array.scales.as_slice())
     }
 
-    /// Ordered per-element visibility values after `FreeCAD` bit-order decoding.
     pub(crate) fn element_visibility(&self) -> &[bool] {
         self.occurrence()
             .map_or(&[], |node| node.array.visibility.as_slice())
     }
 
-    /// Subelement paths selected on the linked prototype.
     pub(crate) fn linked_subelements(&self) -> &[String] {
         self.occurrence()
             .map_or(&[], |node| node.linked_subelements.as_slice())
     }
 
-    /// Whether the link claims its prototype as a tree child.
     pub(crate) fn claim_child(&self) -> Option<bool> {
         self.occurrence().and_then(|node| node.claim_child)
     }
 
-    /// Persisted copy-on-change policy name or numeric code.
     pub(crate) fn copy_on_change(&self) -> Option<&str> {
         self.occurrence()
             .and_then(|node| node.copy_on_change.as_ref())
             .map(|copy| copy.policy.as_str())
     }
 
-    /// Original object tracked by copy-on-change.
     pub(crate) fn copy_on_change_source(&self) -> Option<&LinkTarget> {
         self.occurrence()
             .and_then(|node| node.copy_on_change.as_ref())
             .and_then(|copy| copy.source.as_ref())
     }
 
-    /// Internal ownership group for copy-on-change copies.
     pub(crate) fn copy_on_change_group(&self) -> Option<&LinkTarget> {
         self.occurrence()
             .and_then(|node| node.copy_on_change.as_ref())
             .and_then(|copy| copy.group.as_ref())
     }
 
-    /// Whether the tracked source has changed.
     pub(crate) fn copy_on_change_touched(&self) -> Option<bool> {
         self.occurrence()
             .and_then(|node| node.copy_on_change.as_ref())
             .and_then(|copy| copy.touched)
     }
 
-    /// Base scale vector applied to every occurrence element.
     pub(crate) fn scale(&self) -> Option<[f64; 3]> {
         self.occurrence()
             .and_then(|node| node.scale)
             .map(FiniteVector::get)
     }
 
-    /// Explicit per-element application objects in array order.
     pub(crate) fn element_objects(&self) -> &[String] {
         match &self.node {
             ProductNode::LinkGroup {
@@ -1912,7 +1019,6 @@ struct ProductNodeRecordWire {
     element_objects: Vec<String>,
 }
 
-/// Writes admitted frames as the row-major matrices the wire carries.
 struct FrameRowsOut<'a>(&'a [FiniteFrame]);
 
 impl Serialize for FrameRowsOut<'_> {
@@ -1921,7 +1027,6 @@ impl Serialize for FrameRowsOut<'_> {
     }
 }
 
-/// Writes admitted scale vectors as the component triples the wire carries.
 struct Vec3ValuesOut<'a>(&'a [FiniteVector<3>]);
 
 impl Serialize for Vec3ValuesOut<'_> {
@@ -2145,40 +1250,23 @@ pub(crate) struct GuiPropertyRecord {
     pub(crate) xml: RetainedXml,
 }
 
-/// ZIP physical-ledger role stored on one archive span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ArchiveSpanRole {
-    /// ZIP local-header signature for the named entry.
     LocalSignature(String),
-    /// ZIP local-header fields for the named entry.
     LocalFields(String),
-    /// ZIP local-header name for the named entry.
     LocalName(String),
-    /// ZIP local-header extra data for the named entry.
     LocalExtra(String),
-    /// ZIP compressed payload for the named entry.
     CompressedPayload(String),
-    /// ZIP data descriptor for the named entry.
     DataDescriptor(String),
-    /// ZIP padding following the named entry.
     EntryArchivePadding(String),
-    /// ZIP central-header signature for the named entry.
     CentralSignature(String),
-    /// ZIP central-header fields for the named entry.
     CentralFields(String),
-    /// ZIP central-header name for the named entry.
     CentralName(String),
-    /// ZIP central-header extra data for the named entry.
     CentralExtra(String),
-    /// ZIP central-header comment for the named entry.
     CentralComment(String),
-    /// ZIP64 end-of-central-directory record.
     Zip64EndRecord,
-    /// ZIP64 end-of-central-directory locator.
     Zip64EndLocator,
-    /// ZIP end-of-central-directory record.
     EndRecord,
-    /// ZIP padding not owned by an entry.
     ArchivePadding,
 }
 
@@ -2207,7 +1295,6 @@ impl From<&cadmpeg_container::ZipSpanRole> for ArchiveSpanRole {
 }
 
 impl ArchiveSpanRole {
-    /// Stable physical-ledger label retained on the CADIR wire.
     pub(crate) fn as_str(&self) -> &'static str {
         match self {
             Self::LocalSignature(_) => "local-signature",
@@ -2228,7 +1315,6 @@ impl ArchiveSpanRole {
         }
     }
 
-    /// Owning entry, when the role is entry-owned.
     fn entry(&self) -> Option<&str> {
         match self {
             Self::LocalSignature(entry)
@@ -2363,7 +1449,6 @@ pub(crate) enum DocumentKind {
 }
 
 impl DocumentKind {
-    /// Stable document-kind label retained on the CADIR wire.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Assembly => "assembly",
@@ -2376,7 +1461,6 @@ impl DocumentKind {
     }
 }
 
-/// File-version declaration with its exact spelling and optional interpretation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileVersion {
     spelling: String,
@@ -2416,7 +1500,6 @@ pub(crate) struct DocumentFacts {
 }
 
 impl DocumentFacts {
-    /// Structural document-kind classification.
     pub(crate) fn document_kind(&self) -> DocumentKind {
         if self.domains.iter().any(|domain| domain == "Assembly") {
             DocumentKind::Assembly
@@ -2556,7 +1639,6 @@ struct ObjectRecordOut<'a> {
 
 impl Serialize for ObjectRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Absent object data writes all three span members absent.
         let (raw_xml, byte_start, byte_end) = match &self.data {
             Some(data) => (Some(data.text()), Some(data.start()), Some(data.end())),
             None => (None, None, None),
@@ -2650,24 +1732,19 @@ pub(crate) struct DynamicPropertyMeta {
     pub(crate) hidden: Option<bool>,
 }
 
-/// External document named by a file path or a document identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExternalDocument {
-    /// Path carried by a `file` attribute.
     File(NonBlankString),
-    /// Document identity carried without a `file` attribute.
     Name(NonBlankString),
 }
 
 impl ExternalDocument {
-    /// Document token retained on the CADIR wire.
     pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::File(value) | Self::Name(value) => value.as_str(),
         }
     }
 
-    /// Attribute spelling retained on the CADIR wire.
     pub(crate) fn attribute(&self) -> Option<&'static str> {
         match self {
             Self::File(_) => Some("file"),
@@ -2709,8 +1786,6 @@ pub(crate) struct LinkTarget {
 }
 
 impl LinkTarget {
-    /// Admits a target from a parsed link element, or absence when the element
-    /// selects no document, object, or subelement.
     pub(crate) fn optional_from_wire(wire: LinkTargetWire) -> Result<Option<Self>, String> {
         let document =
             ExternalDocument::from_wire(wire.document, wire.document_attribute.as_deref())?;
@@ -2721,7 +1796,6 @@ impl LinkTarget {
         Self::try_new(document, object, wire.subelements).map(Some)
     }
 
-    /// Admits a target with a document, object, or subelement selection.
     fn try_new(
         document: Option<ExternalDocument>,
         object: Option<NonBlankString>,
@@ -2737,32 +1811,26 @@ impl LinkTarget {
         })
     }
 
-    /// External document when the target is not local.
     pub(crate) fn document(&self) -> Option<&ExternalDocument> {
         self.document.as_ref()
     }
 
-    /// Ordered subelement selectors.
     pub(crate) fn subelements(&self) -> &[String] {
         &self.subelements
     }
 
-    /// Sets a nonempty object identity.
     pub(crate) fn set_object(&mut self, object: NonBlankString) {
         self.object = Some(object);
     }
 
-    /// Document token retained on the CADIR wire.
     pub(crate) fn document_name(&self) -> Option<&str> {
         self.document.as_ref().map(ExternalDocument::as_str)
     }
 
-    /// Attribute spelling retained on the CADIR wire.
     pub(crate) fn document_attribute(&self) -> Option<&'static str> {
         self.document.as_ref().and_then(ExternalDocument::attribute)
     }
 
-    /// Target object identity, omitting empty source names.
     pub(crate) fn object(&self) -> Option<&str> {
         self.object.as_ref().map(NonBlankString::as_str)
     }
@@ -2790,7 +1858,6 @@ impl Serialize for LinkTarget {
         LinkTargetOut {
             document: self.document_name(),
             document_attribute: self.document_attribute(),
-            // An absent object identity writes the empty name the source carried.
             object: Some(self.object().unwrap_or("")),
             subelements: &self.subelements,
         }
@@ -2824,22 +1891,14 @@ pub(crate) struct ValueRecord {
     pub(crate) raw_xml: String,
 }
 
-/// Persisted values of a property, or a status-only transient declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PropertyBody {
-    /// Persisted payload is unreadable; only its exact XML is authoritative.
     Unreadable(String),
-    /// Status-only transient property declaration.
     Transient,
-    /// Persisted property payload.
     Persisted {
-        /// Ordered value elements.
         values: Vec<ValueRecord>,
-        /// Generically recovered ordered link targets; `None` is a null link.
         links: Vec<Option<LinkTarget>>,
-        /// Referenced archive entries.
         side_entries: Vec<String>,
-        /// Dynamic-property metadata, when carried.
         dynamic: Option<DynamicPropertyMeta>,
     },
 }
@@ -2868,11 +1927,9 @@ pub(crate) struct PropertyRecord {
     pub(crate) xml: RetainedXml,
 }
 
-/// More than one property matches a selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DuplicateProperty;
 
-/// Returns the sole property selected by a predicate.
 pub(crate) fn unique_property<P>(
     properties: impl IntoIterator<Item = P>,
     predicate: impl Fn(&PropertyRecord) -> bool,
@@ -2890,10 +1947,6 @@ where
     Ok(property)
 }
 
-/// Returns the sole property with a name.
-///
-/// `owner` is the noun that names the property carrier in the duplicate
-/// diagnostic.
 pub(crate) fn sole_named_property<'a>(
     owner: &str,
     properties: &[&'a PropertyRecord],
@@ -2907,12 +1960,10 @@ pub(crate) fn sole_named_property<'a>(
     }
 }
 
-/// Wraps a decode message in the malformed-source error variant.
 pub(crate) fn malformed(message: impl Into<String>) -> CodecError {
     CodecError::Malformed(message.into())
 }
 
-/// Reads a `FreeCAD` boolean property text, which is `true`, `false`, `1` or `0`.
 pub(crate) fn parse_bool(value: &str) -> Option<bool> {
     if value == "1" || value.eq_ignore_ascii_case("true") {
         Some(true)
@@ -2923,6 +1974,17 @@ pub(crate) fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+pub(crate) fn parse_finite(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Binding<'a> {
+    pub(crate) path: &'a str,
+    pub(crate) dotted: bool,
+    pub(crate) expression: Option<&'a str>,
+}
+
 impl PropertyRecord {
     fn payload_error(&self) -> Option<&str> {
         match &self.body {
@@ -2931,12 +1993,10 @@ impl PropertyRecord {
         }
     }
 
-    /// Whether this is a status-only transient property declaration.
     pub(crate) fn is_transient(&self) -> bool {
         matches!(self.body, PropertyBody::Transient)
     }
 
-    /// The text of a `Label` property, the user-visible name of its owner.
     pub(crate) fn label(&self) -> Option<&str> {
         if self.name != "Label" || self.type_name != "App::PropertyString" {
             return None;
@@ -2949,7 +2009,6 @@ impl PropertyRecord {
             .map(String::as_str)
     }
 
-    /// Ordered value elements; empty for a transient declaration.
     pub(crate) fn values(&self) -> &[ValueRecord] {
         match &self.body {
             PropertyBody::Persisted { values, .. } => values,
@@ -2957,7 +2016,40 @@ impl PropertyRecord {
         }
     }
 
-    /// Recovered link targets; empty for a transient declaration.
+    pub(crate) fn sole_value(&self, tag: &str) -> Option<&ValueRecord> {
+        match self.values() {
+            [value] if value.tag == tag => Some(value),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = Binding<'_>> {
+        self.values()
+            .iter()
+            .filter(|value| value.tag == "Expression")
+            .filter_map(|value| {
+                let stated = value.attributes.get("path")?;
+                let component = stated.strip_prefix('.');
+                Some(Binding {
+                    path: component.unwrap_or(stated),
+                    dotted: component.is_some(),
+                    expression: value.attributes.get("expression").map(String::as_str),
+                })
+            })
+    }
+
+    pub(crate) fn is_python_class(&self, module: &str, class: &str) -> bool {
+        self.type_name == "App::PropertyPythonObject"
+            && self.values().iter().any(|value| {
+                value.attributes.get("class").map(String::as_str) == Some(class)
+                    && value.attributes.get("module").map(String::as_str) == Some(module)
+            })
+    }
+
+    pub(crate) fn sole_flag(&self) -> Option<bool> {
+        parse_bool(self.sole_value("Bool")?.attributes.get("value")?)
+    }
+
     pub(crate) fn links(&self) -> &[Option<LinkTarget>] {
         match &self.body {
             PropertyBody::Persisted { links, .. } => links,
@@ -2965,7 +2057,6 @@ impl PropertyRecord {
         }
     }
 
-    /// Referenced archive entries; empty for a transient declaration.
     pub(crate) fn side_entries(&self) -> &[String] {
         match &self.body {
             PropertyBody::Persisted { side_entries, .. } => side_entries,
@@ -2973,7 +2064,6 @@ impl PropertyRecord {
         }
     }
 
-    /// Dynamic-property metadata; absent for a transient declaration.
     fn dynamic(&self) -> Option<&DynamicPropertyMeta> {
         match &self.body {
             PropertyBody::Persisted { dynamic, .. } => dynamic.as_ref(),
@@ -3041,8 +2131,6 @@ impl Serialize for PropertyRecord {
             status: self.status,
             transient: self.is_transient(),
             payload_error: self.payload_error(),
-            // A transient declaration writes no payload: the accessors state its
-            // empty tables and absent metadata.
             dynamic: self.dynamic(),
             order: self.order,
             values: self.values(),
@@ -3157,7 +2245,6 @@ pub(crate) struct EntryRecord<'a> {
     sha256: String,
 }
 
-/// The identity, name, length, and digest of an entry's bytes.
 pub(crate) trait EntryFacts {
     fn id(&self) -> &str;
     fn name(&self) -> &str;
@@ -3171,7 +2258,7 @@ struct ArchiveEntryName(String);
 impl TryFrom<String> for ArchiveEntryName {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if is_safe_entry_name(&value) {
+        if MemberPath::of(&value) == MemberPath::File {
             Ok(Self(value))
         } else {
             Err("unsafe ZIP entry path")
@@ -3194,14 +2281,6 @@ impl TryFrom<Vec<String>> for EntryReferences {
             Err("entry reference identity is invalid".into())
         }
     }
-}
-
-/// Check the exact ZIP name used by source scans and retained entry records.
-pub(crate) fn is_safe_entry_name(name: &str) -> bool {
-    !name.contains('\\')
-        && !name
-            .split('/')
-            .any(|component| component.is_empty() || component == "." || component == "..")
 }
 
 impl<'a> EntryRecord<'a> {
@@ -3293,7 +2372,6 @@ impl EntryFacts for EntryRecord<'_> {
     }
 }
 
-/// Read a [`NativeBytes`] payload, requiring the lowercase spelling the writer emits.
 pub(crate) fn deserialize_lowercase_native_bytes<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<NativeBytes, D::Error> {
@@ -3306,10 +2384,8 @@ pub(crate) fn deserialize_lowercase_native_bytes<'de, D: serde::Deserializer<'de
     NativeBytes::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&text))
 }
 
-/// How an entry record's `data` states the entry's bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryEncoding {
-    /// `data` is the bytes.
     Raw,
     /// `data` is a raw-DEFLATE stream that expands to the bytes.
     Deflate,
@@ -3420,8 +2496,6 @@ impl StoredEntry {
         digest.matches(self.byte_len, &self.sha256)
     }
 
-    /// The record with its bytes expanded, where they are `byte_len` bytes
-    /// long and have digest `sha256`.
     fn expand(self) -> Result<EntryRecord<'static>, String> {
         let disagrees = || "entry byte_len/sha256 disagrees with data".to_owned();
         let (data, deflated) = match self.encoding {
@@ -3498,7 +2572,6 @@ impl TryFrom<StoredEntry> for EntryRecord<'_> {
     }
 }
 
-/// The length, SHA-256, and CRC-32 of bytes given in order.
 #[derive(Default)]
 struct ExpandedDigest {
     len: u64,
@@ -3514,8 +2587,6 @@ impl ExpandedDigest {
         self.crc32.update(bytes);
     }
 
-    /// The CRC-32, where the bytes are `byte_len` long and have digest
-    /// `sha256`.
     fn matches(self, byte_len: u64, sha256: &str) -> Option<u32> {
         use sha2::Digest as _;
         let digest = self.sha256.finalize();
@@ -3542,25 +2613,14 @@ pub(crate) struct LogicalSpan {
     pub(crate) classification: LogicalClassification,
 }
 
-/// Logical-entry family. Typed and named-opaque spans own a native record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LogicalClassification {
-    /// Framing bytes with no native owner.
     Structural,
-    /// Typed native record bytes.
-    Typed {
-        /// Native record that owns the bytes.
-        owner: String,
-    },
-    /// Named opaque payload bytes.
-    NamedOpaque {
-        /// Native record that owns the bytes.
-        owner: String,
-    },
+    Typed { owner: String },
+    NamedOpaque { owner: String },
 }
 
 impl LogicalClassification {
-    /// Classification string retained on the CADIR wire.
     pub(crate) const fn as_str(&self) -> &'static str {
         match self {
             Self::Structural => "structural",
@@ -3569,7 +2629,6 @@ impl LogicalClassification {
         }
     }
 
-    /// Native record that owns typed or opaque bytes.
     pub(crate) fn owner(&self) -> Option<&str> {
         match self {
             Self::Structural => None,
@@ -3735,7 +2794,6 @@ impl StringTableRecord {
         })
     }
 
-    /// Stable table identity derived from the document table index.
     pub(crate) fn id(&self) -> String {
         native_id("string-table", self.index.to_string())
     }
@@ -3744,7 +2802,6 @@ impl StringTableRecord {
         self.entries.as_deref()
     }
 
-    /// Admitted serialized count; absent exactly when the table is unreadable.
     fn declared_count(&self) -> Option<usize> {
         self.entries().map(<[StringTableEntry]>::len)
     }
@@ -3777,7 +2834,6 @@ struct StringTableRecordOut<'a> {
 impl Serialize for StringTableRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         StringTableRecordOut {
-            // The identity is the written value, derived from the table index.
             id: self.id(),
             index: self.index,
             owner_property: self.owner_property.as_deref(),

@@ -1,11 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{connected, omni_pbr};
+use super::{connected, omni_pbr, Transform2d};
 use crate::schema::tests::with_layer;
 
-/// A material whose preview surface takes its diffuse color from a
-/// `UsdUVTexture` that reads coordinates `uv` through a transform, and its
-/// roughness from the green channel of a second texture.
+const EPS_COORDINATE: f64 = 1e-12;
+
+fn map(scale: [f64; 2], rotation: f64, translation: [f64; 2]) -> Transform2d {
+    Transform2d {
+        scale,
+        rotation,
+        translation,
+    }
+}
+
+#[track_caller]
+fn assert_close(left: [f64; 2], right: [f64; 2]) {
+    for (left, right) in left.into_iter().zip(right) {
+        assert!((left - right).abs() <= EPS_COORDINATE, "{left} {right}");
+    }
+}
+
+#[test]
+fn a_transform_after_another_maps_as_the_two_in_order() {
+    let inner = [
+        map([1.0, 1.0], 0.0, [0.0, 0.0]),
+        map([2.0, 0.5], 0.0, [0.25, -1.0]),
+        map([2.0, 0.5], 90.0, [0.25, -1.0]),
+        map([2.0, 0.5], -180.0, [0.0, 0.5]),
+    ];
+    let turned = map([2.0, 0.5], 30.0, [0.25, -1.0]);
+    let stretch = map([3.0, 0.25], 20.0, [1.0, 2.0]);
+    let uniform = map([3.0, 3.0], 20.0, [1.0, 2.0]);
+    let mirror = map([-3.0, 3.0], 20.0, [1.0, 2.0]);
+    let cases = inner
+        .iter()
+        .map(|inner| (stretch, *inner))
+        .chain([(uniform, turned), (mirror, turned)]);
+    for (outer, inner) in cases {
+        let (both, exact) = outer.after(&inner);
+        assert!(exact, "{outer:?} {inner:?}");
+        for uv in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.3, -0.7]] {
+            assert_close(both.apply(uv), outer.apply(inner.apply(uv)));
+        }
+    }
+}
+
+#[test]
+fn a_transform_that_shears_keeps_its_first_axis_and_its_area() {
+    let outer = map([3.0, 0.5], 20.0, [1.0, 2.0]);
+    let inner = map([2.0, 0.5], 30.0, [0.25, -1.0]);
+    let (both, exact) = outer.after(&inner);
+    assert!(!exact);
+    for uv in [[0.0, 0.0], [1.0, 0.0]] {
+        assert_close(both.apply(uv), outer.apply(inner.apply(uv)));
+    }
+    let area = |map: &Transform2d| map.scale[0] * map.scale[1];
+    assert!((area(&both) - area(&outer) * area(&inner)).abs() <= EPS_COORDINATE);
+}
+
 const PREVIEW: &str = r#"#usda 1.0
 def Material "M"
 {
@@ -57,15 +109,15 @@ fn a_preview_texture_reads_its_file_coordinates_transform_and_wrap() {
         assert_eq!(diffuse.node, "UsdUVTexture");
         assert_eq!(diffuse.file, "./wood.png");
         assert_eq!(diffuse.coordinates.as_deref(), Some("uv"));
-        assert_eq!(diffuse.scale, [2.0, 3.0]);
-        assert_eq!(diffuse.translation, [0.5, 0.25]);
-        assert_eq!(diffuse.rotation, 90.0);
+        assert_eq!(diffuse.transform.scale, [2.0, 3.0]);
+        assert_eq!(diffuse.transform.translation, [0.5, 0.25]);
+        assert_eq!(diffuse.transform.rotation, 90.0);
         assert_eq!(diffuse.repeat, [false, true]);
         assert_eq!(diffuse.channel, None);
         let roughness = connected(stage, surface, "inputs:roughness", issues).expect("roughness");
         assert_eq!(roughness.file, "./orm.png");
         assert_eq!(roughness.channel, Some('g'));
-        assert_eq!(roughness.scale, [1.0, 1.0]);
+        assert_eq!(roughness.transform.scale, [1.0, 1.0]);
     });
 }
 
@@ -110,8 +162,137 @@ def Material "M"
         assert_eq!(texture.node, "ND_tiledimage_color4");
         assert_eq!(texture.channel, Some('b'));
         assert_eq!(texture.coordinates.as_deref(), Some("st1"));
-        assert_eq!(texture.scale, [4.0, 4.0]);
+        assert_eq!(texture.transform.scale, [4.0, 4.0]);
     });
+}
+
+fn with_network(image: &str, nodes: &str, run: impl FnOnce(super::Texture)) {
+    let text = format!(
+        r#"#usda 1.0
+def Material "M"
+{{
+    def Shader "Surface"
+    {{
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </M/Image.outputs:out>
+        token outputs:out
+    }}
+    def Shader "Image"
+    {{
+        asset inputs:file = @wood.png@
+        float2 inputs:texcoord.connect = </M/Last.outputs:out>
+        color3f outputs:out
+{image}
+    }}
+{nodes}
+    def Shader "Reader"
+    {{
+        uniform token info:id = "ND_geompropvalue_vector2"
+        string inputs:geomprop = "st"
+        float2 outputs:out
+    }}
+}}
+"#
+    );
+    with_layer(&text, |stage, issues| {
+        let surface = stage.find("/M/Surface").expect("surface");
+        run(connected(stage, surface, "inputs:base_color", issues).expect("texture"));
+    });
+}
+
+fn node(name: &str, id: &str, input: &str, from: &str, inputs: &str) -> String {
+    format!(
+        "    def Shader \"{name}\"\n    {{\n        uniform token info:id = \"{id}\"\n        float2 inputs:{input}.connect = </M/{from}.outputs:out>\n{inputs}\n        float2 outputs:out\n    }}\n"
+    )
+}
+
+#[test]
+fn a_tiled_image_applies_its_tiling_after_its_coordinate_nodes() {
+    let turn = node(
+        "Last",
+        "UsdTransform2d",
+        "in",
+        "Reader",
+        "float inputs:rotation = 90\nfloat2 inputs:translation = (0.5, 0)",
+    );
+    let image = "uniform token info:id = \"ND_tiledimage_color3\"\nfloat2 inputs:uvtiling = (2, 3)\nfloat2 inputs:uvoffset = (0.25, -1)";
+    with_network(image, &turn, |texture| {
+        assert!(texture.mapped);
+        assert_eq!(texture.coordinates.as_deref(), Some("st"));
+        for [s, t] in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.75]] {
+            assert_close(
+                texture.transform.apply([s, t]),
+                [2.0 * (0.5 - t) - 0.25, 3.0 * s + 1.0],
+            );
+        }
+    });
+}
+
+/// The library node `rotate2d` turns a vector clockwise by its amount.
+#[test]
+fn coordinate_nodes_of_materialx_compose_to_one_transform() {
+    let nodes = [
+        node(
+            "Scale",
+            "ND_multiply_vector2",
+            "in2",
+            "Reader",
+            "float2 inputs:in1 = (2, 3)",
+        ),
+        node(
+            "Turn",
+            "ND_rotate2d_vector2",
+            "in",
+            "Scale",
+            "float inputs:amount = 90",
+        ),
+        node(
+            "Last",
+            "ND_add_vector2",
+            "in1",
+            "Turn",
+            "float2 inputs:in2 = (0.5, 0.25)",
+        ),
+    ]
+    .concat();
+    let image = "uniform token info:id = \"ND_image_color3\"";
+    with_network(image, &nodes, |texture| {
+        assert!(texture.mapped);
+        assert_eq!(texture.coordinates.as_deref(), Some("st"));
+        for [s, t] in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.75]] {
+            assert_close(
+                texture.transform.apply([s, t]),
+                [3.0 * t + 0.5, 0.25 - 2.0 * s],
+            );
+        }
+    });
+}
+
+#[test]
+fn a_coordinate_node_takes_the_unauthored_value_of_its_second_input() {
+    let image = "uniform token info:id = \"ND_image_color3\"";
+    for id in ["ND_multiply_vector2", "ND_add_vector2"] {
+        with_network(image, &node("Last", id, "in1", "Reader", ""), |texture| {
+            assert!(texture.mapped, "{id}");
+            assert_eq!(texture.coordinates.as_deref(), Some("st"));
+            assert_eq!(texture.transform, Transform2d::IDENTITY);
+        });
+        let driven = "float2 inputs:in2.connect = </M/Reader.outputs:out>";
+        with_network(
+            image,
+            &node("Last", id, "in1", "Reader", driven),
+            |texture| {
+                assert!(!texture.mapped, "{id}");
+            },
+        );
+    }
+}
+
+#[test]
+fn a_coordinate_node_that_is_not_read_leaves_the_mapping_in_part() {
+    let nodes = node("Last", "ND_noise2d_vector2", "texcoord", "Reader", "");
+    let image = "uniform token info:id = \"ND_image_color3\"";
+    with_network(image, &nodes, |texture| assert!(!texture.mapped));
 }
 
 #[test]
@@ -131,8 +312,8 @@ def Shader "S"
         let texture =
             omni_pbr(stage, shader, "inputs:diffuse_texture", "OmniPBR", issues).expect("texture");
         assert_eq!(texture.file, "./albedo.png");
-        assert_eq!(texture.scale, [2.0, 2.0]);
-        assert_eq!(texture.rotation, 45.0);
+        assert_eq!(texture.transform.scale, [2.0, 2.0]);
+        assert_eq!(texture.transform.rotation, 45.0);
         assert!(omni_pbr(stage, shader, "inputs:normalmap_texture", "OmniPBR", issues).is_none());
     });
 }

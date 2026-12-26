@@ -1,0 +1,240 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "10147",
+        "crc32": "f07c10a6",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 48419,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 4014
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10205",
+        "crc32": "cca9d3ff",
+        "data_offset": "4110",
+        "header_offset": "4056"
+      },
+      "expanded": 6098,
+      "kind": "deflate",
+      "name": "LinearGridBody.Shape.brp",
+      "role": "brep",
+      "stored": 627
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10275",
+        "crc32": "80e094a3",
+        "data_offset": "4795",
+        "header_offset": "4737"
+      },
+      "expanded": 250,
+      "kind": "deflate",
+      "name": "LinearGridBody.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 133
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10349",
+        "crc32": "00000000",
+        "data_offset": "4992",
+        "header_offset": "4928"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearGridSketch.InternalShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10429",
+        "crc32": "269aa001",
+        "data_offset": "5050",
+        "header_offset": "4994"
+      },
+      "expanded": 1246,
+      "kind": "deflate",
+      "name": "LinearGridSketch.Shape.brp",
+      "role": "brep",
+      "stored": 351
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10501",
+        "crc32": "972f5b9a",
+        "data_offset": "5461",
+        "header_offset": "5401"
+      },
+      "expanded": 219,
+      "kind": "deflate",
+      "name": "LinearGridSketch.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 129
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10577",
+        "crc32": "682ef518",
+        "data_offset": "5650",
+        "header_offset": "5590"
+      },
+      "expanded": 8717,
+      "kind": "deflate",
+      "name": "LinearGridSeed.AddSubShape.brp",
+      "role": "brep",
+      "stored": 746
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10653",
+        "crc32": "6fc75892",
+        "data_offset": "6450",
+        "header_offset": "6396"
+      },
+      "expanded": 8943,
+      "kind": "deflate",
+      "name": "LinearGridSeed.Shape.brp",
+      "role": "brep",
+      "stored": 770
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10723",
+        "crc32": "00000000",
+        "data_offset": "7284",
+        "header_offset": "7220"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearGridSeed.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10803",
+        "crc32": "d9eebe14",
+        "data_offset": "7336",
+        "header_offset": "7286"
+      },
+      "expanded": 17580,
+      "kind": "deflate",
+      "name": "LinearGrid.Shape.brp",
+      "role": "brep",
+      "stored": 1867
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10869",
+        "crc32": "2bc1b389",
+        "data_offset": "9257",
+        "header_offset": "9203"
+      },
+      "expanded": 2499,
+      "kind": "deflate",
+      "name": "LinearGrid.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 640
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10939",
+        "crc32": "e0708a00",
+        "data_offset": "9941",
+        "header_offset": "9897"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "10999",
+        "crc32": "e0708a00",
+        "data_offset": "9991",
+        "header_offset": "9946"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern2",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11060",
+        "crc32": "af12c5a0",
+        "data_offset": "10034",
+        "header_offset": "9996"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "Spacings",
+      "role": "auxiliary",
+      "stored": 7
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11114",
+        "crc32": "e0708a00",
+        "data_offset": "10080",
+        "header_offset": "10041"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "Spacings2",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11169",
+        "crc32": "00000000",
+        "data_offset": "10145",
+        "header_offset": "10085"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "LinearGrid.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=13",
+    "physical ledger spans=113 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

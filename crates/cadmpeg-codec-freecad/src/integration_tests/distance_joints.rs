@@ -17,10 +17,6 @@ use crate::test_support::test_archive::rewrite_entry;
 const PRODUCT_ASSEMBLY: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/product_assembly.FCStd");
 
-/// The authored assembly with its joint changed to a Distance joint of
-/// distance `distance` between the references `first` and `second`, each the
-/// `XLink` element of the reference. The joint detaches its first connector,
-/// whose pick names the occurrence and no element.
 fn distance_joint(first: &str, second: &str, distance: f64) -> Vec<u8> {
     rewrite_entry(PRODUCT_ASSEMBLY, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -70,6 +66,10 @@ fn decode(first: &str, second: &str, distance: f64) -> Decoded {
 }
 
 fn decode_archive(archive: Vec<u8>) -> Decoded {
+    decode_joint(archive, "RevoluteJoint")
+}
+
+fn decode_joint(archive: Vec<u8>, name: &str) -> Decoded {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
         .unwrap();
@@ -80,7 +80,7 @@ fn decode_archive(archive: Vec<u8>) -> Decoded {
         .features
         .iter()
         .find_map(|feature| match &feature.definition.operation {
-            FeatureOperation::Joint(joint) if feature.id.as_str().contains("RevoluteJoint") => {
+            FeatureOperation::Joint(joint) if crate::test_support::of_object(feature, name) => {
                 Some(joint.as_ref().clone())
             }
             _ => None,
@@ -92,8 +92,6 @@ fn decode_archive(archive: Vec<u8>) -> Decoded {
     }
 }
 
-/// The shape of connector `connector`, the element its pick names, and the
-/// last occurrence of the pick's path.
 fn connector(connector: &JointConnector) -> (&'static str, Option<String>, Option<String>) {
     let (shape, inputs) = match connector {
         JointConnector::Frame(construction) => ("frame", &construction.inputs),
@@ -187,7 +185,6 @@ fn two_planar_faces_are_a_planar_joint_offset_by_the_distance() {
 
 #[test]
 fn a_line_and_a_circle_hold_parallel_axes_apart_by_the_distance_and_radius() {
-    // The pin's first edge is a circle of radius 3.
     let decoded = decode(
         &link("BracketOccurrence", "Edge1"),
         &link("PinOccurrence", "Edge1"),
@@ -217,8 +214,6 @@ fn a_line_and_a_circle_hold_parallel_axes_apart_by_the_distance_and_radius() {
 
 #[test]
 fn a_cylinder_and_a_plane_put_the_plane_first_and_keep_the_axis_in_it() {
-    // The pin's first face is a cylinder of radius 3. The swap exchanges the
-    // references; the first slot stays detached.
     let decoded = decode(
         &link("PinOccurrence", "Face1"),
         &link("BracketOccurrence", "Face1"),
@@ -261,8 +256,6 @@ fn two_vertices_at_no_distance_coincide() {
 
 #[test]
 fn an_axis_separation_below_the_radius_is_its_magnitude() {
-    // The pin's first edge is a circle of radius 3; the solver squares the
-    // separation of the axes.
     let decoded = decode(
         &link("BracketOccurrence", "Edge1"),
         &link("PinOccurrence", "Edge1"),
@@ -273,8 +266,6 @@ fn an_axis_separation_below_the_radius_is_its_magnitude() {
     };
     assert_eq!(length(distance.as_ref()), Some(2.0));
     assert_eq!(native(&decoded.joint, "Distance"), None);
-    // The stored signed distance differs from the stated one: it is a
-    // source setting.
     assert!(matches!(
         decoded
             .joint
@@ -292,9 +283,6 @@ fn an_axis_separation_below_the_radius_is_its_magnitude() {
 
 #[test]
 fn a_swapped_attached_slot_takes_the_frame_of_its_own_offset() {
-    // The joint stores the first reference's frame (20, 6, 3) built with
-    // offset +0.5 along z; the swap moves that reference to the attached
-    // second slot, whose offset is -0.5 along z.
     let decoded = decode(
         &link("PinOccurrence", "Face1"),
         &link("BracketOccurrence", "Face1"),
@@ -329,6 +317,167 @@ fn an_element_of_another_document_stays_native() {
         &decoded,
         FreecadLossCode::FeatureJointDistanceUnresolved
     ));
+}
+
+const LINKED: [(&[u8], f64); 5] = [
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A02a.FCStd"),
+        0.0,
+    ),
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A02b.FCStd"),
+        5.0,
+    ),
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A02a.FCStd"),
+        0.0,
+    ),
+    (LINKED_APART, 5.0),
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A03b.FCStd"),
+        5.0,
+    ),
+];
+
+const LINKED_APART: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A02b.FCStd");
+
+fn linked_with(from: &str, to: &str) -> Decoded {
+    let archive = rewrite_entry(LINKED_APART, "Document.xml", |data| {
+        let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
+        assert!(text.contains(from), "{from}");
+        text.replace(from, to).into_bytes()
+    });
+    decode_joint(archive, "Joint")
+}
+
+fn assert_unresolved(decoded: &Decoded, stored: f64, reason: &str) {
+    assert_eq!(
+        decoded.joint.kind,
+        JointKind::Distance {
+            distance: None,
+            limits: None
+        }
+    );
+    assert!(matches!(
+        native(&decoded.joint, "Distance"),
+        Some(NativeOption::Length(Dimension::Literal(length))) if length.get() == stored
+    ));
+    let code = FreecadLossCode::FeatureJointDistanceUnresolved
+        .note("")
+        .code;
+    assert!(
+        decoded
+            .losses
+            .iter()
+            .any(|loss| loss.code == code && loss.message.contains(reason)),
+        "{:?}",
+        decoded.losses
+    );
+    assert!(!charged(
+        decoded,
+        FreecadLossCode::FeatureJointDistanceFormAssumed
+    ));
+}
+
+#[test]
+fn an_extrusion_end_in_another_file_makes_a_planar_joint() {
+    for (archive, distance) in LINKED {
+        let decoded = decode_joint(archive.to_vec(), "Joint");
+        let JointKind::Motion {
+            motion: JointMotion::Planar { axis: FrameAxis::Z },
+            offset,
+            ..
+        } = &decoded.joint.kind
+        else {
+            panic!("{:?}", decoded.joint.kind);
+        };
+        assert_eq!(length(offset.z.as_ref()), Some(distance));
+        assert_eq!(decoded.joint.alignment, Some(Alignment::Nearest));
+        assert_eq!(
+            decoded.joint.connectors.each_ref().map(connector),
+            [
+                ("frame", None, Some(instance("P01a"))),
+                ("frame", None, Some(instance("P02a"))),
+            ]
+        );
+        assert_eq!(native(&decoded.joint, "Distance"), None);
+        assert!(charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceFormAssumed
+        ));
+        assert!(!charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceUnresolved
+        ));
+    }
+}
+
+#[test]
+fn a_side_face_in_another_file_across_a_plane_is_a_cylinder() {
+    for archive in [
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A06a.FCStd")
+            .as_slice(),
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A06b.FCStd"),
+    ] {
+        let decoded = decode_joint(archive.to_vec(), "Joint");
+        let JointKind::Coincident { offset } = &decoded.joint.kind else {
+            panic!("{:?}", decoded.joint.kind);
+        };
+        let offset = length(offset.as_ref()).expect("literal offset");
+        assert!((offset - 2.5).abs() < 1e-9, "{offset}");
+        assert_eq!(
+            decoded.joint.connectors.each_ref().map(connector),
+            [
+                ("plane", None, Some(instance("P01a"))),
+                ("axis", None, Some(instance("P16a"))),
+            ]
+        );
+        assert!(decoded
+            .joint
+            .source_settings
+            .iter()
+            .any(|(key, _)| key.as_str() == "fcstd:Distance"));
+        assert_eq!(native(&decoded.joint, "Distance"), None);
+        assert!(charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceFormAssumed
+        ));
+        assert!(!charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceUnresolved
+        ));
+    }
+}
+
+#[test]
+fn a_face_across_a_plane_with_no_operation_in_its_name_stays_native() {
+    let archive =
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A06b.FCStd");
+    let decoded = decode_joint(archive.to_vec(), "Joint");
+    assert_unresolved(&decoded, 0.0, "fit more than one form");
+}
+
+#[test]
+fn a_distance_the_saved_positions_contradict_stays_native() {
+    let stored = |distance: &str| {
+        linked_with(
+            "<Float value=\"5.0000000000000000\"/>",
+            &format!("<Float value=\"{distance}.0000000000000000\"/>"),
+        )
+    };
+    assert_unresolved(
+        &stored("6"),
+        6.0,
+        "no form that its element types allow holds",
+    );
+    assert_unresolved(&stored("4"), 4.0, "fit more than one form");
+}
+
+#[test]
+fn unnamed_faces_beside_each_other_in_other_files_stay_native() {
+    let decoded = linked_with(" shadow=\"Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6\"", "");
+    assert_unresolved(&decoded, 5.0, "fit more than one form");
 }
 
 fn driven_distance() -> Vec<u8> {
@@ -409,7 +558,6 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
     });
     let styled = rewrite_entry(&styled, "style.bin", |_| vec![1, 0, 0, 0, 0, 255, 0, 0]);
     let styled = rewrite_entry(&styled, "faces.bin", |_| vec![1, 0, 0, 0, 0, 0, 255, 0]);
-    // A face reused at another placement has its own color index.
     let indexed = rewrite_entry(&styled, "faces.bin", |_| {
         let mut colors = 6_u32.to_le_bytes().to_vec();
         colors.extend((0_u32..6).flat_map(u32::to_le_bytes));
@@ -499,8 +647,6 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
                     .unwrap();
             assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
             assert_eq!(ir.geometry, original.geometry);
-            // A binding that names a stored state needs that state: a decode
-            // that does not deliver the states carries no such binding.
             let mut expected_model = original.model.clone();
             if !demand.wants(Product::StoredStates) {
                 expected_model

@@ -2,34 +2,27 @@
 //! Synthetic helical protrusion documents (`docs/formats/solidedge.md` §6.5).
 
 use super::{
-    feature_with_groups, part_body_with_profile, profile_group, put_reals, slot_object, Member2d,
-    ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
+    feature_with_groups, number_profile_classes, part_body_with_profile, profile_group, put_reals,
+    slot_object, Member2d, ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
 };
 
-/// The first slot object of a helix document.
 const SLOT_OBJECT: u32 = 600;
 
-/// The slots of a helical protrusion; lengths are in metres.
 #[derive(Clone)]
 pub(crate) struct HelixSpec {
-    /// The slot that names an object that is not in the cluster.
     pub(crate) unread_slot: Option<usize>,
     pub(crate) axis_point: [f64; 3],
     pub(crate) axis_direction: [f64; 3],
-    /// The start-end value: 29 or 30.
     pub(crate) from: f64,
-    /// The extent kind.
     pub(crate) kind: f64,
     pub(crate) height: f64,
     pub(crate) pitch: f64,
     pub(crate) turns: f64,
-    /// The hand value: 1 or 2.
     pub(crate) hand: f64,
     pub(crate) taper_angle: f64,
     pub(crate) radii: [f64; 2],
     pub(crate) thin_wall_options: Option<[f64; 5]>,
     pub(crate) pitch_options: [f64; 2],
-    /// The object the taper-side field names.
     pub(crate) taper_side: Slot,
     /// The `f64` at offset 21 of the first limit object of extent kind 15.
     pub(crate) first_limit_stored: f64,
@@ -69,6 +62,8 @@ pub(crate) fn helix_document(
     let end = body.len() - 128 - 4;
     body.resize(end + 520 + 4, 0);
     let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    let mut classes = EXTENT_CLASSES.to_vec();
+    number_profile_classes(&mut extra, &mut classes);
     if spec.kind == 15.0 {
         for (after, id) in [(296, 900_u32), (324, 901_u32)] {
             body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
@@ -86,6 +81,9 @@ pub(crate) fn helix_document(
     }
     if let Some(values) = spec.thin_wall_options {
         body.resize(end + 720, 0);
+        for (at, word) in [(624, 0x8000_0010_u32), (628, 5_u32), (632, 0x8000_0000_u32)] {
+            body[end + at..end + at + 4].copy_from_slice(&word.to_le_bytes());
+        }
         for (index, (after, value)) in [636, 656, 676, 696, 716]
             .into_iter()
             .zip(values)
@@ -138,7 +136,12 @@ pub(crate) fn helix_document(
     }
     if let Some(after) = spec.unread_slot {
         body.resize(body.len().max(end + after + 4), 0);
+        if (636..=716).contains(&after) {
+            for (at, word) in [(624, 0x8000_0010_u32), (628, 5_u32), (632, 0x8000_0000_u32)] {
+                body[end + at..end + at + 4].copy_from_slice(&word.to_le_bytes());
+            }
+        }
         body[end + after..end + after + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     }
-    feature_with_groups(body, extra, &EXTENT_CLASSES)
+    feature_with_groups(body, extra, &classes)
 }

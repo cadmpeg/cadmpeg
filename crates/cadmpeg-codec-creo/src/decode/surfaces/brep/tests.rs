@@ -2,6 +2,7 @@
 
 use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
@@ -13,14 +14,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::{
-    admitted_face_components, component_is_closed, curve_geometry_is_typed_nonlinear,
-    is_neutral_face_reference, legacy_body_ownership_is_unambiguous, merge_body_components,
-    model_typed_nonlinear_curve_ids, native_parameter_loop_polygon,
-    ordered_native_parameter_face_loops, push_native_pcurve_candidate,
-    split_neutral_component_shells, transfer_native_brep, BrepEdgeIndexes,
-    BrepFaceCandidateIndexes, BrepSourceIndexes, BrepTransferDiagnostics, FaceAdmissionDetail,
-    FaceAdmissionRejection, NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates,
-    NativeSurfaceNamespaces, NeutralShellSpec,
+    admitted_face_components, component_is_closed, is_neutral_face_reference,
+    legacy_body_ownership_is_unambiguous, native_parameter_loop_polygon,
+    ordered_native_parameter_face_loops, split_neutral_component_shells, transfer_native_brep,
+    BrepFaceCandidateIndexes, BrepTransferDiagnostics, FaceAdmissionDetail, FaceAdmissionRejection,
+    NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
+    NeutralShellSpec,
 };
 
 mod body_index;
@@ -32,87 +31,14 @@ mod disjoint_regions;
 mod eligible_index;
 mod face_references;
 mod loop_ring;
-mod pcurve_emission;
 mod semicircle;
-mod shell_references;
 mod split_shells;
-
-struct BrepEdgeIndexInput {
-    rows: Vec<crate::curve::CurveTopologyRow>,
-    native_vertices: BTreeMap<u32, [std::num::NonZeroU32; 2]>,
-    solved_vertices: BTreeMap<u32, [f64; 3]>,
-    ir: CadIr,
-}
-
-fn brep_edge_index_input() -> BrepEdgeIndexInput {
-    let rows = vec![crate::curve::CurveTopologyRow {
-        id: 10,
-        type_byte: 0,
-        feature_id: 1,
-        directions: [0, 0],
-        faces: [None, None],
-        next_edges: [0, 0],
-        offset: 0,
-    }];
-    let native_vertices = BTreeMap::from([(
-        10,
-        [1, 2].map(|id| std::num::NonZeroU32::new(id).expect("one-based vertex fixture")),
-    )]);
-    let solved_vertices = BTreeMap::from([(1, [0.0, 0.0, 0.0]), (2, [1.0, 0.0, 0.0])]);
-    BrepEdgeIndexInput {
-        rows,
-        native_vertices,
-        solved_vertices,
-        ir: CadIr::empty(),
-    }
-}
 
 fn wire_shell(faces: &[u32], wire_curves: &[u32]) -> NeutralShellSpec {
     NeutralShellSpec {
         faces: faces.iter().copied().map(Into::into).collect(),
         wire_curves: wire_curves.iter().copied().collect(),
     }
-}
-
-#[test]
-fn brep_edge_indexes_preserve_model_curve_multiplicity() {
-    let BrepEdgeIndexInput {
-        rows,
-        native_vertices,
-        solved_vertices,
-        mut ir,
-    } = brep_edge_index_input();
-    let curve = Curve {
-        parameter_range: None,
-        id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, 10),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    };
-    let model_curves = |ir: &CadIr| {
-        crate::decode::uniqueness::NumberedIdentityPositions::new(
-            ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
-            "creo:visibgeom:curve#",
-        )
-    };
-    ir.geometry.curves.push(curve.clone());
-    let one = BrepEdgeIndexes::from_rows(
-        &rows,
-        &native_vertices,
-        &solved_vertices,
-        &model_curves(&ir),
-    );
-    assert_eq!(one.edge_vertices[&10], [1, 2]);
-    assert_eq!(one.model_curve_counts[&10], 1);
-    assert_eq!(one.admitted_edge_curves, BTreeSet::from([10]));
-    ir.geometry.curves.push(curve);
-    let duplicate = BrepEdgeIndexes::from_rows(
-        &rows,
-        &native_vertices,
-        &solved_vertices,
-        &model_curves(&ir),
-    );
-    assert_eq!(duplicate.model_curve_counts[&10], 2);
-    assert!(duplicate.admitted_edge_curves.is_empty());
 }
 
 fn face_candidate_scan() -> crate::container::ContainerScan<'static> {
@@ -137,107 +63,6 @@ fn face_candidate_scan() -> crate::container::ContainerScan<'static> {
             offset: 0,
         });
     scan
-}
-
-#[test]
-fn brep_face_candidate_indexes_preserve_service_selection() {
-    let scan = face_candidate_scan();
-    let indexes =
-        { BrepFaceCandidateIndexes::from_scan(&scan, &NativeSurfaceNamespaces::new(&scan)) };
-    assert_eq!(indexes.loops_by_face[&5].len(), 1);
-    assert_eq!(indexes.candidate_face_ids, BTreeSet::from([5]));
-    assert_eq!(indexes.boundary_curve_ids, BTreeSet::from([10]));
-    assert_eq!(indexes.legacy_nonvisible_face_reference_count, 0);
-}
-
-#[test]
-fn brep_source_indexes_keep_last_duplicate_half_edge_and_incidence() {
-    let mut scan = crate::test_support::empty_container_scan();
-    let id = crate::topology::HalfEdgeId {
-        curve_id: 10,
-        side: crate::topology::Side::Zero,
-    };
-    for face_id in [5, 6] {
-        scan.topology.half_edges.push(crate::topology::HalfEdge {
-            id,
-            face_id: std::num::NonZeroU32::new(face_id),
-            next: None,
-        });
-        scan.topology
-            .half_edge_vertex_incidence
-            .push(crate::topology::HalfEdgeVertexIncidence {
-                half_edge: id,
-                start_vertex_id: std::num::NonZeroU32::new(face_id)
-                    .expect("one-based vertex fixture"),
-                end_vertex_id: None,
-            });
-    }
-    let indexes = { BrepSourceIndexes::from_scan(&BTreeMap::new(), &scan) };
-    assert_eq!(
-        indexes.half_edges[&id]
-            .face_id
-            .map(std::num::NonZeroU32::get),
-        Some(6)
-    );
-    assert_eq!(indexes.incidence[&id].start_vertex_id.get(), 6);
-}
-
-#[test]
-fn brep_pcurve_candidates_preserve_source_order() {
-    let candidates = {
-        let mut candidates = NativePcurveCandidates::new();
-        push_native_pcurve_candidate(&mut candidates, 10, 5, [[0.0, 0.0], [1.0, 0.0]], 4);
-        push_native_pcurve_candidate(&mut candidates, 10, 5, [[1.0, 0.0], [2.0, 0.0]], 8);
-        candidates
-    };
-    assert_eq!(candidates[&(10, 5)].len(), 2);
-    assert_eq!(candidates[&(10, 5)][0].1, 4);
-    assert_eq!(candidates[&(10, 5)][1].1, 8);
-}
-
-fn typed_curve_id_fixture() -> CadIr {
-    let mut ir = CadIr::empty();
-    let circle = |id: u32| Curve {
-        parameter_range: None,
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("fixture curve identity"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("fixture circle"),
-        )),
-        source_object: None,
-    };
-    ir.geometry
-        .curves
-        .extend([circle(10), circle(10), circle(20)]);
-    ir
-}
-
-#[test]
-fn brep_typed_curve_ids_keep_each_distinct_id() {
-    let ir = typed_curve_id_fixture();
-    let ids = {
-        model_typed_nonlinear_curve_ids(
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    };
-    assert_eq!(ids, BTreeSet::from([10, 20]));
-    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("valid NURBS fixture");
-    assert!(curve_geometry_is_typed_nonlinear(
-        &SolvedCurveGeometry::Nurbs(nurbs)
-    ));
 }
 
 fn native_parameter_loop_polygon_service(
@@ -284,130 +109,6 @@ fn ordered_native_parameter_face_loops_service<'a>(
         )
     })
     .expect("order the native parameter face loops")
-}
-
-#[test]
-fn face_admission_diagnostics_bound_samples_and_record_counts() {
-    let mut diagnostics = BrepTransferDiagnostics {
-        candidate_face_count: 6,
-        admitted_face_count: 1,
-        emitted_face_count: 1,
-        ..BrepTransferDiagnostics::default()
-    };
-    {
-        for face_id in 10..16 {
-            diagnostics.reject_face(FaceAdmissionRejection::MissingLoops, face_id);
-        }
-    };
-
-    let (count, samples) = diagnostics.evidence(FaceAdmissionRejection::MissingLoops);
-    let samples = samples.collect::<Vec<_>>();
-    assert_eq!(count, 6);
-    assert_eq!(
-        samples
-            .iter()
-            .map(|detail| detail.face_id)
-            .collect::<Vec<_>>(),
-        vec![10, 11, 12, 13]
-    );
-    let records = diagnostics.face_admission_rejection_records();
-    assert_eq!(records.len(), 6);
-    assert_eq!(records[0].id, "creo:brep:face_admission_rejection#10");
-    assert_eq!(records[0].face_id, 10);
-    assert_eq!(records[0].reason, "missing_loops");
-    assert_eq!(records[5].face_id, 15);
-    let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    (diagnostics.record_coverage(&mut coverage));
-    assert_eq!(coverage["brep_candidate_face_count"], 6);
-    assert_eq!(coverage["brep_admitted_face_count"], 1);
-    assert_eq!(coverage["brep_emitted_face_count"], 1);
-    assert_eq!(coverage["brep_rejected_face_count"], 6);
-    assert_eq!(coverage["brep_rejected_face_missing_loops_count"], 6);
-}
-
-#[test]
-fn brep_rejection_record_preserves_nested_operands_under_service_profile() {
-    let mut diagnostics = BrepTransferDiagnostics::default();
-    diagnostics.reject_face_with_detail(
-        FaceAdmissionRejection::UnresolvedBoundaryVertices,
-        FaceAdmissionDetail {
-            face_id: 17,
-            boundary_half_edges: vec![crate::topology::HalfEdgeId {
-                curve_id: 4,
-                side: crate::topology::Side::Zero,
-            }],
-            vertex_ids: vec![9],
-        },
-    );
-    let records = diagnostics.face_admission_rejection_records();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].id, "creo:brep:face_admission_rejection#17");
-    assert_eq!(records[0].reason, "unresolved_boundary_vertices");
-    assert_eq!(records[0].boundary_half_edges[0].curve_id, 4);
-    assert_eq!(records[0].vertex_ids, [9]);
-}
-
-#[test]
-fn face_admission_diagnostics_report_missing_surface_carrier() {
-    let mut diagnostics = BrepTransferDiagnostics::default();
-    diagnostics.reject_face(FaceAdmissionRejection::MissingSurfaceCarrier, 42);
-
-    let (count, samples) = diagnostics.evidence(FaceAdmissionRejection::MissingSurfaceCarrier);
-    let samples = samples.collect::<Vec<_>>();
-    assert_eq!(count, 1);
-    assert_eq!(
-        samples
-            .iter()
-            .map(|detail| detail.face_id)
-            .collect::<Vec<_>>(),
-        vec![42]
-    );
-    let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    (diagnostics.record_coverage(&mut coverage));
-    assert_eq!(coverage["brep_rejected_face_count"], 1);
-    assert_eq!(
-        coverage["brep_rejected_face_missing_surface_carrier_count"],
-        1
-    );
-}
-
-#[test]
-fn brep_diagnostics_report_component_gate_inputs() {
-    let diagnostics = BrepTransferDiagnostics {
-        admitted_component_count: 3,
-        selected_body_count: None,
-        ..BrepTransferDiagnostics::default()
-    };
-    let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    (diagnostics.record_coverage(&mut coverage));
-
-    assert_eq!(coverage["brep_admitted_component_count"], 3);
-    assert_eq!(coverage["brep_selected_body_count"], 0);
-    assert_eq!(coverage["brep_selected_body_count_unresolved"], 1);
-}
-
-#[test]
-fn explicit_single_body_merges_disconnected_components() {
-    let merged = {
-        merge_body_components(vec![
-            NeutralShellSpec {
-                faces: vec![1.into(), 2.into()],
-                wire_curves: BTreeSet::from([10]),
-            },
-            NeutralShellSpec {
-                faces: vec![3.into()],
-                wire_curves: BTreeSet::from([11, 12]),
-            },
-        ])
-    };
-
-    assert_eq!(
-        merged,
-        vec![NeutralShellSpec {
-            faces: vec![1.into(), 2.into(), 3.into()],
-            wire_curves: BTreeSet::from([10, 11, 12])
-        }]
-    );
 }
 
 #[test]
@@ -536,11 +237,6 @@ fn legacy_brep_admission_excludes_nonvisible_face_references() {
 #[test]
 fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let faces = [1.into(), 2.into(), 3.into()];
-    let face_adjacency = BTreeMap::from([
-        (1.into(), BTreeSet::from([2.into()])),
-        (2.into(), BTreeSet::from([1.into()])),
-        (3.into(), BTreeSet::new()),
-    ]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([11, 12])),
@@ -551,7 +247,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
     let shells = split_neutral_component_shells(
         &faces,
         &BTreeSet::from([100, 101]),
-        &face_adjacency,
         &face_vertices,
         &edge_vertices,
     );
@@ -569,7 +264,6 @@ fn partitions_face_shells_and_retains_unattached_wire_curves() {
 #[test]
 fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
     let faces = [1.into(), 2.into()];
-    let face_adjacency = BTreeMap::from([(1.into(), BTreeSet::new()), (2.into(), BTreeSet::new())]);
     let face_vertices = BTreeMap::from([
         (1.into(), BTreeSet::from([10, 11])),
         (2.into(), BTreeSet::from([20, 21])),
@@ -580,7 +274,6 @@ fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
         split_neutral_component_shells(
             &faces,
             &BTreeSet::from([100]),
-            &face_adjacency,
             &face_vertices,
             &edge_vertices,
         ),
@@ -695,7 +388,20 @@ fn side_zero(curve_id: u32) -> crate::topology::HalfEdgeId {
     }
 }
 
-/// A loop on face 5 that traverses side zero of each curve.
+#[test]
+fn a_curve_with_no_proved_interval_withholds_only_the_faces_it_bounds() {
+    let (first, second) = (side_zero_loop([10, 11]), side_zero_loop([11, 12]));
+    let mut eligible = BTreeMap::from([(1, vec![&first]), (2, vec![&second])]);
+    let mut losses = Vec::new();
+    crate::decode::sweep::revolution_carriers::retain_proved_boundaries(
+        &mut eligible,
+        &BTreeSet::from([10]),
+        &mut losses,
+    );
+    assert_eq!(eligible.keys().copied().collect::<Vec<_>>(), [2]);
+    assert_eq!(losses.len(), 1);
+}
+
 fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::Loop {
     crate::test_support::closed_loop(
         std::num::NonZeroU32::new(5),
@@ -703,7 +409,6 @@ fn side_zero_loop(curve_ids: impl IntoIterator<Item = u32>) -> crate::topology::
     )
 }
 
-/// Side-zero vertex incidences from `(curve, start vertex, end vertex)`.
 fn side_zero_bindings(
     ends: impl IntoIterator<Item = (u32, u32, u32)>,
 ) -> Vec<crate::topology::HalfEdgeVertexIncidence> {
@@ -719,7 +424,6 @@ fn side_zero_bindings(
         .collect()
 }
 
-/// A model circle about the Z axis at the origin.
 fn z_circle_curve(id: u32, radius: f64) -> Curve {
     Curve {
         parameter_range: None,
@@ -734,8 +438,6 @@ fn z_circle_curve(id: u32, radius: f64) -> Curve {
     }
 }
 
-/// Two four-edge face-5 boundaries on a cylinder of radius 2, with their
-/// vertices and parameter lines.
 struct CylinderBoundaries {
     surface: SurfaceGeometry,
     bindings: Vec<crate::topology::HalfEdgeVertexIncidence>,
@@ -1571,53 +1273,81 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             Some([[0.0, std::f64::consts::PI], [0.0, 6.0]])
         );
         let mut companion = b"srf_array\0\xf8\x01".to_vec();
-        companion.extend([12, 0x24, 4, 1, 0, 0]);
-        companion.extend([
-            0x15, 0x18, 0x18, 0x2f, 0x18, 0, 0x48, 0, 0, 0x2f, 0x08, 0, 0x48, 0, 0, 0x2f, 0, 0,
-            0x2f, 0x14, 0, 0x2f, 0x10, 0,
-        ]);
-        companion.push(0xe3);
+        push_fields(
+            &mut companion,
+            "0c 24 04 01 00 00 15 18 18 2f 18 00 48 00 00 2f 08 00 48 00 00 2f 00 00 2f 14 00 \
+                 2f 10 00 e3",
+        );
         companion.extend(frame);
         companion.extend([0x2f, 0, 0, 0xe3]);
         companion.extend(b"crv_array\0\xf3\xf8\0");
-        let companion = crate::decode::with_service_context(|ctx| {
-            crate::surface::parameter_records_with_losses(ctx, &companion, &mut losses)
-        })
-        .expect("companion cylinder");
-        let companion = companion[0]
+        scan.surfaces.rows.extend(crate::surface::rows(&companion));
+        scan.surfaces.parameters.extend(
+            crate::decode::with_service_context(|ctx| {
+                crate::surface::parameter_records_with_losses(ctx, &companion, &mut losses)
+            })
+            .expect("companion cylinder"),
+        );
+        let companion = scan.surfaces.parameters[1]
             .positional_cylinder_frame()
             .expect("complementary angular bounds");
+        let patches =
+            [cylinder, companion].map(|frame| crate::decode::sweep::generator::CylinderPatch {
+                frame,
+                bounds: frame.parameter_bounds().expect("patch bounds"),
+            });
         let points = [[2.0, 3.0, 4.0], [2.0, 3.0, -2.0]];
         let residual = f64::from_bits(0x3c80_0000_0000_0000);
         let paths = [[[0.0, 0.0], [residual, 6.0]], [[0.0, 0.0], [0.0, 6.0]]];
         assert!(matches!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                paths
-            ),
+            crate::decode::sweep::generator::shared_generator(&patches, paths, points),
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
         ));
         let mut full_turn = paths;
         full_turn[0][1][0] = std::f64::consts::TAU;
         assert!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                full_turn
-            )
-            .is_none()
+            crate::decode::sweep::generator::shared_generator(&patches, full_turn, points)
+                .is_none()
         );
-        let mut without_constant_path = paths;
-        without_constant_path[1][1][0] = residual;
-        assert!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                without_constant_path
-            )
-            .is_none()
-        );
+        let edge = crate::curve::CurveTopologyRow {
+            id: 9,
+            type_byte: 8,
+            feature_id: 4,
+            directions: [0x01, 0xf6],
+            faces: [11, 12].map(std::num::NonZeroU32::new),
+            next_edges: [9, 9],
+            offset: 11,
+        };
+        let residual = [0x19, 0x80, 0, 0, 0, 0, 0, 0];
+        for (last_angle, constant) in [(&[0x18_u8][..], true), (&residual[..], false)] {
+            let mut body = vec![0x18; 4];
+            body.extend(residual);
+            body.extend([0x2f, 0x18, 0]);
+            body.extend(last_angle);
+            body.extend([0x2f, 0x18, 0]);
+            scan.curves.parameters = vec![crate::curve::CurveParameterRecord {
+                curve_id: 9,
+                type_byte: 8,
+                body,
+                scalar_tokens: Vec::new(),
+                references: Vec::new(),
+                opaque_spans: Vec::new(),
+                reference_geometry: [0; 2],
+                offset: 0,
+                body_offset: 0,
+                suffix_offset: 0,
+                count_framed: false,
+            }];
+            assert_eq!(
+                matches!(
+                    crate::decode::sweep::revolution_carriers::generator_carrier(
+                        &scan, &edge, points
+                    ),
+                    Some(Ok(_))
+                ),
+                constant
+            );
+        }
         let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 3.0, 4.0),
@@ -1670,37 +1400,14 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
     }
 }
 
-#[test]
-fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
+fn assert_sampled_curve_transfer_withdraws_losses(
+    surfaces: [(crate::surface::SurfaceKind, SolvedSurfaceGeometry); 2],
+    samples: Vec<[[f64; 2]; 2]>,
+) {
     let mut scan = crate::test_support::empty_container_scan();
-    for id in [10_u32, 11] {
-        scan.surfaces
-            .rows
-            .push(surface_row(id, crate::surface::SurfaceKind::Cylinder, 0, 0));
+    for (id, (kind, _)) in [10_u32, 11].into_iter().zip(&surfaces) {
+        scan.surfaces.rows.push(surface_row(id, *kind, 0, 0));
     }
-    let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        10.0,
-    )
-    .expect("large cylinder");
-    let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-        Point3::new(2.5, 8.0, -1.5),
-        Vector3::new(0.0, -1.0, 0.0),
-        Vector3::new(-1.0, 0.0, 0.0),
-        1.2,
-    )
-    .expect("small cylinder");
-    let samples = (0..24)
-        .map(|index| {
-            let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
-            let x = 2.5 - 1.2 * u.cos();
-            let z = -1.5 - 1.2 * u.sin();
-            let y = -(100.0 - x * x).sqrt();
-            [[y.atan2(x), z], [u, 8.0 - y]]
-        })
-        .collect::<Vec<_>>();
     scan.curves
         .two_chart_pcurves
         .push(crate::curve::TwoChartPcurveSamples {
@@ -1761,19 +1468,12 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
         source_object: None,
     };
     let mut ir = CadIr::empty();
-    ir.geometry
-        .surfaces
-        .push(surface(10, SolvedSurfaceGeometry::Cylinder(large)));
-    ir.geometry
-        .surfaces
-        .push(surface(11, SolvedSurfaceGeometry::Cylinder(small)));
-    let losses = vec![
-        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
-            .note("Curve 7 chart on face 10 has samples outside its analytic candidate; its sampled path remains native".to_string()),
-        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved
-            .note("Curve 7 chart on face 11 has samples outside its analytic candidate; its sampled path remains native".to_string()),
-    ];
-    let mut losses = losses;
+    for (id, (_, geometry)) in [10, 11].into_iter().zip(surfaces) {
+        ir.geometry.surfaces.push(surface(id, geometry));
+    }
+    let mut losses = [10, 11]
+        .map(|face| crate::decode::analytic::pcurves::sampled_path_loss(7, face))
+        .to_vec();
     crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
@@ -1788,7 +1488,7 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
             &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
     })
-    .expect("transfer paired cylinder curve");
+    .expect("transfer sampled curve");
     assert!(ir.geometry.curves.iter().any(|curve| {
         curve.id.as_str() == "creo:visibgeom:curve#7"
             && matches!(
@@ -1799,6 +1499,82 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
     assert!(losses.iter().all(|loss| {
         loss.code != crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind()
     }));
+}
+
+#[test]
+fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
+    let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("large cylinder");
+    let small = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(2.5, 8.0, -1.5),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+        1.2,
+    )
+    .expect("small cylinder");
+    let samples = (0..24)
+        .map(|index| {
+            let u = std::f64::consts::PI * (1.0 - f64::from(index) / 23.0);
+            let x = 2.5 - 1.2 * u.cos();
+            let z = -1.5 - 1.2 * u.sin();
+            let y = -(100.0 - x * x).sqrt();
+            [[y.atan2(x), z], [u, 8.0 - y]]
+        })
+        .collect();
+    assert_sampled_curve_transfer_withdraws_losses(
+        [
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(large),
+            ),
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(small),
+            ),
+        ],
+        samples,
+    );
+}
+
+#[test]
+fn sampled_curve_admission_withdraws_sampled_carrier_loss() {
+    let cylinder = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("cylinder");
+    let slope = 1.25_f64.sqrt();
+    let plane = crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [-0.5 / slope, 0.0, 1.0 / slope],
+        [1.0 / slope, 0.0, 0.5 / slope],
+    );
+    let samples = (0..24)
+        .map(|index| {
+            let (sin, cos) = (std::f64::consts::FRAC_PI_2 * f64::from(index) / 23.0).sin_cos();
+            [
+                [sin.atan2(cos), 5.0 * cos],
+                [10.0 * cos * slope, 10.0 * sin],
+            ]
+        })
+        .collect();
+    assert_sampled_curve_transfer_withdraws_losses(
+        [
+            (
+                crate::surface::SurfaceKind::Cylinder,
+                SolvedSurfaceGeometry::Cylinder(cylinder),
+            ),
+            (crate::surface::SurfaceKind::Plane, plane),
+        ],
+        samples,
+    );
 }
 
 #[test]

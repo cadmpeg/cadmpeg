@@ -10,12 +10,11 @@ mod primitive;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeDepth;
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::OccurrencePath;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
 use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
@@ -24,10 +23,10 @@ use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
     PrincipalInertia, RigidBody,
 };
-use cadmpeg_ir::products::JointId;
+use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
@@ -35,12 +34,8 @@ use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
 use crate::schema::physics::{Drive, JointData, JointType};
 use crate::schema::physx::Holder;
-use crate::schema::xform::{compose, quaternion, Affine};
 use crate::stage::Prim;
 
-/// The record whose physics a prim's physics schemas describe: the body of
-/// its definition, the mesh that is its definition's geometry, or the
-/// occurrence of the prim.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PhysicsOwner {
     Body,
@@ -48,33 +43,24 @@ pub(super) enum PhysicsOwner {
     Occurrence,
 }
 
-/// A joint prim collected for the pass after the traversal.
 pub(super) struct PendingJoint {
     pub(super) path: String,
     pub(super) data: JointData,
 }
 
-/// Why the decoder leaves a joint prim out of the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum JointRejection {
-    /// A joint frame is not a finite rigid transform.
     FrameMalformed,
-    /// A body relationship names a prim that is not a transferred
-    /// occurrence.
     BodyNotTransferred,
     /// A body relationship names a path that is no prim of a stage that the
     /// decoder composed whole (spec §16.4).
     BodyAbsent,
-    /// Both body relationships are empty, so each side is the world.
     NoBody,
-    /// A coupling relationship targets no joint that the decoder adds.
     CouplingUnresolved,
-    /// A coupling relationship names no prim in a fully composed stage.
     CoupledPrimAbsent,
 }
 
 impl JointRejection {
-    /// The cause, as the predicate of one joint.
     const fn one(self) -> &'static str {
         match self {
             Self::FrameMalformed => "has a malformed frame",
@@ -99,30 +85,18 @@ impl JointRejection {
     }
 }
 
-#[derive(Default)]
-struct JointPaths {
-    prototypes: BTreeMap<OccurrenceId, ProductDefinitionId>,
-    owners: BTreeMap<OccurrenceId, ProductDefinitionId>,
-    sole: BTreeMap<ProductDefinitionId, Option<OccurrenceId>>,
-}
-
 impl super::Builder<'_, '_, '_, '_> {
-    /// The joint frame of one side, in millimetres.
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
-        let mut rotation = quaternion(data.rotations[side])?;
-        for (row, value) in rotation.iter_mut().zip(data.positions[side]) {
-            row[3] = value;
-        }
-        self.transform(&rotation)
+        let rotation = ProperRigidTransform::from_quaternion(data.rotations[side])?;
+        let [x, y, z] = data.positions[side];
+        let position = FiniteVector3::new(Vector3::new(x, y, z))?;
+        self.transform(rotation.with_translation(position).into())
     }
 
-    /// Collects the joints and physics scenes of the subtree at `index`,
-    /// which has no occurrences; `world` is the composed transform of its
-    /// parent.
+    /// which has no occurrences.
     pub(super) fn collect_unplaced(
         &mut self,
         index: usize,
-        world: &Affine,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let stage = self.stage;
         let Some(prim) = stage.prims.get(index) else {
@@ -139,17 +113,12 @@ impl super::Builder<'_, '_, '_, '_> {
             });
             return Ok(());
         }
-        let local = crate::schema::xform::local_transform(prim, &mut self.issues)
-            .map_or(crate::schema::xform::IDENTITY, |local| local.matrix);
-        let world = compose(world, &local);
         for child in prim.children.clone() {
-            self.collect_unplaced(child, &world)?;
+            self.collect_unplaced(child)?;
         }
         Ok(())
     }
 
-    /// Reads the physics API schemas of the prim of occurrence `path`, which
-    /// defines `key` whose geometry is `owner`.
     pub(super) fn physics_apis(
         &mut self,
         prim: &Prim<'_>,
@@ -202,8 +171,8 @@ impl super::Builder<'_, '_, '_, '_> {
                 let axes = data
                     .principal_axes
                     .filter(|axes| *axes != [1.0, 0.0, 0.0, 0.0])
-                    .and_then(quaternion)
-                    .and_then(Transform::affine);
+                    .and_then(ProperRigidTransform::from_quaternion)
+                    .map(Transform::from);
                 Some(PrincipalInertia {
                     moments: [moments[0], moments[1], moments[2]],
                     axes,
@@ -263,9 +232,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Reads the collision schemas of `prim`: a collider of the body or the
-    /// mesh of definition `key` where `owner` names one, and of the occurrence
-    /// of `prim` otherwise.
     pub(super) fn collider(
         &mut self,
         prim: &Prim<'_>,
@@ -336,9 +302,6 @@ impl super::Builder<'_, '_, '_, '_> {
         rejected.insert(id);
     }
 
-    /// The physics material that `prim` binds: its physics-purpose binding,
-    /// or its all-purpose binding, when that material applies
-    /// `PhysicsMaterialAPI`.
     fn physics_material(
         &mut self,
         prim: &Prim<'_>,
@@ -386,8 +349,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(Some(id))
     }
 
-    /// One drive in IR units, or `None` when the joint type has no degree of
-    /// freedom for its instance.
     fn drive(&self, data: &JointData, drive: &Drive) -> Option<JointDrive> {
         let axis = match (data.kind, drive.instance.as_str()) {
             (JointType::Revolute, "angular") => DriveAxis::Rotation {
@@ -396,26 +357,14 @@ impl super::Builder<'_, '_, '_, '_> {
             (JointType::Prismatic, "linear") => DriveAxis::Translation {
                 axis: crate::joint::source_axis(data.axis),
             },
-            (JointType::Generic, instance) => {
-                let letter = instance.chars().last()?;
-                match instance.get(..instance.len() - 1)? {
-                    "trans" => DriveAxis::Translation {
-                        axis: crate::joint::source_axis(letter),
-                    },
-                    "rot" => DriveAxis::Rotation {
-                        axis: crate::joint::source_axis(letter),
-                    },
-                    _ => return None,
-                }
-            }
+            (JointType::Generic, instance) => DriveAxis::ALL
+                .into_iter()
+                .find(|freedom| crate::joint::instance(*freedom) == instance)?,
             _ => return None,
         };
         let millimetres = self.scale;
         let kilograms = self.kilograms_per_unit;
         let degrees = 180.0 / std::f64::consts::PI;
-        // Angular drives state torques per degree; linear drives forces per
-        // scene length. Coefficients are in kilograms, millimetres, seconds,
-        // and radians.
         let (position, response, limit) = match axis {
             DriveAxis::Rotation { .. } => (
                 1.0 / degrees,
@@ -449,7 +398,6 @@ impl super::Builder<'_, '_, '_, '_> {
         })
     }
 
-    /// Adds the joints collected during the traversal.
     pub(super) fn joints(
         &mut self,
         pending: Vec<PendingJoint>,
@@ -461,37 +409,19 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
-        let mut paths = JointPaths::default();
-        if self.ctx.depth() >= DecodeDepth::Design {
-            for occurrence in &self.ir.model.occurrences {
-                paths
-                    .prototypes
-                    .insert(occurrence.id.clone(), occurrence.prototype.clone());
-                paths
-                    .sole
-                    .entry(occurrence.prototype.clone())
-                    .and_modify(|id| *id = None)
-                    .or_insert_with(|| Some(occurrence.id.clone()));
-            }
-            for definition in &self.ir.model.product_definitions {
-                for id in &definition.occurrences {
-                    paths
-                        .owners
-                        .entry(id.clone())
-                        .or_insert_with(|| definition.id.clone());
-                }
-            }
-        }
-        // A coupling joint names the joints it couples, so it is added after
-        // them.
         let mut pending = pending;
         pending.sort_by_key(|joint| {
             matches!(joint.data.kind, JointType::Gear | JointType::RackPinion)
         });
-        // The joints left out so far.
+        let design = self.ctx.depth() >= DecodeDepth::Design;
+        let components = if design {
+            joint_components(&self.ir.model, &pending)
+        } else {
+            pending.iter().map(|_| None).collect()
+        };
         let mut rejected = BTreeSet::new();
         let mut admitted = BTreeSet::new();
-        for PendingJoint { path, data } in pending {
+        for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
             let id = crate::ids::joint(&path);
             let mut rejection = None;
             for side in 0..2 {
@@ -521,7 +451,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 self.reject_joint(id, rejection, &mut rejected);
                 continue;
             }
-            // A coupling needs each joint it couples.
             if matches!(data.kind, JointType::Gear | JointType::RackPinion) {
                 if let Some(needed) = data
                     .coupled
@@ -603,9 +532,8 @@ impl super::Builder<'_, '_, '_, '_> {
                     }
                 }
             }
-            let design = self.ctx.depth() >= DecodeDepth::Design;
             let feature = if design {
-                let feature = self.joint_feature(&path, &data, drives, &paths);
+                let feature = self.joint_feature(&path, &data, drives, component);
                 if feature.is_none() {
                     self.tallies
                         .joint_properties
@@ -633,8 +561,9 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             if generic || (data.kind == JointType::Generic && feature.is_some()) {
                 dropped.retain(|name| {
-                    !["transX", "transY", "transZ", "rotX", "rotY", "rotZ"]
+                    !DriveAxis::ALL
                         .into_iter()
+                        .map(crate::joint::instance)
                         .any(|dof| {
                             name == &format!("limit:{dof}:physics:low")
                                 || name == &format!("limit:{dof}:physics:high")
@@ -670,18 +599,14 @@ impl super::Builder<'_, '_, '_, '_> {
         self.joint_scope()
     }
 
-    /// States the design joint feature of the joint prim at `path` and
-    /// returns its id. `None` where the joint's bodies
-    /// have no occurrence path from one definition or the joint has no
-    /// design form.
     fn joint_feature(
         &mut self,
         path: &str,
         data: &JointData,
         drives: Vec<JointDrive>,
-        paths: &JointPaths,
+        component: Option<JointComponent>,
     ) -> Option<FeatureId> {
-        let (component, routes) = Self::joint_component(paths, path, &data.bodies)?;
+        let (component, routes) = component?;
         let mut sides = Vec::new();
         for (side, body) in routes.into_iter().enumerate() {
             let frame = self.joint_frame(data, side)?;
@@ -760,105 +685,67 @@ impl super::Builder<'_, '_, '_, '_> {
         Some(id)
     }
 
-    /// The definition a joint at `path` belongs to, with the occurrence path
-    /// from it to each body: the stage for a world side, otherwise the
-    /// nearest occurrence prim above the joint that places both bodies, or
-    /// the stage. A shared ancestor cannot state a world joint per instance.
-    fn joint_component(
-        paths: &JointPaths,
-        path: &str,
-        bodies: &[Option<String>; 2],
-    ) -> Option<(ProductDefinitionId, [Option<Vec<OccurrenceId>>; 2])> {
-        let route = |component: &ProductDefinitionId, body: &str| {
-            let mut route = vec![crate::ids::occurrence(body)];
-            for _ in 0..=paths.prototypes.len() {
-                let owner = paths.owners.get(route.last()?)?;
-                if owner == component {
-                    route.reverse();
-                    return Some(route);
-                }
-                route.push(paths.sole.get(owner)?.as_ref()?.clone());
-            }
-            None
-        };
-        let mut candidates = Vec::new();
-        let world = bodies.iter().any(Option::is_none);
-        let mut prefix = path;
-        while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
-            prefix = &prefix[..end];
-            let occurrence = crate::ids::occurrence(prefix);
-            if let Some(prototype) = paths.prototypes.get(&occurrence) {
-                if world && !matches!(paths.sole.get(prototype), Some(Some(_))) {
-                    return None;
-                }
-                candidates.push(prototype.clone());
-            }
-        }
-        if world {
-            candidates.clear();
-        }
-        candidates.push(crate::ids::stage());
-        candidates.into_iter().find_map(|component| {
-            let [first, second] = bodies;
-            let first = first.as_deref().map(|body| route(&component, body));
-            let second = second.as_deref().map(|body| route(&component, body));
-            let routes = [
-                first.map_or(Some(None), |route| route.map(Some))?,
-                second.map_or(Some(None), |route| route.map(Some))?,
-            ];
-            Some((component, routes))
-        })
-    }
-
-    /// Lists the stated joint features in an unordered group that is a root
-    /// container of the stage definition's scope.
     fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         if self.joint_features.is_empty() {
             return Ok(());
         }
-        let group = crate::ids::joint_group();
-        self.ir.design.containers.push(Container::Unordered {
-            name: None,
-            id: group.clone(),
-            kind: UnorderedKind::Group,
-            members: self
-                .joint_features
-                .values()
-                .cloned()
-                .map(Member::Feature)
-                .collect(),
-        });
-        self.admit("usd_joint_group")?;
-        let definition = crate::ids::stage();
-        if let Some(scope) = self
-            .ir
-            .design
-            .scopes
-            .iter_mut()
-            .find(|scope| scope.definition == definition)
-        {
-            scope.roots.push(group);
-            return Ok(());
-        }
-        let spanned = self.ir.spanned_definitions(&definition);
-        let unproduced = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|record| spanned.contains(record.id.as_str()))
-            .flat_map(|record| record.bodies.iter().cloned())
-            .collect();
-        self.ir.design.scopes.push(DesignScope {
-            definition,
-            roots: vec![group],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced,
-            unstated: None,
-        });
+        let joints = std::mem::take(&mut self.ir.design.features);
+        self.ir
+            .add_scope_group(&crate::ids::stage(), crate::ids::joint_group(), joints);
         self.admit("usd_joint_scope")
     }
+}
+
+type JointComponent = (ProductDefinitionId, [Option<OccurrencePath>; 2]);
+
+fn joint_components(model: &Model, pending: &[PendingJoint]) -> Vec<Option<JointComponent>> {
+    let placements = Placements::new(&model.product_definitions, &model.occurrences);
+    let occurrences: BTreeMap<_, _> = model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect();
+    pending
+        .iter()
+        .map(|joint| joint_component(&placements, &occurrences, &joint.path, &joint.data.bodies))
+        .collect()
+}
+
+fn joint_component(
+    placements: &Placements<'_>,
+    occurrences: &BTreeMap<&OccurrenceId, &Occurrence>,
+    path: &str,
+    bodies: &[Option<String>; 2],
+) -> Option<JointComponent> {
+    let route = |component: &ProductDefinitionId, body: &Option<String>| {
+        let Some(body) = body else {
+            return Some(None);
+        };
+        let occurrence = occurrences.get(&crate::ids::occurrence(body))?;
+        let steps = placements.path_to(occurrence, |owner| owner.id == *component, sole)?;
+        Some(Some(
+            steps.into_iter().map(|step| step.id.clone()).collect(),
+        ))
+    };
+    let mut candidates = Vec::new();
+    let world = bodies.iter().any(Option::is_none);
+    let mut prefix = path;
+    while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
+        prefix = &prefix[..end];
+        if let Some(occurrence) = occurrences.get(&crate::ids::occurrence(prefix)) {
+            if world && sole(placements.of(&occurrence.prototype)).is_none() {
+                return None;
+            }
+            candidates.push(occurrence.prototype.clone());
+        }
+    }
+    if world {
+        candidates.clear();
+    }
+    candidates.push(crate::ids::stage());
+    candidates.into_iter().find_map(|component| {
+        let [first, second] = bodies;
+        let routes = [route(&component, first)?, route(&component, second)?];
+        Some((component, routes))
+    })
 }

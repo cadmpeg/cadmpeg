@@ -5,6 +5,7 @@ use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
 use super::planes::{
     feature_plane_equations, generated_arc_cylinder_extent, generated_cap_plane_extent,
+    start_cap_point,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
@@ -16,14 +17,15 @@ use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{nurbs::NurbsSurface, parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
+use cadmpeg_ir::units::UnitVector3;
 
-/// General reconstructed sweep-extent geometry tolerance.
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
-/// Threshold for degenerate sweep-extent configurations.
 const EPS_SWEEP_EXTENT_DEGENERATE: f64 = 1.0e-10;
+const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
 pub(in super::super) struct ExtrusionCarrierSpan {
     pub(in super::super) starts: Vec<[f64; 3]>,
@@ -246,9 +248,6 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
         Plane,
         Carrier,
     }
-    // A source-less side can be a later or differently placed result. When
-    // the table retains nonvisible caps, their ordered evidence must decide
-    // the sweep; this fallback cannot substitute the side's bounds.
     if scan.features.entity_tables.iter().any(|table| {
         table.feature_id == feature_id
             && table.ordered_extrusion_caps().is_some_and(|(start, end)| {
@@ -655,7 +654,7 @@ struct RectilinearPlaneStation {
 }
 
 struct RectilinearPlaneFamily {
-    pub(in super::super) normal: [f64; 3],
+    pub(in super::super) normal: UnitVector3,
     pub(in super::super) stations: Vec<RectilinearPlaneStation>,
 }
 
@@ -791,9 +790,10 @@ fn rectilinear_family_extent(
     let direction = if first.reversed == start_reversed {
         family.normal
     } else {
-        family.normal.map(|component| -component)
+        family.normal.negated()
     };
-    (signed_length.abs() > station_tolerance).then_some((direction, signed_length.abs()))
+    (signed_length.abs() > station_tolerance)
+        .then_some(((*direction.as_raw()).into(), signed_length.abs()))
 }
 
 fn rectilinear_extent_from_section_plane(
@@ -805,13 +805,12 @@ fn rectilinear_extent_from_section_plane(
 ) -> Option<(ExtrudeExtent, [f64; 3])> {
     let (cap_direction, _) = rectilinear_family_extent(family, start_reversed, station_tolerance)?;
     let section_normal = normalize(section_normal)?;
-    (dot(section_normal, family.normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE).then_some(())?;
+    let family_normal: [f64; 3] = (*family.normal.as_raw()).into();
+    (dot(section_normal, family_normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE).then_some(())?;
     let planes = family.stations.iter().map(|station| {
         (
-            family
-                .normal
-                .map(|component| component * station.coordinate.get()),
-            family.normal,
+            family_normal.map(|component| component * station.coordinate.get()),
+            family_normal,
         )
     });
     let (extent, direction) =
@@ -907,44 +906,41 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
     let station_tolerance = EPS_SWEEP_EXTENT_GEOMETRY * coordinate_scale;
     let mut families: Vec<RectilinearPlaneFamily> = Vec::new();
     for (plane, reversed) in planes {
-        let Some(station) = FiniteReal::new(dot(plane.origin, plane.normal)) else {
+        let Some((_, normal)) = plane.directed() else {
             return Ok(None);
         };
-        if let Some(family) = families.iter_mut().find(|family| {
-            family
-                .normal
-                .iter()
-                .zip(plane.normal)
-                .all(|(left, right)| (left - right).abs() <= EPS_SWEEP_EXTENT_DEGENERATE)
-        }) {
-            if let Some(known) = family
-                .stations
-                .iter()
-                .find(|known| (station.get() - known.coordinate.get()).abs() <= station_tolerance)
-            {
+        let family = families.iter_mut().find(|family| {
+            parallel::directions(family.normal, normal, EPS_SWEEP_EXTENT_DEGENERATE).is_some()
+        });
+        let family_normal = family.as_ref().map_or(normal, |family| family.normal);
+        let Some(coordinate) =
+            FiniteReal::new(Vector3::from(plane.origin).dot(*family_normal.as_raw()))
+        else {
+            return Ok(None);
+        };
+        let station = RectilinearPlaneStation {
+            coordinate,
+            reversed,
+        };
+        if let Some(family) = family {
+            if let Some(known) = family.stations.iter().find(|known| {
+                (coordinate.get() - known.coordinate.get()).abs() <= station_tolerance
+            }) {
                 if known.reversed != reversed {
                     return Ok(None);
                 }
             } else {
-                family.stations.push(RectilinearPlaneStation {
-                    coordinate: station,
-                    reversed,
-                });
+                family.stations.push(station);
             }
         } else {
-            if !families
-                .iter()
-                .all(|family| dot(family.normal, plane.normal).abs() <= EPS_SWEEP_EXTENT_DEGENERATE)
-            {
+            if !families.iter().all(|family| {
+                family.normal.as_raw().dot(*normal.as_raw()).abs() <= EPS_SWEEP_EXTENT_DEGENERATE
+            }) {
                 return Ok(None);
             }
-            let stations = vec![RectilinearPlaneStation {
-                coordinate: station,
-                reversed,
-            }];
             families.push(RectilinearPlaneFamily {
-                normal: plane.normal,
-                stations,
+                normal,
+                stations: vec![station],
             });
         }
     }
@@ -969,7 +965,10 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
                 section_normal = section_normal.map(|component| -component);
             }
             let mut axial_families = families.iter().filter(|family| {
-                dot(section_normal, family.normal).abs() >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
+                Vector3::from(section_normal)
+                    .dot(*family.normal.as_raw())
+                    .abs()
+                    >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
             });
             let Some(family) = axial_families.next() else {
                 return Ok(None);
@@ -1039,15 +1038,145 @@ fn feature_id_for_section_transform(
     }
 }
 
-fn derived_blind_extrusion_span(
+#[derive(Clone, Copy)]
+pub(in super::super) enum SectionPlacement<'a> {
+    Placed(&'a crate::placement::FeatureSectionTransform),
+    Unplaced,
+    Ambiguous,
+}
+
+fn cap_interval(
     transform: &crate::placement::FeatureSectionTransform,
-    extent: &ExtrudeExtent,
+    start: [f64; 3],
     direction: [f64; 3],
+    length: f64,
 ) -> Option<ExtrusionSpan> {
-    let ExtrudeExtent::OneSided(length) = extent else {
-        return None;
+    let normal = normalize(transform.normal())?;
+    let travel = directed_blind_extrusion_span(normal, direction, length)?;
+    let [start, section] = [start, transform.origin()].map(|point| dot(point, normal));
+    let tolerance = EPS_SWEEP_EXTENT_GEOMETRY * start.abs().max(section.abs()).max(length).max(1.0);
+    let [lower, upper] = [travel.lower(), travel.upper()].map(|offset| {
+        let offset = start - section + offset;
+        if offset.abs() <= tolerance {
+            0.0
+        } else {
+            offset
+        }
+    });
+    ExtrusionSpan::new(lower, upper)
+}
+
+pub(in super::super) enum GeneratedTravel {
+    Interval {
+        span: ExtrusionSpan,
+        normal: [f64; 3],
+    },
+    Extent {
+        extent: ExtrudeExtent,
+        direction: [f64; 3],
+        from_section: bool,
+    },
+    Direction([f64; 3]),
+}
+
+pub(in super::super) fn generated_extrusion_travel(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    definition: Option<&crate::feature::definitions::FeatureDefinition>,
+    placement: SectionPlacement<'_>,
+) -> Result<Option<GeneratedTravel>, CodecError> {
+    if let (SectionPlacement::Placed(transform), Some(definition)) = (placement, definition) {
+        if let Some((extent, direction)) =
+            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
+        {
+            return Ok(Some(GeneratedTravel::Extent {
+                extent,
+                direction,
+                from_section: true,
+            }));
+        }
+    }
+    let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
+    if let SectionPlacement::Placed(transform) = placement {
+        let normal = transform.normal();
+        if let Some((Some(ExtrudeExtent::OneSided(length)), direction)) = caps {
+            let start = start_cap_point(scan, ir, source_carriers, feature_id, direction)?;
+            let span =
+                start.and_then(|start| cap_interval(transform, start, direction, length.get()));
+            if let Some(span) = span {
+                return Ok(Some(GeneratedTravel::Interval { span, normal }));
+            }
+        }
+        let planes =
+            definition.and_then(|_| feature_plane_equations(scan, ir, source_carriers, feature_id));
+        if let Some(span) = planes.and_then(|planes| {
+            let planes = planes.into_iter().map(|plane| (plane.origin, plane.normal));
+            extrusion_span(transform.origin(), normal, planes)
+        }) {
+            return Ok(Some(GeneratedTravel::Interval { span, normal }));
+        }
+    }
+    if let Some((Some(extent), direction)) = caps {
+        return Ok(Some(GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section: false,
+        }));
+    }
+    let sides = match placement {
+        SectionPlacement::Placed(transform) => {
+            generated_side_extent(scan, ir, source_carriers, feature_id, Some(transform))?
+        }
+        SectionPlacement::Unplaced => {
+            match generated_side_extent(scan, ir, source_carriers, feature_id, None)? {
+                Some(extent) => Some(extent),
+                None => generated_rectilinear_plane_extent(
+                    scan,
+                    ir,
+                    source_carriers,
+                    feature_id,
+                    definition.and_then(|definition| definition.section_3d.as_ref()),
+                )?,
+            }
+        }
+        SectionPlacement::Ambiguous => None,
     };
-    directed_blind_extrusion_span(transform.normal(), direction, length.get())
+    let from_section = matches!(placement, SectionPlacement::Placed(_));
+    Ok(match (caps, sides) {
+        (Some((_, caps)), Some((extent, direction)))
+            if dot(caps, direction) >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT =>
+        {
+            Some(GeneratedTravel::Extent {
+                extent,
+                direction,
+                from_section,
+            })
+        }
+        (Some((_, caps)), _) => Some(GeneratedTravel::Direction(caps)),
+        (None, Some((extent, direction))) => Some(GeneratedTravel::Extent {
+            extent,
+            direction,
+            from_section,
+        }),
+        (None, None) => None,
+    })
+}
+
+fn generated_side_extent(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    transform: Option<&crate::placement::FeatureSectionTransform>,
+) -> Result<Option<(ExtrudeExtent, [f64; 3])>, CodecError> {
+    let cylinders =
+        generated_bounded_cylinder_extent(scan, ir, source_carriers, feature_id, transform)?;
+    if cylinders.is_some() {
+        return Ok(cylinders);
+    }
+    generated_nurbs_translation_extent(scan, ir, source_carriers, feature_id, transform)
 }
 
 pub(in super::super) fn resolved_feature_extrusion_span(
@@ -1060,52 +1189,23 @@ pub(in super::super) fn resolved_feature_extrusion_span(
     let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
         return Ok(None);
     };
-    let mut span = generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    if span.is_none() {
-        span = feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
-            extrusion_span(
-                transform.origin(),
-                transform.normal(),
-                planes.into_iter().map(|plane| (plane.origin, plane.normal)),
-            )
-        });
-    }
-    if span.is_none() {
-        span = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?.and_then(
-            |(extent, direction)| {
-                extent
-                    .and_then(|extent| derived_blind_extrusion_span(transform, &extent, direction))
-            },
-        );
-    }
-    if span.is_none() {
-        span = generated_bounded_cylinder_extent(
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            Some(transform),
-        )?
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    }
-    if span.is_none() {
-        span = generated_nurbs_translation_extent(
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            Some(transform),
-        )?
-        .and_then(|(extent, direction)| {
-            derived_blind_extrusion_span(transform, &extent, direction)
-        });
-    }
-    Ok(span)
+    let travel = generated_extrusion_travel(
+        scan,
+        ir,
+        source_carriers,
+        feature_id,
+        Some(definition),
+        SectionPlacement::Placed(transform),
+    )?;
+    Ok(travel.and_then(|travel| match travel {
+        GeneratedTravel::Interval { span, .. } => Some(span),
+        GeneratedTravel::Extent {
+            extent: ExtrudeExtent::OneSided(length),
+            direction,
+            ..
+        } => directed_blind_extrusion_span(transform.normal(), direction, length.get()),
+        GeneratedTravel::Extent { .. } | GeneratedTravel::Direction(_) => None,
+    }))
 }
 
 #[cfg(test)]

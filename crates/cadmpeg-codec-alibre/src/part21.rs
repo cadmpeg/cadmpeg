@@ -7,43 +7,41 @@
 //! references, lists, and typed parameters. It also admits the complex entity
 //! instance `#n=( NAME(arguments) NAME(arguments) ... );` of the external
 //! mapping of ISO 10303-21, whose partial records follow one another with no
-//! separator.
+//! separator. A statement that breaks the grammar is left out and named in
+//! [`Part21::unread`]. A text whose statements have no known end is refused.
 
-use cadmpeg_core::bytes::find_from;
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
+use std::fmt;
+use std::ops::Range;
 
+use cadmpeg_core::bytes::{find, find_iter};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::part21::lex::{LexError, Lexer, LiteralAdmission, Token, TokenKind};
+use cadmpeg_ir::part21::strings::{decode, DirectText};
 
-/// Deepest list nesting the reader admits.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 16;
-/// Most octets of one string parameter.
 // resource-cap: MAX_STRING_OCTETS = 2
 const MAX_STRING_OCTETS: usize = 32_767;
-/// Most parameters, list elements and typed parameters counted together, in
-/// one entity instance.
 // resource-cap: MAX_INSTANCE_PARAMETERS = 2
 const MAX_INSTANCE_PARAMETERS: usize = 65_536;
+// resource-cap: MAX_UNREAD_EXAMPLES = 4
+const MAX_UNREAD_EXAMPLES: usize = 16;
 
-/// One parameter of an entity instance.
+const NO_ENDSEC: &str = "STEP_DATA ends without the ENDSEC of the DATA section";
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
-    /// The null value `$` or the omitted value `*`.
     Null,
-    /// An integer.
     Int(i64),
-    /// A real number.
     Real(f64),
-    /// A string without its quotes.
     Str(String),
-    /// An enumeration or logical value without its dots.
     Enum(String),
-    /// A reference `#n` to another instance.
     Ref(u32),
-    /// A parenthesized list.
     List(Vec<Value>),
-    /// A typed parameter `NAME(arguments)`.
     Typed(String, Vec<Value>),
 }
 
@@ -69,11 +67,9 @@ impl Value {
         }
     }
 
-    /// An integer or a real as a real.
     pub(crate) fn as_real(&self) -> Option<f64> {
         match self {
             Self::Real(value) => Some(*value),
-            // The text of the integer parses to its nearest real, with no cast.
             Self::Int(value) => value.to_string().parse().ok(),
             _ => None,
         }
@@ -86,7 +82,6 @@ impl Value {
         }
     }
 
-    /// A logical value `.T.` or `.F.`.
     pub(crate) fn as_logical(&self) -> Option<bool> {
         match self {
             Self::Enum(word) if word == "T" => Some(true),
@@ -95,24 +90,16 @@ impl Value {
         }
     }
 
-    /// The references of a list value.
     pub(crate) fn refs(&self) -> Option<Vec<u32>> {
         self.as_list()?.iter().map(Self::as_ref).collect()
     }
 }
 
-/// One entity instance.
-///
-/// A simple instance has its `name` and `args`, and no `parts`. A complex
-/// instance has an empty `name`, no `args`, and its partial records in
-/// `parts`, in the order of the stream, so a lookup of a simple instance by
-/// name never matches it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Instance {
     pub(crate) id: u32,
     pub(crate) name: String,
     pub(crate) args: Vec<Value>,
-    /// The partial records `(name, arguments)` of a complex instance.
     pub(crate) parts: Vec<(String, Vec<Value>)>,
 }
 
@@ -121,12 +108,10 @@ impl Instance {
         self.args.get(index)
     }
 
-    /// Whether the instance is a complex entity instance.
     pub(crate) fn is_complex(&self) -> bool {
         !self.parts.is_empty()
     }
 
-    /// The arguments of the partial record `name` of a complex instance.
     pub(crate) fn part(&self, name: &str) -> Option<&[Value]> {
         self.parts
             .iter()
@@ -134,8 +119,6 @@ impl Instance {
             .map(|(_, args)| args.as_slice())
     }
 
-    /// The names of the partial records of a complex instance, joined by a
-    /// space, or the name of a simple instance.
     pub(crate) fn label(&self) -> String {
         if self.is_complex() {
             self.parts
@@ -149,11 +132,84 @@ impl Instance {
     }
 }
 
-/// The instances of a `DATA` section and the schema names of the header.
+fn write_list(f: &mut fmt::Formatter<'_>, items: &[Value]) -> fmt::Result {
+    f.write_str("(")?;
+    for (at, item) in items.iter().enumerate() {
+        if at > 0 {
+            f.write_str(",")?;
+        }
+        write!(f, "{item}")?;
+    }
+    f.write_str(")")
+}
+
+/// The Part 21 form of the value, with the characters of a text unescaped.
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Null => f.write_str("$"),
+            Self::Int(value) => write!(f, "{value}"),
+            Self::Real(value) => write!(f, "{value:?}"),
+            Self::Str(text) => write!(f, "'{}'", text.replace('\'', "''")),
+            Self::Enum(word) => write!(f, ".{word}."),
+            Self::Ref(id) => write!(f, "#{id}"),
+            Self::List(items) => write_list(f, items),
+            Self::Typed(name, items) => {
+                f.write_str(name)?;
+                write_list(f, items)
+            }
+        }
+    }
+}
+
+/// The right side of the statement of the instance.
+impl fmt::Display for Instance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.is_complex() {
+            f.write_str(&self.name)?;
+            return write_list(f, &self.args);
+        }
+        f.write_str("(")?;
+        for (name, args) in &self.parts {
+            f.write_str(name)?;
+            write_list(f, args)?;
+        }
+        f.write_str(")")
+    }
+}
+
+/// The statements that do not read and that the reader leaves out, each with
+/// its reason.
+#[derive(Debug)]
+pub(crate) struct Unread(NamedCount);
+
+impl Default for Unread {
+    fn default() -> Self {
+        Self(NamedCount::showing(MAX_UNREAD_EXAMPLES))
+    }
+}
+
+impl Unread {
+    fn leave_out(&mut self, statement: &str, reason: &str) {
+        self.0.push(format_args!("{statement} ({reason})"));
+    }
+
+    pub(crate) fn message(&self) -> Option<String> {
+        (!self.0.is_empty()).then(|| {
+            format!(
+                "{} statement(s) of the STEP_DATA stream do not read and are left out: {}",
+                self.0.count(),
+                self.0.separated("; ")
+            )
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Part21 {
     pub(crate) schemas: Vec<String>,
     pub(crate) instances: BTreeMap<u32, Instance>,
+    pub(crate) unread: Unread,
 }
 
 impl Part21 {
@@ -161,134 +217,159 @@ impl Part21 {
         self.instances.get(&id)
     }
 
-    /// The instance `id` when it is an entity named `name`.
     pub(crate) fn of(&self, id: u32, name: &str) -> Option<&Instance> {
         self.get(id).filter(|instance| instance.name == name)
     }
 
-    /// Whether the header names the Alibre schema.
+    pub(crate) fn missing_references(&self) -> BTreeMap<u32, u32> {
+        let mut missing = BTreeMap::new();
+        for instance in self.instances.values() {
+            let parts = instance.parts.iter().map(|(_, args)| args.as_slice());
+            let mut open: Vec<&[Value]> = parts.chain([instance.args.as_slice()]).collect();
+            while let Some(values) = open.pop() {
+                for value in values {
+                    match value {
+                        Value::Ref(id) if !self.instances.contains_key(id) => {
+                            missing.entry(*id).or_insert(instance.id);
+                        }
+                        Value::List(items) | Value::Typed(_, items) => open.push(items),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        missing
+    }
+
+    /// The records that `from` reaches through references, `from` included,
+    /// over the records that `admits` holds for.
+    pub(crate) fn reached(
+        &self,
+        from: impl IntoIterator<Item = u32>,
+        admits: impl Fn(&Instance) -> bool,
+    ) -> BTreeMap<u32, &Instance> {
+        let mut found = BTreeMap::new();
+        let mut open: Vec<u32> = from.into_iter().collect();
+        while let Some(id) = open.pop() {
+            let Some(instance) = self.get(id).filter(|instance| admits(instance)) else {
+                continue;
+            };
+            if found.insert(id, instance).is_some() {
+                continue;
+            }
+            let parts = instance.parts.iter().map(|(_, args)| args.as_slice());
+            let mut values: Vec<&[Value]> = parts.chain([instance.args.as_slice()]).collect();
+            while let Some(items) = values.pop() {
+                for value in items {
+                    match value {
+                        Value::Ref(id) => open.push(*id),
+                        Value::List(items) | Value::Typed(_, items) => values.push(items),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        found
+    }
+
     pub(crate) fn is_alibre(&self) -> bool {
         self.schemas.iter().any(|name| name == "ALIBRE_SCHEMA")
     }
 }
 
-struct Cursor<'a> {
-    bytes: &'a [u8],
-    at: usize,
-    /// The parameters read since the last instance began.
+fn text(stored: &[u8]) -> Result<String, CodecError> {
+    let doubled_quotes = find_iter(stored, b"''").count();
+    if stored.len() - doubled_quotes > MAX_STRING_OCTETS {
+        return Err(CodecError::malformed(format_args!(
+            "STEP_DATA string exceeds {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
+        )));
+    }
+    Ok(decode(stored, DirectText::Latin1).unwrap_or_else(|_| {
+        let letters: String = stored.iter().map(|byte| char::from(*byte)).collect();
+        letters.replace("''", "'")
+    }))
+}
+
+fn token_error(error: LexError) -> CodecError {
+    let message = format!("STEP_DATA {error}");
+    error
+        .into_resource_error()
+        .unwrap_or_else(|| CodecError::malformed(message))
+}
+
+fn instance_number(id: u64) -> Result<u32, CodecError> {
+    u32::try_from(id)
+        .map_err(|_| CodecError::malformed("STEP_DATA instance number does not fit 32 bits"))
+}
+
+struct Reader<'a, 'ctx, 'arena> {
+    lexer: Lexer<'a, 'ctx, 'arena>,
+    ctx: &'ctx DecodeContext<'arena>,
     parameters: usize,
 }
 
-impl<'a> Cursor<'a> {
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.at).copied()
-    }
-
-    fn bump(&mut self) {
-        self.at += 1;
-    }
-
-    fn skip_space(&mut self) {
-        loop {
-            match self.peek() {
-                Some(byte) if byte.is_ascii_whitespace() => self.bump(),
-                Some(b'/') if self.bytes.get(self.at + 1) == Some(&b'*') => {
-                    self.at += 2;
-                    while self.at < self.bytes.len()
-                        && !(self.bytes[self.at] == b'*'
-                            && self.bytes.get(self.at + 1) == Some(&b'/'))
-                    {
-                        self.at += 1;
-                    }
-                    self.at = (self.at + 2).min(self.bytes.len());
-                }
-                _ => break,
-            }
+impl Reader<'_, '_, '_> {
+    fn token(&mut self) -> Result<Token, CodecError> {
+        match self.lexer.next_token() {
+            Ok(Some(token)) => Ok(token),
+            Ok(None) => Err(CodecError::malformed(NO_ENDSEC)),
+            Err(error) => Err(token_error(error)),
         }
     }
 
-    fn word(&mut self) -> &'a str {
-        let start = self.at;
-        while self
-            .peek()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            self.at += 1;
-        }
-        std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("")
-    }
-
-    fn require(&mut self, byte: u8, what: &str) -> Result<(), CodecError> {
-        self.skip_space();
-        if self.peek() == Some(byte) {
-            self.bump();
+    fn require(&mut self, kind: &TokenKind, what: &str) -> Result<(), CodecError> {
+        let token = self.token()?;
+        if token.kind == *kind {
             Ok(())
         } else {
             Err(CodecError::malformed(format_args!(
                 "STEP_DATA expects {what} at byte {}",
-                self.at
+                token.span.start
             )))
         }
     }
 
-    fn string(&mut self) -> Result<String, CodecError> {
-        let mut out = Vec::new();
+    fn header(&mut self, unread: &mut Unread) -> Result<Vec<String>, CodecError> {
+        const DATA: &[u8] = b"DATA;";
+        let mut schemas = Vec::new();
+        let reason = match self.header_statements(&mut schemas) {
+            Ok(()) => return Ok(schemas),
+            Err(CodecError::Malformed(reason)) => reason,
+            Err(error) => return Err(error),
+        };
+        let input = self.lexer.input();
+        let Some(data) = find(input, DATA) else {
+            return Err(CodecError::malformed("STEP_DATA has no DATA section"));
+        };
+        unread.leave_out("the header", &reason);
+        schemas.clear();
+        if let Some(schema) = find(&input[..data], b"FILE_SCHEMA") {
+            self.lexer.seek(schema);
+            match self.header_statements(&mut schemas) {
+                Ok(()) | Err(CodecError::Malformed(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.lexer.seek(data + DATA.len());
+        Ok(schemas)
+    }
+
+    fn header_statements(&mut self, schemas: &mut Vec<String>) -> Result<(), CodecError> {
+        let mut in_schema = false;
         loop {
-            match self.peek() {
-                None => return Err(CodecError::malformed("STEP_DATA string is not closed")),
-                Some(b'\'') => {
-                    self.bump();
-                    if self.peek() == Some(b'\'') {
-                        if out.len() >= MAX_STRING_OCTETS {
-                            return Err(CodecError::malformed(
-                                "STEP_DATA escaped string exceeds MAX_STRING_OCTETS",
-                            ));
-                        }
-                        out.push(b'\'');
-                        self.bump();
-                    } else {
-                        break;
-                    }
+            match self.token()?.kind {
+                TokenKind::Name(name) if name == "FILE_SCHEMA" => in_schema = true,
+                TokenKind::Name(name) if name == "DATA" => {
+                    return self.require(&TokenKind::Semicolon, "';' after DATA");
                 }
-                Some(byte) => {
-                    if out.len() >= MAX_STRING_OCTETS {
-                        return Err(CodecError::malformed(format_args!(
-                            "STEP_DATA string exceeds {MAX_STRING_OCTETS} octets (MAX_STRING_OCTETS)"
-                        )));
-                    }
-                    out.push(byte);
-                    self.bump();
-                }
+                TokenKind::String(stored) if in_schema => schemas.push(text(&stored)?),
+                TokenKind::Semicolon => in_schema = false,
+                _ => {}
             }
-        }
-        Ok(out.iter().map(|byte| char::from(*byte)).collect())
-    }
-
-    fn number(&mut self) -> Result<Value, CodecError> {
-        let start = self.at;
-        while self.peek().is_some_and(|byte| {
-            byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.' | b'E' | b'e')
-        }) {
-            self.at += 1;
-        }
-        let text = std::str::from_utf8(&self.bytes[start..self.at]).unwrap_or("");
-        if text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'-' || byte == b'+')
-        {
-            if let Ok(value) = text.parse::<i64>() {
-                return Ok(Value::Int(value));
-            }
-        }
-        match text.parse::<f64>() {
-            Ok(value) if value.is_finite() => Ok(Value::Real(value)),
-            _ => Err(CodecError::malformed(format_args!(
-                "STEP_DATA number is not valid at byte {start}"
-            ))),
         }
     }
 
-    fn value(&mut self, depth: usize) -> Result<Value, CodecError> {
+    fn value(&mut self, token: Token, depth: usize) -> Result<Value, CodecError> {
         if depth > MAX_DEPTH {
             return Err(CodecError::malformed("STEP_DATA nests lists too deeply"));
         }
@@ -298,76 +379,91 @@ impl<'a> Cursor<'a> {
                 "STEP_DATA instance holds more than {MAX_INSTANCE_PARAMETERS} parameters (MAX_INSTANCE_PARAMETERS)"
             )));
         }
-        self.skip_space();
-        match self.peek() {
-            Some(b'$' | b'*') => {
-                self.bump();
-                Ok(Value::Null)
+        match token.kind {
+            TokenKind::Omitted | TokenKind::Derived => Ok(Value::Null),
+            TokenKind::Integer(value) => Ok(Value::Int(value)),
+            TokenKind::Real(value) => Ok(Value::Real(value.get())),
+            TokenKind::UninterpretedLiteral(_) => {
+                let at = token.span.start;
+                self.long_integer(token.span)
+                    .map(Value::Real)
+                    .ok_or_else(|| {
+                        CodecError::malformed(format_args!(
+                            "STEP_DATA literal is not valid at byte {at}"
+                        ))
+                    })
             }
-            Some(b'\'') => {
-                self.bump();
-                Ok(Value::Str(self.string()?))
-            }
-            Some(b'.') => {
-                self.bump();
-                let word = self.word().to_owned();
-                self.require(b'.', "the closing dot of an enumeration")?;
-                Ok(Value::Enum(word))
-            }
-            Some(b'#') => {
-                self.bump();
-                let word = self.word();
-                word.parse::<u32>().map(Value::Ref).map_err(|_| {
-                    CodecError::malformed("STEP_DATA reference is not an instance number")
-                })
-            }
-            Some(b'(') => {
-                self.bump();
-                Ok(Value::List(self.list(depth)?))
-            }
-            Some(byte) if byte.is_ascii_digit() || matches!(byte, b'-' | b'+') => self.number(),
-            Some(byte) if byte.is_ascii_alphabetic() => {
-                let name = self.word().to_owned();
-                self.require(b'(', "the arguments of a typed parameter")?;
+            TokenKind::String(stored) => Ok(Value::Str(text(&stored)?)),
+            TokenKind::Enumeration(word) => Ok(Value::Enum(word)),
+            TokenKind::Instance(id) => Ok(Value::Ref(instance_number(id)?)),
+            TokenKind::LParen => Ok(Value::List(self.list(depth)?)),
+            TokenKind::Name(name) => {
+                self.require(&TokenKind::LParen, "the arguments of a typed parameter")?;
                 Ok(Value::Typed(name, self.list(depth)?))
             }
             _ => Err(CodecError::malformed(format_args!(
                 "STEP_DATA parameter is not valid at byte {}",
-                self.at
+                token.span.start
             ))),
         }
     }
 
-    /// The partial records of a complex instance after its opening
-    /// parenthesis, through the closing one. A partial record is a name and
-    /// its parenthesized arguments, and the records have no separator.
-    fn partial_records(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
+    fn long_integer(&self, span: Range<usize>) -> Option<f64> {
+        let literal: String = self.lexer.input()[span]
+            .iter()
+            .filter(|byte| !byte.is_ascii_control())
+            .map(|byte| char::from(*byte))
+            .collect();
+        let digits = literal.strip_prefix(['+', '-']).unwrap_or(&literal);
+        if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        literal.parse().ok().filter(|value: &f64| value.is_finite())
+    }
+
+    fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
+        let mut items = Vec::new();
+        let mut token = self.token()?;
+        if token.kind == TokenKind::RParen {
+            return Ok(items);
+        }
+        loop {
+            items.push(self.value(token, depth + 1)?);
+            let next = self.token()?;
+            match next.kind {
+                TokenKind::Comma => token = self.token()?,
+                TokenKind::RParen => return Ok(items),
+                _ => {
+                    return Err(CodecError::malformed(format_args!(
+                        "STEP_DATA list is not closed at byte {}",
+                        next.span.start
+                    )))
+                }
+            }
+        }
+    }
+
+    fn partial_records(&mut self) -> Result<Vec<(String, Vec<Value>)>, CodecError> {
         let mut parts = Vec::new();
         loop {
-            self.skip_space();
-            match self.peek() {
-                Some(b')') => {
-                    self.bump();
-                    break;
-                }
-                Some(byte) if byte.is_ascii_alphabetic() => {
-                    let name = self.word().to_owned();
-                    self.require(b'(', "the arguments of a partial record")?;
+            let token = self.token()?;
+            match token.kind {
+                TokenKind::RParen => break,
+                TokenKind::Name(name) => {
+                    self.require(&TokenKind::LParen, "the arguments of a partial record")?;
                     if parts.len() >= MAX_INSTANCE_PARAMETERS {
                         return Err(CodecError::malformed(
                             "STEP_DATA complex instance exceeds MAX_INSTANCE_PARAMETERS partial records",
                         ));
                     }
-                    ctx.charge_entities(1, "admit STEP_DATA partial record")?;
+                    self.ctx
+                        .charge_entities(1, "admit STEP_DATA partial record")?;
                     parts.push((name, self.list(0)?));
                 }
                 _ => {
                     return Err(CodecError::malformed(format_args!(
                         "STEP_DATA complex instance is not closed at byte {}",
-                        self.at
+                        token.span.start
                     )))
                 }
             }
@@ -380,131 +476,106 @@ impl<'a> Cursor<'a> {
         Ok(parts)
     }
 
-    /// The parameters after an opening parenthesis, through the closing one.
-    fn list(&mut self, depth: usize) -> Result<Vec<Value>, CodecError> {
-        let mut items = Vec::new();
-        self.skip_space();
-        if self.peek() == Some(b')') {
-            self.bump();
-            return Ok(items);
+    fn statement(&mut self, first: Token) -> Result<Option<Instance>, CodecError> {
+        match first.kind {
+            TokenKind::Instance(id) => self.instance(instance_number(id)?).map(Some),
+            TokenKind::Name(name) if name == "ENDSEC" => {
+                self.require(&TokenKind::Semicolon, "';' after ENDSEC")?;
+                Ok(None)
+            }
+            _ => Err(CodecError::malformed(format_args!(
+                "STEP_DATA has no instance and no ENDSEC at byte {}",
+                first.span.start
+            ))),
         }
-        loop {
-            items.push(self.value(depth + 1)?);
-            self.skip_space();
-            match self.peek() {
-                Some(b',') => self.bump(),
-                Some(b')') => {
-                    self.bump();
-                    return Ok(items);
-                }
-                _ => {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP_DATA list is not closed at byte {}",
-                        self.at
-                    )))
+    }
+
+    fn instance(&mut self, id: u32) -> Result<Instance, CodecError> {
+        self.require(&TokenKind::Equals, "'=' after an instance number")?;
+        self.parameters = 0;
+        let token = self.token()?;
+        let instance = match token.kind {
+            TokenKind::LParen => Instance {
+                id,
+                name: String::new(),
+                args: Vec::new(),
+                parts: self.partial_records()?,
+            },
+            TokenKind::Name(name) => {
+                self.require(&TokenKind::LParen, "the arguments of an instance")?;
+                Instance {
+                    id,
+                    name,
+                    args: self.list(0)?,
+                    parts: Vec::new(),
                 }
             }
-        }
+            _ => {
+                return Err(CodecError::malformed(format_args!(
+                    "STEP_DATA instance #{id} has no entity name at byte {}",
+                    token.span.start
+                )))
+            }
+        };
+        self.require(&TokenKind::Semicolon, "';' after an instance")?;
+        self.ctx.charge_entities(1, "admit STEP_DATA instance")?;
+        self.ctx.charge_entities(
+            u64::try_from(self.parameters).map_err(|_| {
+                CodecError::malformed("STEP_DATA parameter count does not fit 64 bits")
+            })?,
+            "admit STEP_DATA parameters",
+        )?;
+        Ok(instance)
     }
 }
 
-fn header_schemas(header: &[u8]) -> Vec<String> {
-    let Some(at) = find_from(header, b"FILE_SCHEMA", 0) else {
-        return Vec::new();
-    };
-    let mut cursor = Cursor {
-        bytes: header,
-        at,
-        parameters: 0,
-    };
-    let mut names = Vec::new();
-    cursor.at += b"FILE_SCHEMA".len();
-    while let Some(byte) = cursor.peek() {
-        match byte {
-            b'\'' => {
-                cursor.bump();
-                if let Ok(name) = cursor.string() {
-                    names.push(name);
-                }
-            }
-            b';' => break,
-            _ => cursor.bump(),
-        }
-    }
-    names
-}
-
-/// Reads the schema names and the entity instances of a Part 21 stream.
 pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, CodecError> {
-    let data = find_from(bytes, b"DATA;", 0)
-        .ok_or_else(|| CodecError::malformed("STEP_DATA has no DATA section"))?;
-    let mut part = Part21 {
-        schemas: header_schemas(&bytes[..data]),
-        instances: BTreeMap::new(),
-    };
-    let mut cursor = Cursor {
-        bytes,
-        at: data + b"DATA;".len(),
+    let mut reader = Reader {
+        lexer: Lexer::new(bytes, ctx),
+        ctx,
         parameters: 0,
     };
+    reader
+        .lexer
+        .set_literal_admission(LiteralAdmission::Metadata);
+    let mut unread = Unread::default();
+    let schemas = reader.header(&mut unread)?;
+    let mut instances = BTreeMap::new();
     loop {
-        cursor.skip_space();
-        match cursor.peek() {
-            Some(b'#') => {
-                cursor.bump();
-                let id = cursor
-                    .word()
-                    .parse::<u32>()
-                    .map_err(|_| CodecError::malformed("STEP_DATA instance has no number"))?;
-                cursor.require(b'=', "'=' after an instance number")?;
-                cursor.skip_space();
-                cursor.parameters = 0;
-                let (name, args, parts) = if cursor.peek() == Some(b'(') {
-                    cursor.bump();
-                    (String::new(), Vec::new(), cursor.partial_records(ctx)?)
-                } else {
-                    let name = cursor.word().to_owned();
-                    cursor.require(b'(', "the arguments of an instance")?;
-                    (name, cursor.list(0)?, Vec::new())
+        let (start, number, statement) = match reader.lexer.next_token() {
+            Ok(Some(token)) => {
+                let number = match token.kind {
+                    TokenKind::Instance(number) => Some(number),
+                    _ => None,
                 };
-                cursor.require(b';', "';' after an instance")?;
-                ctx.charge_entities(1, "admit STEP_DATA instance")?;
-                ctx.charge_entities(
-                    u64::try_from(cursor.parameters).map_err(|_| {
-                        CodecError::malformed("STEP_DATA parameter count does not fit 64 bits")
-                    })?,
-                    "admit STEP_DATA parameters",
-                )?;
-                if part
-                    .instances
-                    .insert(
-                        id,
-                        Instance {
-                            id,
-                            name,
-                            args,
-                            parts,
-                        },
-                    )
-                    .is_some()
-                {
-                    return Err(CodecError::malformed(format_args!(
-                        "STEP_DATA repeats instance #{id}"
-                    )));
-                }
+                (token.span.start, number, reader.statement(token))
             }
-            _ => break,
-        }
+            Ok(None) => return Err(CodecError::malformed(NO_ENDSEC)),
+            Err(error) => (error.offset(), None, Err(token_error(error))),
+        };
+        let reason = match statement {
+            Ok(None) => {
+                return Ok(Part21 {
+                    schemas,
+                    instances,
+                    unread,
+                })
+            }
+            Ok(Some(instance)) => match instances.entry(instance.id) {
+                Entry::Vacant(entry) => {
+                    entry.insert(instance);
+                    continue;
+                }
+                Entry::Occupied(_) => "STEP_DATA repeats the instance number".to_owned(),
+            },
+            Err(CodecError::Malformed(reason)) => reason,
+            Err(error) => return Err(error),
+        };
+        let label = number.map_or_else(|| format!("byte {start}"), |number| format!("#{number}"));
+        unread.leave_out(&label, &reason);
+        let end = reader.lexer.statement_end(start).map_err(token_error)?;
+        reader.lexer.seek(end);
     }
-    // A stream cut at an instance boundary has no ENDSEC and is refused, not
-    // taken for a complete section.
-    if cursor.word() != "ENDSEC" {
-        return Err(CodecError::malformed(
-            "STEP_DATA ends without the ENDSEC of the DATA section",
-        ));
-    }
-    cursor.require(b';', "';' after ENDSEC")?;
-    Ok(part)
 }
 
 #[cfg(test)]
@@ -546,12 +617,147 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_repeated_instance_and_deep_nesting() {
-        with_ctx(|ctx| {
-            assert!(parse(ctx, b"DATA;#1=A();#1=A();ENDSEC;").is_err());
-            let deep = format!("DATA;#1=A({}{});", "(".repeat(40), ")".repeat(40));
-            assert!(parse(ctx, deep.as_bytes()).is_err());
+    fn a_string_holds_the_characters_of_its_escapes() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"DATA;#1=A('\\X\\B0','\\X2\\2205\\X0\\','C:\\\\caf\\X\\E9.AD_PRT','cut\r\nline','C:\\part''s');ENDSEC;",
+            )
+            .unwrap()
         });
+        let texts: Vec<_> = part
+            .get(1)
+            .unwrap()
+            .args
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "\u{b0}",
+                "\u{2205}",
+                "C:\\caf\u{e9}.AD_PRT",
+                "cutline",
+                "C:\\part's"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_data_section_starts_at_its_own_keyword() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"ISO-10303-21;HEADER;/* DATA; */FILE_NAME('DATA;','',(''),(''),'','','');\
+                  FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;DATA;#1=A(1\n2);ENDSEC;",
+            )
+            .unwrap()
+        });
+        assert!(part.is_alibre());
+        assert_eq!(part.schemas, ["ALIBRE_SCHEMA"]);
+        assert_eq!(part.get(1).unwrap().arg(0), Some(&Value::Int(12)));
+    }
+
+    #[track_caller]
+    fn reads(ctx: &DecodeContext<'_>, record: &str) -> bool {
+        let text = format!("DATA;#7=BEFORE();{record}#8=AFTER(#1);ENDSEC;");
+        let part = parse(ctx, text.as_bytes()).unwrap();
+        assert!(part.of(7, "BEFORE").is_some());
+        assert_eq!(part.of(8, "AFTER").unwrap().arg(0), Some(&Value::Ref(1)));
+        let read = part.get(1).is_some();
+        assert_eq!(part.instances.len(), 2 + usize::from(read));
+        assert_eq!(part.unread.0.count(), usize::from(!read));
+        assert_eq!(
+            part.unread
+                .message()
+                .is_some_and(|message| message.contains(": #1 (")),
+            !read
+        );
+        read
+    }
+
+    #[test]
+    fn leaves_out_the_copy_of_an_instance_and_deep_nesting() {
+        with_ctx(|ctx| {
+            let part = parse(ctx, b"DATA;#1=A();#1=B();#2=C();ENDSEC;").unwrap();
+            assert!(part.of(1, "A").is_some());
+            assert!(part.of(2, "C").is_some());
+            assert_eq!(part.unread.0.count(), 1);
+            let deep = format!("#1=A({}{});", "(".repeat(40), ")".repeat(40));
+            assert!(!reads(ctx, &deep));
+        });
+    }
+
+    #[test]
+    fn leaves_out_a_record_with_a_defect_and_reads_the_others() {
+        with_ctx(|ctx| {
+            assert!(reads(ctx, "#1=A(.T.);"));
+            for record in [
+                "#1=A(.T);",
+                "#1=A(1,,2);",
+                "#1=A(1.0E);",
+                "#1=A(\"0F);\");",
+                "#1 A();",
+                "#1=A(&);",
+                "#1=A('x;')",
+            ] {
+                assert!(!reads(ctx, record), "{record}");
+            }
+            let part = parse(ctx, b"DATA;#0=A();?;WORD;#2=C();ENDSEC;").unwrap();
+            assert!(part.of(2, "C").is_some());
+            assert_eq!(part.instances.len(), 1);
+            assert_eq!(part.unread.0.count(), 3);
+            assert!(parse(ctx, b"DATA;#1=A('x);#2=C();ENDSEC;").is_err());
+            assert!(parse(ctx, b"DATA;#1=A();/* #2=C();ENDSEC;").is_err());
+        });
+    }
+
+    #[test]
+    fn names_a_bounded_number_of_the_statements_it_leaves_out() {
+        let text = format!("DATA;{}ENDSEC;", "#1=;".repeat(MAX_UNREAD_EXAMPLES + 3));
+        let part = with_ctx(|ctx| parse(ctx, text.as_bytes()).unwrap());
+        assert_eq!(part.unread.0.count(), MAX_UNREAD_EXAMPLES + 3);
+        assert!(part.unread.message().unwrap().ends_with(" and 3 more"));
+    }
+
+    #[test]
+    fn a_header_with_a_defect_still_names_its_schema_and_its_data() {
+        with_ctx(|ctx| {
+            for header in [
+                "HEADER;FILE_NAME(?);FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;",
+                "HEADER;FILE_SCHEMA(('ALIBRE_SCHEMA'));FILE_NAME(?);ENDSEC;",
+                "HEADER;FILE_NAME('it's','',(''),(''),'','','');FILE_SCHEMA(('ALIBRE_SCHEMA'));ENDSEC;",
+            ] {
+                let text = format!("{header}DATA;#1=A();ENDSEC;");
+                let part = parse(ctx, text.as_bytes()).unwrap();
+                assert_eq!(part.schemas, ["ALIBRE_SCHEMA"], "{header}");
+                assert!(part.of(1, "A").is_some(), "{header}");
+                let message = part.unread.message().unwrap();
+                assert!(message.contains(": the header ("), "{message}");
+            }
+            assert!(parse(ctx, b"HEADER;FILE_NAME(?);ENDSEC;").is_err());
+        });
+    }
+
+    #[test]
+    fn an_integer_outside_64_bits_reads_as_its_nearest_real() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"DATA;#1=A(9223372036854775807,9223372036854775808,-1234567\n8901234567890);ENDSEC;",
+            )
+            .unwrap()
+        });
+        assert_eq!(
+            part.get(1).unwrap().args,
+            [
+                Value::Int(i64::MAX),
+                Value::Real(9_223_372_036_854_775_808.0),
+                Value::Real(-1.234_567_890_123_456_8e19),
+            ]
+        );
+        assert_eq!(part.unread.message(), None);
     }
 
     #[test]
@@ -566,20 +772,24 @@ mod tests {
     #[test]
     fn bounds_the_parameters_of_an_instance_and_the_octets_of_a_string() {
         with_ctx(|ctx| {
-            let many = format!(
-                "DATA;#1=A({});ENDSEC;",
-                vec!["1"; MAX_INSTANCE_PARAMETERS + 1].join(",")
-            );
-            assert!(parse(ctx, many.as_bytes()).is_err());
-            let fits = format!(
-                "DATA;#1=A({});ENDSEC;",
-                vec!["1"; MAX_INSTANCE_PARAMETERS - 1].join(",")
-            );
-            assert!(parse(ctx, fits.as_bytes()).is_ok());
-            let long = format!("DATA;#1=A('{}');ENDSEC;", "x".repeat(MAX_STRING_OCTETS + 1));
-            assert!(parse(ctx, long.as_bytes()).is_err());
-            let exact = format!("DATA;#1=A('{}');ENDSEC;", "x".repeat(MAX_STRING_OCTETS));
-            assert!(parse(ctx, exact.as_bytes()).is_ok());
+            let list = |count| vec!["1"; count].join(",");
+            assert!(!reads(
+                ctx,
+                &format!("#1=A({});", list(MAX_INSTANCE_PARAMETERS + 1))
+            ));
+            assert!(reads(
+                ctx,
+                &format!("#1=A({});", list(MAX_INSTANCE_PARAMETERS - 1))
+            ));
+            let string = |octets| "x".repeat(octets);
+            assert!(!reads(
+                ctx,
+                &format!("#1=A('{}');", string(MAX_STRING_OCTETS + 1))
+            ));
+            assert!(reads(
+                ctx,
+                &format!("#1=A('{}');", string(MAX_STRING_OCTETS))
+            ));
         });
     }
 
@@ -612,8 +822,6 @@ mod tests {
             Some(&[Value::Null][..])
         );
         assert_eq!(complex.part("CURVE"), None);
-        // A complex instance matches no simple name, and the instances around
-        // it read as before.
         assert!(part.of(104, "B_SPLINE_CURVE").is_none());
         assert!(!part.get(1).unwrap().is_complex());
         assert_eq!(part.get(1).unwrap().label(), "A");
@@ -624,70 +832,63 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_malformed_complex_instance() {
+    fn leaves_out_a_malformed_complex_instance() {
         with_ctx(|ctx| {
-            // Not closed.
-            assert!(parse(ctx, b"DATA;#1=(A() B();ENDSEC;").is_err());
-            // A partial record without its arguments.
-            assert!(parse(ctx, b"DATA;#1=(A() B);ENDSEC;").is_err());
-            // A separator between the partial records.
-            assert!(parse(ctx, b"DATA;#1=(A(),B());ENDSEC;").is_err());
-            // No partial record.
-            assert!(parse(ctx, b"DATA;#1=( );ENDSEC;").is_err());
-            // No terminating semicolon.
-            assert!(parse(ctx, b"DATA;#1=(A() B())ENDSEC;").is_err());
-            assert!(parse(ctx, b"DATA;#1=(A() B());ENDSEC;").is_ok());
+            for (record, defect) in [
+                ("#1=(A() B();", "not closed"),
+                ("#1=(A() B);", "a partial record without its arguments"),
+                ("#1=(A(),B());", "a separator between the partial records"),
+                ("#1=( );", "no partial record"),
+                ("#1=(A() B())", "no terminating semicolon"),
+            ] {
+                assert!(!reads(ctx, record), "{defect}");
+            }
+            assert!(reads(ctx, "#1=(A() B());"));
         });
     }
 
     #[test]
     fn counts_the_parameters_of_a_complex_instance() {
         with_ctx(|ctx| {
-            let many = format!(
-                "DATA;#1=(A({}) B());ENDSEC;",
-                vec!["1"; MAX_INSTANCE_PARAMETERS + 1].join(",")
-            );
-            assert!(parse(ctx, many.as_bytes()).is_err());
-            // The parameters of every partial record count together.
+            let many = vec!["1"; MAX_INSTANCE_PARAMETERS + 1].join(",");
+            assert!(!reads(ctx, &format!("#1=(A({many}) B());")));
             let half = vec!["1"; MAX_INSTANCE_PARAMETERS / 2 + 1].join(",");
-            let split = format!("DATA;#1=(A({half}) B({half}));ENDSEC;");
-            assert!(parse(ctx, split.as_bytes()).is_err());
-            let deep = format!("DATA;#1=(A({}{}));ENDSEC;", "(".repeat(40), ")".repeat(40));
-            assert!(parse(ctx, deep.as_bytes()).is_err());
+            assert!(!reads(ctx, &format!("#1=(A({half}) B({half}));")));
+            let deep = format!("#1=(A({}{}));", "(".repeat(40), ")".repeat(40));
+            assert!(!reads(ctx, &deep));
         });
     }
 
     #[test]
     fn bounds_escaped_quotes_in_strings() {
         with_ctx(|ctx| {
-            let exact = format!("DATA;#1=A('{}');ENDSEC;", "''".repeat(MAX_STRING_OCTETS));
-            assert!(parse(ctx, exact.as_bytes()).is_ok());
-            let over = format!(
-                "DATA;#1=A('{}');ENDSEC;",
-                "''".repeat(MAX_STRING_OCTETS + 1)
-            );
-            assert!(parse(ctx, over.as_bytes()).is_err());
+            let quotes = |count| format!("#1=A('{}');", "''".repeat(count));
+            assert!(reads(ctx, &quotes(MAX_STRING_OCTETS)));
+            assert!(!reads(ctx, &quotes(MAX_STRING_OCTETS + 1)));
         });
     }
 
     #[test]
     fn bounds_empty_complex_partial_records() {
         with_ctx(|ctx| {
-            let exact = format!(
-                "DATA;#1=({});ENDSEC;",
-                "A()".repeat(MAX_INSTANCE_PARAMETERS)
-            );
-            assert!(parse(ctx, exact.as_bytes()).is_ok());
-            let over = format!(
-                "DATA;#1=({});ENDSEC;",
-                "A()".repeat(MAX_INSTANCE_PARAMETERS + 1)
-            );
-            assert!(parse(ctx, over.as_bytes()).is_err());
+            let records = |count| format!("#1=({});", "A()".repeat(count));
+            assert!(reads(ctx, &records(MAX_INSTANCE_PARAMETERS)));
+            assert!(!reads(ctx, &records(MAX_INSTANCE_PARAMETERS + 1)));
         });
     }
 
     #[test]
-    fn an_integer_beyond_i32_reads_as_a_real() {
-        assert_eq!(Value::Int(10_000_000_000).as_real(), Some(1e10));
+    fn a_reference_to_no_instance_is_listed_once() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"DATA;#1=A(#2,(#8,T(#9)));#2=B(#9);#3=(C(#7) D(#1));ENDSEC;",
+            )
+            .unwrap()
+        });
+        assert_eq!(
+            part.missing_references(),
+            BTreeMap::from([(7, 3), (8, 1), (9, 1)])
+        );
     }
 }

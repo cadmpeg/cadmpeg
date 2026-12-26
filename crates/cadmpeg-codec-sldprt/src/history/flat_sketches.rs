@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bend-lines and bounding-box sketch features of a flat pattern.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::records::{Feature, FeatureHistory};
 
-/// The native class of the profile feature records that a flat pattern's
-/// bend-lines and bounding-box sketches have.
 const PROFILE_CLASSES: [&str; 2] = ["moProfileFeature_c", "mo3DProfileFeature_c"];
 
-/// The most sketches one flat pattern holds: the bend-lines sketch and the
-/// bounding-box sketch.
 const FLAT_SKETCHES: u32 = 2;
 
 fn is_flat_record(record: &Feature) -> bool {
@@ -28,33 +24,12 @@ fn is_profile_record(record: &Feature) -> bool {
     }
 }
 
-/// The sketch features of each flat pattern of `history`, as pairs of the
-/// sketch's record and the flat pattern's record, where `flat_owner` accepts
-/// the flat pattern's record.
-///
-/// The source creates the bend-lines sketch and the bounding-box sketch with
-/// the flat pattern, so their source identifiers are the two just before the
-/// flat pattern's own. A sketch binds to a flat pattern when it is a profile
-/// feature (by native class, or by Keywords kind where the stream names none)
-/// and its identifier is one of the two before the identifier of a flat
-/// pattern (by native class, or by Keywords kind), the run stopping at the
-/// first record that is not a profile feature. The name of the sketch, which
-/// the user can change, plays no part. A source identifier that two records
-/// share binds nothing.
 pub(crate) fn pairs(
     history: &FeatureHistory,
     flat_owner: impl Fn(&Feature) -> bool,
 ) -> Vec<(&Feature, &Feature)> {
-    let mut by_source = HashMap::<u32, Vec<&Feature>>::new();
-    for record in &history.features {
-        if let Some(source) = record.source_value() {
-            by_source.entry(source).or_default().push(record);
-        }
-    }
-    let alone = |source: u32| match by_source.get(&source).map(Vec::as_slice) {
-        Some([record]) => Some(*record),
-        _ => None,
-    };
+    let by_source = history.features_by_source();
+    let alone = |source: u32| by_source.get(&source).copied().flatten();
     let mut found = Vec::new();
     for flat in history
         .features
@@ -80,7 +55,6 @@ pub(crate) fn pairs(
     found
 }
 
-/// The record identifiers of the flat-pattern sketch features of `histories`.
 pub(crate) fn sketch_ids(histories: &[FeatureHistory]) -> HashSet<&str> {
     histories
         .iter()

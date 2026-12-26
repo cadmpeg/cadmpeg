@@ -10,8 +10,11 @@
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
 
 use crate::container;
 
@@ -55,12 +58,6 @@ pub(crate) fn with_service_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T)
     )
 }
 
-/// Decode a `.prt` stream into an IR document and decode body; the sealed
-/// wrapper stamps the report identity from `ir.source`.
-///
-/// The stream is read from its beginning. When the context requests only the
-/// container, the returned IR contains source metadata and preserved geometry
-/// sections but no transferred entities.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -71,7 +68,6 @@ pub(crate) fn decode(
     surfaces::cone_origins::withhold_unresolved_cone_origins(ctx, &mut scan)?;
     scan.plane_candidates = analytic::planes::PlaneCandidateMemo::on();
     let classification = crate::dialect::classify(&scan)?;
-    // Admit section identities before model construction.
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.framing.sections.len()),
         "admit Creo sections",
@@ -84,7 +80,7 @@ pub(crate) fn decode(
         brep_diagnostics,
         transferred_geometry,
         transfer_losses,
-        given_up,
+        mut given_up,
     } = if ctx.container_only() {
         build_container_ir(ctx, token, &scan, &classification)?
     } else {
@@ -100,14 +96,9 @@ pub(crate) fn decode(
         ctx.container_only(),
     )?;
     body.losses.extend(transfer_losses);
-    if let Some(definition) = ir.state_root_definition(
-        ctx,
-        crate::identity::compose_checked::<cadmpeg_ir::ids::ProductDefinitionId>(
-            &crate::identity::MODEL_PRODUCT_DEFINITION,
-            "root",
-        )?,
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )? {
+    if let Some(definition) =
+        ir.state_root_definition(ctx, root_definition_id()?, ExternalDocument::default())?
+    {
         definition.units = scan
             .framing
             .principal_unit
@@ -138,28 +129,19 @@ pub(crate) fn decode(
     }
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::for_root(root);
     source_fidelity.annotations = annotations;
-    let (unknowns, classes): (Vec<_>, Vec<_>) = unknowns.into_iter().unzip();
-    let ids = unknowns
-        .iter()
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
     source_fidelity.attach_native_unknown_records(&mut ir, "creo", unknowns, ctx)?;
-    for (id, classes) in ids.iter().zip(classes) {
-        source_fidelity.mark_untyped(id.as_str(), classes)?;
-    }
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
-    for part in build::report_coverage::give_up_unread_section_rows(ctx, &scan)? {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    given_up.extend(build::report_coverage::give_up_unread_section_rows(
+        ctx, &scan,
+    )?);
     for expansion in &scan.framing.expansion_losses {
-        let part = give_up_unexpanded_section(ctx, &scan, expansion)?;
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
+        given_up.push(give_up_unexpanded_section(ctx, &scan, expansion)?);
     }
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,
@@ -167,10 +149,17 @@ pub(crate) fn decode(
     })
 }
 
-/// Gives up the section whose compressed payload `expansion` reports as
-/// unexpanded, as a `compressed-section` part. The passthrough record of the
-/// section retains its bytes, so the part keeps only their length and digest
-/// and its stub links to that record.
+fn root_definition_id() -> Result<ProductDefinitionId, CodecError> {
+    crate::identity::compose_checked(&crate::identity::MODEL_PRODUCT_DEFINITION, "root")
+}
+
+fn root_definition<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir mut CadIr,
+) -> Result<&'ir mut ProductDefinition, CodecError> {
+    ir.root_definition(ctx, root_definition_id()?, ExternalDocument::default())
+}
+
 fn give_up_unexpanded_section(
     ctx: &DecodeContext<'_>,
     scan: &container::ContainerScan<'_>,
@@ -201,14 +190,5 @@ fn give_up_unexpanded_section(
         crate::loss::CreoLossCode::CompressedSectionUnexpanded.kind(),
         expansion.message
     );
-    ctx.give_up_part(part, expansion.cause, give_up_error(expansion.cause, why))
-}
-
-/// The error a give-up of `cause` states: `Malformed` for bytes that break
-/// the format, `NotImplemented` for a form without a reading.
-pub(super) fn give_up_error(cause: Cause, why: String) -> CodecError {
-    match cause {
-        Cause::Unreadable => CodecError::Malformed(why),
-        Cause::Undecoded => CodecError::NotImplemented(why),
-    }
+    ctx.give_up_part(part, expansion.cause, expansion.cause.error(why))
 }

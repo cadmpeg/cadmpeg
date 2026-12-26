@@ -5,13 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::validate::{
-    validate_neutral_for_decode, validate_neutral_with_source_fidelity_for_decode,
+    validate_neutral_with_index_for_decode,
+    validate_neutral_with_source_fidelity_and_index_for_decode,
 };
 use cadmpeg_ir::{
+    index::ModelIndex,
     report::check::{Finding, ValidationReport},
     CadIr, SourceFidelity,
 };
 use cadmpeg_measure::{MeasureOptions, WorkProfile};
+
+const TWO_PHASE_GEOMETRY_RECORDS: usize = 500_000;
 
 /// The geometry measurement findings a check adds to its report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +29,6 @@ pub enum GeometryFindings {
 }
 
 impl GeometryFindings {
-    /// Whether the check measures `document` at all.
     fn measures(self, document: &CadIr) -> bool {
         match self {
             Self::All => {
@@ -35,18 +38,98 @@ impl GeometryFindings {
         }
     }
 
-    /// The findings of one measurement pass over `document` in `ctx`.
-    fn run(
+    fn run_with_index<'ir>(
         self,
         ctx: &DecodeContext<'_>,
-        document: &CadIr,
+        document: &'ir CadIr,
+        index: &ModelIndex<'ir>,
         options: MeasureOptions,
     ) -> Result<Vec<Finding>, CodecError> {
         match self {
-            Self::All => cadmpeg_measure::check_findings(ctx, document, options),
-            Self::Declared => cadmpeg_measure::declared_findings(ctx, document, options),
+            Self::All => cadmpeg_measure::check_findings_with_index(ctx, document, index, options),
+            Self::Declared => {
+                cadmpeg_measure::declared_findings_with_index(ctx, document, index, options)
+            }
         }
     }
+}
+
+fn geometry_record_count(document: &CadIr) -> usize {
+    let geometry = &document.geometry;
+    geometry.bodies.len()
+        + geometry.regions.len()
+        + geometry.shells.len()
+        + geometry.faces.len()
+        + geometry.loops.len()
+        + geometry.coedges.len()
+        + geometry.edges.len()
+        + geometry.vertices.len()
+        + geometry.points.len()
+        + geometry.surfaces.len()
+        + geometry.curves.len()
+        + geometry.subds.len()
+        + geometry.pcurves.len()
+        + geometry.procedural_surfaces.len()
+        + geometry.procedural_curves.len()
+}
+
+fn run_validation_phases<E>(
+    ctx: &DecodeContext<'_>,
+    workers: usize,
+    two_phase: bool,
+    neutral: impl Fn(&DecodeContext<'_>) -> Result<ValidationReport, E> + Sync,
+    native: impl Fn(&DecodeContext<'_>) -> Result<Vec<Finding>, E>,
+    measured: impl Fn(&DecodeContext<'_>) -> Result<Vec<Finding>, E> + Sync,
+) -> Result<(ValidationReport, Vec<Finding>, Vec<Finding>), E> {
+    if two_phase {
+        let remote = [Remote::Neutral];
+        let (forked, native_fork) = ctx.fork_each_beside(
+            workers,
+            &remote,
+            |ctx, _| neutral(ctx).ok(),
+            Some(|ctx: &DecodeContext<'_>| native(ctx).ok()),
+        );
+        let neutral_fork = forked.into_iter().next();
+        let neutral_report = match neutral_fork {
+            Some(fork) if ctx.commit_fork(&fork) => fork.value,
+            _ => neutral(ctx)?,
+        };
+        let native_findings = match native_fork {
+            Some(fork) if ctx.commit_fork(&fork) => fork.value,
+            _ => native(ctx)?,
+        };
+        let measured_findings = measured(ctx)?;
+        return Ok((neutral_report, native_findings, measured_findings));
+    }
+    let remote = [Remote::Neutral, Remote::Geometry];
+    let (forked, native_fork) = ctx.fork_each_beside(
+        workers,
+        &remote,
+        |ctx, validator| match validator {
+            Remote::Neutral => neutral(ctx).ok(),
+            Remote::Geometry => measured(ctx).ok().map(|findings| ValidationReport {
+                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
+                entity_counts: BTreeMap::new(),
+                findings,
+            }),
+        },
+        Some(|ctx: &DecodeContext<'_>| native(ctx).ok()),
+    );
+    let mut forked = forked.into_iter();
+    let (neutral_fork, geometry_fork) = (forked.next(), forked.next());
+    let neutral_report = match neutral_fork {
+        Some(fork) if ctx.commit_fork(&fork) => fork.value,
+        _ => neutral(ctx)?,
+    };
+    let native_findings = match native_fork {
+        Some(fork) if ctx.commit_fork(&fork) => fork.value,
+        _ => native(ctx)?,
+    };
+    let measured_findings = match geometry_fork {
+        Some(fork) if ctx.commit_fork(&fork) => fork.value.findings,
+        _ => measured(ctx)?,
+    };
+    Ok((neutral_report, native_findings, measured_findings))
 }
 
 /// Compose every validator used by document checks under the caller's session.
@@ -84,51 +167,36 @@ pub fn check_with_context(
             skipped_native.insert(id.to_owned());
         }
     }
-    let workers = if has_native || geometry.measures(document) {
+    let measures = geometry.measures(document);
+    let workers = if has_native || measures {
         cadmpeg_core::parallelism()
     } else {
         1
     };
+    let two_phase =
+        workers > 1 && measures && geometry_record_count(document) >= TWO_PHASE_GEOMETRY_RECORDS;
+    let shared_index = ModelIndex::build(document);
     let neutral = |ctx: &DecodeContext<'_>| match source {
-        Some(source) => validate_neutral_with_source_fidelity_for_decode(ctx, document, source),
-        None => validate_neutral_for_decode(ctx, document),
+        Some(source) => validate_neutral_with_source_fidelity_and_index_for_decode(
+            ctx,
+            document,
+            source,
+            &shared_index,
+        ),
+        None => validate_neutral_with_index_for_decode(ctx, document, &shared_index),
     };
     let native = |ctx: &DecodeContext<'_>| validate_native(ctx, inputs, document, source);
-    let measured = |ctx: &DecodeContext<'_>| geometry.run(ctx, document, options.clone());
-    // The codecs are not `Sync`: native validation runs on this thread.
-    let remote = [Remote::Neutral, Remote::Geometry];
-    let (forked, native_fork) = ctx.fork_each_beside(
-        workers,
-        &remote,
-        |ctx, validator| match validator {
-            Remote::Neutral => neutral(ctx).ok(),
-            Remote::Geometry => measured(ctx).ok().map(|findings| ValidationReport {
-                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-                entity_counts: BTreeMap::new(),
-                findings,
-            }),
-        },
-        Some(|ctx: &DecodeContext<'_>| native(ctx).ok()),
-    );
-    let mut forked = forked.into_iter();
-    let (neutral_fork, geometry_fork) = (forked.next(), forked.next());
-    let mut report = match neutral_fork {
-        Some(fork) if ctx.commit_fork(&fork) => fork.value,
-        _ => neutral(ctx)?,
+    let measured = |ctx: &DecodeContext<'_>| {
+        geometry.run_with_index(ctx, document, &shared_index, options.clone())
     };
+    let (mut report, native_findings, measured_findings) =
+        run_validation_phases(ctx, workers, two_phase, neutral, native, measured)?;
     report.coverage.skipped_native = skipped_native;
-    report.findings.extend(match native_fork {
-        Some(fork) if ctx.commit_fork(&fork) => fork.value,
-        _ => native(ctx)?,
-    });
-    report.findings.extend(match geometry_fork {
-        Some(fork) if ctx.commit_fork(&fork) => fork.value.findings,
-        _ => measured(ctx)?,
-    });
+    report.findings.extend(native_findings);
+    report.findings.extend(measured_findings);
     Ok(report)
 }
 
-/// The validators of a document check that run on worker threads.
 enum Remote {
     Neutral,
     Geometry,
@@ -152,4 +220,142 @@ pub fn validate_native(
         }
     }
     Ok(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_validation_phases;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::report::check::{Check, Finding, ValidationCoverage, ValidationReport};
+    use cadmpeg_ir::report::Severity;
+    use std::collections::BTreeMap;
+
+    fn finding(rule: &str, msg: &str) -> Finding {
+        Finding {
+            check: Check::ReferentialIntegrity,
+            rule: cadmpeg_ir::rule_name!("validate.pass"),
+            severity: Severity::Warning,
+            message: format!("{rule}:{msg}"),
+            entity: None,
+            related: Vec::new(),
+        }
+    }
+
+    fn execute(
+        workers: usize,
+        two_phase: bool,
+        max_entities: u64,
+    ) -> (Result<Vec<Finding>, CodecError>, u64) {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = max_entities;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let res = run_validation_phases(
+            &ctx,
+            workers,
+            two_phase,
+            |ctx| {
+                ctx.charge_entities(10, "neutral")?;
+                Ok(ValidationReport {
+                    coverage: ValidationCoverage::default(),
+                    entity_counts: BTreeMap::new(),
+                    findings: vec![finding("neutral", "n1")],
+                })
+            },
+            |ctx| {
+                ctx.charge_entities(20, "native")?;
+                Ok(vec![finding("native", "a1")])
+            },
+            |ctx| {
+                ctx.charge_entities(30, "measured")?;
+                Ok(vec![finding("measured", "m1")])
+            },
+        );
+        let findings = res.map(|(mut report, native, measured)| {
+            report.findings.extend(native);
+            report.findings.extend(measured);
+            report.findings
+        });
+        (findings, ctx.usage().entities)
+    }
+
+    #[test]
+    fn two_phase_matches_overlapped_and_serial_findings_and_charges() {
+        for max_entities in [100_u64, 55, 25, 5] {
+            let serial = execute(1, false, max_entities);
+            let overlapped = execute(4, false, max_entities);
+            let two_phase = execute(4, true, max_entities);
+            assert_eq!(format!("{overlapped:?}"), format!("{serial:?}"));
+            assert_eq!(format!("{two_phase:?}"), format!("{serial:?}"));
+        }
+    }
+
+    #[test]
+    fn two_phase_runs_neutral_and_native_on_forks_before_measured() {
+        use std::sync::{Condvar, Mutex};
+        use std::thread::ThreadId;
+        use std::time::Duration;
+
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 100;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let parallel = cadmpeg_core::parallelism() >= 2;
+        let arrived = Mutex::new((None::<ThreadId>, None::<ThreadId>));
+        let changed = Condvar::new();
+        let wait_for_peer = |is_native: bool| {
+            if !parallel {
+                return;
+            }
+            let id = std::thread::current().id();
+            let mut guard = arrived.lock().expect("lock");
+            if is_native {
+                guard.1 = Some(id);
+            } else {
+                guard.0 = Some(id);
+            }
+            changed.notify_all();
+            let (guard, timeout) = changed
+                .wait_timeout_while(guard, Duration::from_secs(5), |pair| {
+                    pair.0.is_none() || pair.1.is_none()
+                })
+                .expect("wait");
+            assert!(!timeout.timed_out(), "neutral and native did not overlap");
+            assert_ne!(guard.0, guard.1, "neutral and native shared a thread");
+        };
+        let saw_before_measured = Mutex::new(None::<u64>);
+        let res = run_validation_phases::<CodecError>(
+            &ctx,
+            2,
+            true,
+            |ctx| {
+                assert_eq!(ctx.usage().entities, 0, "neutral must start on a fork");
+                wait_for_peer(false);
+                ctx.charge_entities(10, "neutral")?;
+                Ok(ValidationReport {
+                    coverage: ValidationCoverage::default(),
+                    entity_counts: BTreeMap::new(),
+                    findings: vec![finding("neutral", "n1")],
+                })
+            },
+            |ctx| {
+                assert_eq!(ctx.usage().entities, 0, "native must start on a fork");
+                wait_for_peer(true);
+                ctx.charge_entities(20, "native")?;
+                Ok(vec![finding("native", "a1")])
+            },
+            |ctx| {
+                *saw_before_measured.lock().expect("lock") = Some(ctx.usage().entities);
+                ctx.charge_entities(30, "measured")?;
+                Ok(vec![finding("measured", "m1")])
+            },
+        );
+        let (report, native, measured) = res.expect("validation phases");
+        assert_eq!(*saw_before_measured.lock().expect("lock"), Some(30));
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(native.len(), 1);
+        assert_eq!(measured.len(), 1);
+        assert_eq!(ctx.usage().entities, 60);
+    }
 }

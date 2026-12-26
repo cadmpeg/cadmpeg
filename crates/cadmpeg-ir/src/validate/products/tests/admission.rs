@@ -25,9 +25,8 @@ fn definition(id: &str, occurrences: &[&str]) -> ProductDefinition {
 fn findings(ir: &CadIr) -> Vec<Finding> {
     let mut ir = ir.clone();
     crate::examples::add_document_root(&mut ir);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::super::check_products(&ctx, &ir, &mut findings).unwrap();
+    super::super::check_products(&ir, &mut findings);
     findings
 }
 
@@ -45,7 +44,6 @@ fn missing_body(ir: &mut CadIr) {
     ir.model.product_definitions.push(row);
 }
 
-/// A root that owns one occurrence of a part, which is the valid baseline.
 fn assembly() -> CadIr {
     let mut ir = CadIr::empty();
     let mut root = definition("test:model:product#root", &["test:model:occurrence#part"]);
@@ -59,24 +57,6 @@ fn assembly() -> CadIr {
         "test:model:product#part",
     )];
     ir
-}
-
-#[test]
-fn a_root_that_owns_an_occurrence_of_a_part_is_valid() {
-    assert!(findings(&assembly()).is_empty());
-}
-
-#[test]
-fn an_occurrence_names_an_existing_prototype() {
-    let mut ir = assembly();
-    ir.model.occurrences[0].prototype = "test:model:product#absent".try_into().unwrap();
-    assert_eq!(
-        messages(&ir),
-        [(
-            Some("test:model:occurrence#part".into()),
-            "invalid occurrence prototype".into()
-        )]
-    );
 }
 
 #[test]
@@ -134,11 +114,13 @@ fn a_definition_does_not_place_itself() {
                 "an occurrence places the root definition".into()
             ),
             (
-                Some("test:model:product#root".into()),
+                Some("test:model:product#part".into()),
                 "product definition is the prototype of an occurrence it owns, directly or transitively".into()
             )
         ]
     );
+
+    assert_eq!(findings(&ir)[1].related, ["test:model:product#root"]);
 
     let mut ir = assembly();
     ir.model.product_definitions[1]

@@ -1,0 +1,1 @@
+Name the bodies, BREP blobs, histories and T-spline entries that a Fusion loss counts. The text ends with `Records:` and the first eight ids. Loss codes and severities are unchanged; a script that compares the full loss text must compare the code.

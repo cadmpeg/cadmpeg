@@ -5,14 +5,12 @@ use std::num::NonZeroI8;
 
 use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::edit::{evaluate, kind_value};
-use cadmpeg_ir::design::expr::{Node, UnaryOp};
+use cadmpeg_ir::design::expr::Node;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
-use cadmpeg_ir::scalar::NonNegativeReal;
 
 use crate::native::named_value::StoredValue;
 
-/// The type of a named value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ValueType {
     Length,
@@ -28,7 +26,6 @@ pub(super) enum ValueType {
 }
 
 impl ValueType {
-    /// The type that a record class or a relation signature names.
     pub(super) fn of_name(name: &str) -> Option<Self> {
         Some(match name {
             "LENGTH" => Self::Length,
@@ -45,13 +42,10 @@ impl ValueType {
         })
     }
 
-    /// Whether the unit of the stored number is an assumption (open item
-    /// DI-4565C).
     pub(super) const fn assumes_unit(self) -> bool {
         matches!(self, Self::Area | Self::Volume | Self::Mass | Self::Density)
     }
 
-    /// Whether the value type names a numeric physical or dimensionless quantity.
     pub(super) const fn is_quantity(self) -> bool {
         !matches!(self, Self::Integer | Self::Boolean | Self::Text)
     }
@@ -71,7 +65,6 @@ impl ValueType {
         })
     }
 
-    /// The unit in which a record stores a number of this type.
     const fn stored_unit(self) -> &'static [(UnitSymbol, i8)] {
         match self {
             Self::Length => &[(UnitSymbol::Mm, 1)],
@@ -84,8 +77,6 @@ impl ValueType {
         }
     }
 
-    /// The literal of `stored` in its stored unit, and its canonical value.
-    /// `None` where the type cannot hold the stored form.
     pub(super) fn literal(
         self,
         stored: StoredValue<'_>,
@@ -94,8 +85,10 @@ impl ValueType {
             (Self::Boolean, StoredValue::Boolean(value)) => Node::Boolean(value),
             (Self::Text, StoredValue::Text(value)) => Node::Text(value.to_owned()),
             (Self::Boolean | Self::Text, _) => return None,
-            (_, StoredValue::Real(value)) => signed(value, unit(self.stored_unit()))?,
-            (_, StoredValue::Integer(value)) => signed(f64::from(value), unit(self.stored_unit()))?,
+            (_, StoredValue::Real(value)) => Node::literal(value, unit(self.stored_unit()))?,
+            (_, StoredValue::Integer(value)) => {
+                Node::literal(f64::from(value), unit(self.stored_unit()))?
+            }
             _ => return None,
         };
         let value = evaluate(&node, &mut |_| None).ok()?;
@@ -113,21 +106,6 @@ pub(super) fn unit(factors: &[(UnitSymbol, i8)]) -> Unit {
             })
             .collect(),
     )
-}
-
-fn signed(value: f64, unit: Unit) -> Option<Node<ParameterRef>> {
-    let node = Node::Number {
-        value: NonNegativeReal::new(value.abs())?,
-        unit,
-    };
-    Some(if value < 0.0 {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(node),
-        }
-    } else {
-        node
-    })
 }
 
 #[cfg(test)]

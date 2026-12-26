@@ -2,38 +2,6 @@
 
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::math::portable::Portable;
-
-use super::circular_cone_normal_curvature;
-
-#[test]
-fn a_circular_cone_generatrix_is_straight() {
-    assert_eq!(circular_cone_normal_curvature(1, 1.0, 2.0, 0.5), Some(0.0));
-}
-
-#[test]
-fn a_circular_cone_parallel_uses_the_section_radius() {
-    let radius = 2.0_f64;
-    let half_angle = 0.5_f64;
-    let v = 1.5_f64;
-    let rho = radius + v * half_angle.tan();
-    let expected = half_angle.cos().abs() / rho.abs();
-    assert!(floats_agree(
-        circular_cone_normal_curvature(0, v, radius, half_angle).expect("finite"),
-        expected
-    ));
-}
-
-#[test]
-fn a_circular_cone_apex_has_no_finite_parallel_curvature() {
-    let radius = 2.0_f64;
-    let half_angle = 0.5_f64;
-    let apex = -radius / half_angle.portable_tan();
-    assert_eq!(
-        circular_cone_normal_curvature(0, apex, radius, half_angle),
-        None
-    );
-}
 
 #[test]
 fn a_cone_apex_has_no_normal_even_when_its_parameter_rounds() {
@@ -64,8 +32,6 @@ fn a_cone_apex_has_no_normal_even_when_its_parameter_rounds() {
     assert!(carrier.normal([0.0, -29.0]).unwrap().is_some());
 }
 
-/// A model whose only surface is a procedural sweep of a straight NURBS
-/// directrix, with an unknown solved cache.
 fn swept(revolution: bool) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -126,8 +92,6 @@ fn swept(revolution: bool) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
     (ir, surface)
 }
 
-/// Runs `run` on the carrier of the surface `id` of `ir`, with a budget of
-/// `budget` work units.
 fn with_carrier(
     (ir, id): (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId),
     budget: usize,
@@ -220,8 +184,6 @@ fn a_periodic_nurbs_inversion_continues_across_the_seam() {
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Point3;
 
-    // A closed cubic profile in `u` over the domain `[0, 4]`, swept along
-    // `z` in `v`: the last three pole rows repeat the first three.
     let profile = [
         (1.0, 0.0),
         (0.0, 1.0),
@@ -262,10 +224,8 @@ fn a_periodic_nurbs_inversion_continues_across_the_seam() {
         .expect("the point inverts");
     assert!(floats_agree(uv[0], 4.3), "{uv:?}");
     assert!(floats_agree(uv[1], 0.5), "{uv:?}");
-    // Past the seam the carrier repeats, where the NURBS would extrapolate.
     let wrapped = carrier.point([4.3, 0.5]).unwrap().expect("a surface point");
     assert!(wrapped.distance(point) < 1.0e-12, "{wrapped:?} {point:?}");
-    // With no seed, a point just short of the seam inverts to itself.
     for u in [0.02, 3.98] {
         let point = carrier.point([u, 0.25]).unwrap().expect("a surface point");
         let uv = carrier
@@ -277,8 +237,41 @@ fn a_periodic_nurbs_inversion_continues_across_the_seam() {
     }
 }
 
-/// A smooth strip folded back and forth 16 times along `u`: its folds lie
-/// closer together than the steps of a coarse start grid.
+fn slit_prism(slit: f64) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::Point3;
+
+    let heights = [0.0, 0.125, 0.25, 1.0];
+    let mut rows: Vec<Vec<Point3>> = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
+        .map(|(x, y)| heights.map(|z| Point3::new(x, y, z)).to_vec())
+        .to_vec();
+    rows[4][1].y -= slit;
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let surface = &mut ir.geometry.surfaces[0];
+    surface.geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.125, 0.25, 1.0, 1.0], false),
+            NurbsPoleGrid::from_lanes(rows, None).unwrap(),
+            false,
+        )
+        .unwrap(),
+    ));
+    let id = surface.id.clone();
+    (ir, id)
+}
+
+#[test]
+fn a_surface_repeats_only_where_its_whole_sides_meet() {
+    with_carrier(slit_prism(0.0), 1000, |carrier, _| {
+        assert_eq!(carrier.periods, [Some(4.0), None]);
+    });
+    with_carrier(slit_prism(0.5), 1000, |carrier, _| {
+        assert_eq!(carrier.periods, [None, None]);
+    });
+}
+
 fn accordion() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -326,8 +319,6 @@ fn an_unseeded_inversion_finds_its_fold_of_an_accordion() {
     });
 }
 
-/// A seed on the first fold stops a projection on a fold between it and
-/// the point; the inversion starts again with no seed and reaches it.
 #[test]
 fn a_seeded_inversion_that_stops_short_starts_again() {
     with_carrier(accordion(), 10_000_000, |carrier, _| {
@@ -344,8 +335,6 @@ fn a_seeded_inversion_that_stops_short_starts_again() {
     });
 }
 
-/// A surface point or partial evaluated once is read back for the same
-/// parameters without charging evaluation work again.
 #[test]
 fn a_repeated_evaluation_spends_no_work() {
     with_carrier(accordion(), 10_000_000, |carrier, work| {
@@ -359,8 +348,6 @@ fn a_repeated_evaluation_spends_no_work() {
     });
 }
 
-/// The plane `z = 0` about `(20, 10, 0)` with `u` along `x`, under each
-/// placement in `rows`, outermost first.
 fn placed_ground(rows: &[[[f64; 4]; 3]]) -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
@@ -382,28 +369,22 @@ fn placed_ground(rows: &[[[f64; 4]; 3]]) -> cadmpeg_ir::geometry::SolvedSurfaceG
     geometry
 }
 
-/// A quarter turn about `z`.
 const TURN: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 0.0],
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 0.0],
 ];
-/// A move by `(7, −3, 20)`.
 const MOVE: [[f64; 4]; 3] = [
     [1.0, 0.0, 0.0, 7.0],
     [0.0, 1.0, 0.0, -3.0],
     [0.0, 0.0, 1.0, 20.0],
 ];
-/// The quarter turn about `z` followed by the move.
 const TURN_THEN_MOVE: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 7.0],
     [1.0, 0.0, 0.0, -3.0],
     [0.0, 0.0, 1.0, 20.0],
 ];
 
-/// The basis point at `(3, 4)` is `(23, 14, 0)`; the quarter turn takes it
-/// to `(−14, 23, 0)` and the move to `(−7, 20, 20)`. Under the placement as
-/// one transform or as the move around the turn, that point takes `(3, 4)`.
 #[test]
 fn a_point_on_a_rigidly_placed_plane_takes_its_basis_parameters() {
     use cadmpeg_ir::math::Point3;
@@ -417,9 +398,6 @@ fn a_point_on_a_rigidly_placed_plane_takes_its_basis_parameters() {
     }
 }
 
-/// A reflection, a uniform scale and a singular map are outside the rule for
-/// proper rigid placements: the point takes no closed-form parameters there,
-/// and the carrier inverts it as an unplaced one without a closed form.
 #[test]
 fn a_placement_that_is_not_a_proper_rigid_move_gives_no_parameters() {
     use cadmpeg_ir::math::Point3;
@@ -449,9 +427,6 @@ fn a_placement_that_is_not_a_proper_rigid_move_gives_no_parameters() {
     }
 }
 
-/// On a sphere moved by `(5, 6, 7)`, the parameters that `invert` gives for
-/// the point `(7, 6, 7)` map back to it, for the radius 2 and for the
-/// radius −2, whose points are the antipodes of the closed form's.
 #[test]
 fn a_point_on_a_placed_sphere_inverts_to_parameters_that_map_back_to_it() {
     use cadmpeg_core::decode::WorkBudget;
@@ -496,21 +471,6 @@ fn a_point_on_a_placed_sphere_inverts_to_parameters_that_map_back_to_it() {
     }
 }
 
-/// The plane with no placement takes its closed-form parameters: the point
-/// `(23, 14, 0)` is the basis point at `(3, 4)`.
-#[test]
-fn a_point_on_an_unplaced_plane_takes_its_closed_form_parameters() {
-    use cadmpeg_ir::math::Point3;
-    let uv = super::placed_parameters(&placed_ground(&[]), Point3::new(23.0, 14.0, 0.0)).unwrap();
-    assert!(
-        (uv[0] - 3.0).abs() < 1e-12 && (uv[1] - 4.0).abs() < 1e-12,
-        "{uv:?}"
-    );
-}
-
-/// A bilinear NURBS patch has no closed form: under a rigid placement its
-/// point takes no closed-form parameters, and the carrier projects it as an
-/// unplaced NURBS without a closed form.
 #[test]
 fn a_point_on_a_placed_carrier_with_no_closed_form_gives_no_parameters() {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};

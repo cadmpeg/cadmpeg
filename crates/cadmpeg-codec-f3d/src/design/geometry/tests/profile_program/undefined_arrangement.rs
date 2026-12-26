@@ -148,49 +148,67 @@ fn a_ring_of_an_undefined_arrangement_is_not_settled_by_its_curves() {
     assert!(!unique(&sketch, &entities));
 }
 
-#[test]
-fn the_second_search_of_an_undefined_arrangement_has_its_own_budget() {
+/// Whether a search with `limit` units of arrangement work finds the square,
+/// the units that it spends, and whether it notes a skip.
+fn search_within(limit: usize, second: bool) -> (bool, usize, bool) {
     let (sketch, entities) = with_splines((200.0, -1.0));
-    let program = entities[..4]
+    let square = entities[..4]
         .iter()
         .map(|side| side.id().clone())
         .collect::<std::collections::HashSet<_>>();
-    let spent = |search: &dyn Fn(&ProfileGeometryWork) -> bool| {
-        let work = ProfileGeometryWork::new();
-        let found = search(&work);
-        (found, work.arrangement.consumed())
-    };
-    let first = spent(&|work| {
-        crate::test_support::with_decode_context(|ctx| {
-            super::super::super::curve_arrangement_faces(
-                &sketch,
-                &entities,
-                PROFILE_PROGRAM_TOLERANCE,
-                work,
-                ctx,
-                true,
-            )
-        })
-        .unwrap()
-        .is_some()
-    });
-    let both = spent(&|work| {
-        crate::test_support::with_decode_context(|ctx| {
+    let work = ProfileGeometryWork::with_arrangement_work(limit);
+    let mode = super::super::super::ArrangementMode::CrossingRuns;
+    let found = crate::test_support::with_decode_context(|ctx| {
+        if second {
             super::super::super::focused_arrangement_faces(
                 &sketch,
                 &entities,
-                &program,
+                &square,
                 PROFILE_PROGRAM_TOLERANCE,
-                work,
+                &work,
                 ctx,
-                super::super::super::ArrangementMode::CrossingRuns,
+                mode,
             )
-        })
-        .unwrap()
-        .is_some()
-    });
-    assert!(!first.0 && both.0);
-    assert_eq!(first.1, both.1);
+            .map(|found| found.is_some())
+        } else {
+            super::super::super::curve_arrangement_faces_with_mode(
+                &sketch,
+                &entities,
+                PROFILE_PROGRAM_TOLERANCE,
+                &work,
+                ctx,
+                mode,
+            )
+            .map(|found| found.is_some())
+        }
+    })
+    .unwrap();
+    (
+        found,
+        work.arrangement.consumed(),
+        work.arrangement_skipped.get(),
+    )
+}
+
+#[test]
+fn both_searches_of_an_undefined_arrangement_charge_one_budget() {
+    let limit = super::super::super::MAX_ARRANGEMENT_WALK_WORK;
+    let (found, first, skipped) = search_within(limit, false);
+    assert!(!found && !skipped);
+    let (found, both, skipped) = search_within(limit, true);
+    assert!(found && !skipped);
+    assert!(both > first);
+    assert_eq!(search_within(both, true), (true, both, false));
+    let (found, _, skipped) = search_within(both - 1, true);
+    assert!(!found && skipped);
+}
+
+#[test]
+fn a_first_search_that_runs_out_of_work_starts_no_second_search() {
+    let (_, first, _) = search_within(super::super::super::MAX_ARRANGEMENT_WALK_WORK, false);
+    let (found, spent, skipped) = search_within(first - 1, true);
+    assert!(!found && skipped);
+    assert_eq!(spent, search_within(first - 1, false).1);
 }
 
 #[test]
@@ -249,4 +267,74 @@ fn a_loop_inside_a_face_of_an_undefined_arrangement_is_its_island() {
         SketchGeometry::circle(Point2::new(5.0, 5.0), Length::new(2.0).unwrap()).unwrap(),
     ));
     assert_eq!(selects_the_square(&sketch, &entities), [false; 2]);
+}
+
+#[test]
+fn an_undefined_arrangement_keeps_a_profile_loop_that_its_unread_part_cannot_reach() {
+    use crate::design::sketches::SketchEntityUse;
+
+    let (mut sketch, _) = divided_circle(false);
+    let corners = [
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 10.0),
+        (0.0, 10.0),
+        (0.0, 0.0),
+    ];
+    let mut entities = corners
+        .windows(2)
+        .enumerate()
+        .map(|(side, ends)| {
+            let [start, end] = [ends[0], ends[1]].map(|(u, v)| Point2::new(u, v));
+            SketchEntity::new(
+                entity_id(&format!("side-{side}")),
+                sketch.id.clone(),
+                SketchGeometry::line(start, end).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    sketch.profiles = vec![entities
+        .iter()
+        .map(|side| SketchEntityUse {
+            entity: side.id().clone(),
+            reversed: false,
+        })
+        .collect()];
+    // The long line takes the splines into the first search.
+    entities.push(SketchEntity::new(
+        entity_id("long"),
+        sketch.id.clone(),
+        SketchGeometry::line(Point2::new(0.0, -20.0), Point2::new(300.0, -20.0)).unwrap(),
+    ));
+    let focus = entities
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<std::collections::HashSet<_>>();
+    entities.extend([
+        bend(&sketch.id, "bend", (200.0, -1.0), 250.0, 0.0),
+        bend(&sketch.id, "beside", (200.0, -1.0), 250.0, 1.0e-5),
+    ]);
+    assert!(!is_defined(&sketch, &entities));
+    for mode in [
+        super::super::super::ArrangementMode::ProfileLoops,
+        super::super::super::ArrangementMode::CrossingRuns,
+    ] {
+        let found = crate::test_support::with_decode_context(|ctx| {
+            super::super::super::focused_arrangement_faces(
+                &sketch,
+                &entities,
+                &focus,
+                PROFILE_PROGRAM_TOLERANCE,
+                &ProfileGeometryWork::new(),
+                ctx,
+                mode,
+            )
+        })
+        .unwrap()
+        .expect("the arrangement near the loop");
+        assert!(found.local);
+        assert_eq!(found.faces.len(), 1);
+        assert_eq!(found.sketch.profiles, sketch.profiles);
+        assert_eq!(found.entities.len(), 5);
+    }
 }

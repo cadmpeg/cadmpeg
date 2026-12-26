@@ -7,6 +7,7 @@
 
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::target::TargetDescriptor;
+use cadmpeg_ir::ids::{RegionId, ShellId};
 
 use crate::dialect::registry_ids::{
     STEP_AP203_E1, STEP_AP203_E2, STEP_AP214, STEP_AP242_E1, STEP_AP242_E2, STEP_AP242_E3,
@@ -49,6 +50,40 @@ pub struct StepWriteOptions {
     /// or deterministic counter for others). Set `true` to keep source entity
     /// identifiers for provenance.
     pub preserve_source_product_ids: bool,
+    /// The roles of the shells of solid regions that hold more than one shell.
+    ///
+    /// A region without an entry is written as one solid in its stated shell
+    /// order: the first shell is the outer shell, and each later one a void.
+    pub region_shells: Vec<RegionShells>,
+}
+
+/// The roles of the shells of one solid region.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionShells {
+    /// The region.
+    pub region: RegionId,
+    /// What its shells bound.
+    pub roles: ShellRoles,
+}
+
+/// What the shells of a solid region bound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellRoles {
+    /// The solids of the region. Each lists its outer shell, then its voids.
+    /// Together they list every shell of the region once.
+    Solids(Vec<Vec<ShellId>>),
+    /// The solids of the region, listed as in [`ShellRoles::Solids`], where
+    /// more than one of them can hold a void. The writer reports the choice as
+    /// `topology.region-void-owner-assumed`.
+    AssumedVoids {
+        /// The solids.
+        solids: Vec<Vec<ShellId>>,
+        /// The assumption.
+        reason: String,
+    },
+    /// The roles are not established, for this reason. The region keeps its
+    /// stated order, and the writer reports `topology.region-shell-order-assumed`.
+    Undecided(String),
 }
 
 impl Default for StepWriteOptions {
@@ -61,6 +96,7 @@ impl Default for StepWriteOptions {
             originating_system: "cadmpeg".to_string(),
             file_description: Vec::new(),
             preserve_source_product_ids: false,
+            region_shells: Vec::new(),
         }
     }
 }
@@ -89,11 +125,9 @@ macro_rules! writer_vocabulary {
     ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
         $(#[$all_meta])*
         pub(crate) const ALL: [Self; $count] = [$(Self::$variant),+];
-        /// The generic encoder view projected from [`Self::ALL`].
         pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
             $(Self::$variant.descriptor()),+
         ];
-        /// The schema at a generic encoder target index.
         pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
             if index < Self::ALL.len() {
                 Some(Self::ALL[index])
@@ -120,9 +154,7 @@ impl StepSchema {
         Ap242Edition3,
     );
 
-    /// The catalog row of the cross-format default schema.
     pub(crate) const DEFAULT_INDEX: usize = 2;
-    /// The cross-format default schema.
     pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
 
     /// Exact schema identifier written in `FILE_SCHEMA`.
@@ -137,7 +169,6 @@ impl StepSchema {
         }
     }
 
-    /// The typed dialect identity written for this schema.
     pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::Ap203Edition1 => STEP_AP203_E1,
@@ -178,6 +209,12 @@ impl StepSchema {
     }
 
     pub(crate) const fn supports_visibility(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    /// Whether the schema holds `document_file` and the assignments that link
+    /// an external file to product data.
+    pub(crate) const fn supports_external_files(self) -> bool {
         !matches!(self, Self::Ap203Edition1)
     }
 

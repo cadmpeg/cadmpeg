@@ -2,19 +2,15 @@
 //! The native records that the records of the model name.
 
 use crate::document::CadIr;
-use crate::ids::Identity;
 use crate::index::ModelIndex;
+use crate::native_refs;
 use crate::report::{
     check::{Check, Finding},
     Severity,
 };
 
-/// Every `native_ref` of a PMI annotation, a presentation layer, a product
-/// definition, an occurrence, a declared measure, and an asset names a native
-/// record of the document (part 10, Scope and linkage).
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&Identity>| {
-        let Some(target) = native_ref else { return };
+    native_refs::of_model(&ir.model, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {
             super::record_finding(
                 findings,
@@ -27,26 +23,7 @@ pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mu
                 ),
             );
         }
-    };
-    let model = &ir.model;
-    for annotation in &model.pmi {
-        check(annotation.id.as_str(), annotation.native_ref.as_ref());
-    }
-    for layer in &model.presentation_layers {
-        check(layer.id.as_str(), layer.native_ref.as_ref());
-    }
-    for definition in &model.product_definitions {
-        check(definition.id.as_str(), definition.native_ref.as_ref());
-    }
-    for occurrence in &model.occurrences {
-        check(occurrence.id.as_str(), occurrence.native_ref.as_ref());
-    }
-    for measure in &model.declared_measures {
-        check(measure.id.as_str(), measure.native_ref.as_ref());
-    }
-    for asset in &model.assets {
-        check(asset.id.as_str(), asset.native_ref.as_ref());
-    }
+    });
 }
 
 #[cfg(test)]
@@ -56,6 +33,7 @@ mod tests {
     use crate::assets::{Asset, AssetContent, AssetId};
     use crate::declared_measures::{DeclaredMeasure, DeclaredQuantity, DeclaredTarget};
     use crate::document::CadIr;
+    use crate::drawings::{Drawing, DrawingDefinition, DrawingId};
     use crate::ids::{DeclaredMeasureId, Identity, OccurrenceId, ProductDefinitionId};
     use crate::native::NativeRecord;
     use crate::products::{Occurrence, ProductDefinition, Storage};
@@ -106,6 +84,18 @@ mod tests {
         for target in ["test:native:record#2", "other:native:record#1"] {
             let ir = naming(target);
             assert_eq!(unresolved(&ir), ["test:model:layer#1"], "{target}");
+        }
+    }
+
+    #[test]
+    fn a_drawing_names_a_native_record_and_no_model_record() {
+        for (target, resolves) in [(RECORD, true), ("test:model:layer#1", false)] {
+            let mut ir = naming(RECORD);
+            let id = DrawingId::mint("test:model:drawing#1").unwrap();
+            let mut drawing = Drawing::new(id, DrawingDefinition::View(Box::default()));
+            drawing.native_ref = Identity::new(target).ok();
+            ir.model.drawings.push(drawing);
+            assert_eq!(unresolved(&ir).is_empty(), resolves, "{target}");
         }
     }
 

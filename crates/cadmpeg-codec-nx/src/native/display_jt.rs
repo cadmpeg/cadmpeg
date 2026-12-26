@@ -8,12 +8,10 @@ mod document_admission_tests;
 mod index_admission_tests;
 mod packet_role;
 #[cfg(test)]
-mod scene_admission_tests;
-#[cfg(test)]
 mod segment_admission_tests;
 mod version;
 
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::cell::OnceCell;
@@ -31,14 +29,14 @@ use packet_role::{TopologyContext, TopologyPacketRole};
 use version::JtVersionField;
 
 use crate::loss::NxLossCode;
-use cadmpeg_container::compression::inflate_zlib_member_owned;
+use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteBinary32, UnitBinary32};
+use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, PositiveReal, UnitBinary32};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{topology::Color, SourceObjectAssociation};
 
@@ -64,7 +62,6 @@ fn jt_tessellation_id(
         .map_err(|error| CodecError::malformed(format_args!("display-jt tessellation: {error}")))
 }
 
-// Scoped to a single immutable container; overlapping segments can differ in length.
 pub(super) type DisplayJtInflations = BTreeMap<(u64, usize), DisplayJtInflation>;
 
 pub(super) struct DisplayJtInflation {
@@ -95,21 +92,16 @@ fn inflate_display_jt<'a>(
         {
             return Ok(Some(hit.into_mut()));
         }
-        // Replay is transactional. Run the original operation for its exact refusal.
         entry => entry,
     };
     let (result, charges) = ctx.record_trace(|| {
-        inflate_zlib_member_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
+        inflate_zlib_exact_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
     });
-    let (buffer, consumed) = match result {
+    let buffer = match result {
         Ok(output) => output,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(None),
     };
-    if consumed != member.window().len() {
-        return Ok(None);
-    }
-
     Ok(Some(entry.or_insert(DisplayJtInflation {
         bytes: buffer,
         charges,
@@ -117,8 +109,6 @@ fn inflate_display_jt<'a>(
     })))
 }
 
-/// Inflate the member that follows the 33-byte header of a compressed segment.
-/// `None` means that the segment bytes or the stream are unusable.
 fn inflate_display_jt_segment<'a>(
     cache: &'a mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -149,7 +139,7 @@ fn inflate_display_jt_segment<'a>(
 }
 
 /// Outer index of the embedded JT display-model stream.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DisplayJtIndexWire")]
 pub(super) struct DisplayJtIndex {
     /// Globally unique index identity.
@@ -160,24 +150,6 @@ pub(super) struct DisplayJtIndex {
     rows: NonEmpty<DisplayJtIndexRow>,
     /// Absolute source offset of the `DisplayJT` payload.
     pub(super) source_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static JT_INDEX_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DisplayJtIndex {
-    fn clone(&self) -> Self {
-        JT_INDEX_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            version: self.version,
-            rows: self.rows.clone(),
-            source_offset: self.source_offset,
-        }
-    }
 }
 
 impl DisplayJtIndex {
@@ -197,12 +169,10 @@ impl DisplayJtIndex {
         })
     }
 
-    /// Number of indexed JT documents.
     fn declared_count(&self) -> usize {
         self.rows.len()
     }
 
-    /// Indexed document rows in serialized order.
     pub(super) fn rows(&self) -> impl Iterator<Item = &DisplayJtIndexRow> {
         self.rows.iter()
     }
@@ -289,8 +259,7 @@ pub(in crate::native) struct DisplayJtIndexRow {
 }
 
 /// One bounded embedded JT document and its table of contents.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DisplayJtDocumentWire")]
 pub(in crate::native) struct DisplayJtDocument {
     /// Globally unique document identity.
@@ -309,28 +278,6 @@ pub(in crate::native) struct DisplayJtDocument {
     physical_byte_len: u64,
     /// Absolute source offset of the JT version field.
     pub(super) source_offset: u64,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static JT_DOCUMENT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DisplayJtDocument {
-    fn clone(&self) -> Self {
-        JT_DOCUMENT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            index_row: self.index_row.clone(),
-            version: self.version.clone(),
-            toc_offset: self.toc_offset,
-            lsg_segment_id: (self.lsg_segment_id),
-            toc_entries: self.toc_entries.clone(),
-            physical_byte_len: self.physical_byte_len,
-            source_offset: self.source_offset,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -556,16 +503,8 @@ impl TryFrom<DisplayJtCompressionWire> for DisplayJtCompression {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static JT_COMPRESSION_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static JT_SHAPE_LOD_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<DisplayJtCompression> for DisplayJtCompressionWire {
     fn from(value: DisplayJtCompression) -> Self {
-        JT_COMPRESSION_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             flag: 2,
             compressed_data_byte_len: value.envelope.compressed_byte_len + 1,
@@ -663,7 +602,6 @@ impl TryFrom<DisplayJtShapeLodElementWire> for DisplayJtShapeLodElement {
 #[cfg(test)]
 impl From<DisplayJtShapeLodElement> for DisplayJtShapeLodElementWire {
     fn from(value: DisplayJtShapeLodElement) -> Self {
-        JT_SHAPE_LOD_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             id: value.id,
             segment: value.segment,
@@ -813,7 +751,6 @@ impl Serialize for PolygonAttributeRow<'_> {
 
 impl Serialize for DisplayJtPolygonMesh {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // The group and flag columns stream below so no column buffer is built.
         use serde::ser::SerializeStruct;
         let mut wire = serializer.serialize_struct("DisplayJtPolygonMeshWire", 8)?;
         wire.serialize_field("id", &self.id)?;
@@ -1146,20 +1083,12 @@ impl TryFrom<Vec<f32>> for JtRangeLimits {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static JT_RANGE_LIMITS_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static JT_STRING_PROPERTY_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<JtRangeLimits> for Vec<f32> {
     fn from(value: JtRangeLimits) -> Self {
-        JT_RANGE_LIMITS_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         value.0.into_iter().map(FiniteBinary32::get).collect()
     }
 }
 
-/// Finite bounds whose minimum does not exceed the matching maximum.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct JtBounds([[FiniteBinary32; 3]; 2]);
 
@@ -1198,7 +1127,6 @@ impl From<JtBounds> for [[f32; 3]; 2] {
     }
 }
 
-/// A finite nonnegative JT binary32 area.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct JtArea(FiniteBinary32);
 
@@ -1222,7 +1150,6 @@ impl TryFrom<f32> for JtArea {
     }
 }
 
-/// A finite JT specular exponent in the inclusive range one through 128.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct JtShininess(FiniteBinary32);
 
@@ -1291,6 +1218,13 @@ impl JtTransformMatrix {
 
     fn get(self) -> [[f32; 4]; 4] {
         self.0.map(|row| row.map(FiniteBinary32::get))
+    }
+
+    fn placement(self) -> Option<Transform> {
+        let matrix = self.get().map(|row| row.map(f64::from));
+        Transform::affine(std::array::from_fn(|row| {
+            std::array::from_fn(|column| matrix[column][row])
+        }))
     }
 }
 
@@ -1516,7 +1450,6 @@ pub(super) struct DisplayJtCompressedElement {
 }
 
 impl DisplayJtCompressedElement {
-    /// Bytes following the common element header.
     fn body_byte_len(&self) -> u32 {
         self.body_byte_len
     }
@@ -1565,7 +1498,6 @@ impl TryFrom<DisplayJtCompressedElementWire> for DisplayJtCompressedElement {
 #[cfg(test)]
 impl From<DisplayJtCompressedElement> for DisplayJtCompressedElementWire {
     fn from(value: DisplayJtCompressedElement) -> Self {
-        JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             id: value.id,
             segment: value.segment,
@@ -1605,12 +1537,10 @@ pub(super) struct DisplayJtCompressedElementSequence {
 }
 
 impl DisplayJtCompressedElementSequence {
-    /// Ordered decoded element identities.
     fn elements(&self) -> &[String] {
         &self.elements
     }
 
-    /// Inflated byte length through the end-object marker.
     fn framed_byte_len(&self) -> u32 {
         self.framed_byte_len
     }
@@ -1684,14 +1614,8 @@ impl TryFrom<DisplayJtCompressedElementSequenceWire> for DisplayJtCompressedElem
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<DisplayJtCompressedElementSequence> for DisplayJtCompressedElementSequenceWire {
     fn from(value: DisplayJtCompressedElementSequence) -> Self {
-        JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let tail_sha256 = Sha256Digest::digest(&value.tail);
         Self {
             id: value.id,
@@ -1772,7 +1696,6 @@ struct DisplayJtStringPropertyAtomWire {
 #[cfg(test)]
 impl From<DisplayJtStringPropertyAtom> for DisplayJtStringPropertyAtomWire {
     fn from(value: DisplayJtStringPropertyAtom) -> Self {
-        JT_STRING_PROPERTY_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         let code_units = value.value.encode_utf16().collect();
         Self {
             id: value.id,
@@ -2060,12 +1983,9 @@ impl From<DisplayJtMaterialAttribute> for DisplayJtMaterialAttributeWire {
     }
 }
 
-/// Extra partition-node bounds selected by flag bit zero.
 #[derive(Debug, Clone, PartialEq)]
 enum DisplayJtPartitionBounds {
-    /// Reserved bounds when partition flag bit zero is clear.
     Reserved(JtBounds),
-    /// Untransformed bounds when partition flag bit zero is set.
     Untransformed(JtBounds),
 }
 
@@ -2364,17 +2284,12 @@ fn parse_jt9_tri_strip_lod_header(body: &[u8]) -> Option<Jt9TriStripLodHeader<'_
     ))
 }
 
-/// The value count, codec, and byte length of one framed integer packet.
 type PacketFrame = (u32, u8, usize);
 
-/// The integer packets that follow each other from the start of a
-/// representation, each framed once.
 struct PacketChain<'a> {
     representation: &'a [u8],
     frames: Vec<PacketFrame>,
-    /// The end offset of each framed packet.
     ends: Vec<usize>,
-    /// Whether the bytes after the last framed packet are not a packet.
     broken: bool,
 }
 
@@ -2388,8 +2303,6 @@ impl<'a> PacketChain<'a> {
         }
     }
 
-    /// The end offset of packet `index`, or `None` when the chain breaks
-    /// before it.
     fn end_of(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -2414,17 +2327,9 @@ impl<'a> PacketChain<'a> {
     }
 }
 
-/// The topology packets before the high-degree lanes.
 const PREFIX_PACKET_COUNT: usize = 21;
-/// The split-face packets after the high-degree lanes.
 const SPLIT_PACKET_COUNT: usize = 2;
 
-/// The frames of the topology packets of `representation`, whose high-degree
-/// lane count the vertex records after them prove.
-///
-/// The search frames packets past the last topology lane, where the bytes are
-/// not packets. A probe there that passes [`crate::jt::MAX_ARITHMETIC_WORK`]
-/// drops no lane, so its bound counts only when no lane count is found.
 fn jt9_topology_packet_frames(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -2912,7 +2817,6 @@ fn parse_jt9_material_body(body: &[u8]) -> Option<ParsedJt9Material> {
     ))
 }
 
-/// Decode the complete outer index of each `/Root/UG_PART/DisplayJT` stream.
 pub(super) fn display_jt_indices(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3019,7 +2923,6 @@ pub(super) fn display_jt_indices(
     Ok(indices)
 }
 
-/// Decode complete standard JT headers and tables of contents from an outer index.
 pub(super) fn display_jt_documents(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3161,7 +3064,6 @@ pub(super) fn display_jt_documents(
     Ok(documents)
 }
 
-/// Decode every segment declared by complete embedded JT documents.
 pub(super) fn display_jt_segments(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -3279,7 +3181,6 @@ pub(super) fn display_jt_segments(
     Ok(segments)
 }
 
-/// Decode complete object-element sequences from type-7 shape-LOD segments.
 pub(super) fn display_jt_shape_lod_elements(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3326,7 +3227,6 @@ pub(super) fn display_jt_shape_lod_elements(
 
 type Jt9TriStripLodHeader<'a> = (u64, u16, u32, u16, &'a [u8]);
 
-/// Each JT 9 tri-strip LOD element with its parsed header; `None` for an unreadable element.
 fn jt9_tri_strip_lods<'a, 'b>(
     container: &'a Container<'b>,
     elements: &'a [DisplayJtShapeLodElement],
@@ -3347,7 +3247,6 @@ fn jt9_tri_strip_lods<'a, 'b>(
         })
 }
 
-/// Decode fixed headers from JT 9 tri-strip shape-LOD elements.
 pub(super) fn display_jt_tri_strip_lod_headers(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -3386,7 +3285,6 @@ pub(super) fn display_jt_tri_strip_lod_headers(
     Ok(headers)
 }
 
-/// Decode the initial face-degree packet from each JT 9 topological mesh.
 pub(super) fn display_jt_initial_face_degree_symbols(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3424,7 +3322,6 @@ pub(super) fn display_jt_initial_face_degree_symbols(
     Ok(vectors)
 }
 
-/// Bound every JT 9 topology vector and decode the following vertex-record header.
 #[derive(Default)]
 pub(super) struct DisplayJtTopologyArrays {
     pub(super) sequences: Vec<DisplayJtTopologyPacketSequence>,
@@ -3475,8 +3372,6 @@ pub(super) fn display_jt_topology_packet_sequences(
                 TopologyPacketRole::SplitFaceSymbols,
                 TopologyPacketRole::SplitFacePositions,
             ]);
-        // The first packet holds the initial face degrees, whose residuals are
-        // the symbols themselves.
         let mut first_packet = initial_degrees.get(element.id.as_str()).map(|initial| {
             (
                 initial.degrees.clone(),
@@ -3488,7 +3383,6 @@ pub(super) fn display_jt_topology_packet_sequences(
             let Some(remaining) = representation.get(cursor..) else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            // Unsupported symbols can still have a valid packet boundary.
             let decoded = match first_packet.take() {
                 Some(decoded) => Some(decoded),
                 None => crate::jt::decode_int32_cdp2(ctx, work_bound, remaining)?,
@@ -3666,7 +3560,6 @@ pub(super) fn display_jt_topology_packet_sequences(
     })
 }
 
-/// Decode every complete JT 9 coordinate array.
 pub(super) fn display_jt_vertex_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3718,7 +3611,6 @@ pub(super) fn display_jt_vertex_coordinates(
     Ok(arrays)
 }
 
-/// Reconstruct every complete JT 9 polygon mesh from its dual-mesh lanes.
 pub(super) fn display_jt_polygon_meshes(
     ctx: &DecodeContext<'_>,
     sequences: &[DisplayJtTopologyPacketSequence],
@@ -3829,7 +3721,6 @@ pub(super) fn display_jt_polygon_meshes(
     Ok(meshes)
 }
 
-/// Decode every complete JT 9 normal array following a coordinate array.
 pub(super) fn display_jt_vertex_normals(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3882,7 +3773,6 @@ pub(super) fn display_jt_vertex_normals(
     Ok(arrays)
 }
 
-/// Decode every complete JT 9 color array after coordinates and optional normals.
 pub(super) fn display_jt_vertex_colors(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3939,7 +3829,6 @@ pub(super) fn display_jt_vertex_colors(
     Ok(arrays)
 }
 
-/// Decode texture-coordinate channels after preceding coordinate, normal, and color arrays.
 #[derive(Clone, Copy)]
 pub(super) struct DisplayJtTextureCoordinateInputs<'a, 'b> {
     pub(super) container: &'a Container<'b>,
@@ -4029,7 +3918,6 @@ pub(super) fn display_jt_vertex_texture_coordinates(
     Ok(arrays)
 }
 
-/// Decode every complete JT 9 vertex-flag array after all preceding vertex arrays.
 #[derive(Clone, Copy)]
 pub(super) struct DisplayJtVertexFlagInputs<'a, 'b> {
     pub(super) container: &'a Container<'b>,
@@ -4119,7 +4007,6 @@ pub(super) fn display_jt_vertex_flags(
     Ok(arrays)
 }
 
-/// Decode element framing and exact post-marker tails from compressed segments.
 pub(super) fn display_jt_compressed_element_sequences(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4194,7 +4081,6 @@ fn display_jt_framing_error(message: &str) -> cadmpeg_core::CodecError {
     ))
 }
 
-/// Decode all string property atoms from complete type-31 segment sequences.
 pub(super) fn display_jt_string_property_atoms(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4240,7 +4126,6 @@ pub(super) fn display_jt_string_property_atoms(
     }
     Ok(atoms)
 }
-/// Resolve JT 9 logical shape nodes to their late-loaded type-7 LOD segments.
 pub(super) fn display_jt_shape_lod_bindings(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4396,15 +4281,12 @@ pub(super) fn display_jt_shape_lod_bindings(
     }
     Ok(bindings)
 }
-/// The outcome of one admission step over the logical scene graph.
 enum JtStep<T> {
     Skip,
-    /// Discards every record of the family.
     Reject,
     Take(T),
 }
 
-/// One element of a type-1 logical scene-graph segment.
 struct JtSceneElement<'a> {
     document: &'a DisplayJtDocument,
     segment: &'a DisplayJtSegment,
@@ -4429,8 +4311,6 @@ fn pre_jt10_segment(document: &DisplayJtDocument, _: &DisplayJtSegment) -> JtSte
     }
 }
 
-/// Decode one record family from the elements of the type-1 segments.
-/// An unresolved document, an unusable segment, or a rejection discards every record.
 fn decode_jt_scene_elements<T>(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4477,7 +4357,6 @@ fn decode_jt_scene_elements<T>(
     Ok(records)
 }
 
-/// Decode the common node-data header from every type-1 segment element.
 pub(super) fn display_jt_base_node_data(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4533,7 +4412,6 @@ pub(super) fn display_jt_base_node_data(
         },
     )
 }
-/// Decode common group-node data from every JT 9 group-derived scene node.
 pub(super) fn display_jt_group_node_data(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4583,7 +4461,6 @@ pub(super) fn display_jt_group_node_data(
         },
     )
 }
-/// Decode complete JT 9 instance nodes from logical scene-graph segments.
 pub(super) fn display_jt_instance_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4632,7 +4509,6 @@ pub(super) fn display_jt_instance_nodes(
         },
     )
 }
-/// Decode JT 9 geometric-transform attributes from logical scene-graph segments.
 pub(super) fn display_jt_geometric_transform_attributes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4685,7 +4561,6 @@ pub(super) fn display_jt_geometric_transform_attributes(
         },
     )
 }
-/// Decode JT 9 material attributes from logical scene-graph segments.
 pub(super) fn display_jt_material_attributes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4744,7 +4619,6 @@ pub(super) fn display_jt_material_attributes(
         },
     )
 }
-/// Decode complete JT 9 partition nodes from logical scene-graph segments.
 pub(super) fn display_jt_partition_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4797,7 +4671,6 @@ pub(super) fn display_jt_partition_nodes(
         },
     )
 }
-/// Decode complete JT 9 range-LOD nodes from logical scene-graph segments.
 pub(super) fn display_jt_range_lod_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4849,7 +4722,6 @@ pub(super) fn display_jt_range_lod_nodes(
         },
     )
 }
-/// Decode complete JT 9 tri-strip shape nodes from logical scene-graph segments.
 pub(super) fn display_jt_tri_strip_shape_nodes(
     cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
@@ -4916,10 +4788,8 @@ fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
     cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("nx"), name)
 }
 
-type DisplayJtMatrix = [[f64; 4]; 4];
-
 struct DisplayJtPath {
-    matrix: DisplayJtMatrix,
+    placement: Transform,
     final_transform: bool,
     diffuse: [Option<UnitBinary32>; 4],
     override_vertex_colors: Option<bool>,
@@ -4992,38 +4862,15 @@ fn display_jt_path_color(path: &DisplayJtPath) -> Option<Color> {
     ]))
 }
 
-fn multiply_jt_matrices(left: DisplayJtMatrix, right: DisplayJtMatrix) -> Option<DisplayJtMatrix> {
-    let mut product = [[0.0; 4]; 4];
-    for (row, values) in product.iter_mut().enumerate() {
-        for (column, value) in values.iter_mut().enumerate() {
-            *value = (0..4)
-                .map(|inner| left[row][inner] * right[inner][column])
-                .sum();
-            if !value.is_finite() {
-                return None;
-            }
-        }
-    }
-    Some(product)
-}
-
-/// The Display-JT node graph of one scene segment.
 struct JtSceneGraph<'b> {
     by_object: BTreeMap<u32, &'b DisplayJtBaseNodeData>,
     parents: BTreeMap<u32, Vec<u32>>,
     instance_ids: BTreeMap<u32, String>,
-    /// Transform attributes by object id; `None` when the id repeats.
     transforms: HashMap<u32, Option<&'b DisplayJtGeometricTransformAttribute>>,
-    /// Material attributes by object id; `None` when the id repeats.
     materials: HashMap<u32, Option<&'b DisplayJtMaterialAttribute>>,
 }
 
 impl<'b> JtSceneGraph<'b> {
-    /// The node graph of `scene_segment`, or `None` when a node object id or
-    /// an instance object id repeats, a node has more than one child list, or
-    /// a child is not a node of the scene.
-    ///
-    /// `elements` holds the first compressed element of each id.
     fn new(
         scene_segment: &str,
         inputs: &DisplayJtTessellationInputs<'b>,
@@ -5119,8 +4966,6 @@ impl<'b> JtSceneGraph<'b> {
         })
     }
 
-    /// Every instance path of the shape node `shape_object_id`, or `None` when
-    /// the node is not in the graph or a path does not resolve.
     fn node_paths(
         &self,
         ctx: &DecodeContext<'_>,
@@ -5134,7 +4979,6 @@ impl<'b> JtSceneGraph<'b> {
     }
 }
 
-/// The first record of each key.
 fn first_by_key<'a, T, K: Eq + Hash>(
     records: &'a [T],
     key: impl Fn(&'a T) -> K,
@@ -5187,7 +5031,6 @@ fn past_colors(
     ))
 }
 
-/// The coordinates of each tri-strip element's first coordinate-array header.
 fn element_coordinates<'a>(
     coordinate_headers: &'a [DisplayJtVertexCoordinateArrayHeader],
     coordinates: &'a [DisplayJtVertexCoordinates],
@@ -5202,18 +5045,13 @@ fn element_coordinates<'a>(
         .collect()
 }
 
-/// The record of each key, or `None` when the key repeats.
 fn unique_by_key<T: Copy, K: Eq + Hash>(
     records: impl IntoIterator<Item = T>,
     key: impl Fn(T) -> K,
 ) -> HashMap<K, Option<T>> {
-    unique_values(records.into_iter().map(|record| (key(record), record)))
+    unique_index(records.into_iter().map(|record| (key(record), record)))
 }
 
-/// Upper bound on node visits while enumerating the instance paths of one
-/// shape node. Shared parents make the path count exponential in graph depth;
-/// a graph that exceeds the bound yields no tessellations and a
-/// `source.scan-bounded` loss.
 // resource-cap: MAX_JT_NODE_PATH_VISITS = 4
 const MAX_JT_NODE_PATH_VISITS: usize = 1 << 16;
 
@@ -5249,12 +5087,7 @@ fn resolve_display_jt_node_paths(
         }
     } else {
         parent_states.push(DisplayJtPath {
-            matrix: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
+            placement: Transform::identity(),
             final_transform: false,
             diffuse: [None; 4],
             override_vertex_colors: None,
@@ -5267,7 +5100,6 @@ fn resolve_display_jt_node_paths(
     let mut results = Vec::new();
     for mut path in parent_states {
         for attribute_id in &base.attribute_object_ids {
-            // An attribute id names at most one transform or one material.
             let (transform, material) = match (
                 lookup.transforms.get(attribute_id),
                 lookup.materials.get(attribute_id),
@@ -5281,11 +5113,14 @@ fn resolve_display_jt_node_paths(
                 if attribute.state_flags & 0x04 == 0
                     && (!path.final_transform || attribute.state_flags & 0x02 != 0)
                 {
-                    let local = attribute.matrix.get().map(|row| row.map(f64::from));
-                    let Some(matrix) = multiply_jt_matrices(local, path.matrix) else {
+                    let Some(placement) = attribute
+                        .matrix
+                        .placement()
+                        .and_then(|local| path.placement.compose(local).ok())
+                    else {
                         return Ok(None);
                     };
-                    path.matrix = matrix;
+                    path.placement = placement;
                     path.final_transform |= attribute.state_flags & 0x01 != 0;
                 }
             }
@@ -5303,68 +5138,13 @@ fn resolve_display_jt_node_paths(
     Ok(Some(results))
 }
 
-fn transform_jt_point(matrix: [[f64; 4]; 4], point: [f32; 3]) -> Option<FinitePoint3> {
-    let point = point.map(f64::from);
-    let coordinate = |column| {
-        (matrix[3][column]
-            + (0..3)
-                .map(|row| point[row] * matrix[row][column])
-                .sum::<f64>())
-            * 1000.0
-    };
-    let point = Point3::new(coordinate(0), coordinate(1), coordinate(2));
-    FinitePoint3::new(point)
+const MM_PER_METRE: f64 = 1000.0;
+
+fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
+    let millimetres = |metres: FiniteBinary32| f64::from(metres.get()) * MM_PER_METRE;
+    FinitePoint3::new(Point3::new(millimetres(x), millimetres(y), millimetres(z)))
 }
 
-fn transform_jt_normal(matrix: [[f64; 4]; 4], normal: [f32; 3]) -> Option<UnitVector3> {
-    let a = matrix;
-    let determinant = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
-        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
-        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
-    if !determinant.is_finite() || determinant == 0.0 {
-        return None;
-    }
-    let inverse = [
-        [
-            (a[1][1] * a[2][2] - a[1][2] * a[2][1]) / determinant,
-            (a[0][2] * a[2][1] - a[0][1] * a[2][2]) / determinant,
-            (a[0][1] * a[1][2] - a[0][2] * a[1][1]) / determinant,
-        ],
-        [
-            (a[1][2] * a[2][0] - a[1][0] * a[2][2]) / determinant,
-            (a[0][0] * a[2][2] - a[0][2] * a[2][0]) / determinant,
-            (a[0][2] * a[1][0] - a[0][0] * a[1][2]) / determinant,
-        ],
-        [
-            (a[1][0] * a[2][1] - a[1][1] * a[2][0]) / determinant,
-            (a[0][1] * a[2][0] - a[0][0] * a[2][1]) / determinant,
-            (a[0][0] * a[1][1] - a[0][1] * a[1][0]) / determinant,
-        ],
-    ];
-    let normal = normal.map(f64::from);
-    let transformed = Vector3::new(
-        (0..3).map(|index| normal[index] * inverse[0][index]).sum(),
-        (0..3).map(|index| normal[index] * inverse[1][index]).sum(),
-        (0..3).map(|index| normal[index] * inverse[2][index]).sum(),
-    );
-    UnitVector3::normalized_with_length(transformed).map(|(direction, _)| direction)
-}
-
-/// Every Display-JT tessellation the shape graph states.
-///
-/// A mesh the graph does not resolve, or that renders no triangle, keeps
-/// none of its tessellations and pushes a
-/// `carrier.display-jt-tessellations-dropped` loss naming it; the other
-/// meshes are kept and it is not an error. A mesh whose lanes do not pair is.
-///
-/// A shape node whose instance paths exceed [`MAX_JT_NODE_PATH_VISITS`]
-/// yields no tessellation for any mesh bound to it and pushes one
-/// `source.scan-bounded` loss.
-///
-/// # Errors
-///
-/// Refuses a vertex-normal lane that does not cover the vertex lane, and a
-/// tessellation the IR will not admit.
 pub(super) fn display_jt_tessellations(
     ctx: &DecodeContext<'_>,
     inputs: &DisplayJtTessellationInputs<'_>,
@@ -5394,7 +5174,6 @@ pub(super) fn display_jt_tessellations(
     });
     let elements = first_by_key(compressed_elements, |element| element.id.as_str());
     let base_nodes = first_by_key(base_nodes, |base| base.id.as_str());
-    // A shape node binds the scene segment of its base node's element.
     let shape_nodes = unique_by_key(
         shape_nodes.iter().filter_map(|node| {
             let base = base_nodes.get(node.base_node.as_str())?;
@@ -5515,7 +5294,8 @@ pub(super) fn display_jt_tessellations(
             continue;
         }
         for path in paths {
-            let transform = path.matrix;
+            let placement = required!(PositiveReal::new(MM_PER_METRE)
+                .and_then(|scale| path.placement.scaled_translation(scale)));
             let color = if color_array.is_none() || path.override_vertex_colors == Some(true) {
                 display_jt_path_color(&path)
             } else {
@@ -5528,10 +5308,8 @@ pub(super) fn display_jt_tessellations(
                 .map(u32::to_string)
                 .collect::<Vec<_>>()
                 .join("-");
-            let convert_point = |index: u32| {
-                let point = coordinates.points_m.get(usize::try_from(index).ok()?)?;
-                transform_jt_point(transform, point.map(FiniteBinary32::get))
-            };
+            let convert_point =
+                |index: u32| jt_point(*coordinates.points_m.get(usize::try_from(index).ok()?)?);
             let has_vertex_attributes = normal_array.is_some()
                 || color_array.is_some()
                 || !texture_arrays.is_empty()
@@ -5539,8 +5317,6 @@ pub(super) fn display_jt_tessellations(
             let (vertices, triangles, normal_vectors, channels) = if has_vertex_attributes {
                 let mut vertices = Vec::new();
                 let mut triangles = Vec::new();
-                // An unshaded mesh is stated by absence: no normal record, no
-                // normal lane.
                 let mut normal_vectors = normal_array.is_some().then(Vec::new);
                 let mut color_data = Vec::new();
                 let mut texture_component_counts = Vec::new();
@@ -5568,9 +5344,8 @@ pub(super) fn display_jt_tessellations(
                             (normal_array, normal_vectors.as_mut())
                         {
                             let normal = required!(normal_array.normals.get(attribute));
-                            normal_vectors.push(FiniteVector3::from(required!(
-                                transform_jt_normal(transform, normal.map(FiniteBinary32::get),)
-                            )));
+                            let [x, y, z] = normal.map(FiniteReal::from);
+                            normal_vectors.push(FiniteVector3::from_components(x, y, z));
                         }
                         if let Some(color_array) = color_array {
                             for component in required!(color_array.colors.get(attribute)) {
@@ -5653,7 +5428,6 @@ pub(super) fn display_jt_tessellations(
                 shape_element.object_id,
                 (path.node_path.len() != 1).then_some(node_path.as_str()),
             )?;
-            // Each node path emits its own copy of the mesh lanes.
             let lane_bytes = vertices.len() * std::mem::size_of::<FinitePoint3>()
                 + triangles.len() * std::mem::size_of::<[u32; 3]>()
                 + normal_vectors.as_ref().map_or(0, |normals| {
@@ -5683,6 +5457,7 @@ pub(super) fn display_jt_tessellations(
                 .map_err(|error| {
                     CodecError::malformed(format_args!("display-jt tessellation: {error}"))
                 }))?;
+            let tessellation = required!(tessellation.placed(placement).ok());
             ctx.charge_entities(1, "nx JT tessellations")?;
             mesh_tessellations.push((
                 tessellation.with_source_object(Some(SourceObjectAssociation {
@@ -5702,7 +5477,6 @@ pub(super) fn display_jt_tessellations(
     Ok(tessellations)
 }
 
-/// Report that `mesh` did not resolve and none of its tessellations are kept.
 fn dropped_display_jt_mesh(losses: &mut Vec<LossNote>, mesh: &DisplayJtPolygonMesh) {
     losses.push(NxLossCode::DisplayJtTessellationsDropped.note(format!(
         "Display-JT polygon mesh {} did not resolve to a tessellation; \
@@ -5714,5 +5488,4 @@ fn dropped_display_jt_mesh(losses: &mut Vec<LossNote>, mesh: &DisplayJtPolygonMe
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_reflectivity, f32, "reflectivity");

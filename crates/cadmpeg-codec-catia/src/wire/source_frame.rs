@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Readers for `7C` source frames and their packed integers.
 
+use std::ops::Range;
+
 use cadmpeg_core::decode::{index_from_u64, View};
 
-/// Reads a packed persistent identity.
+use crate::layout::value_block_7c0b::DECLARED_LEN;
+
 pub(crate) fn identity(view: &mut View<'_>) -> Option<u32> {
     match view.u8()? {
         0x32 | 0x80 => view.u32_le(),
@@ -13,7 +16,6 @@ pub(crate) fn identity(view: &mut View<'_>) -> Option<u32> {
     }
 }
 
-/// Reads a packed class number or count.
 pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     match view.u8()? {
         code @ 0x80..=0xd0 => Some(u32::from(code - 0x80)),
@@ -22,8 +24,30 @@ pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     }
 }
 
-/// The `7C` frame of `length` bytes at `offset` that states `marker` and that
-/// length, positioned after its header.
+pub(crate) fn blocks<T>(
+    bytes: &[u8],
+    kind: u8,
+    trailer: usize,
+    mut parse: impl FnMut(Range<usize>) -> Option<T>,
+) -> Vec<T> {
+    let mut blocks = Vec::new();
+    let mut accepted_end = 0;
+    for pos in memchr::memmem::find_iter(bytes, &[0x7c, kind]) {
+        let Some(end) = View::u32_le_at(bytes, pos + DECLARED_LEN)
+            .and_then(|length| usize::try_from(length).ok())
+            .and_then(|length| pos.checked_add(length)?.checked_add(trailer))
+            .filter(|end| *end <= bytes.len() && *end > accepted_end)
+        else {
+            continue;
+        };
+        if let Some(block) = parse(pos..end) {
+            accepted_end = end;
+            blocks.push(block);
+        }
+    }
+    blocks
+}
+
 pub(crate) fn framed(source: View<'_>, offset: u64, length: u64, marker: u8) -> Option<View<'_>> {
     let start = index_from_u64(offset)?;
     let end = index_from_u64(offset.checked_add(length)?)?;

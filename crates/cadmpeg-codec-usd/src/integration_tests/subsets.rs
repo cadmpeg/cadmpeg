@@ -5,8 +5,6 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 
 use crate::test_support::{decode, encode};
 
-/// A quad of two triangles whose first face has its own material, and
-/// whose mesh binds another.
 const QUAD: &str = r#"#usda 1.0
 def Mesh "M" (
     prepend apiSchemas = ["MaterialBindingAPI"]
@@ -52,7 +50,6 @@ def Scope "Looks"
 }
 "#;
 
-/// The appearance name of each triangle group binding, by group.
 fn group_bindings(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<(String, String)> {
     let model = &result.ir().model;
     model
@@ -114,8 +111,6 @@ fn a_partial_subset_keeps_its_mesh_and_binds_its_material() {
     assert_eq!(group_bindings(&second), group_bindings(&first), "{written}");
 }
 
-/// A `face` subset of a `BrepArray` binds its material to the faces it
-/// selects, and the faces keep the material through a round trip.
 #[test]
 fn a_face_subset_of_a_brep_array_binds_its_faces() {
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -143,9 +138,6 @@ fn a_face_subset_of_a_brep_array_binds_its_faces() {
     assert_eq!(faces(&crate::test_support::decode(&written)), 6);
 }
 
-/// A mesh from the document binds the material of each face that a triangle
-/// group names to that group's triangles, in a `materialBind` subset; the
-/// group's face identity stays a loss.
 #[test]
 fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
     use cadmpeg_ir::tessellation::TessellationTriangleGroup;
@@ -161,7 +153,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .iter()
         .map(|face| face.id.clone())
         .collect();
-    // Face 0 gets a material of its own.
     let mut other = ir.model.appearances[0].clone();
     other.id = cadmpeg_ir::ids::AppearanceId::try_from("test:usd:appearance#other".to_owned())
         .expect("an id");
@@ -185,7 +176,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
         .with_triangle_groups(groups)
         .expect("a partition");
     let (written, report) = encode(&ir);
-    // The mesh's subsets: the BrepArray before it has face subsets of the same names.
     let mesh_prim = &written[written.find("def Mesh").expect("the mesh")..];
     let indices = |name: &str| -> Vec<u32> {
         let at = mesh_prim
@@ -217,7 +207,6 @@ fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
     );
 }
 
-/// A material bound to a `NurbsPatch` binds to its occurrence.
 #[test]
 fn a_patch_material_binds_its_occurrence() {
     let text = r#"#usda 1.0
@@ -291,4 +280,83 @@ fn preview_on_the_mesh_takes_priority_over_an_all_purpose_subset() {
             && loss.message.contains("/Looks/Red")
             && loss.message.contains("/Looks/Grey")
     }));
+}
+
+#[test]
+fn a_preview_inside_the_prototype_takes_priority_in_every_instance() {
+    let scene = QUAD.strip_prefix("#usda 1.0\n").expect("a layer header");
+    let looks = &scene[scene.find("def Scope").expect("its materials")..];
+    // A path outside the referenced prim names nothing (usd.md §8.2).
+    let prototype = scene.replace("</Looks/", "</Proto/Looks/");
+    let instance = |prototype: &str, above: &str| {
+        decode(&format!(
+            "#usda 1.0\nclass \"Proto\"\n{{\n{prototype}}}\ndef Xform \"Asm\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{{\n    {above}\n    def \"I\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n}}\n{looks}"
+        ))
+    };
+    let red = [("Front".to_owned(), "Red".to_owned())];
+    assert_eq!(group_bindings(&instance(&prototype, "")), red);
+    let inside = prototype.replace(
+        "rel material:binding = </Proto/Looks/Grey>",
+        "rel material:binding:preview = </Proto/Looks/Grey>",
+    );
+    assert!(group_bindings(&instance(&inside, "")).is_empty());
+    let above = instance(&prototype, "rel material:binding:preview = </Looks/Grey>");
+    assert_eq!(group_bindings(&above), red);
+}
+
+#[test]
+fn a_brep_subset_names_the_material_that_does_not_transfer() {
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/golden/fixtures/brep_array_box.usda",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture")
+    .replace(
+        "rel material:binding = </Looks/Box_face_1_material>",
+        "rel material:binding = </Looks/Missing>",
+    );
+    let result = decode(&text);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::UsdLossCode::MaterialNotTransferred.kind()
+            && loss.message.contains("material /Looks/Missing")
+    }));
+}
+
+#[test]
+fn a_fallback_mesh_reports_what_it_drops() {
+    use crate::loss::UsdLossCode;
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/golden/fixtures/brep_array_box.usda",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture");
+    let scheme = "        uniform token subdivisionScheme = \"none\"\n";
+    let index = "            22, 21, 20, 23\n";
+    assert!(text.contains(scheme) && text.contains(index));
+    let changed = text
+        .replace(
+            scheme,
+            "        color3f[] primvars:displayColor = [(1, 0, 0)]\n        float[] primvars:wear = [1]\n",
+        )
+        .replace(index, "            22, 21, 20, 99\n");
+    let codes = |text: &str| {
+        let result = decode(text);
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert_eq!(result.ir().model.tessellations.len(), 1);
+        [
+            UsdLossCode::MeshSubdivisionNotApplied,
+            UsdLossCode::MeshFaceRejected,
+            UsdLossCode::MeshPrimvarNotTransferred,
+            UsdLossCode::DisplayColorNotTransferred,
+        ]
+        .map(|code| {
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind())
+        })
+    };
+    assert_eq!(codes(&text), [false; 4]);
+    assert_eq!(codes(&changed), [true; 4]);
 }

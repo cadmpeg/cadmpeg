@@ -7,18 +7,16 @@
 
 use super::{coordinate, number, rows, Mapping, Report};
 use crate::loss::OnshapeLossCode;
+use cadmpeg_ir::math::period::nearest_turn;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
-/// How far an end point of a curve can lie from its solved end point, in metres.
 const SOLVED_END_TOLERANCE_M: f64 = 1e-9;
 
 type Row = Map<String, Value>;
 type Solved<'a> = BTreeMap<&'a str, &'a Value>;
 
-/// Writes the solved geometry of `response` over the geometry of the sketches
-/// in `history`. Everything that the solved sketch does not state stays.
 pub(crate) fn apply(history: &mut Value, response: &Value, report: &mut Report) {
     let (sketches, missing) = match rows(response, "sketches") {
         Ok(sketches) => (
@@ -123,12 +121,10 @@ fn write(row: &mut Row, fields: Vec<(&'static str, f64)>) -> Mapping<()> {
     Ok(())
 }
 
-/// The numbers that the solved sketch states for one entity.
 #[derive(Default)]
 struct Changes {
     entity: Vec<(&'static str, f64)>,
     geometry: Vec<(&'static str, f64)>,
-    /// The listed geometry that stays and that the solved sketch cannot confirm.
     unstated: Option<&'static str>,
 }
 
@@ -208,8 +204,6 @@ fn changes(entity: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<Change
     }
 }
 
-/// An arc. The solved parameters count from an axis that the solved sketch does
-/// not state, so the solved end points give the angles from the listed axis.
 fn arc(
     entity: &Value,
     listed: &Value,
@@ -227,9 +221,9 @@ fn arc(
     let axis = coordinate(listed, "yDir")?.atan2(coordinate(listed, "xDir")?);
     let angle = |[px, py]: [f64; 2]| sense * ((py - y).atan2(px - x) - axis);
     let before = coordinate(entity, "startParam")?;
-    let first = nearest_turn(angle(start), before);
+    let first = nearest_turn(angle(start), before, TAU);
     let span = coordinate(row, "endParameter")? - coordinate(row, "startParameter")?;
-    let sweep = nearest_turn(angle(end) - first, span);
+    let sweep = nearest_turn(angle(end) - first, span, TAU);
     Ok(Changes {
         entity: vec![("startParam", first), ("endParam", first + sweep)],
         geometry: vec![
@@ -241,13 +235,6 @@ fn arc(
     })
 }
 
-/// The angle that equals `angle` up to whole turns and lies nearest `reference`.
-fn nearest_turn(angle: f64, reference: f64) -> f64 {
-    reference + (angle - reference + PI).rem_euclid(TAU) - PI
-}
-
-/// An elliptical arc. The solved sketch states no radii, so the listed radii
-/// hold only where the solved end points lie at the solved parameters.
 fn ellipse(
     entity: &Value,
     listed: &Value,
@@ -283,8 +270,6 @@ fn ellipse(
     })
 }
 
-/// A spline. The solved sketch states no control points, so the listed ones
-/// stay, and equal end points do not confirm the shape between them.
 fn spline(entity: &Value, listed: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<Changes> {
     let controls = rows(listed, "controlPoints")?
         .iter()
@@ -304,7 +289,6 @@ fn spline(entity: &Value, listed: &Value, row: &Value, solution: &Solved<'_>) ->
     }
 }
 
-/// The solved start and end point of a curve segment.
 fn ends(entity: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<[[f64; 2]; 2]> {
     let end = |key: &str| {
         let id = super::text(row, key)?;

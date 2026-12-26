@@ -9,37 +9,25 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::units::{Quantity, Unit as IrUnit, UnitFactor, UnitSymbol};
 
 pub(crate) mod formula;
+pub(crate) mod neutral;
 
-/// What a cell's content states.
 pub(super) enum CellContent<'a> {
-    /// A formula: the text after the `=`.
     Formula(&'a str),
-    /// Text: the content after a leading `'`, or the whole content.
     Text(&'a str),
-    /// A number, a number with a unit, or a fraction of those.
     Value(CellValue),
 }
 
-/// The value of a cell whose content is a value.
 pub(super) struct CellValue {
-    /// The value in the canonical unit of a `Quantity` kind, and the number
-    /// as written for a `Native` kind.
     pub(super) number: f64,
     pub(super) kind: CellKind,
-    /// The value as neutral expression text, where its number is finite and
-    /// each of its units has a `UnitSymbol`.
     pub(super) neutral: Option<String>,
 }
 
-/// The kind of a cell's value.
 pub(super) enum CellKind {
     Quantity(Quantity),
-    /// A value whose unit has a dimension other than length, mass, angle, and
-    /// time, named by the unit as written.
     Native(NonBlankString),
 }
 
-/// The reading of `content`.
 pub(super) fn read(content: &str) -> CellContent<'_> {
     if let Some(formula) = content.strip_prefix('=') {
         return CellContent::Formula(formula);
@@ -90,8 +78,6 @@ fn hexadecimal(text: &str) -> Option<f64> {
     Some(if negative { -value } else { value })
 }
 
-/// The unit `text` names, where its quantity is one of length, mass, angle,
-/// and time and each of its words has a `UnitSymbol`.
 pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
     let mut cursor = Cursor { text, at: 0 };
     cursor.skip_space();
@@ -100,7 +86,7 @@ pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
     if !cursor.done() || unit.native {
         return None;
     }
-    let quantity = unit.quantity();
+    let quantity = unit.quantity;
     let factors = unit
         .symbols?
         .into_iter()
@@ -114,9 +100,6 @@ pub(super) fn neutral_unit(text: &str) -> Option<(Quantity, IrUnit)> {
     Some((quantity, IrUnit(factors)))
 }
 
-/// `NUM [UNIT] [/ (NUM [UNIT] | UNIT)]`, the forms `FreeCAD` takes as a
-/// value: a number with a unit, and a division whose numerator is a number
-/// or a number with a unit.
 fn value(text: &str) -> Option<CellValue> {
     let mut cursor = Cursor { text, at: 0 };
     let top = cursor.number()?;
@@ -173,21 +156,17 @@ fn value(text: &str) -> Option<CellValue> {
         .flatten();
     Some(CellValue {
         number,
-        kind: CellKind::Quantity(unit.quantity()),
+        kind: CellKind::Quantity(unit.quantity),
         neutral,
     })
 }
 
-/// A unit as `FreeCAD` writes it: its exponents of length, mass, angle, and
-/// time, its factor to their canonical units, and its symbols.
 #[derive(Debug, Clone)]
 pub(crate) struct Unit {
-    exponents: [i8; 4],
+    quantity: Quantity,
     scale: f64,
     compound: bool,
-    /// A word of the unit has a dimension other than the four.
     native: bool,
-    /// The symbol and power of each word, where each word has a symbol.
     symbols: Option<Vec<(UnitSymbol, i32)>>,
     text: String,
 }
@@ -195,7 +174,7 @@ pub(crate) struct Unit {
 impl Unit {
     fn one() -> Self {
         Self {
-            exponents: [0; 4],
+            quantity: Quantity::REAL,
             scale: 1.0,
             compound: false,
             native: false,
@@ -204,17 +183,7 @@ impl Unit {
         }
     }
 
-    fn quantity(&self) -> Quantity {
-        let [length, mass, angle, time] = self.exponents;
-        Quantity::of(length, mass, angle, time)
-    }
-
-    /// The product of the unit and `other` to the power `sign`, 1 or -1.
     fn times(self, other: Self, sign: i8) -> Option<Self> {
-        let mut exponents = self.exponents;
-        for (slot, other) in exponents.iter_mut().zip(other.exponents) {
-            *slot = slot.checked_add(other.checked_mul(sign)?)?;
-        }
         let symbols = match (self.symbols, other.symbols) {
             (Some(mut left), Some(right)) => {
                 left.extend(
@@ -227,7 +196,7 @@ impl Unit {
             _ => None,
         };
         Some(Self {
-            exponents,
+            quantity: self.quantity.combined(other.quantity, sign)?,
             scale: if sign < 0 {
                 self.scale / other.scale
             } else {
@@ -246,12 +215,8 @@ impl Unit {
     }
 
     fn power(self, power: i8) -> Option<Self> {
-        let mut exponents = self.exponents;
-        for slot in &mut exponents {
-            *slot = slot.checked_mul(power)?;
-        }
         Some(Self {
-            exponents,
+            quantity: Quantity::REAL.combined(self.quantity, power)?,
             scale: self.scale.powi(i32::from(power)),
             compound: true,
             native: self.native,
@@ -265,7 +230,6 @@ impl Unit {
         })
     }
 
-    /// The unit in neutral expression syntax.
     pub(crate) fn spelling(&self) -> Option<String> {
         let symbols = self.symbols.as_ref()?;
         let factors = symbols
@@ -315,8 +279,6 @@ impl Cursor<'_> {
         self.at - start
     }
 
-    /// A number as `FreeCAD`'s expression lexer reads one: `d*[.,]d+(e[+-]?d+)?`,
-    /// `d+e[+-]?d+`, or `d+`.
     fn number(&mut self) -> Option<f64> {
         let start = self.at;
         let whole = self.digits();
@@ -341,7 +303,6 @@ impl Cursor<'_> {
         self.text[start..self.at].replace(',', ".").parse().ok()
     }
 
-    /// A number and the unit that follows it.
     fn term(&mut self, number: f64, nesting: usize) -> (f64, Option<Unit>) {
         let before = self.at;
         self.skip_space();
@@ -389,8 +350,6 @@ impl Cursor<'_> {
         Some(number)
     }
 
-    /// A unit word, or a parenthesized unit expression, with an optional
-    /// integer power.
     fn unit(&mut self, nesting: usize) -> Option<Unit> {
         let start = self.at;
         let atom = if self.eat('(') {
@@ -436,7 +395,6 @@ impl Cursor<'_> {
         })
     }
 
-    /// Units joined by `*` and `/`.
     fn unit_expression(&mut self, nesting: usize) -> Option<Unit> {
         let mut unit = self.unit(nesting)?;
         loop {
@@ -472,108 +430,114 @@ impl Cursor<'_> {
     }
 }
 
-const LENGTH: [i8; 4] = [1, 0, 0, 0];
-const MASS: [i8; 4] = [0, 1, 0, 0];
-const ANGLE: [i8; 4] = [0, 0, 1, 0];
-const TIME: [i8; 4] = [0, 0, 0, 1];
-const FREQUENCY: [i8; 4] = [0, 0, 0, -1];
-const FORCE: [i8; 4] = [1, 1, 0, -2];
-const PRESSURE: [i8; 4] = [-1, 1, 0, -2];
-const POWER: [i8; 4] = [2, 1, 0, -3];
-const ENERGY: [i8; 4] = [2, 1, 0, -2];
+const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
+const MASS: Quantity = Quantity::of(0, 1, 0, 0);
+const FREQUENCY: Quantity = Quantity::of(0, 0, 0, -1);
+const SPEED: Quantity = Quantity::of(1, 0, 0, -1);
+const FORCE: Quantity = Quantity::of(1, 1, 0, -2);
+const PRESSURE: Quantity = Quantity::of(-1, 1, 0, -2);
+const POWER: Quantity = Quantity::of(2, 1, 0, -3);
+const ENERGY: Quantity = Quantity::of(2, 1, 0, -2);
 
-/// The SI prefix micro.
 const MICRO: f64 = 1e-6;
-/// The SI prefix nano.
 const NANO: f64 = 1e-9;
-/// Kilograms per avoirdupois pound.
 const POUND: f64 = 0.453_592_37;
-/// Pascals per pound-force per square inch.
 const PSI: f64 = 6_894.757_293_168;
-/// Joules per electronvolt.
 const ELECTRONVOLT: f64 = 1.602_176_634e-19;
 
-/// A unit word of `FreeCAD`'s expression lexer.
 fn unit_word(word: &str) -> Option<Unit> {
-    use UnitSymbol as S;
-    let (exponents, scale, symbol) = match word {
-        "nm" => (LENGTH, MICRO, Some(S::Nm)),
-        "um" | "µm" | "μm" => (LENGTH, 1e-3, Some(S::Um)),
-        "mm" => (LENGTH, 1.0, Some(S::Mm)),
-        "cm" => (LENGTH, 10.0, Some(S::Cm)),
-        "dm" => (LENGTH, 100.0, None),
-        "m" => (LENGTH, 1e3, Some(S::M)),
-        "km" => (LENGTH, 1e6, Some(S::Km)),
-        "in" | "\"" => (LENGTH, 25.4, Some(S::In)),
-        "ft" | "'" => (LENGTH, 304.8, Some(S::Ft)),
-        "thou" | "mil" => (LENGTH, 0.0254, None),
-        "yd" => (LENGTH, 914.4, Some(S::Yd)),
-        "mi" => (LENGTH, 1_609_344.0, Some(S::Mi)),
-        "sqft" => ([2, 0, 0, 0], 92_903.04, None),
-        "cft" => ([3, 0, 0, 0], 28_316_846.592, None),
-        "l" => ([3, 0, 0, 0], 1e6, None),
-        "ml" => ([3, 0, 0, 0], 1e3, None),
-        "ug" | "µg" | "μg" => (MASS, NANO, None),
-        "mg" => (MASS, MICRO, None),
-        "g" => (MASS, 1e-3, Some(S::G)),
-        "kg" => (MASS, 1.0, Some(S::Kg)),
-        "t" => (MASS, 1e3, None),
-        "lb" | "lbm" => (MASS, POUND, Some(S::Lb)),
-        "oz" => (MASS, POUND / 16.0, None),
-        "st" => (MASS, POUND * 14.0, None),
-        "cwt" => (MASS, POUND * 112.0, None),
-        "s" => (TIME, 1.0, Some(S::S)),
-        "min" => (TIME, 60.0, Some(S::Min)),
-        "h" => (TIME, 3_600.0, Some(S::H)),
-        "Hz" => (FREQUENCY, 1.0, None),
-        "kHz" => (FREQUENCY, 1e3, None),
-        "MHz" => (FREQUENCY, 1e6, None),
-        "GHz" => (FREQUENCY, 1e9, None),
-        "THz" => (FREQUENCY, 1e12, None),
-        "mph" => ([1, 0, 0, -1], 447.04, None),
-        "mN" => (FORCE, 1.0, None),
-        "N" => (FORCE, 1e3, None),
-        "kN" => (FORCE, 1e6, None),
-        "MN" => (FORCE, 1e9, None),
-        "lbf" => (FORCE, POUND * 9.806_65 * 1e3, None),
-        "Pa" => (PRESSURE, 1e-3, None),
-        "kPa" => (PRESSURE, 1.0, None),
-        "MPa" => (PRESSURE, 1e3, None),
-        "GPa" => (PRESSURE, 1e6, None),
-        "bar" => (PRESSURE, 1e2, None),
-        "mbar" => (PRESSURE, 1e-1, None),
-        "Torr" => (PRESSURE, 101_325.0 / 760.0 * 1e-3, None),
-        "mTorr" => (PRESSURE, 101_325.0 / 760.0 * MICRO, None),
-        "uTorr" | "µTorr" | "μTorr" => (PRESSURE, 101_325.0 / 760.0 * NANO, None),
-        "psi" => (PRESSURE, PSI * 1e-3, None),
-        "ksi" => (PRESSURE, PSI, None),
-        "Mpsi" => (PRESSURE, PSI * 1e3, None),
-        "nW" => (POWER, 1e-3, None),
-        "uW" | "µW" | "μW" => (POWER, 1.0, None),
-        "mW" => (POWER, 1e3, None),
-        "W" | "VA" => (POWER, 1e6, None),
-        "kW" => (POWER, 1e9, None),
-        "mJ" => (ENERGY, 1e3, None),
-        "J" | "Nm" | "VAs" | "CV" | "Ws" => (ENERGY, 1e6, None),
-        "kJ" => (ENERGY, 1e9, None),
-        "kWh" => (ENERGY, 3.6e12, None),
-        "eV" => (ENERGY, ELECTRONVOLT * 1e6, None),
-        "keV" => (ENERGY, ELECTRONVOLT * 1e9, None),
-        "MeV" => (ENERGY, ELECTRONVOLT * 1e12, None),
-        "cal" => (ENERGY, 4.184e6, None),
-        "kcal" => (ENERGY, 4.184e9, None),
-        "°" | "deg" => (ANGLE, PI / 180.0, Some(S::Deg)),
-        "rad" => (ANGLE, 1.0, Some(S::Rad)),
-        "gon" => (ANGLE, PI / 200.0, Some(S::Grad)),
-        "M" | "′" => (ANGLE, PI / 10_800.0, Some(S::Arcmin)),
-        "AS" | "″" => (ANGLE, PI / 648_000.0, Some(S::Arcsec)),
+    let symbol = match word {
+        "nm" => Some(UnitSymbol::Nm),
+        "um" | "µm" | "μm" => Some(UnitSymbol::Um),
+        "mm" => Some(UnitSymbol::Mm),
+        "cm" => Some(UnitSymbol::Cm),
+        "m" => Some(UnitSymbol::M),
+        "km" => Some(UnitSymbol::Km),
+        "in" | "\"" => Some(UnitSymbol::In),
+        "ft" | "'" => Some(UnitSymbol::Ft),
+        "yd" => Some(UnitSymbol::Yd),
+        "mi" => Some(UnitSymbol::Mi),
+        "g" => Some(UnitSymbol::G),
+        "kg" => Some(UnitSymbol::Kg),
+        "lb" | "lbm" => Some(UnitSymbol::Lb),
+        "s" => Some(UnitSymbol::S),
+        "min" => Some(UnitSymbol::Min),
+        "h" => Some(UnitSymbol::H),
+        "°" | "deg" => Some(UnitSymbol::Deg),
+        "rad" => Some(UnitSymbol::Rad),
+        "gon" => Some(UnitSymbol::Grad),
+        "M" | "′" => Some(UnitSymbol::Arcmin),
+        "AS" | "″" => Some(UnitSymbol::Arcsec),
+        _ => None,
+    };
+    if let Some(symbol) = symbol {
+        let (scale, quantity) = symbol.canonical();
+        return Some(Unit {
+            quantity,
+            scale,
+            compound: false,
+            native: false,
+            symbols: Some(vec![(symbol, 1)]),
+            text: word.to_owned(),
+        });
+    }
+    let (quantity, scale) = match word {
+        "dm" => (Quantity::LENGTH, 100.0),
+        "thou" | "mil" => (Quantity::LENGTH, 0.0254),
+        "sqft" => (Quantity::AREA, 92_903.04),
+        "cft" => (VOLUME, 28_316_846.592),
+        "l" => (VOLUME, 1e6),
+        "ml" => (VOLUME, 1e3),
+        "ug" | "µg" | "μg" => (MASS, NANO),
+        "mg" => (MASS, MICRO),
+        "t" => (MASS, 1e3),
+        "oz" => (MASS, POUND / 16.0),
+        "st" => (MASS, POUND * 14.0),
+        "cwt" => (MASS, POUND * 112.0),
+        "Hz" => (FREQUENCY, 1.0),
+        "kHz" => (FREQUENCY, 1e3),
+        "MHz" => (FREQUENCY, 1e6),
+        "GHz" => (FREQUENCY, 1e9),
+        "THz" => (FREQUENCY, 1e12),
+        "mph" => (SPEED, 447.04),
+        "mN" => (FORCE, 1.0),
+        "N" => (FORCE, 1e3),
+        "kN" => (FORCE, 1e6),
+        "MN" => (FORCE, 1e9),
+        "lbf" => (FORCE, POUND * 9.806_65 * 1e3),
+        "Pa" => (PRESSURE, 1e-3),
+        "kPa" => (PRESSURE, 1.0),
+        "MPa" => (PRESSURE, 1e3),
+        "GPa" => (PRESSURE, 1e6),
+        "bar" => (PRESSURE, 1e2),
+        "mbar" => (PRESSURE, 1e-1),
+        "Torr" => (PRESSURE, 101_325.0 / 760.0 * 1e-3),
+        "mTorr" => (PRESSURE, 101_325.0 / 760.0 * MICRO),
+        "uTorr" | "µTorr" | "μTorr" => (PRESSURE, 101_325.0 / 760.0 * NANO),
+        "psi" => (PRESSURE, PSI * 1e-3),
+        "ksi" => (PRESSURE, PSI),
+        "Mpsi" => (PRESSURE, PSI * 1e3),
+        "nW" => (POWER, 1e-3),
+        "uW" | "µW" | "μW" => (POWER, 1.0),
+        "mW" => (POWER, 1e3),
+        "W" | "VA" => (POWER, 1e6),
+        "kW" => (POWER, 1e9),
+        "mJ" => (ENERGY, 1e3),
+        "J" | "Nm" | "VAs" | "CV" | "Ws" => (ENERGY, 1e6),
+        "kJ" => (ENERGY, 1e9),
+        "kWh" => (ENERGY, 3.6e12),
+        "eV" => (ENERGY, ELECTRONVOLT * 1e6),
+        "keV" => (ENERGY, ELECTRONVOLT * 1e9),
+        "MeV" => (ENERGY, ELECTRONVOLT * 1e12),
+        "cal" => (ENERGY, 4.184e6),
+        "kcal" => (ENERGY, 4.184e9),
         "A" | "nA" | "uA" | "µA" | "μA" | "mA" | "kA" | "MA" | "K" | "mK" | "µK" | "μK" | "uK"
         | "mol" | "nmol" | "µmol" | "μmol" | "umol" | "mmol" | "cd" | "V" | "kV" | "mV" | "MS"
         | "kS" | "S" | "mS" | "uS" | "µS" | "μS" | "Ohm" | "kOhm" | "MOhm" | "C" | "T" | "mT"
         | "G" | "Wb" | "F" | "mF" | "µF" | "μF" | "uF" | "nF" | "pF" | "H" | "mH" | "µH" | "μH"
         | "uH" | "nH" => {
             return Some(Unit {
-                exponents: [0; 4],
+                quantity: Quantity::REAL,
                 scale: 1.0,
                 compound: false,
                 native: true,
@@ -584,11 +548,11 @@ fn unit_word(word: &str) -> Option<Unit> {
         _ => return None,
     };
     Some(Unit {
-        exponents,
+        quantity,
         scale,
         compound: false,
         native: false,
-        symbols: symbol.map(|symbol| vec![(symbol, 1)]),
+        symbols: None,
         text: word.to_owned(),
     })
 }

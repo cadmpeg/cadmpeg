@@ -15,17 +15,12 @@ use crate::design::expr::ExpressionDialect;
 use crate::design::feature::OperationFamily;
 use crate::design::refs::Member;
 
-/// What a record states at one path.
 pub(crate) enum Stated {
     Absent,
-    /// A value that does not read, or that the record states twice with
-    /// different values.
     Unread,
     Value(Value),
 }
 
-/// The members that the stand-in of a record of the arena at `arena` keeps,
-/// with what it states besides, or `None` where the type has no stand-in.
 fn table(arena: &str) -> Option<(&'static [&'static str], Value)> {
     let entity = || {
         json!({
@@ -110,10 +105,8 @@ fn table(arena: &str) -> Option<(&'static [&'static str], Value)> {
     })
 }
 
-/// The name of what a stand-in states in place of a form it does not read.
 const UNREAD: &str = "cadir:unread";
 
-/// The path of the id of a record of the arena at `arena`.
 pub(crate) fn id_path(arena: &str) -> &'static str {
     match arena {
         "design.containers" => "value.id",
@@ -122,9 +115,6 @@ pub(crate) fn id_path(arena: &str) -> &'static str {
     }
 }
 
-/// The stand-in of the record of the arena at `arena` that states `stated` at
-/// each path, or `None` where its type has none or a member that
-/// the stand-in keeps does not read.
 pub(crate) fn stand_in(arena: &str, stated: &mut dyn FnMut(&str) -> Stated) -> Option<Value> {
     let (kept, mut record) = table(arena)?;
     for path in kept {
@@ -171,7 +161,6 @@ pub(crate) fn stand_in(arena: &str, stated: &mut dyn FnMut(&str) -> Stated) -> O
     Some(record)
 }
 
-/// Puts `value` at `path`, keys joined by `.`, of `record`.
 fn put(record: &mut Value, path: &str, value: Value) {
     let holder = path.split('.').fold(record, |holder, key| &mut holder[key]);
     *holder = value;

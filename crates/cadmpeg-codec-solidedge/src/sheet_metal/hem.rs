@@ -23,16 +23,14 @@ use cadmpeg_ir::scalar::Angle;
 
 use super::{code_of, millimetres, option_key};
 use crate::extents::{double_slot, is, named_of_class, slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// The function of a hem.
 const FUNCTION: &str = "JMHemAssocFunction";
 
-/// The form code of a single hem.
 const FORM_SINGLE: f64 = 208.0;
 
 fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
@@ -73,8 +71,6 @@ fn length_option(
     }
 }
 
-/// State each hem feature. A slot that does not read adds
-/// `sheet-metal.hem-field-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -82,6 +78,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let edges = match edges(cluster, types, &object, end) {
@@ -116,19 +113,20 @@ pub(crate) fn project(
                 Err(reason) => unread(losses, entry, &reason),
             }
         }
-        if let Some(side) = double_slot(cluster, types, &object, end, hem_slots::SIDE, "side")
-            .ok()
-            .and_then(code_of)
-        {
-            if let Some(key) = option_key("hem_side_code") {
-                native_options.insert(key, NativeOption::Integer(Dimension::Literal(side)));
-            }
-        } else {
-            unread(
-                losses,
-                entry,
-                "the side code does not read as a whole number",
-            );
+        match double_slot(cluster, types, &object, end, hem_slots::SIDE, "side") {
+            Ok(value) => match code_of(value) {
+                Some(side) => {
+                    if let Some(key) = option_key("hem_side_code") {
+                        native_options.insert(key, NativeOption::Integer(Dimension::Literal(side)));
+                    }
+                }
+                None => unread(
+                    losses,
+                    entry,
+                    &format!("the side code {value} does not read as a whole number"),
+                ),
+            },
+            Err(reason) => unread(losses, entry, &reason),
         }
         let form = match double_slot(cluster, types, &object, end, hem_slots::FORM, "form") {
             Ok(code) => match code_of(code) {
@@ -148,19 +146,23 @@ pub(crate) fn project(
                                 Err(reason) => unread(losses, entry, &reason),
                             }
                         }
-                        match double_slot(cluster, types, &object, end, hem_slots::SWEEP, "sweep")
-                            .ok()
-                            .and_then(Angle::new)
-                        {
-                            Some(angle) => {
-                                if let Some(key) = option_key("hem_sweep_angle") {
-                                    native_options.insert(
-                                        key,
-                                        NativeOption::Angle(Dimension::Literal(angle)),
-                                    );
+                        match double_slot(cluster, types, &object, end, hem_slots::SWEEP, "sweep") {
+                            Ok(value) => match Angle::new(value) {
+                                Some(angle) => {
+                                    if let Some(key) = option_key("hem_sweep_angle") {
+                                        native_options.insert(
+                                            key,
+                                            NativeOption::Angle(Dimension::Literal(angle)),
+                                        );
+                                    }
                                 }
-                            }
-                            None => unread(losses, entry, "the sweep angle does not read"),
+                                None => unread(
+                                    losses,
+                                    entry,
+                                    &format!("the sweep angle {value} is not finite"),
+                                ),
+                            },
+                            Err(reason) => unread(losses, entry, &reason),
                         }
                     }
                     if is(code, FORM_SINGLE) {
@@ -203,11 +205,15 @@ pub(crate) fn project(
                     .first()
                     .map(|rule| rule.id.clone()),
             }),
+            allowance: None,
             native_options,
             source_settings: NativeOptions::new(),
         }));
         let id = feature_id(entry);
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+        if let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&index| ir.design.features.get_mut(index))
+        {
             if incomplete {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             }

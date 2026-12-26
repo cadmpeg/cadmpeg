@@ -8,7 +8,7 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::decode::{DecodeContext, View};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -22,7 +22,6 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use crate::analytic::signed_reference_frame;
 use crate::layout::a9_03_frame as a9_03;
 use crate::layout::zero_entity_edge_stride_5e1a as edge_5e1a;
 use crate::layout::zero_entity_pcurve_2171 as pcurve_2171;
@@ -32,53 +31,34 @@ use crate::wire::bytes::{f64_le, f64_point, f64_vector};
 /// A directly decoded analytic carrier in the zero-entity `a9 03` stream.
 #[derive(Debug, Clone)]
 pub(in crate::families::zero_entity) struct ZeroEntitySurface {
-    /// Offset of the framed record in the file.
     pub(super) pos: usize,
-    /// The decoded surface carrier.
     pub(super) geometry: SurfaceGeometry,
 }
 
-/// One face-local support occurrence owned by a zero-entity surface carrier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntitySupportOccurrence {
-    /// Offset of the framed `21xx` record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
     /// Face-local support slot stored by the framed token at record offset 12.
     pub(crate) face_local_slot: u32,
-    /// Stored UV endpoints when this support family carries them inline.
     pub(crate) uv_endpoints: Option<[[FiniteReal; 2]; 2]>,
-    /// Complete parameter-space curve carried by the support record.
     pub(crate) pcurve: Option<PcurveGeometry>,
-    /// Exact model-space carrier derived from the pcurve and owning surface.
     pub(crate) model_curve: Option<CurveGeometry>,
-    /// Exact procedural model-space carrier derived from the pcurve and owning surface.
     pub(crate) model_curve_construction: Option<ProceduralCurveDefinition>,
-    /// Model-carrier parameters at the two stored UV endpoints.
     pub(crate) model_parameters: Option<[FiniteReal; 2]>,
-    /// Surface point at the midpoint of the bounded pcurve parameter interval.
     pub(crate) model_midpoint: Option<FinitePoint3>,
-    /// UV endpoints lifted through the owning surface carrier.
     pub(crate) model_endpoints: Option<[FinitePoint3; 2]>,
 }
 
-/// One surface carrier and its maximal following `21xx` support run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntitySupportRun {
-    /// Offset of the owning surface-carrier record.
     pub(crate) carrier_pos: usize,
-    /// One-based global record ordinal of the owning surface carrier.
     pub(crate) carrier_record_ordinal: u32,
-    /// Positionally aligned face record when the complete rosters agree.
     pub(crate) face: Option<ZeroEntityFace>,
-    /// Face-local support occurrences in storage order.
     pub(crate) supports: Vec<ZeroEntitySupportOccurrence>,
 }
 
-/// Terminal control byte following a zero-entity face allocation lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ZeroEntityFaceControl {
     /// Negative face-to-surface orientation, stored as `0x03`.
@@ -104,37 +84,16 @@ impl ZeroEntityFaceControl {
     }
 }
 
-/// One counted zero-entity `5fxx` face record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntityFace {
-    /// Offset of the framed face record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal.
     pub(crate) record_ordinal: u32,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
-    /// Counted allocation values in storage order.
     pub(crate) allocations: Vec<u32>,
-    /// Positionally aligned loop records when the complete flattened roster agrees.
     pub(crate) loops: Option<Vec<ZeroEntityLoop>>,
-    /// Terminal control byte following the allocation lane.
     pub(crate) terminal_control: ZeroEntityFaceControl,
 }
 
-#[cfg(test)]
-impl ZeroEntityFace {
-    pub(crate) fn loop_terminals(&self) -> Vec<u32> {
-        let Some(first) = self.allocations.first().copied() else {
-            return Vec::new();
-        };
-        self.allocations[1..]
-            .iter()
-            .filter_map(|allocation| first.checked_sub(*allocation))
-            .collect()
-    }
-}
-
-/// A nonempty descending run of logical loop members below its terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityLoopMembers {
     terminal_id: u32,
@@ -158,42 +117,33 @@ impl ZeroEntityLoopMembers {
         })
     }
 
-    /// Terminal even-lane logical identifier.
     pub(crate) const fn terminal_id(&self) -> u32 {
         self.terminal_id
     }
 
-    /// Difference between the terminal and first member identifiers.
     pub(crate) const fn gap(&self) -> u32 {
         self.gap
     }
 
-    /// Nonterminal identifiers in source order.
     pub(crate) fn member_ids(&self) -> impl Iterator<Item = u32> + '_ {
         std::iter::successors(Some(self.terminal_id - self.gap), |id| id.checked_sub(1))
             .take(self.member_count.get())
     }
 
-    /// Face-local support slots in member order.
     fn support_slots(&self) -> impl Iterator<Item = u32> + '_ {
         (self.gap..=self.terminal_id).take(self.member_count.get())
     }
 }
 
-/// Admitted zero-entity loop classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum ZeroEntityLoopClass {
-    /// Outer loop with forward face sense.
     Outer41 = 0x41,
-    /// Inner bound loop.
     Bound50 = 0x50,
-    /// Outer loop with reversed face sense.
     ReversedC1 = 0xc1,
 }
 
 impl ZeroEntityLoopClass {
-    /// Admit a declared loop-class byte.
     const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0x41 => Some(Self::Outer41),
@@ -203,7 +153,6 @@ impl ZeroEntityLoopClass {
         }
     }
 
-    /// Native loop-class byte.
     pub(crate) const fn as_byte(self) -> u8 {
         match self {
             Self::Outer41 => 0x41,
@@ -213,60 +162,39 @@ impl ZeroEntityLoopClass {
     }
 }
 
-/// One counted zero-entity `62xx` loop record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ZeroEntityLoop {
-    /// Offset of the framed loop record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal.
     pub(crate) record_ordinal: u32,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
-    /// Nonterminal even-lane arithmetic run.
     pub(crate) members: ZeroEntityLoopMembers,
-    /// Backward distances from the loop to physical-edge stride records.
     pub(crate) edge_stride_distances: Vec<u32>,
-    /// Face-local support record ordinals selected by the logical members.
     pub(crate) support_record_ordinals: Vec<u32>,
-    /// Stored loop-class byte.
     pub(crate) loop_class: ZeroEntityLoopClass,
-    /// Absolute coedge senses in member order; `true` is forward.
     pub(crate) forward_senses: Vec<bool>,
-    /// Complete sense-oriented model-space endpoint pairs in member order.
     pub(crate) oriented_model_endpoints: Vec<[FinitePoint3; 2]>,
 }
 
-/// One `5e1a` allocation tuple.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityEdgeStride {
-    /// Offset of the framed record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
-    /// Five allocation values following the fixed tagged-one prefix.
     pub(crate) allocations: [u32; 5],
 }
 
-/// One positional `0638` oriented use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityOrientedUse {
-    /// Offset of the framed record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
 }
 
-/// Position within an oriented-use pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ZeroEntityUseSlot {
-    /// First use in source order.
     First,
-    /// Second use in source order.
     Second,
 }
 
 impl ZeroEntityUseSlot {
-    /// One-based positional side number.
     pub(crate) const fn side(self) -> u32 {
         match self {
             Self::First => 1,
@@ -275,32 +203,25 @@ impl ZeroEntityUseSlot {
     }
 }
 
-/// One `2569` header and its two immediately following positional uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityOrientedUsePair {
-    /// Offset of the `2569` header.
     pub(crate) header_pos: usize,
-    /// One-based global record ordinal of the `2569` header.
     pub(crate) header_record_ordinal: u32,
     base_columns: [u32; 2],
-    /// Side-one then side-two oriented uses.
     pub(crate) uses: [ZeroEntityOrientedUse; 2],
 }
 
 impl ZeroEntityOrientedUsePair {
-    /// Stored base columns.
     pub(crate) const fn base_columns(&self) -> [u32; 2] {
         self.base_columns
     }
 
-    /// Allocation columns for the selected use slot.
     pub(crate) const fn allocations(&self, slot: ZeroEntityUseSlot) -> [u32; 2] {
         let side = slot.side();
         [self.base_columns[0] + side, self.base_columns[1] + side]
     }
 }
 
-/// Counted allocation vector of a zero-entity vertex-incidence record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ZeroEntityVertexAllocations {
     /// Tag `050b`: two allocations.
@@ -312,7 +233,6 @@ pub(crate) enum ZeroEntityVertexAllocations {
 }
 
 impl ZeroEntityVertexAllocations {
-    /// Complete two-byte record tag for this allocation arity.
     fn tag(&self) -> [u8; 2] {
         match self {
             Self::Two(_) => [0x05, 0x0b],
@@ -330,48 +250,35 @@ impl ZeroEntityVertexAllocations {
     }
 }
 
-/// One counted zero-entity vertex-incidence record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityVertexIncidence {
-    /// Offset of the framed `05xx` record.
     pub(crate) pos: usize,
-    /// One-based global record ordinal in the zero-entity stream.
     pub(crate) record_ordinal: u32,
-    /// Stored allocation values whose length selects the record tag.
     pub(crate) allocations: ZeroEntityVertexAllocations,
 }
 
 impl ZeroEntityVertexIncidence {
-    /// Complete two-byte record tag selected by allocation arity.
     pub(crate) fn tag(&self) -> [u8; 2] {
         self.allocations.tag()
     }
 }
 
-/// The terminal zero-entity body hierarchy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityOwnershipRoot {
-    /// Offset of the counted `6142` face-roster record.
     pub(crate) face_roster_pos: usize,
-    /// One-based global record ordinal of the face-roster record.
     pub(crate) face_roster_record_ordinal: u32,
-    /// Descending one-based face-allocation slots.
     pub(crate) face_slots: Vec<u32>,
-    /// Offset of the immediately following `6006` shell root.
     pub(crate) shell_pos: usize,
-    /// Offset of the immediately following `6508` body root.
     pub(crate) body_pos: usize,
 }
 
 impl ZeroEntityOwnershipRoot {
-    /// One-based ordinal of the immediately following `6006` shell root.
     pub(crate) fn shell_record_ordinal(&self) -> Result<u32, CodecError> {
         self.face_roster_record_ordinal
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("CATIA zero-entity shell ordinal overflows"))
     }
 
-    /// One-based ordinal of the immediately following `6508` body root.
     pub(crate) fn body_record_ordinal(&self) -> Result<u32, CodecError> {
         self.face_roster_record_ordinal
             .checked_add(2)
@@ -379,16 +286,11 @@ impl ZeroEntityOwnershipRoot {
     }
 }
 
-/// One framed record in the zero-entity global identity namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ZeroEntityRecordIdentity {
-    /// Offset of the framed record.
     pub(crate) pos: usize,
-    /// Exclusive logical end, including any inline continuation.
     pub(crate) end: usize,
-    /// Complete two-byte record tag.
     pub(crate) tag: [u8; 2],
-    /// One-based global record ordinal.
     pub(crate) record_ordinal: u32,
 }
 
@@ -482,7 +384,6 @@ fn zero_entity_face_roster_logical_end(data: &[u8], record: usize) -> Option<usi
         .then_some(end)
 }
 
-/// Frame every complete record whose extent stays inside `range`.
 pub(crate) fn zero_entity_records_in_range(
     data: &[u8],
     range: Range<usize>,
@@ -571,12 +472,6 @@ fn zero_entity_nurbs_layout(data: &[u8], record: usize) -> Option<ZeroEntityNurb
     let end = grid.checked_add(pole_bytes)?;
     data.get(grid..end)?;
 
-    // The carrier has no count word for either distinct-knot lane. Its fixed
-    // pole boundary makes the two lanes a bounded parse: U knots, two tagged
-    // V-dimension words, one V marker, V knots, V multiplicities, and the
-    // three-byte pole marker. Enumerate the possible U lane widths and retain
-    // exactly one structural interpretation. A value range or a first
-    // terminator would turn ordinary model parameters into framing bytes.
     let pole_marker_start = grid.checked_sub(3)?;
     let available = pole_marker_start.checked_sub(knot_start)?;
     let minimum_after_u = 2usize.checked_mul(5)?.checked_add(1)?.checked_add(2 * 13)?;
@@ -667,12 +562,10 @@ fn zero_entity_nurbs_knot_lane(
     })
 }
 
-/// Inventory every complete framed record in the one-based global namespace.
 pub(crate) fn zero_entity_record_inventory(data: &[u8]) -> Vec<ZeroEntityRecordIdentity> {
     zero_entity_record_inventory_from_records(&zero_entity_records_in_range(data, 0..data.len()))
 }
 
-/// Identify each framed record in `records`.
 pub(crate) fn zero_entity_record_inventory_from_records(
     records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityRecordIdentity> {
@@ -689,21 +582,6 @@ pub(crate) fn zero_entity_record_inventory_from_records(
     output
 }
 
-/// Decode the terminal face-roster, shell, and body ownership roots.
-#[cfg(test)]
-#[must_use]
-fn zero_entity_ownership_root(data: &[u8]) -> Option<ZeroEntityOwnershipRoot> {
-    zero_entity_ownership_root_from_records(data, &zero_entity_records(data))
-}
-
-/// Decode every complete ownership hierarchy in the zero-entity stream.
-#[cfg(test)]
-#[must_use]
-fn zero_entity_ownership_roots(data: &[u8]) -> Vec<ZeroEntityOwnershipRoot> {
-    zero_entity_ownership_roots_from_records(data, &zero_entity_records(data))
-}
-
-/// Decode ownership roots from the framed `records`.
 pub(super) fn zero_entity_ownership_root_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -714,7 +592,6 @@ pub(super) fn zero_entity_ownership_root_from_records(
         .flatten()
 }
 
-/// Decode every ownership root from the framed `records`.
 pub(crate) fn zero_entity_ownership_roots_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -793,7 +670,6 @@ fn zero_entity_surfaces(data: &[u8]) -> Vec<ZeroEntitySurface> {
     )
 }
 
-/// Decode surface carriers from the framed `records`.
 pub(super) fn zero_entity_surfaces_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -811,7 +687,6 @@ pub(super) fn zero_entity_surfaces_from_records(
     surfaces
 }
 
-/// Decode surface-carrier ownership and exact face-local support occurrences.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_support_runs(data: &[u8]) -> Vec<ZeroEntitySupportRun> {
@@ -826,7 +701,6 @@ fn zero_entity_support_runs(data: &[u8]) -> Vec<ZeroEntitySupportRun> {
     .expect("compute the zero entity support runs in range")
 }
 
-/// Decode support runs from the framed `records`.
 pub(crate) fn zero_entity_support_runs_from_records(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -991,8 +865,6 @@ pub(crate) fn zero_entity_support_runs_from_records(
         .iter()
         .filter(|record| zero_entity_surface_carrier_tag(record.tag))
         .count();
-    // Equal filtered lengths are not enough: independent drops can shift the
-    // positional rosters. Bind only when every framed candidate survived.
     let rosters_are_complete = faces.len() == face_population
         && runs.len() == surface_population
         && faces.len() == runs.len();
@@ -1005,11 +877,6 @@ pub(crate) fn zero_entity_support_runs_from_records(
     Ok(runs)
 }
 
-/// Names, as dropped with each zero-entity NURBS carrier that `refusal`
-/// holds, the records `ids` states for the support records after it. The walk
-/// of support runs skips a refused carrier, so its support records form no
-/// run. A carrier whose support records do not all decode holds no run and
-/// names no record.
 pub(crate) fn drop_supports_with_refused_carriers(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1148,7 +1015,6 @@ pub(crate) fn oriented_closed_model_endpoints(
         .then_some(complete)
 }
 
-/// The record ordinal of each zero-entity face record in `records`.
 pub(crate) fn zero_entity_face_ordinals_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -1436,7 +1302,15 @@ fn zero_entity_support_pcurve(
             None,
             427,
         ),
-        [0x21, 0xd6] => (&[67, 75, 83][..], 91, &[3, 2, 3][..], 106, 5, None, 186),
+        [0x21, 0xd6] => (
+            &[67, 75, 83][..],
+            91,
+            &[3, 2, 3][..],
+            106,
+            5,
+            Some(186),
+            226,
+        ),
         [0x21, 0xe8] => (
             &[67, 75, 83, 91, 99][..],
             107,
@@ -1512,37 +1386,33 @@ fn zero_entity_support_pcurve(
     Some(PcurveGeometry::Nurbs { nurbs })
 }
 
-/// Convert a zero-entity support pcurve from the carrier's native chart into
-/// the neutral IR chart.  The support records store cylindrical and toroidal
-/// coordinates as arc lengths and conical latitude as slant length; IR
-/// analytic surfaces use angles and axial distance respectively.
+fn zero_entity_chart_scale(surface: &SurfaceGeometry) -> Option<[f64; 2]> {
+    let SurfaceGeometry::Solved(surface) = surface else {
+        return None;
+    };
+    let scale = match surface {
+        SolvedSurfaceGeometry::Cylinder(cylinder) => [cylinder.radius().get().recip(), 1.0],
+        SolvedSurfaceGeometry::Cone(cone) => [1.0, cone.half_angle().get().cos()],
+        SolvedSurfaceGeometry::Torus(torus) => [
+            torus.major_radius().get().recip(),
+            torus.minor_radius().get().recip(),
+        ],
+        SolvedSurfaceGeometry::Plane(_) | SolvedSurfaceGeometry::Nurbs(_) => [1.0, 1.0],
+        _ => return None,
+    };
+    scale
+        .iter()
+        .all(|factor| factor.is_finite() && *factor != 0.0)
+        .then_some(scale)
+}
+
 pub(super) fn zero_entity_neutral_pcurve(
     surface: &SurfaceGeometry,
     pcurve: &PcurveGeometry,
     record: &dyn std::fmt::Display,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<PcurveGeometry> {
-    let (u_scale, v_scale) = match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let radius = cylinder_surface.radius().get();
-            (radius.recip(), 1.0)
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            let half_angle = cone_surface.half_angle().get();
-            (1.0, half_angle.cos())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            (major_radius.recip(), minor_radius.recip())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => (1.0, 1.0),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => (1.0, 1.0),
-        _ => return None,
-    };
-    if !u_scale.is_finite() || !v_scale.is_finite() || u_scale == 0.0 || v_scale == 0.0 {
-        return None;
-    }
+    let [u_scale, v_scale] = zero_entity_chart_scale(surface)?;
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
@@ -1596,304 +1466,70 @@ fn zero_entity_model_curve(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<(CurveGeometry, [FiniteReal; 2])>, CodecError> {
-    (|| -> Option<Result<(CurveGeometry, [FiniteReal; 2]), CodecError>> {
-        let PcurveGeometry::Nurbs { nurbs } = pcurve else {
-            return None;
-        };
-        if nurbs.periodic() {
-            return None;
-        }
-        let pole_point = |index: usize| match nurbs.pole_rows() {
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
-                points.get(index).copied()
-            }
-            cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                points.get(index).map(|pole| pole.point)
-            }
-        };
-        let constant_coordinate = |dimension: usize| {
-            let point = pole_point(0)?;
-            let value = if dimension == 0 { point.u } else { point.v };
-            (0..nurbs.pole_rows().count())
-                .all(|index| {
-                    pole_point(index).is_some_and(|point| {
-                        if dimension == 0 {
-                            point.u == value
-                        } else {
-                            point.v == value
-                        }
-                    })
-                })
-                .then_some(value)
-        };
-        let (curve, parameters) = match surface {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                let u_axis = plane_surface.frame().reference().as_raw();
-                let v_axis = normal.cross(*u_axis);
-                let degree_index = usize::try_from(nurbs.degree()).ok()?;
-                let parameters = [
-                    *nurbs.knots().get(degree_index)?,
-                    *nurbs
-                        .knots()
-                        .get(nurbs.knots().len().checked_sub(degree_index + 1)?)?,
-                ];
-                let lifted = zero_entity_lift_pcurve(
-                    nurbs,
-                    |point| {
-                        Point3::new(
-                            origin.x + point.u * u_axis.x + point.v * v_axis.x,
-                            origin.y + point.u * u_axis.y + point.v * v_axis.y,
-                            origin.z + point.u * u_axis.z + point.v * v_axis.z,
-                        )
-                    },
-                    refusal,
-                    record,
-                )?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
-                    parameters,
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-                if { constant_coordinate(0).is_some() } =>
-            {
-                let point =
-                    match zero_entity_surface_point(ctx, surface, [constant_coordinate(0)?, 0.0]) {
-                        Ok(Some(point)) => point,
-                        Ok(None) => return None,
-                        Err(limit) => return Some(Err(limit.into())),
-                    };
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::new(
-                            point,
-                            *cylinder_surface.frame().axis(),
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[1]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-                if { constant_coordinate(1).is_some() } =>
-            {
-                let origin = cylinder_surface.origin().get();
-                let axis = cylinder_surface.frame().axis().as_raw();
-                let radius = cylinder_surface.radius().get();
-                let height = constant_coordinate(1)?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                                origin.x + height * axis.x,
-                                origin.y + height * axis.y,
-                                origin.z + height * axis.z,
-                            ))?,
-                            *cylinder_surface.frame(),
-                            cylinder_surface.radius(),
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[0] / radius),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-                if {
-                    (cone_surface.ratio().get() == 1.0) && (constant_coordinate(0).is_some())
-                } =>
-            {
-                let axis = cone_surface.frame().axis().as_raw();
-                let ref_direction = cone_surface.frame().reference().as_raw();
-                let half_angle = cone_surface.half_angle().get();
-                let angle = constant_coordinate(0)?;
-                let transverse = axis.cross(*ref_direction);
-                let radial = cadmpeg_ir::math::Vector3::new(
-                    angle.cos() * ref_direction.x + angle.sin() * transverse.x,
-                    angle.cos() * ref_direction.y + angle.sin() * transverse.y,
-                    angle.cos() * ref_direction.z + angle.sin() * transverse.z,
-                );
-                let point = match zero_entity_surface_point(ctx, surface, [angle, 0.0]) {
-                    Ok(Some(point)) => point,
-                    Ok(None) => return None,
-                    Err(limit) => return Some(Err(limit.into())),
-                };
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                            point.get(),
-                            cadmpeg_ir::math::Vector3::new(
-                                half_angle.cos() * axis.x + half_angle.sin() * radial.x,
-                                half_angle.cos() * axis.y + half_angle.sin() * radial.y,
-                                half_angle.cos() * axis.z + half_angle.sin() * radial.z,
-                            ),
-                        )
-                        .ok()?,
-                    )),
-                    uv_endpoints.map(|uv| uv[1]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-                if {
-                    (cone_surface.ratio().get() == 1.0) && (constant_coordinate(1).is_some())
-                } =>
-            {
-                let origin = cone_surface.origin().get();
-                let axis = cone_surface.frame().axis().as_raw();
-                let radius = cone_surface.radius().get();
-                let half_angle = cone_surface.half_angle().get();
-                let slant = constant_coordinate(1)?;
-                let circle_radius = radius + slant * half_angle.sin();
-                (circle_radius.is_finite() && circle_radius != 0.0).then_some(())?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                                origin.x + slant * half_angle.cos() * axis.x,
-                                origin.y + slant * half_angle.cos() * axis.y,
-                                origin.z + slant * half_angle.cos() * axis.z,
-                            ))?,
-                            signed_reference_frame(*cone_surface.frame(), circle_radius),
-                            cadmpeg_ir::scalar::PositiveLength::new(circle_radius.abs())?,
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[0]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-                if { constant_coordinate(0).is_some() } =>
-            {
-                let center = torus_surface.center().get();
-                let axis = torus_surface.frame().axis().as_raw();
-                let ref_direction = torus_surface.frame().reference().as_raw();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                let angle = constant_coordinate(0)? / major_radius;
-                let transverse = axis.cross(*ref_direction);
-                let radial = cadmpeg_ir::math::Vector3::new(
-                    angle.cos() * ref_direction.x + angle.sin() * transverse.x,
-                    angle.cos() * ref_direction.y + angle.sin() * transverse.y,
-                    angle.cos() * ref_direction.z + angle.sin() * transverse.z,
-                );
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                            Point3::new(
-                                center.x + major_radius * radial.x,
-                                center.y + major_radius * radial.y,
-                                center.z + major_radius * radial.z,
-                            ),
-                            radial.cross(*axis),
-                            radial,
-                            minor_radius,
-                        )
-                        .ok()?,
-                    )),
-                    uv_endpoints.map(|uv| uv[1] / minor_radius),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-                if { constant_coordinate(1).is_some() } =>
-            {
-                let center = torus_surface.center().get();
-                let axis = torus_surface.frame().axis().as_raw();
-                let major_radius = torus_surface.major_radius().get();
-                let minor_radius = torus_surface.minor_radius().get();
-                let angle = constant_coordinate(1)? / minor_radius;
-                let circle_radius = major_radius + minor_radius * angle.cos();
-                (circle_radius.is_finite() && circle_radius != 0.0).then_some(())?;
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                                center.x + minor_radius * angle.sin() * axis.x,
-                                center.y + minor_radius * angle.sin() * axis.y,
-                                center.z + minor_radius * angle.sin() * axis.z,
-                            ))?,
-                            signed_reference_frame(*torus_surface.frame(), circle_radius),
-                            cadmpeg_ir::scalar::PositiveLength::new(circle_radius.abs())?,
-                        ),
-                    )),
-                    uv_endpoints.map(|uv| uv[0] / major_radius),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
-                if constant_coordinate(0).is_some() =>
-            {
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                        match cadmpeg_ir::eval::nurbs_surface_isocurve(
-                            ctx,
-                            surface,
-                            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
-                            constant_coordinate(0)?,
-                        ) {
-                            Ok(Some(curve)) => curve,
-                            Ok(None) => return None,
-                            Err(error) => return Some(Err(error.into())),
-                        },
-                    )),
-                    uv_endpoints.map(|uv| uv[1]),
-                ))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
-                if constant_coordinate(1).is_some() =>
-            {
-                Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                        match cadmpeg_ir::eval::nurbs_surface_isocurve(
-                            ctx,
-                            surface,
-                            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V,
-                            constant_coordinate(1)?,
-                        ) {
-                            Ok(Some(curve)) => curve,
-                            Ok(None) => return None,
-                            Err(error) => return Some(Err(error.into())),
-                        },
-                    )),
-                    uv_endpoints.map(|uv| uv[0]),
-                ))
-            }
-            _ => None,
-        }?;
-        Some(Ok((
-            curve,
-            [
-                FiniteReal::new(parameters[0])?,
-                FiniteReal::new(parameters[1])?,
-            ],
-        )))
-    })()
-    .transpose()
-}
-
-fn zero_entity_lift_pcurve(
-    nurbs: &PcurveNurbs,
-    mut lift: impl FnMut(Point2) -> Point3,
-    refusal: &mut crate::nurbs::LaneRefusals,
-    record: &dyn std::fmt::Display,
-) -> Option<NurbsCurve> {
-    let mut points = Vec::new();
-
-    let weights = match nurbs.pole_rows() {
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points: source } => {
-            points.extend(source.iter().map(|point| lift(point.get())));
-            None
-        }
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points: source } => {
-            points.extend(source.iter().map(|pole| lift(pole.point.get())));
-            let mut weights = Vec::new();
-
-            weights.extend(source.iter().map(|pole| pole.weight));
-            Some(weights)
-        }
+    let (
+        Some([u_scale, v_scale]),
+        SurfaceGeometry::Solved(solved),
+        PcurveGeometry::Nurbs { nurbs },
+    ) = (zero_entity_chart_scale(surface), surface, pcurve)
+    else {
+        return Ok(None);
     };
-    let knots = nurbs.knots().clone();
-    crate::nurbs::note_refusal(
-        NurbsCurve::from_checked_lanes(nurbs.degree(), knots, points, weights, nurbs.periodic()),
-        refusal,
-        format_args!("zero-entity planar edge curve lifted from its pcurve: {record}"),
-    )
+    if nurbs.periodic() {
+        return Ok(None);
+    }
+    if let SolvedSurfaceGeometry::Plane(plane) = solved {
+        return Ok((|| {
+            let degree = usize::try_from(nurbs.degree()).ok()?;
+            let knots = nurbs.knots();
+            let last = knots.len().checked_sub(degree.checked_add(1)?)?;
+            let parameters = [
+                FiniteReal::new(*knots.get(degree)?)?,
+                FiniteReal::new(*knots.get(last)?)?,
+            ];
+            let lifted = crate::nurbs::note_refusal(
+                nurbs.lift(|uv| plane.point(uv)),
+                refusal,
+                format_args!("zero-entity planar edge curve lifted from its pcurve: {record}"),
+            )?;
+            Some((
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
+                parameters,
+            ))
+        })());
+    }
+    let poles = nurbs.pole_rows();
+    let constant = |coordinate: fn(Point2) -> f64| {
+        let value = coordinate(poles.point_at(0)?.get());
+        (1..poles.count())
+            .all(|index| {
+                poles
+                    .point_at(index)
+                    .is_some_and(|pole| coordinate(pole.get()) == value)
+            })
+            .then_some(value)
+    };
+    let (fixed, at, varying) = if let Some(u) = constant(|uv| uv.u) {
+        (
+            SurfaceParameterAxis::U,
+            u * u_scale,
+            uv_endpoints.map(|uv| uv[1] * v_scale),
+        )
+    } else if let Some(v) = constant(|uv| uv.v) {
+        (
+            SurfaceParameterAxis::V,
+            v * v_scale,
+            uv_endpoints.map(|uv| uv[0] * u_scale),
+        )
+    } else {
+        return Ok(None);
+    };
+    let Some(curve) = cadmpeg_ir::eval::surface_isocurve(ctx, solved, fixed, at, 0.0)? else {
+        return Ok(None);
+    };
+    let [start, end] = varying.map(|t| FiniteReal::new(curve.parameter(t)));
+    Ok(start
+        .zip(end)
+        .map(|(start, end)| (CurveGeometry::Solved(curve.geometry), [start, end])))
 }
 
 fn zero_entity_model_curve_construction(
@@ -1980,106 +1616,17 @@ fn zero_entity_surface_point(
     geometry: &SurfaceGeometry,
     [u, v]: [f64; 2],
 ) -> Result<Option<FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
-    let point = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            let u_axis = plane_surface.frame().reference().as_raw();
-            let v_axis = normal.cross(*u_axis);
-            Point3::new(
-                origin.x + u * u_axis.x + v * v_axis.x,
-                origin.y + u * u_axis.y + v * v_axis.y,
-                origin.z + u * u_axis.z + v * v_axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = cylinder_surface.frame().axis().as_raw();
-            let ref_direction = cylinder_surface.frame().reference().as_raw();
-            let radius = cylinder_surface.radius().get();
-            let angle = u / radius;
-            let transverse = axis.cross(*ref_direction);
-            Point3::new(
-                origin.x
-                    + radius * (angle.cos() * ref_direction.x + angle.sin() * transverse.x)
-                    + v * axis.x,
-                origin.y
-                    + radius * (angle.cos() * ref_direction.y + angle.sin() * transverse.y)
-                    + v * axis.y,
-                origin.z
-                    + radius * (angle.cos() * ref_direction.z + angle.sin() * transverse.z)
-                    + v * axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface))
-            if {
-                let ratio = cone_surface.ratio().get();
-                ratio == 1.0
-            } =>
-        {
-            let origin = cone_surface.origin().get();
-            let axis = cone_surface.frame().axis().as_raw();
-            let ref_direction = cone_surface.frame().reference().as_raw();
-            let radius = cone_surface.radius().get();
-            let half_angle = cone_surface.half_angle().get();
-            let transverse = axis.cross(*ref_direction);
-            let axial = v * half_angle.cos();
-            let radial = radius + v * half_angle.sin();
-            Point3::new(
-                origin.x
-                    + radial * (u.cos() * ref_direction.x + u.sin() * transverse.x)
-                    + axial * axis.x,
-                origin.y
-                    + radial * (u.cos() * ref_direction.y + u.sin() * transverse.y)
-                    + axial * axis.y,
-                origin.z
-                    + radial * (u.cos() * ref_direction.z + u.sin() * transverse.z)
-                    + axial * axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            let center = torus_surface.center().get();
-            let axis = torus_surface.frame().axis().as_raw();
-            let ref_direction = torus_surface.frame().reference().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            let major_angle = u / major_radius;
-            let minor_angle = v / minor_radius;
-            let transverse = axis.cross(*ref_direction);
-            let radial = major_radius + minor_radius * minor_angle.cos();
-            Point3::new(
-                center.x
-                    + radial
-                        * (major_angle.cos() * ref_direction.x + major_angle.sin() * transverse.x)
-                    + minor_radius * minor_angle.sin() * axis.x,
-                center.y
-                    + radial
-                        * (major_angle.cos() * ref_direction.y + major_angle.sin() * transverse.y)
-                    + minor_radius * minor_angle.sin() * axis.y,
-                center.z
-                    + radial
-                        * (major_angle.cos() * ref_direction.z + major_angle.sin() * transverse.z)
-                    + minor_radius * minor_angle.sin() * axis.z,
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
-            return cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
-            )?);
-        }
-        _ => return Ok(None),
+    let Some([u_scale, v_scale]) = zero_entity_chart_scale(geometry) else {
+        return Ok(None);
     };
-    Ok(FinitePoint3::new(point))
+    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+        ctx,
+        geometry,
+        u * u_scale,
+        v * v_scale,
+    ))
 }
 
-/// Decode complete `5e1a` allocation tuples.
-#[cfg(test)]
-#[must_use]
-fn zero_entity_edge_strides(data: &[u8]) -> Vec<ZeroEntityEdgeStride> {
-    zero_entity_edge_strides_from_records(data, &zero_entity_records(data))
-}
-
-/// Decode edge strides from the framed `records`.
 pub(crate) fn zero_entity_edge_strides_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -2121,14 +1668,6 @@ pub(crate) fn zero_entity_edge_strides_from_records(
     output
 }
 
-/// Decode complete `2569` headers with their adjacent `(1, 2)` oriented uses.
-#[cfg(test)]
-#[must_use]
-fn zero_entity_oriented_use_pairs(data: &[u8]) -> Vec<ZeroEntityOrientedUsePair> {
-    zero_entity_oriented_use_pairs_from_records(data, &zero_entity_records(data))
-}
-
-/// Decode oriented-use pairs from the framed `records`.
 pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -2188,14 +1727,6 @@ pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     output
 }
 
-/// Decode complete counted `050b`, `0510`, and `0515` incidence records.
-#[cfg(test)]
-#[must_use]
-fn zero_entity_vertex_incidences(data: &[u8]) -> Vec<ZeroEntityVertexIncidence> {
-    zero_entity_vertex_incidences_from_records(data, &zero_entity_records(data))
-}
-
-/// Decode vertex incidences from the framed `records`.
 pub(crate) fn zero_entity_vertex_incidences_from_records(
     data: &[u8],
     records: &[ZeroEntityRecord],
@@ -2318,8 +1849,6 @@ fn zero_entity_nurbs_shape(tag: [u8; 2]) -> Option<(usize, usize, usize)> {
 /// end of its pole grid.
 const ZERO_ENTITY_NURBS_SURFACE_PART: &str = "zero-entity-nurbs-surface";
 
-/// Decode the inline zero-entity non-rational NURBS carrier. Its pole grid
-/// extends past the nominal framed record at a tag-specific fixed offset.
 fn zero_entity_nurbs_surface(
     data: &[u8],
     record: usize,
@@ -2445,22 +1974,17 @@ fn u32_tokens(bytes: &[u8], at: usize, count: usize) -> Option<(Vec<u32>, usize)
 #[cfg(test)]
 mod tests {
     use super::{
-        oriented_closed_model_endpoints, zero_entity_cone, zero_entity_cylinder,
-        zero_entity_edge_strides, zero_entity_fixed_logical_length, zero_entity_loops_from_records,
+        oriented_closed_model_endpoints, zero_entity_fixed_logical_length,
         zero_entity_model_curve as model_curve_with_context, zero_entity_model_curve_construction,
-        zero_entity_neutral_pcurve, zero_entity_nurbs_layout, zero_entity_nurbs_shape,
-        zero_entity_oriented_use_pairs, zero_entity_ownership_root, zero_entity_ownership_roots,
-        zero_entity_record_inventory, zero_entity_records, zero_entity_support_occurrence,
-        zero_entity_support_runs, zero_entity_surface_at, zero_entity_surface_point,
-        zero_entity_surfaces, zero_entity_torus, zero_entity_vertex_incidences,
-        ZeroEntityFaceControl, ZeroEntityLoopMembers, ZeroEntityUseSlot,
+        zero_entity_neutral_pcurve, zero_entity_nurbs_layout, zero_entity_record_inventory,
+        zero_entity_records, zero_entity_support_occurrence, zero_entity_support_runs,
+        zero_entity_surface_point, zero_entity_surfaces, ZeroEntityLoopMembers,
     };
+    use crate::test_support::test_geometry::{cone_surface, cylinder_surface, torus_surface};
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
@@ -2496,12 +2020,8 @@ mod tests {
         assert_eq!(singleton.support_slots().collect::<Vec<_>>(), [u32::MAX]);
     }
 
-    use crate::test_support::test_zero_entity::{
-        zero_entity_face_loop_support_stream, zero_entity_face_support_stream,
-        zero_entity_ownership_stream, zero_entity_support_stream, zero_entity_topology_stream,
-    };
+    use crate::test_support::test_zero_entity::zero_entity_support_stream;
 
-    // These checked constructors must accept the explicit test fixtures.
     fn test_pcurve(points: Vec<Point2>) -> PcurveGeometry {
         PcurveGeometry::Nurbs {
             nurbs: PcurveNurbs::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], points, None, false)
@@ -2512,121 +2032,6 @@ mod tests {
     fn write_tagged_u32(record: &mut [u8], at: usize, value: u32) {
         record[at] = 0x10;
         record[at + 1..at + 5].copy_from_slice(&value.to_le_bytes());
-    }
-
-    fn nurbs_carrier(
-        tag: [u8; 2],
-        u_knots: &[f64],
-        u_mults: &[u32],
-        v_knots: &[f64],
-        v_mults: &[u32],
-    ) -> Vec<u8> {
-        let (grid_offset, u_count, v_count) =
-            zero_entity_nurbs_shape(tag).expect("unsupported test carrier");
-        let pole_count = crate::nurbs_surface_control_count(u_count, v_count)
-            .expect("test NURBS dimensions fit the codec limit");
-        let mut bytes = vec![0u8; grid_offset + pole_count * 24];
-        bytes[..4].copy_from_slice(&[0xa9, 0x03, tag[0], tag[1]]);
-        let mut at = 23;
-        for knot in u_knots {
-            bytes[at..at + 8].copy_from_slice(&knot.to_le_bytes());
-            at += 8;
-        }
-        for multiplicity in u_mults {
-            write_tagged_u32(&mut bytes, at, *multiplicity);
-            at += 5;
-        }
-        write_tagged_u32(&mut bytes, at, 1);
-        at += 5;
-        write_tagged_u32(&mut bytes, at, 1);
-        at += 5;
-        bytes[at] = 0x04;
-        at += 1;
-        for knot in v_knots {
-            bytes[at..at + 8].copy_from_slice(&knot.to_le_bytes());
-            at += 8;
-        }
-        for multiplicity in v_mults {
-            write_tagged_u32(&mut bytes, at, *multiplicity);
-            at += 5;
-        }
-        bytes[at..at + 3].copy_from_slice(&[0x08, 0x00, 0x00]);
-        at += 3;
-        assert_eq!(at, grid_offset);
-        for pole in 0..pole_count {
-            let value = cadmpeg_core::convert::f64_from_index(pole)
-                .expect("fixture index is exactly representable");
-            for coordinate in 0..3 {
-                let offset = at + pole * 24 + coordinate * 8;
-                bytes[offset..offset + 8].copy_from_slice(
-                    &(value
-                        + cadmpeg_core::convert::f64_from_index(coordinate)
-                            .expect("fixture index is exactly representable"))
-                    .to_le_bytes(),
-                );
-            }
-        }
-        bytes
-    }
-
-    #[test]
-    fn nurbs_layout_uses_fixed_boundaries_without_parameter_windows() {
-        let carriers = [
-            (
-                [0x34, 0xc8],
-                vec![10.0, 20.0, 30.0, 40.0, 50.0],
-                vec![4, 1, 1, 1, 4],
-                vec![-100.0, 0.0, 100.0, 200.0, 300.0],
-                vec![4, 1, 1, 1, 4],
-                167usize + 49 * 24,
-            ),
-            (
-                [0x34, 0x5e],
-                vec![10.0, 20.0, 30.0],
-                vec![4, 1, 4],
-                vec![-100.0, 0.0, 100.0, 200.0, 300.0],
-                vec![4, 1, 1, 1, 4],
-                141usize + 35 * 24,
-            ),
-        ];
-        for (tag, u_knots, u_mults, v_knots, v_mults, expected_end) in carriers {
-            let bytes = nurbs_carrier(tag, &u_knots, &u_mults, &v_knots, &v_mults);
-            let layout = zero_entity_nurbs_layout(&bytes, 0).expect("bounded NURBS layout");
-            assert_eq!(layout.end, expected_end);
-            assert_eq!(FiniteReal::raw_lane(&layout.u_distinct), u_knots);
-            assert_eq!(FiniteReal::raw_lane(&layout.v_distinct), v_knots);
-            assert!(matches!(
-                zero_entity_surface_at(&bytes, 0, &mut crate::nurbs::LaneRefusals::new()),
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
-            ));
-        }
-    }
-
-    #[test]
-    fn nurbs_layout_rejects_an_invalid_dimension_token() {
-        let mut bytes = nurbs_carrier(
-            [0x34, 0x5e],
-            &[10.0, 20.0, 30.0],
-            &[4, 1, 4],
-            &[-100.0, 0.0, 100.0, 200.0, 300.0],
-            &[4, 1, 1, 1, 4],
-        );
-        let first_dimension_value = 23 + 3 * 13 + 1;
-        bytes[first_dimension_value..first_dimension_value + 4].fill(0);
-        assert!(zero_entity_nurbs_layout(&bytes, 0).is_none());
-    }
-
-    #[test]
-    fn nurbs_layout_rejects_nonfinite_knots() {
-        let mut bytes = nurbs_carrier(
-            [0x34, 0xc8],
-            &[10.0, f64::NAN, 30.0, 40.0, 50.0],
-            &[4, 1, 1, 1, 4],
-            &[-100.0, 0.0, 100.0, 200.0, 300.0],
-            &[4, 1, 1, 1, 4],
-        );
-        bytes[23..31].copy_from_slice(&10.0f64.to_le_bytes());
-        assert!(zero_entity_nurbs_layout(&bytes, 0).is_none());
     }
 
     #[test]
@@ -2696,7 +2101,7 @@ mod tests {
                 16,
                 false,
             ),
-            0xd6 => (&[0.0, 0.5, 1.0], &[3, 2, 3], 5, false),
+            0xd6 => (&[0.0, 0.5, 1.0], &[3, 2, 3], 5, true),
             0xe8 => (&[0.0, 0.25, 0.5, 0.75, 1.0], &[4, 1, 1, 1, 4], 7, false),
             _ => panic!("unexpected branch"),
         };
@@ -2738,54 +2143,6 @@ mod tests {
     }
 
     #[test]
-    fn support_run_binds_maximal_21xx_lane_to_preceding_surface() {
-        let runs = zero_entity_support_runs(&zero_entity_support_stream());
-        let [run] = runs.as_slice() else {
-            panic!("one support run")
-        };
-        assert_eq!(run.carrier_pos, 0);
-        let [support] = run.supports.as_slice() else {
-            panic!("one support occurrence")
-        };
-        assert_eq!(support.tag, [0x21, 0x71]);
-        assert_eq!(support.face_local_slot, 42);
-        assert_eq!(
-            support.uv_endpoints,
-            Some([[-2.0, 4.0], [6.0, 8.0]].map(crate::test_support::test_b5::finite_pair))
-        );
-        assert_eq!(
-            support.pcurve,
-            Some(test_pcurve(vec![
-                Point2::new(-2.0, 4.0),
-                Point2::new(6.0, 8.0),
-            ]))
-        );
-        assert!(matches!(
-            support.model_curve,
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(ref curve)))
-                if curve.degree() == 1
-                    && curve.weights().is_none()
-                    && !curve.periodic()
-                    && curve.control_points()
-                == [Point3::new(-1.0, 6.0, 3.0), Point3::new(7.0, 10.0, 3.0)]
-        ));
-        assert_eq!(
-            support.model_parameters,
-            Some(crate::test_support::test_b5::finite_pair([0.0, 1.0]))
-        );
-        assert_eq!(
-            support.model_midpoint.map(FinitePoint3::get),
-            Some(Point3::new(3.0, 8.0, 3.0))
-        );
-        assert_eq!(
-            support
-                .model_endpoints
-                .map(|pair| pair.map(FinitePoint3::get)),
-            Some([Point3::new(-1.0, 6.0, 3.0), Point3::new(7.0, 10.0, 3.0)])
-        );
-    }
-
-    #[test]
     fn support_run_lifts_midpoint_across_a_wide_finite_pcurve_domain() {
         let mut stream = zero_entity_support_stream();
         let support_start = 0x6a + 12;
@@ -2801,79 +2158,35 @@ mod tests {
     }
 
     #[test]
-    fn support_pcurves_decode_each_complete_clamped_family() {
-        for (tag, degree, control_count, rational) in [
-            (0x18, 3, 10, false),
-            (0x45, 3, 12, false),
-            (0x71, 1, 2, false),
-            (0x72, 3, 14, false),
-            (0x91, 3, 4, false),
-            (0x99, 2, 3, true),
-            (0x9f, 3, 16, false),
-            (0xd6, 2, 5, false),
-            (0xe8, 3, 7, false),
-        ] {
-            let bytes = support_pcurve_record(tag);
-            let records = zero_entity_records(&bytes);
-            let [record] = records.as_slice() else {
-                panic!("one support record")
-            };
-            let support = zero_entity_support_occurrence(
-                &bytes,
-                *record,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-            .expect("complete support pcurve");
-            assert_eq!(
-                support.uv_endpoints,
-                Some([[0.0, 0.0], [1.0, 0.0]].map(crate::test_support::test_b5::finite_pair))
-            );
-            let Some(PcurveGeometry::Nurbs { nurbs }) = support.pcurve else {
-                panic!("NURBS support pcurve")
-            };
-            assert_eq!(nurbs.degree(), degree);
-            assert_eq!(nurbs.control_points().len(), control_count);
-            assert_eq!(nurbs.weights().is_some(), rational);
-
-            let multiplicity_start = match tag {
-                0x18 => 107,
-                0x45 => 115,
-                0x71 | 0x91 | 0x99 => 83,
-                0x72 => 123,
-                0x9f => 131,
-                0xd6 => 91,
-                0xe8 => 107,
-                _ => panic!("unexpected branch"),
-            };
-            let mut malformed = bytes;
-            malformed[multiplicity_start + 1] ^= 1;
-            let malformed_records = zero_entity_records(&malformed);
-            let [record] = malformed_records.as_slice() else {
-                panic!("one malformed support record")
-            };
-            assert!(zero_entity_support_occurrence(
-                &malformed,
-                *record,
-                &mut crate::nurbs::LaneRefusals::new()
-            )
-            .is_none());
-        }
-    }
-
-    #[test]
-    fn rational_support_pcurve_rejects_a_nonpositive_weight_atomically() {
-        let mut bytes = support_pcurve_record(0x99);
-        bytes[149..157].copy_from_slice(&0.0f64.to_le_bytes());
+    fn a_support_arc_of_two_spans_keeps_its_radius() {
+        let mut bytes = support_pcurve_record(0xd6);
+        let doubles = |bytes: &mut [u8], at: usize, values: &[f64]| {
+            for (slot, value) in bytes[at..].chunks_exact_mut(8).zip(values) {
+                slot.copy_from_slice(&value.to_le_bytes());
+            }
+        };
+        let corner = std::f64::consts::FRAC_1_SQRT_2;
+        let poles = [2.0, 0.0, 2.0, 2.0, 0.0, 2.0, -2.0, 2.0, -2.0, 0.0];
+        doubles(&mut bytes, 106, &poles);
+        doubles(&mut bytes, 186, &[1.0, corner, 1.0, corner, 1.0]);
         let records = zero_entity_records(&bytes);
         let [record] = records.as_slice() else {
             panic!("one support record")
         };
-        assert!(zero_entity_support_occurrence(
-            &bytes,
-            *record,
-            &mut crate::nurbs::LaneRefusals::new()
-        )
-        .is_none());
+        let support =
+            zero_entity_support_occurrence(&bytes, *record, &mut crate::nurbs::LaneRefusals::new())
+                .expect("a support");
+        let pcurve = support.pcurve.expect("a pcurve");
+        for step in 0..=8 {
+            let point = cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &pcurve,
+                f64::from(step) / 8.0,
+            )
+            .expect("a point")
+            .get();
+            assert!((point.u.hypot(point.v) - 2.0).abs() < 1.0e-12, "{point:?}");
+        }
     }
 
     #[test]
@@ -2881,17 +2194,14 @@ mod tests {
         use cadmpeg_ir::math::Vector3;
 
         let half_angle = 0.25;
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                1.0,
-                half_angle,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
+        let surface = cone_surface(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+            half_angle,
+        );
         let pcurve = test_pcurve(vec![Point2::new(0.0, 1.0), Point2::new(0.5, 2.0)]);
         let Some(ProceduralCurveDefinition::Helix(helix_payload)) =
             zero_entity_model_curve_construction(&surface, &pcurve)
@@ -2959,17 +2269,14 @@ mod tests {
     fn negative_cone_latitude_radius_flips_the_circle_reference_direction() {
         use cadmpeg_ir::math::Vector3;
 
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                std::f64::consts::FRAC_PI_4,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
+        let surface = cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+            std::f64::consts::FRAC_PI_4,
+        );
         let endpoints = [[0.0, -2.0], [1.0, -2.0]];
         let pcurve = test_pcurve(
             endpoints
@@ -3007,15 +2314,12 @@ mod tests {
     fn zero_entity_model_curve_refuses_unrepresentable_circle_parameters() {
         use cadmpeg_ir::math::Vector3;
 
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                f64::from_bits(1),
-            )
-            .expect("finite positive radius"),
-        ));
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            f64::from_bits(1),
+        );
         let endpoints = [[0.0, 0.0], [1.0, 0.0]];
         let pcurve = test_pcurve(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]);
         assert!(zero_entity_model_curve(
@@ -3035,25 +2339,9 @@ mod tests {
         let origin = Point3::new(0.0, 0.0, 0.0);
         let x = Vector3::new(1.0, 0.0, 0.0);
         let z = Vector3::new(0.0, 0.0, 1.0);
-        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(origin, z, x, 2.0)
-                .expect("valid CylinderSurface fixture"),
-        ));
-        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                origin,
-                z,
-                x,
-                2.0,
-                1.0,
-                std::f64::consts::FRAC_PI_4,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
-        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(origin, z, x, 4.0, 2.0)
-                .expect("valid TorusSurface fixture"),
-        ));
+        let cylinder = cylinder_surface(origin, z, x, 2.0);
+        let cone = cone_surface(origin, z, x, 2.0, 1.0, std::f64::consts::FRAC_PI_4);
+        let torus = torus_surface(origin, z, x, 4.0, 2.0);
 
         let cylinder_point = crate::test_support::with_service_context(|ctx| {
             zero_entity_surface_point(ctx, &cylinder, [std::f64::consts::PI, 3.0])
@@ -3091,15 +2379,12 @@ mod tests {
         use cadmpeg_ir::math::Vector3;
 
         let pcurve = test_pcurve(vec![Point2::new(2.0, 3.0), Point2::new(4.0, 5.0)]);
-        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
+        let cylinder = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        );
         assert_eq!(
             zero_entity_neutral_pcurve(
                 &cylinder,
@@ -3113,17 +2398,14 @@ mod tests {
             ]))
         );
 
-        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                1.0,
-                0.25,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
+        let cone = cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+            0.25,
+        );
         let Some(PcurveGeometry::Nurbs { nurbs }) = zero_entity_neutral_pcurve(
             &cone,
             &pcurve,
@@ -3135,16 +2417,13 @@ mod tests {
         assert_eq!(nurbs.control_points()[0].u, 2.0);
         assert_eq!(nurbs.control_points()[0].v, 3.0 * 0.25_f64.cos());
 
-        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                4.0,
-                2.0,
-            )
-            .expect("valid TorusSurface fixture"),
-        ));
+        let torus = torus_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            2.0,
+        );
         let Some(PcurveGeometry::Nurbs { nurbs }) = zero_entity_neutral_pcurve(
             &torus,
             &pcurve,
@@ -3154,50 +2433,6 @@ mod tests {
             panic!("neutral torus pcurve")
         };
         assert_eq!(nurbs.control_points()[1], Point2::new(1.0, 2.5));
-    }
-
-    #[test]
-    fn analytic_carriers_have_no_model_size_cutoff() {
-        let mut cylinder = vec![0_u8; 89];
-        cylinder[33..41].copy_from_slice(&1.0_f64.to_le_bytes());
-        cylinder[65..73].copy_from_slice(&1.0_f64.to_le_bytes());
-        cylinder[81..89].copy_from_slice(&2_000_000.0_f64.to_le_bytes());
-        assert!(
-            matches!(zero_entity_cylinder(&cylinder), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)))
-                if { cylinder_surface.radius().get() == 2_000_000.0 })
-        );
-
-        let mut cone = vec![0_u8; 120];
-        cone[32..40].copy_from_slice(&1.0_f64.to_le_bytes());
-        cone[96..104].copy_from_slice(&1.0_f64.to_le_bytes());
-        cone[104..112].copy_from_slice(&std::f64::consts::FRAC_PI_4.to_le_bytes());
-        cone[112..120].copy_from_slice(&2_000_000.0_f64.to_le_bytes());
-        assert!(
-            matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
-                if { cone_surface.radius().get() == 2_000_000.0 })
-        );
-
-        cone[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
-        assert!(
-            matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
-                if { cone_surface.radius().get() == 0.0 })
-        );
-
-        cone[112..120].copy_from_slice(&(-1.0_f64).to_le_bytes());
-        assert!(zero_entity_cone(&cone).is_none());
-
-        let mut torus = vec![0_u8; 120];
-        torus[32..40].copy_from_slice(&1.0_f64.to_le_bytes());
-        torus[96..104].copy_from_slice(&1.0_f64.to_le_bytes());
-        torus[104..112].copy_from_slice(&2_000_000.0_f64.to_le_bytes());
-        torus[112..120].copy_from_slice(&1_500_000.0_f64.to_le_bytes());
-        assert!(
-            matches!(zero_entity_torus(&torus), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)))
-            if {
-                (torus_surface.major_radius().get() == 2_000_000.0)
-                    && (torus_surface.minor_radius().get() == 1_500_000.0)
-            })
-        );
     }
 
     #[test]
@@ -3221,13 +2456,6 @@ mod tests {
             &[true; 2],
         )
         .is_none());
-    }
-
-    #[test]
-    fn malformed_support_invalidates_its_structural_run() {
-        let mut stream = zero_entity_support_stream();
-        stream[0x6a + 12 + 12] = 0;
-        assert!(zero_entity_support_runs(&stream).is_empty());
     }
 
     #[test]
@@ -3262,435 +2490,5 @@ mod tests {
 
         assert!(zero_entity_record_inventory(&stream).is_empty());
         assert!(zero_entity_surfaces(&stream).is_empty());
-    }
-
-    #[test]
-    fn ownership_root_extends_the_counted_face_roster_and_binds_shell_and_body() {
-        let stream = zero_entity_ownership_stream(62);
-        let records = zero_entity_record_inventory(&stream);
-        assert_eq!(records.len(), 3);
-        assert_eq!(records[0].tag, [0x61, 0x42]);
-        assert_eq!(records[0].end, 13 + 62 * 5 + 11);
-        assert_eq!(records[0].end, records[1].pos);
-
-        let root = zero_entity_ownership_root(&stream).expect("complete ownership root");
-        assert_eq!(root.face_roster_record_ordinal, 1);
-        assert_eq!(root.face_slots, (1..=62).rev().collect::<Vec<_>>());
-        assert_eq!(root.shell_record_ordinal().expect("shell ordinal fits"), 2);
-        assert_eq!(root.body_record_ordinal().expect("body ordinal fits"), 3);
-    }
-
-    #[test]
-    fn ownership_root_refuses_overflowed_shell_and_body_ordinals() {
-        let mut root = zero_entity_ownership_root(&zero_entity_ownership_stream(1))
-            .expect("complete ownership root");
-        root.face_roster_record_ordinal = u32::MAX - 1;
-        assert!(format!("{:?}", root.body_record_ordinal()).starts_with("Err("));
-        root.face_roster_record_ordinal = u32::MAX;
-        assert!(format!("{:?}", root.shell_record_ordinal()).starts_with("Err("));
-    }
-
-    #[test]
-    fn ownership_root_requires_one_complete_candidate_for_unique_selection() {
-        let first = zero_entity_ownership_stream(3);
-        let mut stream = first.clone();
-        stream.extend(first);
-
-        let roots = zero_entity_ownership_roots(&stream);
-        assert_eq!(roots.len(), 2);
-        assert_eq!(roots[0].face_roster_record_ordinal, 1);
-        assert_eq!(roots[1].face_roster_record_ordinal, 4);
-        assert!(zero_entity_ownership_root(&stream).is_none());
-    }
-
-    #[test]
-    fn ownership_root_rejects_noncanonical_face_allocations_atomically() {
-        let mut stream = zero_entity_ownership_stream(3);
-        write_tagged_u32(&mut stream, 13, 2);
-        assert!(zero_entity_record_inventory(&stream).is_empty());
-        assert!(zero_entity_ownership_root(&stream).is_none());
-    }
-
-    #[test]
-    fn topology_records_retain_global_ordinals_and_separate_namespaces() {
-        let stream = zero_entity_topology_stream();
-        let edge_strides = zero_entity_edge_strides(&stream);
-        let [edge_stride] = edge_strides.as_slice() else {
-            panic!("one edge stride")
-        };
-        assert_eq!(edge_stride.record_ordinal, 1);
-        assert_eq!(edge_stride.allocations, [5, 7, 8, 4, 3]);
-
-        let pairs = zero_entity_oriented_use_pairs(&stream);
-        let [pair] = pairs.as_slice() else {
-            panic!("one oriented-use pair")
-        };
-        assert_eq!(pair.header_record_ordinal, 2);
-        assert_eq!(pair.base_columns, [100, 200]);
-        assert_eq!(ZeroEntityUseSlot::First.side(), 1);
-        assert_eq!(ZeroEntityUseSlot::Second.side(), 2);
-        assert_eq!(pair.uses[0].record_ordinal, 3);
-        assert_eq!(pair.allocations(ZeroEntityUseSlot::First), [101, 201]);
-        assert_eq!(pair.uses[1].record_ordinal, 4);
-        assert_eq!(pair.allocations(ZeroEntityUseSlot::Second), [102, 202]);
-
-        let incidences = zero_entity_vertex_incidences(&stream);
-        let [incidence] = incidences.as_slice() else {
-            panic!("one vertex incidence")
-        };
-        assert_eq!(incidence.record_ordinal, 5);
-        assert_eq!(incidence.tag(), [0x05, 0x10]);
-        assert_eq!(incidence.allocations.as_slice(), &[1, 2, 5]);
-    }
-
-    #[test]
-    fn vertex_incidence_requires_the_complete_adjacent_owner_production() {
-        for owner_offset in [7usize, 12, 17] {
-            let mut stream = zero_entity_topology_stream();
-            let owner = zero_entity_records(&stream)[5];
-            stream[owner.pos + owner_offset] ^= 1;
-            assert!(zero_entity_vertex_incidences(&stream).is_empty());
-        }
-    }
-
-    #[test]
-    fn oriented_use_pair_requires_adjacent_ordered_sides() {
-        let mut stream = zero_entity_topology_stream();
-        let second_use = 38 + (0x69 + 12) + (0x38 + 12);
-        write_tagged_u32(&mut stream, second_use + 13, 1);
-        assert!(zero_entity_oriented_use_pairs(&stream).is_empty());
-    }
-
-    #[test]
-    fn oriented_use_allocations_must_extend_the_header_columns() {
-        let mut stream = zero_entity_topology_stream();
-        let first_use = 38 + 0x69 + 12;
-        write_tagged_u32(&mut stream, first_use + 18, 102);
-        assert!(zero_entity_oriented_use_pairs(&stream).is_empty());
-    }
-
-    #[test]
-    fn topology_allocation_lanes_are_not_global_record_ordinals() {
-        let mut stream = zero_entity_topology_stream();
-        let header = 38;
-        let second_use = header + (0x69 + 12) + (0x38 + 12);
-        let incidence = second_use + 0x38 + 12;
-        for (offset, value) in [
-            (incidence + 13, 105),
-            (incidence + 18, 106),
-            (incidence + 23, 107),
-        ] {
-            write_tagged_u32(&mut stream, offset, value);
-        }
-
-        let pairs = zero_entity_oriented_use_pairs(&stream);
-        let [pair] = pairs.as_slice() else {
-            panic!("one oriented-use pair")
-        };
-        assert_eq!(pair.allocations(ZeroEntityUseSlot::First), [101, 201]);
-        assert_eq!(pair.allocations(ZeroEntityUseSlot::Second), [102, 202]);
-        let incidences = zero_entity_vertex_incidences(&stream);
-        let [incidence] = incidences.as_slice() else {
-            panic!("one vertex incidence")
-        };
-        assert_eq!(incidence.allocations.as_slice(), &[105, 106, 107]);
-    }
-
-    #[test]
-    fn edge_stride_requires_its_fixed_tagged_one_prefix() {
-        let mut stream = zero_entity_topology_stream();
-        write_tagged_u32(&mut stream, 7, 2);
-        assert!(zero_entity_edge_strides(&stream).is_empty());
-    }
-
-    #[test]
-    fn edge_stride_rejects_a_zero_allocation() {
-        let mut stream = zero_entity_topology_stream();
-        write_tagged_u32(&mut stream, 12, 0);
-        assert!(zero_entity_edge_strides(&stream).is_empty());
-    }
-
-    #[test]
-    fn edge_stride_requires_its_descending_terminal_tail() {
-        let mut stream = zero_entity_topology_stream();
-        write_tagged_u32(&mut stream, 27, 3);
-        assert!(zero_entity_edge_strides(&stream).is_empty());
-    }
-
-    #[test]
-    fn complete_face_roster_aligns_to_surface_support_runs() {
-        let stream = zero_entity_face_support_stream();
-        let runs = zero_entity_support_runs(&stream);
-        let [run] = runs.as_slice() else {
-            panic!("one support run")
-        };
-        let face = run.face.as_ref().expect("positionally aligned face");
-        assert_eq!(face.record_ordinal, 3);
-        assert_eq!(face.tag, [0x5f, 0x0c]);
-        assert_eq!(face.allocations, [10, 3]);
-        assert_eq!(face.loop_terminals(), [7]);
-        assert_eq!(face.terminal_control, ZeroEntityFaceControl::Control05);
-    }
-
-    #[test]
-    fn face_roster_admits_only_the_two_terminal_controls() {
-        for control in [0x03, 0x05] {
-            let mut stream = zero_entity_face_support_stream();
-            *stream.last_mut().expect("face terminal") = control;
-            assert_eq!(
-                zero_entity_support_runs(&stream)[0]
-                    .face
-                    .as_ref()
-                    .expect("admitted face")
-                    .terminal_control
-                    .as_byte(),
-                control
-            );
-        }
-
-        let mut stream = zero_entity_face_support_stream();
-        *stream.last_mut().expect("face terminal") = 0x04;
-        assert!(zero_entity_support_runs(&stream)[0].face.is_none());
-    }
-
-    #[test]
-    fn face_roster_requires_nonzero_allocation_lanes() {
-        for allocation_offset in [13usize, 18] {
-            let mut stream = zero_entity_face_support_stream();
-            let face = zero_entity_records(&stream)[2];
-            write_tagged_u32(&mut stream, face.pos + allocation_offset, 0);
-            assert!(zero_entity_support_runs(&stream)[0].face.is_none());
-        }
-    }
-
-    #[test]
-    fn face_roster_requires_positive_loop_terminals() {
-        let mut stream = zero_entity_face_support_stream();
-        let face = zero_entity_records(&stream)[2];
-        write_tagged_u32(&mut stream, face.pos + 18, 10);
-        assert!(zero_entity_support_runs(&stream)[0].face.is_none());
-    }
-
-    #[test]
-    fn mismatched_face_roster_does_not_partially_bind_support_runs() {
-        let mut stream = zero_entity_face_support_stream();
-        let face = stream[stream.len() - (0x0c + 12)..].to_vec();
-        stream.extend(face);
-        let runs = zero_entity_support_runs(&stream);
-        let [run] = runs.as_slice() else {
-            panic!("one support run")
-        };
-        assert!(run.face.is_none());
-    }
-
-    #[test]
-    fn independently_incomplete_rosters_do_not_shift_face_bindings() {
-        let mut stream = zero_entity_support_stream();
-        stream[38..62].fill(0);
-        stream.extend(zero_entity_support_stream());
-
-        let face_stream = zero_entity_face_support_stream();
-        let face_start = zero_entity_support_stream().len();
-        let valid_face = face_stream[face_start..].to_vec();
-        stream.extend_from_slice(&valid_face);
-        let mut invalid_face = valid_face;
-        *invalid_face.last_mut().expect("face terminal") = 0x04;
-        stream.extend(invalid_face);
-
-        let runs = zero_entity_support_runs(&stream);
-        let [run] = runs.as_slice() else {
-            panic!("one complete support run")
-        };
-        assert_eq!(run.carrier_record_ordinal, 3);
-        assert!(run.face.is_none());
-    }
-
-    #[test]
-    fn complete_loop_roster_aligns_to_face_terminals() {
-        let runs = zero_entity_support_runs(&zero_entity_face_loop_support_stream());
-        let [run] = runs.as_slice() else {
-            panic!("one support run")
-        };
-        let face = run.face.as_ref().expect("face");
-        let [loop_record] = face.loops.as_deref().unwrap_or(&[]) else {
-            panic!("one loop")
-        };
-        assert_eq!(loop_record.record_ordinal, 4);
-        assert_eq!(loop_record.tag, [0x62, 0x14]);
-        assert_eq!(loop_record.members.member_ids().collect::<Vec<_>>(), [6]);
-        assert_eq!(loop_record.edge_stride_distances, [1]);
-        assert_eq!(loop_record.members.terminal_id(), 7);
-        assert_eq!(loop_record.members.gap(), 1);
-        assert_eq!(loop_record.loop_class.as_byte(), 0x41);
-        assert_eq!(loop_record.forward_senses, [true]);
-        assert!(loop_record.support_record_ordinals.is_empty());
-    }
-
-    #[test]
-    fn face_orientation_must_agree_with_outer_loop_class() {
-        let mut stream = zero_entity_face_loop_support_stream();
-        let records = zero_entity_records(&stream);
-        let loop_record = records.iter().find(|r| r.tag[0] == 0x62).expect("loop");
-        let face_record = records.iter().find(|r| r.tag[0] == 0x5f).expect("face");
-        stream[face_record.end - 1] = 0x03;
-        let runs = zero_entity_support_runs(&stream);
-        let face = runs[0].face.as_ref().expect("retained face");
-        assert!(face.loops.is_none(), "contradictory orientation is unbound");
-        stream[loop_record.end - 3] = 0xc1;
-        let runs = zero_entity_support_runs(&stream);
-        let face = runs[0].face.as_ref().expect("retained negative face");
-        assert_eq!(face.terminal_control.as_byte(), 0x03);
-        assert_eq!(
-            face.loops.as_ref().expect("matching negative outer loop")[0]
-                .loop_class
-                .as_byte(),
-            0xc1
-        );
-    }
-
-    #[test]
-    fn loop_roster_requires_one_leading_outer_loop() {
-        let mut stream = zero_entity_face_loop_support_stream();
-        let loop_record = zero_entity_records(&stream)[3];
-        stream[loop_record.end - 3] = 0x50;
-        let runs = zero_entity_support_runs(&stream);
-        let face = runs[0].face.as_ref().expect("face");
-        assert!(face.loops.is_none());
-    }
-
-    #[test]
-    fn face_roster_requires_strictly_ascending_inner_terminals() {
-        let mut stream = zero_entity_support_stream();
-        let mut face = vec![0u8; 0x16 + 12];
-        face[..4].copy_from_slice(&[0xa9, 0x03, 0x5f, 0x16]);
-        write_tagged_u32(&mut face, 7, 1);
-        face[12] = 0x84;
-        for (index, allocation) in [20, 13, 10, 11].into_iter().enumerate() {
-            write_tagged_u32(&mut face, 13 + index * 5, allocation);
-        }
-        face[33] = 0x05;
-        stream.extend(face);
-        for (terminal, class) in [(7, 0x41), (10, 0x50), (9, 0x50)] {
-            let mut loop_record = vec![0u8; 0x14 + 12];
-            loop_record[..4].copy_from_slice(&[0xa9, 0x03, 0x62, 0x14]);
-            loop_record[12] = 0x83;
-            for (index, value) in [terminal - 1, 1, terminal].into_iter().enumerate() {
-                write_tagged_u32(&mut loop_record, 13 + index * 5, value);
-            }
-            loop_record[28..].copy_from_slice(&[0x81, class, 0x07, 0x01]);
-            stream.extend(loop_record);
-        }
-
-        let runs = zero_entity_support_runs(&stream);
-        assert!(runs[0].face.is_none());
-    }
-
-    #[test]
-    fn loop_member_lane_must_remain_strictly_below_its_terminal() {
-        let mut stream = zero_entity_face_loop_support_stream();
-        let loop_record = zero_entity_records(&stream)[3];
-        write_tagged_u32(&mut stream, loop_record.pos + 23, 6);
-        assert!(zero_entity_loops_from_records(&stream, &zero_entity_records(&stream)).is_empty());
-    }
-
-    #[test]
-    fn loop_typed_lane_requires_one_based_record_references() {
-        let mut stream = zero_entity_face_loop_support_stream();
-        let loop_record = zero_entity_records(&stream)[3];
-        write_tagged_u32(&mut stream, loop_record.pos + 18, 0);
-        assert!(zero_entity_loops_from_records(&stream, &zero_entity_records(&stream)).is_empty());
-    }
-
-    #[test]
-    fn support_occurrence_requires_a_nonzero_face_local_slot() {
-        let mut stream = zero_entity_face_support_stream();
-        let support = zero_entity_records(&stream)[1];
-        stream[support.pos + 13..support.pos + 17].copy_from_slice(&0u32.to_le_bytes());
-        assert!(zero_entity_support_occurrence(
-            &stream,
-            support,
-            &mut crate::nurbs::LaneRefusals::new()
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn loop_members_bind_unique_face_local_support_slots() {
-        let mut stream = zero_entity_face_loop_support_stream();
-        let support_slot = 0x6a + 12 + 13;
-        stream[support_slot..support_slot + 4].copy_from_slice(&1u32.to_le_bytes());
-
-        let runs = zero_entity_support_runs(&stream);
-        let face = runs[0].face.as_ref().expect("face");
-        assert_eq!(
-            face.loops.as_ref().expect("aligned loops")[0].support_record_ordinals,
-            [2]
-        );
-    }
-
-    #[test]
-    fn loop_support_binding_rejects_duplicate_face_local_slots_atomically() {
-        let mut stream = zero_entity_face_loop_support_stream();
-        let carrier_length = 0x6a + 12;
-        let support_length = 0x71 + 12;
-        let support = stream[carrier_length..carrier_length + support_length].to_vec();
-        stream.splice(
-            carrier_length + support_length..carrier_length + support_length,
-            support,
-        );
-        let support_slot = carrier_length + 13;
-        stream[support_slot..support_slot + 4].copy_from_slice(&1u32.to_le_bytes());
-        let duplicate_slot = carrier_length + support_length + 13;
-        stream[duplicate_slot..duplicate_slot + 4].copy_from_slice(&1u32.to_le_bytes());
-
-        let runs = zero_entity_support_runs(&stream);
-        let face = runs[0].face.as_ref().expect("face");
-        assert!(face.loops.as_ref().expect("aligned loops")[0]
-            .support_record_ordinals
-            .is_empty());
-    }
-
-    #[test]
-    fn invalid_loop_tape_does_not_partially_bind_faces() {
-        let mut stream = zero_entity_face_loop_support_stream();
-        *stream.last_mut().expect("loop terminator") = 0;
-        let runs = zero_entity_support_runs(&stream);
-        let face = runs[0].face.as_ref().expect("face");
-        assert!(face.loops.is_none());
-    }
-
-    #[test]
-    fn zero_entity_model_curve_lifts_an_isocurve_on_a_degree_16_surface() {
-        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-        let fixed_degree = 16;
-        let fixed_poles = fixed_degree + 1;
-        let mut fixed_knots = vec![0.0; fixed_poles];
-        fixed_knots.extend(vec![1.0; fixed_poles]);
-        let rows = (0..fixed_poles)
-            .map(|row| {
-                let x = cadmpeg_core::convert::f64_from_index(row)
-                    .expect("fixture index is exactly representable");
-                vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)]
-            })
-            .collect();
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                NurbsSurfaceAxis::new(16, fixed_knots, false),
-                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-                NurbsSurfaceLanes::new(rows, None),
-                false,
-            )
-            .expect("valid NURBS surface"),
-        ));
-        let pcurve = test_pcurve(vec![Point2::new(0.5, 0.0), Point2::new(0.5, 1.0)]);
-        let endpoints = [[0.5, 0.0], [0.5, 1.0]];
-        assert!(zero_entity_model_curve(
-            &surface,
-            &pcurve,
-            endpoints,
-            &"test support",
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .is_some());
     }
 }

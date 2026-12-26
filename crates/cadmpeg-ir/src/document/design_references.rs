@@ -11,12 +11,6 @@ use crate::products::RepresentationContent;
 use crate::references::InstanceTarget;
 use crate::schema::ArenaRecord;
 
-/// Each model arena with the ids of its records that reference the design
-/// class: an instance target's or a tessellation's state, a declared
-/// measure of a state, a PMI target that names a feature, a solver target
-/// that names a joint feature, an attribute on a configuration, a feature, a
-/// sketch, or a parameter, an attribute's parameter value or expression, or a
-/// representation's features.
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
     let arenas: [(&str, Vec<&str>); 13] = [
         (
@@ -109,7 +103,6 @@ pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
         .collect()
 }
 
-/// The ids of the `records` for which `reads` holds.
 fn reading<T: ArenaRecord>(records: &[T], reads: impl Fn(&T) -> bool) -> Vec<&str> {
     records
         .iter()
@@ -118,13 +111,10 @@ fn reading<T: ArenaRecord>(records: &[T], reads: impl Fn(&T) -> bool) -> Vec<&st
         .collect()
 }
 
-/// Whether a solver target states a design state or names a joint feature.
 fn solver_target_reads_design(target: &InstanceTarget<SolverTarget>) -> bool {
     target.reads_design() || matches!(target.entity, SolverTarget::Joint { .. })
 }
 
-/// Whether an attribute targets a design record or a state, or holds a
-/// parameter value.
 fn attribute_reads_design(attribute: &SourceAttribute) -> bool {
     attribute.target.reads_design()
         || matches!(
@@ -159,6 +149,7 @@ fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
         },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
+        | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => false,
     }
 }
@@ -167,11 +158,8 @@ fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
 /// record (§2.1).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fate {
-    /// The record references no design record.
     Untouched,
-    /// The record is kept without its references into the design class.
     Kept,
-    /// The record is left out: its own target is a design record.
     LeftOut,
 }
 
@@ -303,7 +291,6 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     (kept, left_out)
 }
 
-/// The fate of each of `records` under `leave`, with its id.
 fn fates<T: ArenaRecord>(
     records: &mut [T],
     mut leave: impl FnMut(&mut T) -> Fate,
@@ -325,8 +312,6 @@ const fn kept_if(changed: bool) -> Fate {
     }
 }
 
-/// States `target` without its state and without the configurations of
-/// this document in its path, and returns whether it held one.
 fn target<E>(target: &mut InstanceTarget<E>) -> bool {
     let mut changed = target.state.take().is_some();
     for step in target.path.iter_mut().flat_map(|path| path.0.iter_mut()) {
@@ -347,8 +332,6 @@ fn targets<E>(listed: &mut [InstanceTarget<E>]) -> bool {
         .fold(false, |changed, listed| target(listed) | changed)
 }
 
-/// An attribute on a design record is left out; another loses its state and
-/// its parameter values, each stated as no value at its position.
 fn attribute(attribute: &mut SourceAttribute) -> Fate {
     if matches!(
         attribute.target.entity,
@@ -418,6 +401,7 @@ fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
         },
         PmiDefinition::Datum { .. }
         | PmiDefinition::DatumSystem { .. }
+        | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => (false, false),
     }
 }

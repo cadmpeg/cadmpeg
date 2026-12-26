@@ -13,7 +13,6 @@ use std::ops::Range;
 pub struct RealBits(u64);
 
 impl RealBits {
-    /// The bit pattern.
     #[must_use]
     pub(crate) fn to_bits(self) -> u64 {
         self.0
@@ -167,6 +166,65 @@ pub(super) struct StatusInstance {
     pub(super) fields: Vec<Range<usize>>,
 }
 
+#[inline]
+fn skip_field_values(kind: DataType, count: usize, view: &mut View<'_>) -> Option<()> {
+    if count == 0 {
+        return Some(());
+    }
+    match kind {
+        DataType::Byte | DataType::Char => {
+            view.take(count)?;
+            Some(())
+        }
+        DataType::Short | DataType::Word => {
+            view.take(count.checked_mul(2)?)?;
+            Some(())
+        }
+        DataType::Integer => {
+            view.take(count.checked_mul(4)?)?;
+            Some(())
+        }
+        DataType::Real => {
+            view.take(count.checked_mul(8)?)?;
+            Some(())
+        }
+        DataType::Interval => {
+            view.take(count.checked_mul(16)?)?;
+            Some(())
+        }
+        DataType::Vector => {
+            view.take(count.checked_mul(24)?)?;
+            Some(())
+        }
+        DataType::Box => {
+            view.take(count.checked_mul(48)?)?;
+            Some(())
+        }
+        DataType::Hvec => {
+            view.take(count.checked_mul(88)?)?;
+            Some(())
+        }
+        DataType::Logical => {
+            let bytes = view.take(count)?;
+            if bytes.iter().any(|&b| b > 1) {
+                return None;
+            }
+            Some(())
+        }
+        DataType::Pointer => {
+            for _ in 0..count {
+                let target = positive(view)?.checked_add(1)?;
+                NonZeroU32::new(target)?;
+                if view.u8()? > 1 {
+                    return None;
+                }
+            }
+            Some(())
+        }
+        DataType::Unestablished(_) => None,
+    }
+}
+
 pub(super) fn read_status_instance(
     view: &mut View<'_>,
     plan: &SchemaPlan,
@@ -178,7 +236,7 @@ pub(super) fn read_status_instance(
     };
     let identity_at = view.position();
     let xmt = NonNullXmt::try_from(positive(view)?.checked_add(1)?).ok()?;
-    let mut fields = Vec::new();
+    let mut fields = Vec::with_capacity(plan.fields.len());
     for field in &plan.fields {
         let start = view.position();
         let count = if !field.transmit {
@@ -191,9 +249,7 @@ pub(super) fn read_status_instance(
         let count = usize::try_from(count)
             .ok()
             .filter(|count| *count <= view.remaining())?;
-        for _ in 0..count {
-            FieldValue::read(field.data_type, view)?;
-        }
+        skip_field_values(field.data_type, count, view)?;
         fields.push(start..view.position());
     }
     Some(StatusInstance {

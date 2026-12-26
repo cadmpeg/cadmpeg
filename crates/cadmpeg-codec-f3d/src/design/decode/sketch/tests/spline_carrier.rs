@@ -4,7 +4,7 @@ use super::placement::{
     legacy_sketch_nurbs_payload, push_typed_member_reference, tested_decode_carried_sketch_nurbs,
     typed_reference_run_sketch_nurbs_payload,
 };
-use crate::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 
 /// `payload` in the layout without the u32 after the fit tolerance at
 /// `fit_tolerance_at`.
@@ -63,27 +63,95 @@ fn a_sketch_nurbs_with_other_bytes_in_its_fixed_members_does_not_read() {
 #[test]
 fn a_sketch_nurbs_reads_each_of_its_last_three_references_as_null() {
     let payload = legacy_sketch_nurbs_payload();
-    let references = 133 + 55;
-    for null in 0..3 {
+    // The settled forms have no null reference, or a null third and fourth.
+    for (null, settled) in [
+        (vec![], true),
+        (vec![2, 1], true),
+        (vec![0], false),
+        (vec![1], false),
+        (vec![2], false),
+        (vec![2, 1, 0], false),
+    ] {
         let mut payload = payload.clone();
-        let at = references + null * 11;
-        payload.splice(at..at + 11, [0]);
-        assert!(
-            tested_decode_carried_sketch_nurbs(&payload, 0)
-                .transpose()
-                .expect("valid source scaling")
-                .is_some(),
-            "{null}"
-        );
+        for reference in &null {
+            let at = 133 + 55 + reference * 11;
+            payload.splice(at..at + 11, [0]);
+        }
+        assert!(read(&payload).is_some(), "{null:?}");
+        assert_eq!(identity(&payload, 4).1, !settled, "{null:?}");
     }
     for reference in [27, 55, 66, 77] {
         let mut payload = payload.clone();
         payload[133 + reference + 1..133 + reference + 5].fill(0);
         assert!(read(&payload).is_some(), "{reference}");
+        assert!(!identity(&payload, 4).1, "{reference}");
     }
     let mut payload = payload;
     payload.splice(133 + 27..133 + 38, [0]);
-    assert!(tested_decode_carried_sketch_nurbs(&payload, 0).is_none());
+    assert!(read(&payload).is_none());
+}
+
+/// `payload` with the record head and the carrier class tag of the plain form,
+/// which the table of [`meta`] holds.
+fn in_the_test_table(mut payload: Vec<u8>) -> Vec<u8> {
+    let plain = legacy_sketch_nurbs_payload();
+    payload[..133].copy_from_slice(&plain[..133]);
+    payload[133 + 12..133 + 15].copy_from_slice(&plain[133 + 12..133 + 15]);
+    payload
+}
+
+#[test]
+fn a_typed_sketch_nurbs_with_a_null_third_and_fourth_reference_is_settled() {
+    let payload = in_the_test_table(typed_reference_run_sketch_nurbs_payload());
+    let (third, fourth) = (133 + 95 + 51, 133 + 95 + 2 * 51);
+    for (null, settled) in [
+        (&[][..], true),
+        (&[fourth, third], true),
+        (&[third], false),
+        (&[fourth], false),
+    ] {
+        let mut payload = payload.clone();
+        for &at in null {
+            assert_eq!(payload[at], 1);
+            payload.splice(at..at + 51, [0]);
+        }
+        assert!(read(&payload).is_some(), "{null:?}");
+        assert_eq!(identity(&payload, 4).1, !settled, "{null:?}");
+    }
+}
+
+#[test]
+fn a_sketch_nurbs_reads_either_byte_before_its_second_reference_without_a_report() {
+    for (payload, at) in [
+        (legacy_sketch_nurbs_payload(), 133 + 54),
+        (typed_reference_run_sketch_nurbs_payload(), 133 + 94),
+    ] {
+        for state in [0, 1] {
+            let mut payload = in_the_test_table(payload.clone());
+            payload[at] = state;
+            let (curve, reported) = identity(&payload, 4);
+            assert!(curve.geometry.is_some(), "{state}");
+            assert!(!reported, "{state}");
+        }
+    }
+}
+
+#[test]
+fn a_sketch_nurbs_reads_with_any_u32_after_its_fit_tolerance() {
+    for (word, settled) in [(0u32, true), (5, true), (1, false), (3, false)] {
+        for (mut payload, at) in [
+            (legacy_sketch_nurbs_payload(), 133 + 50),
+            (typed_reference_run_sketch_nurbs_payload(), 133 + 90),
+        ] {
+            payload[at..at + 4].copy_from_slice(&word.to_le_bytes());
+            assert!(read(&payload).is_some(), "{word}");
+            assert_eq!(
+                identity(&in_the_test_table(payload), 4).1,
+                !settled,
+                "{word}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -127,7 +195,7 @@ fn a_sketch_nurbs_record_keeps_its_fit_tolerance_under_each_carrier_version() {
     for payload in [&shorter, &later] {
         for version in [3, 4] {
             let (curve, reported) = identity(payload, version);
-            assert!(reported, "{version}");
+            assert!(!reported, "{version}");
             let Some(SketchCurveGeometry::Nurbs { geometry, .. }) = curve.geometry else {
                 panic!("expected NURBS");
             };
@@ -196,25 +264,15 @@ fn an_analytic_curve_after_an_inline_typed_reference_reports_the_assumption() {
 }
 
 #[test]
-fn a_sketch_nurbs_in_neither_carrier_layout_reports_the_assumption() {
+fn a_sketch_nurbs_in_neither_carrier_layout_reads_without_the_sequence() {
     // The u32 before the fit tolerance is not zero, so no carrier layout
     // fits, and the first Boolean byte gives the form without the sequence.
     let mut payload = legacy_sketch_nurbs_payload();
     payload[133 + 88] = 1;
     payload[133 + 38] = 2;
-    for version in [3, 4] {
-        let (curve, reported) = identity(&payload, version);
-        assert!(curve.geometry.is_some(), "{version}");
-        assert!(reported, "{version}");
-    }
-    // The type that the class tag names does not change the reading.
-    payload[133 + 12..133 + 15].copy_from_slice(b"258");
-    for zero in [2, 0] {
-        payload[133 + 38] = zero;
-        let (curve, reported) = identity(&payload, 4);
-        assert!(curve.geometry.is_some(), "{zero}");
-        assert!(reported, "{zero}");
-    }
+    let (curve, reported) = identity(&payload, 4);
+    assert!(curve.geometry.is_some());
+    assert!(!reported);
 }
 
 #[test]
@@ -239,7 +297,11 @@ fn a_sketch_nurbs_with_an_unusable_member_in_a_carrier_layout_reports_the_assump
     }
     // A spline that no form reads reports no assumed form.
     payload[133 + 88] = 0;
-    assert!(crate::design::decode::sketch::read_sketch_nurbs(&payload, 0).is_err());
+    let refused = crate::design::decode::sketch::read_sketch_nurbs(&payload, 0).err();
+    assert!(
+        matches!(refused, Some(cadmpeg_core::CodecError::Malformed(_))),
+        "{refused:?}"
+    );
     let (curve, reported) = identity(&payload, 4);
     assert!(curve.geometry.is_none());
     assert!(!reported);
@@ -257,6 +319,7 @@ fn a_sketch_nurbs_reads_references_in_both_spellings() {
         payload.splice(at..at + 11, typed);
         let (_, end) = read(&payload).expect("mixed spellings");
         assert_eq!(end, payload.len());
+        assert!(identity(&payload, 4).1, "{at}");
         // A same-segment target is a u32.
         let mut wide = payload.clone();
         wide[at + 5] = 1;
@@ -297,18 +360,21 @@ fn the_base_members_follow_a_sketch_nurbs_in_each_layout() {
 /// whose class tag 257 names `type_guid`.
 fn meta(type_guid: &str, module: &str, version: u32) -> crate::metastream::MetaStream {
     let row = |type_guid: &str, version, module: &str, entity_ids: &[u64]| {
-        crate::records::entity_header::SegmentTypeData {
+        cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
             byte_offset: 0,
             type_guid: type_guid.to_owned().try_into().expect("type GUID"),
             type_guid_offset: 0,
-            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+            base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
             version,
             version_offset: 0,
             module: module.into(),
-            entities: crate::records::identity::ReferenceRun::located(
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                 entity_ids
                     .iter()
-                    .map(|&value| crate::records::identity::Located { value, offset: 0 })
+                    .map(|&value| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: 0,
+                    })
                     .collect(),
             ),
         }
@@ -338,7 +404,10 @@ fn meta(type_guid: &str, module: &str, version: u32) -> crate::metastream::MetaS
 fn identity(
     payload: &[u8],
     version: u32,
-) -> (crate::records::sketch_geometry::SketchCurveIdentity, bool) {
+) -> (
+    cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity,
+    bool,
+) {
     let mut losses = Vec::new();
     let mut curves = crate::design::decode::sketch::decode_sketch_curve_identities_from_stream(
         payload,
@@ -368,7 +437,7 @@ fn edited(curve: SketchCurveGeometry) -> SketchCurveGeometry {
     };
     let mut points = geometry.poles().points().copied().collect::<Vec<_>>();
     points[1].x += 20.0;
-    let poles = crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+    let poles = cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
         points,
         geometry.poles().weights().collect(),
     )
@@ -377,7 +446,7 @@ fn edited(curve: SketchCurveGeometry) -> SketchCurveGeometry {
         carrier_reference,
         subtype_class_tag,
         subtype_record_index,
-        crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_parts(
             geometry.degree(),
             0.25,
             8,

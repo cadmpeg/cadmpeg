@@ -9,8 +9,6 @@
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -18,13 +16,10 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::assembly::{
-    MirrorComponents, MirrorOrientation, MirrorResult, MirrorReversal,
+    mirrored_placement, MirrorComponents, MirrorOrientation, MirrorResult, MirrorReversal,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
-    StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Unstated;
@@ -35,7 +30,6 @@ use super::METRES_TO_MILLIMETRES;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 
-/// The `KeyWords` feature type of a component mirror.
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
 const FEATURE_CLASS: &str = "moMirrorCompFeat_c";
@@ -47,32 +41,21 @@ const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
 /// The tag that opens a class declaration. A u16 class schema, the u16 name
 /// length, and the name follow it.
 const DECLARATION: [u8; 2] = [0xff, 0xff];
-/// The opening of a Unicode `CString`.
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// Largest admitted error of a stored unit vector or orthonormal frame.
 const EPS_PLANE_FRAME: f64 = 1e-9;
-/// Largest admitted distance in metres of the frame origin from the plane.
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
-/// Largest admitted error of a rotation entry of a derived result placement.
 const EPS_RESULT_ROTATION: f64 = 1e-9;
-/// Largest admitted part in millimetres of a result translation that the
-/// plane and orientation cannot produce.
 const EPS_RESULT_TRANSLATION: f64 = 1e-6;
 
-/// A component instance that the root model places.
 #[derive(Debug, Clone)]
 pub(super) struct RootInstance {
-    /// `swReference/@swID`.
     pub(super) component: Option<u32>,
-    /// `swReference/@swTransformStamp`.
     pub(super) stamp: Option<u32>,
     pub(super) occurrence: OccurrenceId,
-    /// `swReference/@swModelRef`.
     pub(super) model: String,
     pub(super) transform: Transform,
 }
 
-/// A mirror feature that `KeyWords` lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ListedMirror {
     pub(super) id: u32,
@@ -80,7 +63,6 @@ pub(super) struct ListedMirror {
     pub(super) suppressed: bool,
 }
 
-/// The mirror feature record of a `ResolvedFeatures` stream.
 #[derive(Debug, Clone, PartialEq)]
 struct Record {
     feature: u32,
@@ -89,35 +71,26 @@ struct Record {
     seed_stamps: Vec<u32>,
 }
 
-/// Why a mirror has no operands.
 enum Untyped {
-    /// Its seed or its result does not join to a placed component.
     Unjoined(&'static str),
-    /// Both join, and another operand does not read.
     Unread(&'static str),
 }
 
-/// A mirror feature, and why it has no operands, where it has none.
 #[derive(Debug)]
 pub(super) struct ProjectedMirror {
     pub(super) feature: Feature,
     pub(super) untyped: Option<&'static str>,
 }
 
-/// The streams of the active configuration, where the document holds one
-/// reading of each.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Streams<'a> {
     pub(super) resolved_features: Option<&'a [u8]>,
     pub(super) configuration: Option<&'a [u8]>,
 }
 
-/// The offsets of the first declaration of `class` at or after `from`: its
-/// start and the end of its name.
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
     let mut name = u16::try_from(class.len()).ok()?.to_le_bytes().to_vec();
     name.extend_from_slice(class.as_bytes());
-    // The tag and the schema before the name length.
     let head = DECLARATION.len() + 2;
     bytes
         .get(from..)?
@@ -126,7 +99,6 @@ fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)>
         .map(|at| (from + at, from + at + head + name.len()))
 }
 
-/// The encoded form of a `CString` shorter than 255 code units.
 fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
     let count = u8::try_from(units.len())
         .ok()
@@ -179,7 +151,6 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
-    // With the flag clear, the translation takes the place of the rotation.
     let frame = at + stored_plane::ROTATION;
     let (columns, translation, scale) = match flag {
         0 => (
@@ -230,14 +201,12 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     })
 }
 
-/// The only plane in `bytes`, or `None` where none or several read.
 fn only_plane(bytes: &[u8]) -> Option<PlaneValue> {
     let mut planes = (0..bytes.len()).filter_map(|at| plane_at(bytes, at));
     let plane = planes.next()?;
     planes.next().is_none().then_some(plane)
 }
 
-/// The mirror feature record that declares its classes.
 fn record(bytes: &[u8]) -> Option<Record> {
     let (_, feature_class) = declaration(bytes, FEATURE_CLASS, 0)?;
     let (_, feature, header) = named_object(bytes, feature_class)?;
@@ -245,7 +214,6 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let plane = declaration(bytes, PLANE_CLASS, header)
         .filter(|(start, _)| *start < data)
         .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    // A word of unestablished meaning precedes the orientation code.
     let code = View::u16_le_at(bytes, data_class.checked_add(2)?)?;
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
@@ -260,10 +228,6 @@ fn record(bytes: &[u8]) -> Option<Record> {
     })
 }
 
-/// The first pattern component of a `Config-N` stream that declares its
-/// classes: the identifier of the feature that made it and its component
-/// identifier. The item record after the component names the feature, and the
-/// component's instance name before it names the same feature.
 fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     let (_, class) = declaration(bytes, PATTERN_COMPONENT_CLASS, 0)?;
     let (name, component, header) = named_object(bytes, class)?;
@@ -293,60 +257,17 @@ fn reversal_of(code: u16) -> Option<MirrorReversal> {
     }
 }
 
-/// Whether `result` is `seed` reflected in `plane` and then reversed along
-/// `reversed`, an axis of the seed's own frame, through a point the placements
-/// do not state. For one reversed axis, that point moves the result only
-/// along that axis; for all three, it can move the result in any direction.
 fn is_mirror_copy(
     plane: &PlaneValue,
-    reversed: MirrorReversal,
+    orientation: &MirrorOrientation,
     seed: Transform,
     result: Transform,
 ) -> bool {
-    let normal = Vector3::from(plane.normal);
-    let n = [normal.x, normal.y, normal.z];
-    let origin = plane.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
-    let seed = seed.affine_rows();
-    let result = result.affine_rows();
-    let column =
-        |rows: &[[f64; 4]; 3], index: usize| [rows[0][index], rows[1][index], rows[2][index]];
-    let reflect = |v: [f64; 3]| {
-        let along = 2.0 * dot(n, v);
-        [0, 1, 2].map(|i| v[i] - along * n[i])
-    };
-    let signs = match reversed {
-        MirrorReversal::X => [-1.0, 1.0, 1.0],
-        MirrorReversal::Y => [1.0, -1.0, 1.0],
-        MirrorReversal::Z => [1.0, 1.0, -1.0],
-        MirrorReversal::All => [-1.0, -1.0, -1.0],
-    };
-    let rotation = (0..3).all(|axis| {
-        let expected = reflect(column(&seed, axis)).map(|value| value * signs[axis]);
-        let stored = column(&result, axis);
-        (0..3).all(|i| near(stored[i], expected[i], EPS_RESULT_ROTATION))
-    });
-    if !rotation {
-        return false;
-    }
-    let from_plane = [0, 1, 2].map(|i| column(&seed, 3)[i] - origin[i]);
-    let reflected = reflect(from_plane);
-    let delta = [0, 1, 2].map(|i| column(&result, 3)[i] - origin[i] - reflected[i]);
-    let axis = match reversed {
-        MirrorReversal::X => 0,
-        MirrorReversal::Y => 1,
-        MirrorReversal::Z => 2,
-        MirrorReversal::All => return true,
-    };
-    let axis = column(&result, axis);
-    let along = dot(delta, axis);
-    let across = [0, 1, 2].map(|i| delta[i] - along * axis[i]);
-    dot(across, across).sqrt() <= EPS_RESULT_TRANSLATION
+    mirrored_placement(plane, Some(orientation), seed, result).is_some_and(|placement| {
+        result.agrees_with(placement, EPS_RESULT_TRANSLATION, EPS_RESULT_ROTATION)
+    })
 }
 
-/// The operands of the mirror `listed`, or why they are not stated. A result
-/// of another component model is an opposite-hand result, which has no
-/// orientation.
 fn operands(
     listed: &ListedMirror,
     record: Option<&Record>,
@@ -382,44 +303,23 @@ fn operands(
     let orientation = if result.model == seed.model {
         let reversed =
             reversal_of(record.code).ok_or(Untyped::Unread("its orientation code is not known"))?;
-        if !is_mirror_copy(&plane, reversed, seed.transform, result.transform) {
+        let orientation = MirrorOrientation::SeedAxes {
+            reversed,
+            about: None,
+        };
+        if !is_mirror_copy(&plane, &orientation, seed.transform, result.transform) {
             return Err(Untyped::Unread(
                 "the stored placements do not agree with its plane and orientation",
             ));
         }
-        Some(MirrorOrientation::SeedAxes {
-            reversed,
-            about: None,
-        })
+        Some(orientation)
     } else {
         None
     };
-    let pick = Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(seed.occurrence.clone()),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let picked = Picked::component(std::iter::once(seed.occurrence.clone()).collect());
     Ok(MirrorComponents {
-        seeds: Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![pick]).map_err(Untyped::Unread)?),
-            native: None,
-        },
-        plane: Construction {
-            inputs: Vec::new(),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: Some(plane),
-            resolved_in: BTreeMap::new(),
-        },
+        seeds: Selection::one(Anchor::Current, picked),
+        plane: Construction::new(Vec::new(), Some(plane)),
         results: vec![MirrorResult {
             occurrence: result.occurrence.clone(),
             orientation,
@@ -429,7 +329,6 @@ fn operands(
     })
 }
 
-/// The design feature of each listed mirror, in the order of `listed`.
 pub(super) fn project(
     listed: &[ListedMirror],
     streams: Streams<'_>,
@@ -460,7 +359,6 @@ pub(super) fn project(
                     Some(why),
                 ),
             };
-            // A copy does not state the centre of its reversal.
             let unstated = matches!(
                 &operation,
                 FeatureOperation::MirrorComponents(mirror)

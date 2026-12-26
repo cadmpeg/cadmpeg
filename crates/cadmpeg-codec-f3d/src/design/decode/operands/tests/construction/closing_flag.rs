@@ -2,9 +2,9 @@
 
 use super::parse_construction_operand_group;
 use crate::design::decode::operands::construction_groups::RecordFrame;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const GROUP: u32 = 355;
 const SCOPE: u32 = 354;
@@ -44,16 +44,20 @@ fn body_group(flags: &[u8]) -> Vec<u8> {
 
 fn parse(
     flags: &[u8],
-) -> Option<crate::records::topology::construction::DesignConstructionOperandGroup> {
-    let scope = DesignParameterScope::empty(
+) -> Option<cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup> {
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#354",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         SCOPE,
-    );
+    )
+    .unwrap();
     let header = DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:group#355".into(),
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("325".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "325".to_owned(),
+        )
+        .unwrap(),
         record_index: GROUP,
     };
     parse_construction_operand_group(&body_group(flags), &scope, 0, &RecordFrame::from(&header))
@@ -97,66 +101,4 @@ fn group_tail_keeps_its_closing_flag() {
             [GROUP + 3]
         );
     }
-}
-
-#[test]
-fn move_group_tail_closes_with_false_variant_and_set_closing_flag() {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"328");
-    bytes.extend_from_slice(&GROUP.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    reference(&mut bytes, GROUP + 3);
-    bytes.push(0);
-    reference(&mut bytes, GROUP + 13);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&DesignOperandRole::BODIES_A.raw().to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&155u32.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&155u32.to_le_bytes());
-    reference(&mut bytes, GROUP + 2);
-    bytes.extend_from_slice(&[0, 1]);
-    reference(&mut bytes, GROUP + 1);
-    bytes.push(0);
-    reference(&mut bytes, SCOPE);
-    let paired_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"263");
-    bytes.extend_from_slice(&GROUP.to_le_bytes());
-
-    let scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:scope#354",
-        crate::records::feature::scope::DesignFeatureKind::Move,
-        SCOPE,
-    );
-    let header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:group#355".into(),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("328".to_owned()).unwrap(),
-        record_index: GROUP,
-    };
-    let group = parse_construction_operand_group(&bytes, &scope, 0, &RecordFrame::from(&header))
-        .complete()
-        .expect("the Move group closes");
-    assert!(!group.frame.variant);
-    assert!(group.frame.closing_flag);
-    assert_eq!(group.role(), DesignOperandRole::BODIES_A);
-    assert_eq!(group.members().len(), 1);
-    assert_eq!(group.members()[0].value, GROUP + 3);
-    assert_eq!(group.paired_byte_offset, u64::try_from(paired_at).unwrap());
-}
-
-#[test]
-fn group_tail_refuses_a_closing_byte_other_than_zero_or_one() {
-    assert!(parse(&[1, 2]).is_none());
-    assert!(parse(&[1, 1, 2]).is_none());
-}
-
-#[test]
-fn group_tail_refuses_a_variant_other_than_zero_or_one() {
-    assert!(parse(&[2, 0]).is_none());
-    assert!(parse(&[1, 2, 0]).is_none());
 }

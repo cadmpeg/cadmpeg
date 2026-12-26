@@ -340,21 +340,6 @@
           ]
         },
         {
-          "id": "sldprt:metadata:source_linear_unit_name#386:445",
-          "name": "source_linear_unit_name",
-          "target": {
-            "entity": {
-              "kind": "document"
-            }
-          },
-          "values": [
-            {
-              "kind": "string",
-              "value": "IN"
-            }
-          ]
-        },
-        {
           "id": "sldprt:metadata:transformed_reference_enclosure#386:153",
           "name": "transformed_reference_enclosure",
           "target": {
@@ -745,32 +730,32 @@
           "tag": "00_12"
         },
         "sldprt:file:block#12": {
-          "offset": 12,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
         "sldprt:file:block#386": {
-          "offset": 386,
+          "offset": 0,
           "stream": "SWObjects",
           "tag": "unknown"
         },
         "sldprt:file:block#676": {
-          "offset": 676,
+          "offset": 0,
           "stream": "SWObjects/PartRoot",
           "tag": "sw-objects"
         },
         "sldprt:file:block#763": {
-          "offset": 763,
+          "offset": 0,
           "stream": "Units",
           "tag": "unknown"
         },
         "sldprt:file:block#867": {
-          "offset": 867,
+          "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:block#992": {
-          "offset": 992,
+          "offset": 0,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
@@ -813,11 +798,6 @@
           "offset": 10,
           "stream": "Units",
           "tag": "SW_UnitsLinear"
-        },
-        "sldprt:metadata:source_linear_unit_name#386:445": {
-          "offset": 445,
-          "stream": "SWObjects",
-          "tag": "moLengthUserUnits_c"
         },
         "sldprt:metadata:transformed_reference_enclosure#386:153": {
           "offset": 153,

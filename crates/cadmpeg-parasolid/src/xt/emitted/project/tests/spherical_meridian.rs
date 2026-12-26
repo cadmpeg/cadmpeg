@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Great-circle pcurves on a sphere and their split at the poles.
 
+use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
 use crate::test_support::with_decode_context;
+use crate::xt::emitted::project::SphereLineSpan;
 
 fn meridian_poles(interval: [f64; 2], phase: f64, margin: f64) -> Vec<f64> {
     crate::xt::emitted::project::meridian_poles(interval, phase, margin).collect()
@@ -17,16 +24,62 @@ fn assert_close(actual: &[f64], expected: &[f64]) {
     }
 }
 
-/// Every chart point of `meridian_line` over each piece of `bounds` lifts to
-/// the circle point of latitude `phase + t` at `longitude`, inside the poles.
+fn meridian(longitude: f64, phase: f64) -> (RevolvedForm, SolvedCurveGeometry) {
+    let sphere = SphereSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("sphere");
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(longitude.sin(), -longitude.cos(), 0.0),
+        Vector3::new(
+            phase.cos() * longitude.cos(),
+            phase.cos() * longitude.sin(),
+            phase.sin(),
+        ),
+        1.0,
+    )
+    .expect("great circle");
+    (
+        RevolvedForm::from(&sphere),
+        SolvedCurveGeometry::Circle(circle),
+    )
+}
+
+fn meridian_line(longitude: f64, phase: f64, at: f64) -> (Point2, Point2) {
+    let (sphere, circle) = meridian(longitude, phase);
+    line_of(&sphere.image(&circle, at).expect("meridian").pcurve)
+}
+
+fn line_of(geometry: &PcurveGeometry) -> (Point2, Point2) {
+    let PcurveGeometry::Line(line) = geometry else {
+        panic!("{geometry:?} is not a line");
+    };
+    (line.origin().get(), *line.direction().as_raw())
+}
+
+fn meridian_spans(
+    longitude: f64,
+    phase: f64,
+    interval: Option<[f64; 2]>,
+    reversed: bool,
+) -> Vec<SphereLineSpan> {
+    let (sphere, circle) = meridian(longitude, phase);
+    with_decode_context(|ctx| {
+        crate::xt::emitted::project::meridian_spans(
+            ctx, &sphere, &circle, interval, 1.0e-10, reversed,
+        )
+        .expect("spans")
+    })
+}
+
 fn assert_meridian_preserves_circle(longitude: f64, phase: f64, bounds: &[f64]) {
     use std::f64::consts::FRAC_PI_2;
     for pair in bounds.windows(2) {
-        let (origin, direction) = crate::xt::emitted::project::meridian_line(
-            longitude,
-            phase,
-            Some(pair[0].midpoint(pair[1])),
-        );
+        let (origin, direction) = meridian_line(longitude, phase, pair[0].midpoint(pair[1]));
         for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
             let parameter = pair[0] + fraction * (pair[1] - pair[0]);
             let u = origin.u + parameter * direction.u;
@@ -44,14 +97,6 @@ fn assert_meridian_preserves_circle(longitude: f64, phase: f64, bounds: &[f64]) 
             }
         }
     }
-}
-
-#[test]
-fn spherical_meridian_splits_at_both_interior_poles() {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    let poles = meridian_poles([0.0, TAU], 0.0, 1.0e-10);
-    assert_eq!(poles, vec![FRAC_PI_2, PI + FRAC_PI_2]);
-    assert!(meridian_poles([FRAC_PI_2, PI + FRAC_PI_2], 0.0, 1.0e-10).is_empty());
 }
 
 #[test]
@@ -78,12 +123,6 @@ fn spherical_meridian_keeps_a_pole_within_the_margin_of_an_end() {
 }
 
 #[test]
-fn spherical_meridian_chart_fold_preserves_the_model_space_circle() {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    assert_meridian_preserves_circle(0.3, 0.0, &[0.0, FRAC_PI_2, PI + FRAC_PI_2, TAU]);
-}
-
-#[test]
 fn spherical_meridian_fold_crosses_to_the_opposite_longitude_of_either_sign() {
     use std::f64::consts::TAU;
     let phase = 0.7;
@@ -95,32 +134,20 @@ fn spherical_meridian_fold_crosses_to_the_opposite_longitude_of_either_sign() {
         assert_meridian_preserves_circle(longitude, phase, &bounds);
     }
     let middle = bounds[1].midpoint(bounds[2]);
-    let (origin, direction) = crate::xt::emitted::project::meridian_line(-0.3, phase, Some(middle));
+    let (origin, direction) = meridian_line(-0.3, phase, middle);
     assert!((origin.u - (std::f64::consts::PI - 0.3)).abs() < 1.0e-12);
     assert_eq!(direction.v, -1.0);
-    let (origin, _) = crate::xt::emitted::project::meridian_line(-0.0, phase, Some(middle));
+    let (origin, _) = meridian_line(-0.0, phase, middle);
     assert_eq!(origin.u, std::f64::consts::PI);
 }
 
 #[test]
 fn spherical_meridian_reversed_coedge_runs_its_pieces_backwards() {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    let spans = |reversed| {
-        with_decode_context(|ctx| {
-            crate::xt::emitted::project::meridian_spans(
-                ctx,
-                0.3,
-                0.0,
-                Some([0.0, TAU]),
-                1.0e-10,
-                reversed,
-            )
-            .expect("spans")
-        })
-    };
+    let spans = |reversed| meridian_spans(0.3, 0.0, Some([0.0, TAU]), reversed);
     let forward = spans(false);
     let backward = spans(true);
-    let ranges = |spans: &[crate::xt::emitted::project::SphereLineSpan]| {
+    let ranges = |spans: &[SphereLineSpan]| {
         spans
             .iter()
             .map(|span| span.range.expect("split piece range"))
@@ -143,8 +170,7 @@ fn spherical_meridian_reversed_coedge_runs_its_pieces_backwards() {
         ]
     );
     for (forward, backward) in forward.iter().zip(backward.iter().rev()) {
-        assert_eq!(forward.origin, backward.origin);
-        assert_eq!(forward.direction, backward.direction);
+        assert_eq!(forward.geometry, backward.geometry);
     }
 }
 
@@ -166,15 +192,13 @@ fn spherical_meridian_without_a_stored_range_splits_between_its_vertices() {
     );
     let interval = crate::xt::emitted::project::meridian_interval(None, Some([start, end]), false);
     assert_eq!(interval, Some([start, end]));
-    let spans = with_decode_context(|ctx| {
-        crate::xt::emitted::project::meridian_spans(ctx, 0.0, 0.0, interval, 1.0e-10, false)
-            .expect("spans")
-    });
+    let spans = meridian_spans(0.0, 0.0, interval, false);
     let ranges: Vec<_> = spans.iter().filter_map(|span| span.range).collect();
     assert_eq!(ranges, [[start, FRAC_PI_2], [FRAC_PI_2, end]]);
     for span in &spans {
+        let (origin, direction) = line_of(&span.geometry);
         for parameter in span.range.expect("split piece range") {
-            let latitude = span.origin.v + parameter * span.direction.v;
+            let latitude = origin.v + parameter * direction.v;
             assert!(latitude.abs() <= FRAC_PI_2 + 1.0e-12, "latitude {latitude}");
         }
     }

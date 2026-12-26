@@ -10,25 +10,14 @@ use cadmpeg_ir::topology::Body;
 
 use cadmpeg_tessellate::{FaceBatch, FaceMesh, Refusal};
 
-/// The tessellation of each face that a write has already meshed.
 pub(super) type FaceMeshes = std::collections::BTreeMap<FaceId, Result<FaceMesh, Refusal>>;
 
-/// Mesh chord as a share of a body's box diagonal.
 const CHORD_RATIO: f64 = 2e-3;
-/// Smallest mesh chord, in model tolerances.
 const MIN_CHORD_TOLERANCES: f64 = 10.0;
-/// Largest normal turn across one mesh triangle, in radians.
 const MESH_ANGLE: f64 = 0.3;
-/// Largest vertex count of one face mesh. Angle refinement cannot converge
-/// across a singular parametrization, so the cap bounds that grind; the
-/// reported deviation stays honest for the returned mesh.
 const MESH_MAX_VERTICES: usize = 4096;
-/// Faces of a body meshed per worker thread before their meshes are copied
-/// into the body mesh.
 const MESHES_PER_WORKER: usize = 8;
 
-/// Expands `grow` by the axis-aligned box of an untrimmed analytic sphere or
-/// the control net of a NURBS face. A complete sphere has no vertices.
 fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3)) {
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
@@ -54,8 +43,6 @@ fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3))
     }
 }
 
-/// The display tessellation limits of a body: a chord of a fixed share of
-/// its vertex-and-carrier box diagonal, with no derived pcurves.
 pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
     let query = StandardIndex;
     let mut low = [f64::INFINITY; 3];
@@ -113,9 +100,6 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
     }
 }
 
-/// The tessellation limits of a body whose B-rep is exported: its display
-/// limits `display` of [`mesh_options`], and pcurves derived to half the
-/// model tolerance.
 pub(super) fn pcurve_options(
     index: &ModelIndex<'_>,
     display: cadmpeg_tessellate::Options,
@@ -126,24 +110,25 @@ pub(super) fn pcurve_options(
     }
 }
 
-/// A face and the range of its triangles in a body mesh.
 pub(super) type FaceTriangles = (FaceId, std::ops::Range<usize>);
 
-/// The mesh of `faces` of `body`, in order, with the triangles of each face;
-/// each face keeps its own points. A face in `meshed` keeps that mesh; the
-/// tessellator meshes the others. Faces with no mesh are named with the
-/// reason.
+#[derive(Debug, Default)]
+pub(super) struct FaceFaults {
+    pub(super) unmeshed: Vec<String>,
+    pub(super) coarse: Vec<String>,
+}
+
 pub(super) fn mesh(
     body: &Body,
     faces: &[&FaceId],
     tessellator: &mut FaceBatch<'_, '_>,
     mut meshed: FaceMeshes,
-) -> (Option<(Tessellation, Vec<FaceTriangles>)>, Vec<String>) {
+) -> (Option<(Tessellation, Vec<FaceTriangles>)>, FaceFaults) {
     let mut ranges = Vec::new();
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
-    let mut unmeshed = Vec::new();
+    let mut faults = FaceFaults::default();
     let mut renumbered = Vec::new();
     let mut kept = std::collections::BTreeSet::new();
     let batch = MESHES_PER_WORKER * cadmpeg_core::parallelism();
@@ -164,12 +149,14 @@ pub(super) fn mesh(
         let mesh = match tessellated {
             Ok(mesh) => mesh,
             Err(refusal) => {
-                unmeshed.push(format!("{face}: {refusal}"));
+                faults.unmeshed.push(format!("{face}: {refusal}"));
                 continue;
             }
         };
+        if mesh.refinement_exhausted {
+            faults.coarse.push(face.to_string());
+        }
         let first = triangles.len();
-        // Points in the order the triangles first reach them.
         renumbered.clear();
         renumbered.resize(mesh.positions.len(), None);
         for corners in &mesh.triangles {
@@ -180,8 +167,10 @@ pub(super) fn mesh(
                     continue;
                 }
                 let Ok(index) = u32::try_from(positions.len()) else {
-                    unmeshed.push(format!("{face}: the mesh exceeds the u32 index range"));
-                    return (None, unmeshed);
+                    faults
+                        .unmeshed
+                        .push(format!("{face}: the mesh exceeds the u32 index range"));
+                    return (None, faults);
                 };
                 renumbered[*corner] = Some(index);
                 positions.push(mesh.positions[*corner]);
@@ -195,7 +184,7 @@ pub(super) fn mesh(
         }
     }
     if triangles.is_empty() {
-        return (None, unmeshed);
+        return (None, faults);
     }
     let tessellation = TessellationMesh::from_list_lanes(positions, triangles, Some(normals))
         .map_err(|error| error.to_string())
@@ -216,11 +205,11 @@ pub(super) fn mesh(
                 }),
                 ranges,
             )),
-            unmeshed,
+            faults,
         ),
         Err(reason) => {
-            unmeshed.push(format!("{}: {reason}", body.id));
-            (None, unmeshed)
+            faults.unmeshed.push(format!("{}: {reason}", body.id));
+            (None, faults)
         }
     }
 }

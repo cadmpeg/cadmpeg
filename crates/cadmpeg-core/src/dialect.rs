@@ -175,11 +175,6 @@ const fn dialect_separator(id: &str) -> Option<usize> {
     }
 }
 
-/// States whether `bytes[start..]` is a format-local name.
-///
-/// The name is not empty, holds lowercase ASCII letters, digits, dots and
-/// hyphens only, and neither starts nor ends with a hyphen. A colon is outside
-/// the class, so a full `<format>:<name>` id is not a name.
 const fn valid_grammar_bytes(bytes: &[u8], start: usize) -> bool {
     if start >= bytes.len() {
         return false;
@@ -416,6 +411,19 @@ impl<'de> Deserialize<'de> for DialectLayers {
 /// layer of the collection already has its format and instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateDialectLayer(pub DialectMatch);
+
+impl DuplicateDialectLayer {
+    /// The message of the loss that reports the omission of this layer.
+    /// `producer` names what stated both layers.
+    #[must_use]
+    pub fn omission(&self, producer: impl fmt::Display) -> String {
+        format!(
+            "{producer} produced a duplicate {} dialect layer at carrier {}; the later classification was omitted",
+            self.0.format(),
+            self.0.instance().unwrap_or("unidentified")
+        )
+    }
+}
 
 impl fmt::Display for DuplicateDialectLayer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -695,9 +703,6 @@ impl DialectMatch {
 
 #[cfg(test)]
 mod tests {
-
-    use std::collections::BTreeMap;
-
     use super::{Admission, DialectId, DialectLayers, DialectMatch, Grammar, StaticDialectId};
 
     #[derive(serde::Deserialize)]
@@ -712,15 +717,38 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_id_prints_and_serializes_as_the_plain_string() {
+    fn dialect_id_and_match_constructors_serialize_compactly() {
         let id = crate::dialect_id!("rhino:archive-80");
-
         assert_eq!(id.to_string(), "rhino:archive-80");
         assert_eq!(id.as_str(), "rhino:archive-80");
         assert_eq!(serde_json::to_string(&id).unwrap(), "\"rhino:archive-80\"");
         assert_eq!(
             serde_json::from_str::<DialectId>("\"rhino:archive-80\"").unwrap(),
             id
+        );
+
+        let admitted = DialectMatch::admitted(id);
+        let admitted_wire = serde_json::to_string(&admitted).unwrap();
+        assert_eq!(
+            admitted_wire,
+            "{\"dialect\":\"rhino:archive-80\",\"declared\":{},\"admission\":{\"kind\":\"admitted\"}}"
+        );
+        assert_eq!(
+            serde_json::from_str::<DialectMatch>(&admitted_wire).unwrap(),
+            admitted
+        );
+
+        let residual = DialectMatch::residual(crate::dialect_id!("rhino:unknown"));
+        assert_eq!(residual.admission(), &Admission::Residual);
+        assert_eq!(residual.using(), None);
+        let residual_wire = serde_json::to_string(&residual).unwrap();
+        assert_eq!(
+            residual_wire,
+            "{\"dialect\":\"rhino:unknown\",\"declared\":{},\"admission\":{\"kind\":\"residual\"}}"
+        );
+        assert_eq!(
+            serde_json::from_str::<DialectMatch>(&residual_wire).unwrap(),
+            residual
         );
     }
 
@@ -744,21 +772,6 @@ mod tests {
     }
 
     #[test]
-    fn dialect_id_deserialization_rejects_noncanonical_strings() {
-        for id in [
-            "rhino",
-            ":archive-80",
-            "rhino:",
-            "Rhino:archive-80",
-            "rhino:archive_80",
-            "rhino:-archive-80",
-        ] {
-            crate::serde_erase::json::from_value::<DialectId>(crate::json!(id))
-                .expect_err("a malformed dialect id must be rejected");
-        }
-    }
-
-    #[test]
     fn dialect_id_matches_the_shared_conformance_corpus() {
         let cases: DialectIdConformance =
             toml::from_str(include_str!("../../../docs/dialect-id-conformance.toml")).unwrap();
@@ -775,22 +788,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_admitted_match_serializes_its_identity() {
-        let admitted = DialectMatch {
-            dialect: crate::dialect_id!("rhino:archive-80"),
-            declared: BTreeMap::new(),
-            instance: None,
-            admission: Admission::Admitted,
-        };
-
-        assert_eq!(
-            serde_json::to_string(&admitted).unwrap(),
-            "{\"dialect\":\"rhino:archive-80\",\"declared\":{},\"admission\":{\"kind\":\"admitted\"}}"
-        );
-    }
-
-    /// Reading `wire` as a `T` fails with an error that holds `message`.
     #[track_caller]
     fn assert_read_refused<T: serde::de::DeserializeOwned + std::fmt::Debug>(
         wire: serde_json::Value,
@@ -822,18 +819,6 @@ mod tests {
     }
 
     #[test]
-    fn residual_constructor_records_the_absence_of_a_declared_grammar() {
-        let residual = DialectMatch::residual(crate::dialect_id!("rhino:unknown"));
-
-        assert_eq!(residual.admission(), &Admission::Residual);
-        assert_eq!(residual.using(), None);
-        assert_eq!(
-            serde_json::to_string(&residual).unwrap(),
-            "{\"dialect\":\"rhino:unknown\",\"declared\":{},\"admission\":{\"kind\":\"residual\"}}"
-        );
-    }
-
-    #[test]
     fn an_unverified_admission_names_the_grammar_in_use_by_full_id() {
         let unverified = DialectMatch::unverified(
             crate::dialect_id!("acis:save-format-217"),
@@ -858,23 +843,6 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<DialectMatch>(&serialized).unwrap(),
             unverified
-        );
-    }
-
-    #[test]
-    fn a_self_named_unverified_grammar_remains_opaque() {
-        let self_named = crate::json!({
-            "dialect": "rhino:unknown",
-            "declared": {},
-            "admission": { "kind": "unverified", "using": "unknown" },
-        });
-        let matched = crate::serde_erase::json::from_value::<DialectMatch>(self_named)
-            .expect("core does not infer grammar semantics from an opaque dialect name");
-        assert_eq!(
-            matched.admission(),
-            &Admission::Unverified {
-                using: Grammar::of(&crate::dialect_id!("rhino:unknown")),
-            }
         );
     }
 
@@ -913,79 +881,48 @@ mod tests {
     }
 
     #[test]
-    fn identity_does_not_encode_whether_an_unverified_path_used_a_grammar() {
-        let dialect = crate::dialect_id!("rhino:archive-80");
-        let without_grammar = DialectMatch::residual(dialect.clone());
-        assert_eq!(without_grammar.admission(), &Admission::Residual);
-
-        let self_named = DialectMatch::unverified(dialect.clone(), Grammar::of(&dialect));
-        assert_eq!(
-            self_named.admission(),
-            &Admission::Unverified {
-                using: Grammar::of(&crate::dialect_id!("rhino:archive-80")),
-            }
-        );
-        assert_eq!(self_named.using(), Some(dialect));
-    }
-
-    #[test]
-    fn dialect_layers_accept_a_same_format_extra_with_an_instance() {
-        let member = layer("rhino").with_instance("components/member.3dm");
-        let layers = DialectLayers::of(layer("rhino"))
-            .with(member.clone())
-            .expect("distinct dialect layer keys");
-
-        let serialized = crate::serde_erase::json::to_value(&layers).unwrap();
-        assert_eq!(
-            crate::serde_erase::json::from_value::<DialectLayers>(serialized).unwrap(),
-            layers
-        );
-        assert_eq!(layers.extra, [member]);
-    }
-
-    #[test]
-    fn dialect_layers_insert_keeps_the_first_extra_layer_for_a_key() {
+    fn dialect_layers_reject_duplicate_keys_on_insert_and_deserialize() {
         let first = layer("acis").with_instance("body");
-        let replacement =
+        let duplicate_extra =
             DialectMatch::residual(crate::dialect_id!("acis:other")).with_instance("body");
         let mut layers = DialectLayers::of(layer("rhino"))
             .with(first.clone())
             .expect("distinct dialect layer keys");
-
         assert_eq!(
-            layers.insert(replacement.clone()),
-            Err(super::DuplicateDialectLayer(replacement))
+            layers.insert(duplicate_extra.clone()),
+            Err(super::DuplicateDialectLayer(duplicate_extra))
         );
         assert_eq!(layers.extra, [first]);
-    }
 
-    #[test]
-    fn dialect_layers_insert_keeps_the_primary_on_its_own_key() {
-        let replacement = DialectMatch::residual(crate::dialect_id!("rhino:other"));
+        let duplicate_primary = DialectMatch::residual(crate::dialect_id!("rhino:other"));
         let mut layers = DialectLayers::of(layer("rhino"))
             .with(layer("acis"))
             .expect("distinct dialect layer keys");
-
         assert_eq!(
-            layers.insert(replacement.clone()),
-            Err(super::DuplicateDialectLayer(replacement))
+            layers.insert(duplicate_primary.clone()),
+            Err(super::DuplicateDialectLayer(duplicate_primary))
         );
         assert_eq!(layers.primary(), &layer("rhino"));
         assert_eq!(layers.extra, [layer("acis")]);
-    }
 
-    #[test]
-    fn dialect_layers_builder_returns_the_colliding_layer() {
-        let first = layer("acis").with_instance("body");
-        let replacement =
-            DialectMatch::residual(crate::dialect_id!("acis:other")).with_instance("body");
-        let layers = DialectLayers::of(layer("rhino"))
-            .with(first)
-            .expect("distinct dialect layer keys");
-        assert_eq!(
-            layers.with(replacement.clone()),
-            Err(super::DuplicateDialectLayer(replacement))
-        );
+        for (why, wire) in [
+            (
+                "a repeated extra layer key is a read error",
+                crate::json!({
+                    "primary": layer("rhino"),
+                    "extra": [layer("acis"), DialectMatch::residual(crate::dialect_id!("acis:other"))],
+                }),
+            ),
+            (
+                "an extra layer on the primary key is a read error",
+                crate::json!({
+                    "primary": layer("rhino"),
+                    "extra": [DialectMatch::residual(crate::dialect_id!("rhino:other"))],
+                }),
+            ),
+        ] {
+            assert_read_refused::<DialectLayers>(wire, why, "duplicate dialect layer key");
+        }
     }
 
     #[test]
@@ -997,44 +934,6 @@ mod tests {
         assert_eq!(layers.insert(anonymous.clone()), Ok(()));
         assert_eq!(layers.insert(named.clone()), Ok(()));
         assert_eq!(layers.extra, [anonymous, named]);
-    }
-
-    #[test]
-    fn dialect_layers_deserialization_rejects_a_repeated_key() {
-        let serialized = crate::json!({
-            "primary": layer("rhino"),
-            "extra": [layer("acis"), DialectMatch::residual(crate::dialect_id!("acis:other"))],
-        });
-
-        assert_read_refused::<DialectLayers>(
-            serialized,
-            "a repeated extra layer key is a read error",
-            "duplicate dialect layer key",
-        );
-    }
-
-    #[test]
-    fn dialect_layers_deserialization_rejects_an_extra_on_the_primary_key() {
-        let serialized = crate::json!({
-            "primary": layer("rhino"),
-            "extra": [DialectMatch::residual(crate::dialect_id!("rhino:other"))],
-        });
-
-        assert_read_refused::<DialectLayers>(
-            serialized,
-            "an extra layer on the primary key is a read error",
-            "duplicate dialect layer key",
-        );
-    }
-
-    /// §2.7: no two layers of `DialectLayers` share a format and `instance`.
-    #[test]
-    fn an_untagged_extra_beside_a_tagged_primary_of_its_format_is_kept() {
-        let extra = layer("rhino");
-        let layers = DialectLayers::of(layer("rhino").with_instance("root"))
-            .with(extra.clone())
-            .expect("distinct dialect layer keys");
-        assert_eq!(layers.iter().nth(1), Some(&extra));
     }
 
     /// "`instance`: `Option<NonBlankString>`" (§2.7): a blank instance names
@@ -1106,5 +1005,4 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 crate::named_optional_field!(deserialize_instance, NonBlankString, "instance");

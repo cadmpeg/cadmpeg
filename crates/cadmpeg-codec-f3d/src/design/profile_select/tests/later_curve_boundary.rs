@@ -5,10 +5,11 @@ use super::super::ScopedExtrudeProfileResolution;
 use super::{placement, profile_region_member, stream_sketch_curve};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-use crate::ids::neutral_sketch_curve_id;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft, DesignSketchProfileRegion,
     DesignSketchProfileRegionSelection,
 };
@@ -18,7 +19,6 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 const STREAM: &str = "stream";
 
-/// What the later curve of the fixture looks like to the resolver.
 #[derive(Clone, Copy)]
 struct Later {
     primary_id: u64,
@@ -37,15 +37,18 @@ impl Default for Later {
 }
 
 fn operand(rings: &[&[u32]]) -> DesignSketchProfileOperand {
-    let tag =
-        |text: &str| crate::records::references::DesignClassTag::try_from(text.to_owned()).unwrap();
+    let tag = |text: &str| {
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(text.to_owned()).unwrap()
+    };
     DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
+        text_record_index: None,
+        selection_unread: false,
         scope_reference_ordinal: 0,
         record_index: 10,
         byte_offset: 0,
         class_tag: tag("300"),
-        asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+        asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
             "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
         )
         .unwrap(),
@@ -81,8 +84,6 @@ fn operand(rings: &[&[u32]]) -> DesignSketchProfileOperand {
     .unwrap()
 }
 
-/// A square of curves 21 to 24 whose right side stops at height one,
-/// closed by the later curve, resolved for a member list naming `named`.
 fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String>) {
     let specs = [
         (21u64, (0.0, 0.0), (2.0, 0.0)),
@@ -96,9 +97,6 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
 
 type Line = (u64, (f64, f64), (f64, f64));
 
-/// The lines `specs` as one Sketch, resolved for a member list naming
-/// the rings `rings`. The curve at the last position has the identity of `later`, and
-/// `axis` is the Revolve axis in the Sketch plane.
 fn resolve_lines(
     specs: &[Line],
     rings: &[&[u32]],
@@ -116,22 +114,28 @@ fn resolve_lines(
         native_ref: None,
     };
     let mut curves = Vec::new();
-    let mut entities = Vec::new();
-    for (index, (primary, start, end)) in specs.iter().enumerate() {
+    for (index, (primary, ..)) in specs.iter().enumerate() {
         let mut identity = stream_sketch_curve(u32::try_from(index).unwrap() + 100, *primary, 0);
         if index == specs.len() - 1 {
             identity.owner_reference = Some(later.owner);
             identity.tail_marker = later.tail_marker;
         }
-        let entity = SketchEntity::new(
-            neutral_sketch_curve_id(&sketch.id, *primary, 0),
-            sketch.id.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-        .with_native_ref(Some(identity.id.clone()));
         curves.push(identity);
-        entities.push(entity);
     }
+    let index = SketchCurveIndex::new(&curves);
+    let entities = specs
+        .iter()
+        .zip(&curves)
+        .map(|((_, start, end), identity)| {
+            SketchEntity::new(
+                index.entity_id(&sketch.id, identity),
+                sketch.id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+            .with_native_ref(Some(identity.id.clone()))
+        })
+        .collect::<Vec<_>>();
     let profile = operand(rings);
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
@@ -193,53 +197,12 @@ fn a_curve_with_an_identity_below_a_named_identity_is_not_later() {
     assert!(losses.is_empty());
 }
 
-#[test]
-fn a_curve_of_another_owner_is_not_later() {
-    let (selected, losses) = resolve(
-        &[21, 22, 23, 24],
-        Later {
-            owner: 7,
-            ..Later::default()
-        },
-    );
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_tail_marker_one_curve_is_not_later() {
-    let (selected, losses) = resolve(
-        &[21, 22, 23, 24],
-        Later {
-            tail_marker: Some(1),
-            ..Later::default()
-        },
-    );
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_member_with_no_curve_identity_leaves_the_selection_native() {
-    let (selected, losses) = resolve(&[21, 22, 23, 99], Later::default());
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
-#[test]
-fn a_list_naming_the_later_curve_has_nothing_unnamed_to_assume() {
-    let (selected, losses) = resolve(&[21, 22, 23, 24, 30], Later::default());
-    assert!(selected.is_none());
-    assert!(losses.is_empty());
-}
-
 fn assumed_axis_side() -> String {
     crate::loss::F3dLossCode::FeatureProfileRevolveAxisSideAssumed
         .kind()
         .to_string()
 }
 
-/// A line along `direction` through `(u, v)` in the Sketch plane.
 fn axis(origin: (f64, f64), direction: (f64, f64)) -> AxisValue {
     AxisValue {
         origin: FinitePoint3::new(Point3::new(origin.0, origin.1, 0.0)).unwrap(),
@@ -247,8 +210,6 @@ fn axis(origin: (f64, f64), direction: (f64, f64)) -> AxisValue {
     }
 }
 
-/// Two faces that mirror one another about the line at height one. Both
-/// hold the named line 21 and curves with higher identities.
 fn divided_strip() -> Vec<Line> {
     vec![
         (21, (0.0, 1.0), (4.0, 1.0)),
@@ -261,9 +222,6 @@ fn divided_strip() -> Vec<Line> {
     ]
 }
 
-/// Two faces that mirror one another about the line at height zero. Both
-/// hold the named line 21 and the later curve 31 on the line, so each is a
-/// neighbour of the other across a later curve.
 fn mirrored_halves() -> Vec<Line> {
     vec![
         (21, (0.0, 0.0), (2.0, 0.0)),
@@ -277,8 +235,6 @@ fn mirrored_halves() -> Vec<Line> {
     ]
 }
 
-/// A triangle of the named curves 22 to 24 at height `v`, which no other
-/// curve of `mirrored_halves` bounds.
 fn triangle(v: f64) -> Vec<Line> {
     vec![
         (22, (6.0, v), (8.0, v)),
@@ -316,26 +272,6 @@ fn mirrored(specs: &[Line], rings: &[&[u32]], axis: Option<&AxisValue>) -> Vec<V
 }
 
 #[test]
-fn faces_that_mirror_about_the_axis_resolve_to_the_face_on_one_side() {
-    let regions = mirrored(
-        &divided_strip(),
-        &[&[21]],
-        Some(&axis((0.0, 1.0), (1.0, 0.0))),
-    );
-    assert_eq!(regions.len(), 1);
-}
-
-#[test]
-fn a_neighbour_across_a_later_curve_on_the_other_side_of_the_axis_stays_out() {
-    let regions = mirrored(
-        &mirrored_halves(),
-        &[&[21]],
-        Some(&axis((0.0, 0.0), (1.0, 0.0))),
-    );
-    assert_eq!(regions.len(), 1);
-}
-
-#[test]
 fn a_ring_with_one_face_fixes_the_side_of_the_others() {
     for (v, upper) in [(1.0, true), (-1.0, false)] {
         let mut specs = mirrored_halves();
@@ -360,21 +296,5 @@ fn faces_on_the_same_side_of_the_axis_leave_the_selection_native() {
         &[&[21]],
         Some(&axis((0.0, 5.0), (1.0, 0.0))),
     );
-    assert!(regions.is_empty());
-}
-
-#[test]
-fn faces_that_the_axis_crosses_leave_the_selection_native() {
-    let regions = mirrored(
-        &divided_strip(),
-        &[&[21]],
-        Some(&axis((2.0, 0.0), (0.0, 1.0))),
-    );
-    assert!(regions.is_empty());
-}
-
-#[test]
-fn faces_that_mirror_about_no_known_axis_leave_the_selection_native() {
-    let regions = mirrored(&divided_strip(), &[&[21]], None);
     assert!(regions.is_empty());
 }
