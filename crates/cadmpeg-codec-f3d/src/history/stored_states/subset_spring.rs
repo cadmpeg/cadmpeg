@@ -23,7 +23,8 @@
 //!    - Emits `Note`s strictly in baseline order:
 //!      **all edge notes -> all support notes -> all spring replacements**, source by source.
 
-#![allow(dead_code)]
+#![cfg(test)]
+#![cfg_attr(test, allow(dead_code))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -234,7 +235,11 @@ impl CarrierAdmits {
         let after = self.is_conflicting(construction);
         match (before, after) {
             (false, true) => self.carrier_conflicts += 1,
-            (true, false) => self.carrier_conflicts = self.carrier_conflicts.saturating_sub(1),
+            (true, false) => {
+                if let Some(next) = self.carrier_conflicts.checked_sub(1) {
+                    self.carrier_conflicts = next;
+                }
+            }
             _ => {}
         }
     }
@@ -326,10 +331,14 @@ impl CarrierAdmits {
                     if list.len() == 1 {
                         let only = list.swap_remove(0);
                         *entry = StatedCarriers::One(only);
-                        self.proc_dups = self.proc_dups.saturating_sub(1);
+                        if let Some(next) = self.proc_dups.checked_sub(1) {
+                            self.proc_dups = next;
+                        }
                     } else if list.is_empty() {
                         self.proc_owners.remove(construction);
-                        self.proc_dups = self.proc_dups.saturating_sub(1);
+                        if let Some(next) = self.proc_dups.checked_sub(1) {
+                            self.proc_dups = next;
+                        }
                     }
                 }
             }
@@ -339,7 +348,9 @@ impl CarrierAdmits {
             if *owner_count == 2 {
                 self.owner_dups -= 1;
             }
-            *owner_count = owner_count.saturating_sub(1);
+            if let Some(next) = owner_count.checked_sub(1) {
+                *owner_count = next;
+            }
             if *owner_count == 0 {
                 self.owner_counts.remove(owner);
             }
