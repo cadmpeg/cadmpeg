@@ -2,6 +2,9 @@
 //! The `UsdPhysics` schemas (spec §16): joints, rigid bodies, mass,
 //! collision, articulation roots, and physics materials, in scene units.
 
+use std::collections::BTreeMap;
+
+use crate::schema::physx::Freedom;
 use crate::schema::{boolean, token, vector, Issues};
 use crate::stage::Prim;
 
@@ -34,7 +37,24 @@ impl JointType {
     }
 }
 
-/// One drive of a joint (spec §16.5), in scene units and degrees.
+impl JointType {
+    /// The kind of the one freedom that a solver value of the joint is
+    /// about, where the value does not name it (spec §16.8).
+    pub(crate) fn freedom(self) -> Freedom {
+        match self {
+            Self::Prismatic | Self::Distance => Freedom::Linear,
+            Self::Revolute
+            | Self::Spherical
+            | Self::Fixed
+            | Self::Generic
+            | Self::Gear
+            | Self::RackPinion => Freedom::Angular,
+        }
+    }
+}
+
+/// One drive of a joint (spec §16.5), in scene units and degrees. Its
+/// numbers are the authored ones, but no maximum force stands for infinity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drive {
     pub(crate) instance: String,

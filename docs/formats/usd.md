@@ -1295,7 +1295,7 @@ Units are in layer units (§16.1). The joint type names the degree of freedom as
 | `newton:limitStiffness` | force / length | torque / degree |
 | `newton:mimicCoef0` | length | degree |
 
-`newton:mimicCoef1` has no unit: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
+`newton:mimicCoef1` has the unit of the follower position over the unit of the leader position, each a length or a degree: the follower joint position is `newton:mimicCoef0` + `newton:mimicCoef1` · the position of the joint that `newton:mimicJoint` targets. `newton:mimicJoint` targets a joint. `mjc:solref` and `mjc:solimp` are lists of MuJoCo constraint solver parameters with no unit. `MjcEqualityJointAPI` takes its leader joint and its coefficients from the `NewtonMimicAPI` properties of the same prim.
 
 ## 17. BrepArray
 

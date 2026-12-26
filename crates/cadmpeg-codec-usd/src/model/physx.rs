@@ -29,19 +29,6 @@ pub(super) fn is_scene_type(type_name: Option<&str>) -> bool {
     type_name == Some("PhysicsScene")
 }
 
-pub(super) fn joint_freedom(kind: crate::schema::physics::JointType) -> Freedom {
-    use crate::schema::physics::JointType;
-    match kind {
-        JointType::Prismatic | JointType::Distance => Freedom::Linear,
-        JointType::Revolute
-        | JointType::Spherical
-        | JointType::Fixed
-        | JointType::Generic
-        | JointType::Gear
-        | JointType::RackPinion => Freedom::Angular,
-    }
-}
-
 impl super::Builder<'_, '_, '_, '_> {
     pub(super) fn physx(
         &mut self,
@@ -59,7 +46,8 @@ impl super::Builder<'_, '_, '_, '_> {
             let Some(solver) = crate::schema::physx::solver(base) else {
                 continue;
             };
-            let values = crate::schema::physx::read(prim, schema, freedom, &mut self.issues);
+            let values =
+                crate::schema::physx::read(self.stage, prim, schema, freedom, &mut self.issues);
             if values.is_empty() && !authored.contains(schema) {
                 continue;
             }

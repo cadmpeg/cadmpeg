@@ -592,7 +592,7 @@ impl super::Builder<'_, '_, '_, '_> {
                     prim,
                     &[Holder::Joint],
                     target.as_ref(),
-                    Some(super::physx::joint_freedom(data.kind)),
+                    Some(data.kind.freedom()),
                 );
             }
         }
