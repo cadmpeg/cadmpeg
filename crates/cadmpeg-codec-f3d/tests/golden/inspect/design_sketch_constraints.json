@@ -63,7 +63,7 @@
       "role": "bulkstream",
       "size": {
         "kind": "exact",
-        "size": 4600
+        "size": 4602
       }
     },
     {
