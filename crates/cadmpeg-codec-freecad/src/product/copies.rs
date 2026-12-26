@@ -13,9 +13,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 
 use super::{
     bool_list, bool_value, object_placement, parse_placement_list, parse_vector_list,
-    product_cycle_nodes, product_kind, properties_by_owner, scale_property, single_link,
-    single_value, stored, ParentMap, Placed, ProductKind, ProductNodes, Stored,
-    MAX_LINK_ARRAY_ELEMENTS,
+    product_cycle_nodes, product_kind, scale_property, single_link, single_value, stored,
+    ParentMap, Placed, ProductKind, ProductNodes, Stored, MAX_LINK_ARRAY_ELEMENTS,
 };
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
@@ -124,7 +123,7 @@ pub(crate) fn transfer<'a>(
     shapes: &'a [EntryRecord<'a>],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (by_owner, _) = properties_by_owner(properties);
+    let by_owner = crate::native::properties_by_owner(properties);
     let arrays = objects
         .iter()
         .filter(|object| {

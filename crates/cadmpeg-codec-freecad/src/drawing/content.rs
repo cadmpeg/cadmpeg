@@ -27,13 +27,7 @@ pub(crate) fn enrich(
     data: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
-    for property in properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     for drawing in &mut model.drawings {
         let Some(owner) = drawing
             .native_ref

@@ -18,9 +18,9 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use crate::brep::ShapePayloadMeta;
 use crate::native::{
-    malformed, parse_bool, ContainerNode, CopyOnChangePolicy as NativeCopyOnChangePolicy,
-    LinkArrayCardinality, LinkOccurrence, ObjectRecord, ProductNode, ProductNodeRecord,
-    PropertyRecord,
+    malformed, parse_bool, properties_by_owner, ContainerNode,
+    CopyOnChangePolicy as NativeCopyOnChangePolicy, LinkArrayCardinality, LinkOccurrence,
+    ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::keyed_cycles;
@@ -162,15 +162,7 @@ pub(crate) fn transfer(
     entries: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<ProductNodes, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !by_owner.contains_key(property.owner.as_str()) {
-            by_owner.insert(&property.owner, Vec::new());
-        }
-        if let Some(owned) = by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+    let by_owner = properties_by_owner(properties);
     let mut output = Vec::new();
     let mut unplaced = HashSet::new();
     let mut unresolved = Vec::new();
@@ -882,23 +874,6 @@ impl<'a> Components<'a> {
     }
 }
 
-fn properties_by_owner(
-    properties: &[PropertyRecord],
-) -> (HashMap<&str, Vec<&PropertyRecord>>, Vec<&str>) {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    let mut owners = Vec::new();
-    for property in properties {
-        if !properties_by_owner.contains_key(property.owner.as_str()) {
-            properties_by_owner.insert(property.owner.as_str(), Vec::new());
-            owners.push(property.owner.as_str());
-        }
-        if let Some(owned) = properties_by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
-    (properties_by_owner, owners)
-}
-
 /// The objects whose `Shape` a product definition can own: the components
 /// that are not datums (§6.2). A decode that keeps no design reads this to
 /// find the shapes it would transfer only to discard.
@@ -908,7 +883,7 @@ pub(crate) fn definition_shape_owners<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
 ) -> Result<HashSet<&'a str>, CodecError> {
-    let (properties_by_owner, _) = properties_by_owner(properties);
+    let properties_by_owner = properties_by_owner(properties);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let components = Components::new(records, joints, objects, &parent_map)?;
     Ok(components
@@ -935,7 +910,7 @@ fn project(
         tessellations,
     } = *sources;
     let records = nodes.records.as_slice();
-    let (properties_by_owner, owners) = properties_by_owner(properties);
+    let properties_by_owner = properties_by_owner(properties);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let Components {
         record_by_object,
@@ -955,7 +930,11 @@ fn project(
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    for owner in owners {
+    let mut read = HashSet::new();
+    for owner in properties.iter().map(|property| property.owner.as_str()) {
+        if !read.insert(owner) {
+            continue;
+        }
         if let Some(record) = record_by_object.get(owner) {
             if let Some(frame) = record.local_transform() {
                 placements_by_object.insert(owner, frame.transform());
@@ -2085,13 +2064,7 @@ pub(crate) fn link_occurrence_count(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
 ) -> Result<u64, CodecError> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = properties_by_owner(properties);
     let element_objects = listed_link_element_objects(records, objects);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let mut total = 0_u64;

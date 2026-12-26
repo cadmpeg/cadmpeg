@@ -62,7 +62,7 @@ impl<'a> Graph<'a> {
     ) -> Self {
         let mut graph = Self {
             names: Names::new(objects, properties),
-            properties: HashMap::new(),
+            properties: crate::native::properties_by_owner(properties),
             entries: entries
                 .iter()
                 .rev()
@@ -70,13 +70,6 @@ impl<'a> Graph<'a> {
                 .collect(),
             design: HashMap::new(),
         };
-        for property in properties {
-            graph
-                .properties
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
         for container in &ir.design.containers {
             graph.design.insert(
                 id_key(container.id().as_str()).to_owned(),

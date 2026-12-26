@@ -73,13 +73,7 @@ pub(super) fn project(
         .map(|object| (object.id().as_str(), object))
         .collect::<HashMap<_, _>>();
     let mut grouped = BTreeMap::<&str, BTreeSet<Member>>::new();
-    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
-    for property in properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     for record in assembly.joints {
         let definition = products.definition(record.object()).unwrap_or(root);
         match &record.body {

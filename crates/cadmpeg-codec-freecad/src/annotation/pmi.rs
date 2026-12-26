@@ -117,10 +117,7 @@ pub(crate) fn transfer(
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in sources.properties {
-        by_owner.entry(&property.owner).or_default().push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(sources.properties);
     let frames = Frames::new(&ir.model.drawings);
     let pixel_leaders = pixel_leaders(sources.gui);
     let program = sources

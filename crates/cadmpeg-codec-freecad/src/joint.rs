@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly joints recovered without executing Python proxy payloads.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 use crate::loss::FreecadLossCode;
@@ -18,15 +18,7 @@ pub(crate) fn transfer(
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<JointRecord>, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !by_owner.contains_key(property.owner.as_str()) {
-            by_owner.insert(&property.owner, Vec::new());
-        }
-        if let Some(owned) = by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     let mut output = Vec::new();
     for object in objects {
         let source = by_owner

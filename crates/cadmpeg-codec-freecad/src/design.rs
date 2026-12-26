@@ -178,15 +178,7 @@ pub(crate) fn transfer(
         .map(|extension| extension.owner.as_str())
         .collect::<HashSet<_>>();
     let mut losses = Vec::new();
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !properties_by_owner.contains_key(property.owner.as_str()) {
-            properties_by_owner.insert(property.owner.as_str(), Vec::new());
-        }
-        if let Some(owned) = properties_by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+    let properties_by_owner = crate::native::properties_by_owner(properties);
     let parent_map = crate::product::ParentMap::new(products, objects, &properties_by_owner);
     let by_id = objects
         .iter()
@@ -4594,13 +4586,7 @@ pub(crate) fn intermediate_shape_owners<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
 ) -> HashSet<&'a str> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = crate::native::properties_by_owner(properties);
     let mut members = HashSet::new();
     for object in objects {
         if is_datum(&object.type_name) {

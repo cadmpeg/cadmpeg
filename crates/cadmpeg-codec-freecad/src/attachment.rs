@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support attachment and frame recovery.
 
-use std::collections::HashMap;
-
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -125,12 +123,7 @@ pub(crate) fn transfer(
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<AttachmentRecord>, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        let owner = property.owner.as_str();
-        let owned = by_owner.entry(owner).or_default();
-        owned.push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     let mut records = Vec::new();
     for object in objects {
         let Some(owned) = by_owner.get(object.id().as_str()) else {

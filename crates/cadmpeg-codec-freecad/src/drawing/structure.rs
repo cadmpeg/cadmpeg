@@ -73,10 +73,7 @@ pub(crate) fn transfer(
     targets: &LinkTargets,
     hosts: &Hosts,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        by_owner.entry(&property.owner).or_default().push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     let owned = |object: &str| by_owner.get(object).map_or(&[][..], Vec::as_slice);
     let mut placements = HashMap::new();
     for record in records {

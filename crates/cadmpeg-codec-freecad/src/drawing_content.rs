@@ -5,7 +5,7 @@ mod dimension;
 mod reference;
 mod svg;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -18,7 +18,7 @@ use crate::native::{ObjectRecord, PropertyRecord};
 
 pub(crate) use dimension::Measurement;
 
-type Properties<'a> = BTreeMap<&'a str, Vec<&'a PropertyRecord>>;
+type Properties<'a> = HashMap<&'a str, Vec<&'a PropertyRecord>>;
 
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
@@ -28,13 +28,7 @@ pub(super) fn transfer(
     entries: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Measurement>, CodecError> {
-    let mut indexed = Properties::new();
-    for record in properties {
-        indexed
-            .entry(record.owner.as_str())
-            .or_default()
-            .push(record);
-    }
+    let indexed = crate::native::properties_by_owner(properties);
     let properties = &indexed;
     for drawing in &mut ir.model.drawings {
         let Some(owner) = drawing

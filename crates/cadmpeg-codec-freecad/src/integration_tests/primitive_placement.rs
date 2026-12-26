@@ -536,14 +536,7 @@ fn world_placement(
     let nodes = native
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .unwrap();
-    let mut by_owner =
-        std::collections::HashMap::<&str, Vec<&crate::native::PropertyRecord>>::new();
-    for property in &properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(&properties);
     let parents = crate::product::ParentMap::new(&nodes, &objects, &by_owner);
     let id = crate::native::native_id("object", name);
     let object = objects

@@ -20,7 +20,7 @@ use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
@@ -1925,6 +1925,19 @@ pub(crate) struct PropertyRecord {
     pub(crate) order: usize,
     /// Retained XML and its byte span.
     pub(crate) xml: RetainedXml,
+}
+
+pub(crate) fn properties_by_owner<'a>(
+    properties: impl IntoIterator<Item = &'a PropertyRecord>,
+) -> HashMap<&'a str, Vec<&'a PropertyRecord>> {
+    let mut owned = HashMap::<_, Vec<_>>::new();
+    for property in properties {
+        owned
+            .entry(property.owner.as_str())
+            .or_default()
+            .push(property);
+    }
+    owned
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
