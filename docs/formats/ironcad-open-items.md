@@ -74,10 +74,15 @@ The two ACIS streams of a one-block pair hold the same closed body. The body of 
 
 **Need.** Save a multi-part legacy scene, delete all but one part, and re-save to confirm whether any other stream flags record the active end offset.
 
-### DR-4065C. Additional compound streams (`Facet Data`, `Contents`, `Vba`, `apc`)
+### DR-4065C. Unread legacy streams and VBA host values
 
-**Question.** What do the `Facet Data`, `Contents`, `Vba`, and `apc` compound entries store when populated?
+**Question.** What do the `Facet Data` and `Contents` streams store when they are not empty? What do the unknown host values of the VBA project mean, and which values do the host records take in a project with macros, a signature, or controls?
 
-**Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, a 4-byte `Vba` stream, and an `apc` storage holding a VBA project (`apc/The VBA Project/...`); each non-empty unread stream is reported as `ironcad/scene.decode-pending`.
+**Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, and a VBA project (`ironcad.md` §1.8). The decoder reads a project without macro source. It leaves two host parts unread:
 
-**Need.** Save a legacy scene with display facets only or a populated macro project, and compare the payloads of `Facet Data`, `Contents`, `Vba`, and `apc`.
+- Record `0x01CC` of `VBA Project Data` holds a `u32` that differs between scenes. Several scenes with different project identifiers, names, and paths hold the same value.
+- `Host Project Items` holds the record `0x01F4` = `1` and then seven records, each after a 10-byte prefix: a `u16`, the `u32` `1`, and a `u32`. The records are `0x0208` (the UTF-16LE name `ThisDocument`), `0x021C` (`u32` `1`), `0x021E` (the class `{3DE05005-922D-11CF-AC2E-00A024581E5C}`), `0x0220` (the class `{3DE03008-922D-11CF-AC2E-00A024581E5C}`), `0x0222` (`u16` `3`), `0x0224` (`u16` `0`), and `0x0226` (`u32` `0`). The first word of a prefix has one value for each record. The last word differs between scenes and between records, and is a multiple of 16.
+
+Each stream that is not empty and not read is reported as `ironcad/scene.decode-pending`.
+
+**Need.** Save a legacy scene with display facets only, and compare the payloads of `Facet Data` and `Contents`. Save one legacy scene without a macro, with one macro module, with a signed project, and with a control on the scene, and compare the host streams of `apc/The VBA Project`. Save the same scene twice in one session and once in a new session, and compare record `0x01CC` and the prefixes in `Host Project Items`.
