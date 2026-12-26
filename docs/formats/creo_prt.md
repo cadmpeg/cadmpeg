@@ -2534,9 +2534,10 @@ the unique terminal nine-slot scalar frame after a nonempty structural prefix.
 Bytes outside these layouts do not form a plane envelope.
 
 A standard positional envelope admits a complete surface-row literal production
-and a bounded stateful production. In the literal production, `0f` is zero
-and `e4` is positive one. A complete literal production supplies the envelope
-when the stateful production cannot consume its ten slots. A leading `e4`
+and a bounded stateful production. In the literal production, `0f` is zero,
+`0d` is positive one quarter, `0e` is positive one half, and `e4` is positive
+one. A complete literal production supplies the envelope when the stateful
+production cannot consume its ten slots. A leading `e4`
 therefore admits a literal positive unit. A four-unit stateful domain prefix
 also admits the literal production; this includes four initial `0f` bytes.
 When the stateful envelope conflicts with an available local frame, a literal
@@ -2565,10 +2566,10 @@ positive `2d`, negative `46`, and the positive DICT exponent lattice at every
 slot. The fixed-width `ec <tail7>` form reconstructs the eight-byte image
 `<tail7> 00` in this lane. The ten-slot angular-stream scalar production of §4.1.1 is read
 first when it consumes the complete envelope, including constant-replacement
-heads and counted `e7` repeats; otherwise the stateful production supplies the
-ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
-surface-row literal grammar and its compact positive-half literal. Their
-structural prefixes are not scalar values.
+heads and counted `e7` repeats; a bare `0d` in these ten slots is positive one
+quarter. Otherwise the stateful production supplies the ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
+surface-row literal grammar and its compact positive-quarter and positive-half
+literals. Their structural prefixes are not scalar values.
 
 `local_sys` has twelve scalar slots. Plane rows use the following storage forms.
 Specialized support-frame bodies expand their direction values into three

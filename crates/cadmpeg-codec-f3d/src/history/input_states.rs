@@ -32,7 +32,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory,
 };
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::hole::DesignPlacementFace;
+use cadmpeg_f3d_native::records::feature::hole::{DesignPlacementFace, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::topology::construction::{
@@ -598,6 +598,7 @@ pub(super) fn visit_placement_plane_job(
     Some(DesignPlacementFace {
         slot,
         drilled: is_drilled,
+        replaced: !updated,
     })
 }
 
@@ -724,6 +725,7 @@ fn placement_plane(
                     &topology,
                 )
             }),
+        replaced: !updated,
     })
 }
 
@@ -880,7 +882,7 @@ fn direct_placement_face(
 pub(crate) fn hole_start_face(
     scope: &DesignParameterScope,
     scope_histories: &HashMap<String, String>,
-) -> Option<(i64, bool)> {
+) -> Option<(i64, StartFaceEvidence)> {
     let selection = scope.hole_construction()?.face_selection.as_ref()?;
     selection.input_face_slot(
         scope_histories.get(&scope.id).map(String::as_str),
