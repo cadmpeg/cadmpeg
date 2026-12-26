@@ -164,6 +164,10 @@ pub(super) fn bodies_touching(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
+    if queries.iter().all(|query| query.is_empty()) {
+        BodyClosures::new(topology).walk_completeness(&topology.bodies)?;
+        return Some(vec![Vec::new(); queries.len()]);
+    }
     collect_queries_and_run(queries, |reach| {
         BodyClosures::new(topology).walk(&topology.bodies, reach)
     })
@@ -210,7 +214,22 @@ impl<'t> BodyClosures<'t> {
         }
     }
 
+    pub(super) fn walk_completeness(
+        &mut self,
+        bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
+    ) -> Option<()> {
+        self.walk_inner::<false>(bodies, |_, _| {})
+    }
+
     pub(super) fn walk(
+        &mut self,
+        bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
+        reach: impl FnMut(i64, i64),
+    ) -> Option<()> {
+        self.walk_inner::<true>(bodies, reach)
+    }
+
+    fn walk_inner<const EMIT: bool>(
         &mut self,
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
         mut reach: impl FnMut(i64, i64),
@@ -232,12 +251,20 @@ impl<'t> BodyClosures<'t> {
             shell_edges,
             shell_vertices,
         } = self;
+        let has_pcurves = EMIT && !coedge_pcurves.is_empty();
+        let has_curves = EMIT && !edge_curves.is_empty();
         for &body in bodies {
-            reach(body, body);
+            if EMIT {
+                reach(body, body);
+            }
             for &region in body_regions.members(body)? {
-                reach(body, region);
+                if EMIT {
+                    reach(body, region);
+                }
                 for &shell in region_shells.members(region)? {
-                    reach(body, shell);
+                    if EMIT {
+                        reach(body, shell);
+                    }
                     shell_edges.start_shell();
                     shell_vertices.start_shell();
                     for &edge in shell_wire_edges.members(shell)? {
@@ -247,41 +274,57 @@ impl<'t> BodyClosures<'t> {
                         shell_vertices.visit(vertex_points.rank(vertex)?);
                     }
                     for &face in shell_faces.members(shell)? {
-                        reach(body, face);
+                        if EMIT {
+                            reach(body, face);
+                        }
                         let face_rank = face_surfaces.rank(face)?;
-                        reach(body, face_surfaces.at(face_rank).carrier);
+                        if EMIT {
+                            reach(body, face_surfaces.at(face_rank).carrier);
+                        }
                         for &loop_ in &face_loops.get_at_rank(face, face_rank)?.member_refs {
-                            reach(body, loop_);
+                            if EMIT {
+                                reach(body, loop_);
+                            }
                             for &coedge in loop_coedges.members(loop_)? {
-                                reach(body, coedge);
+                                if EMIT {
+                                    reach(body, coedge);
+                                }
                                 let rank = coedges.rank(coedge)?;
                                 shell_edges.visit(edges.rank(coedges.at(rank).edge)?);
-                                if let Some(pcurve) = coedge_pcurves
-                                    .get_at_rank(coedge, rank)
-                                    .and_then(|binding| binding.carrier)
-                                {
-                                    reach(body, pcurve);
+                                if has_pcurves {
+                                    if let Some(pcurve) = coedge_pcurves
+                                        .get_at_rank(coedge, rank)
+                                        .and_then(|binding| binding.carrier)
+                                    {
+                                        reach(body, pcurve);
+                                    }
                                 }
                             }
                         }
                     }
                     for &rank in &shell_edges.ranks {
                         let edge = edges.at(rank);
-                        reach(body, edge.edge);
+                        if EMIT {
+                            reach(body, edge.edge);
+                        }
                         for vertex in [edge.start_vertex, edge.end_vertex] {
                             shell_vertices.visit(vertex_points.rank(vertex)?);
                         }
-                        if let Some(curve) = edge_curves
-                            .get_at_rank(edge.edge, rank)
-                            .and_then(|binding| binding.carrier)
-                        {
-                            reach(body, curve);
+                        if has_curves {
+                            if let Some(curve) = edge_curves
+                                .get_at_rank(edge.edge, rank)
+                                .and_then(|binding| binding.carrier)
+                            {
+                                reach(body, curve);
+                            }
                         }
                     }
                     for &rank in &shell_vertices.ranks {
-                        let point = vertex_points.at(rank);
-                        reach(body, point.entity);
-                        reach(body, point.carrier);
+                        if EMIT {
+                            let point = vertex_points.at(rank);
+                            reach(body, point.entity);
+                            reach(body, point.carrier);
+                        }
                     }
                 }
             }
@@ -462,7 +505,7 @@ pub(super) struct EntityBodyCache {
 impl EntityBodyCache {
     pub(super) fn from_topology(topology: &AsmHistoricalTopology) -> Self {
         let complete = BodyClosures::new(topology)
-            .walk(&topology.bodies, |_, _| {})
+            .walk_completeness(&topology.bodies)
             .is_some();
         let mut cache = Self {
             bodies: topology.bodies.iter().copied().collect(),

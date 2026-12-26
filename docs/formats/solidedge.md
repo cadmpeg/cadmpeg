@@ -624,7 +624,8 @@ A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6
 geometry (`StoredOrigin::Base`). The decoder links each feature to the body
 identifier whose `CLSID_JMPartOwner` body record (§12.3) names the
 feature object as creator. It retains the record kind and body key in
-`solidedge:body-kind` and `solidedge:body-key`. When no owner record matches,
+`solidedge:body-kind` and `solidedge:body-key`, and the function name in
+`solidedge:body-function`. When no owner record matches,
 when the owner record lists additional features besides the creator (so the
 stored body holds the state after those features rather than after this
 feature), or when the body key is not decoded in the primary partition,
@@ -3125,16 +3126,11 @@ The copy object stores the placement of the copy as an occurrence does
 (§9.2). The seed has index `0` in every run. A pattern can list a copy whose
 indices repeat those of an earlier copy of the pattern, and the document can
 hold a `CLSID_JAsmReference` object with role `0x40` that no
-`CLSID_JAsmPatternOcc` object of a pattern names. The references collection
-(§9.1) and the structure list (§9.4) list these objects too. Such an object
-and the reference of a repeated copy are not occurrences. The occurrences of
-a pattern are its seed and the references of its copies that are the first of
-their index. Where a copy list or a listed copy does not read, the decoder
-excludes only the references of repeated copies. Where the layout of a pattern
-does not read, the decoder keeps every reference that the copies of that
-pattern name, and excludes only the references of repeated copies of the other
-patterns. It reports each excluded reference with
-`assembly.pattern-copy-excluded`.
+`CLSID_JAsmPatternOcc` object of a pattern names. Each such object that the
+references collection (§9.1) lists is an occurrence, also when its placement
+equals the placement of another copy. The decoder transfers it as an
+occurrence. A copy that repeats an index is not an instance of the component
+pattern, and the decoder reports it with `assembly.pattern-unread`.
 
 ### 9.15 Mirrored occurrences
 
