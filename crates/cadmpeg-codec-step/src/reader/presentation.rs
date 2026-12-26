@@ -203,6 +203,7 @@ pub(super) fn decode(
                 .records()
                 .get(target)
                 .is_some_and(super::drawing::is_supported_invisibility_target)
+                || super::drawing::is_saved_view(target, exchange)
             {
                 continue;
             }

@@ -1598,7 +1598,7 @@ fn introduced<'a>(
     }
 }
 
-fn pmi_id(id: u64) -> PmiId {
+pub(super) fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
 }
 

@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Saved views, which no drawing record lists.
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::CadIr;
+use serde_json::Value;
+
+use super::{charged, drawing, id, named, near, read, view, write};
+use crate::loss::StepLossCode;
+use crate::StepSchema;
+
+const EDITIONS: [StepSchema; 3] = [
+    StepSchema::Ap242Edition1,
+    StepSchema::Ap242Edition2,
+    StepSchema::Ap242Edition3,
+];
+
+fn saved(views: &[(&str, Value)]) -> CadIr {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let drawings = views.iter().map(|(name, view)| drawing(name, view));
+    ir.model.drawings = drawings.collect();
+    let drawings = &mut ir.model.drawings;
+    drawings.sort_by(|left, right| left.id.cmp(&right.id));
+    ir
+}
+
+fn views() -> CadIr {
+    let ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.as_str();
+    let shows = cadmpeg_core::json!([{"entity": {"kind": "body", "body": body}}]);
+    saved(&[
+        (
+            "Parallel",
+            cadmpeg_core::json!({"kind": "view", "shows": shows,
+                "direction": [0.6, 0.0, 0.8], "x_direction": [0.0, 1.0, 0.0],
+                "origin": {"x": 5.0, "y": 1.0, "z": 5.0}, "edge_classes": {}, "curves": []}),
+        ),
+        (
+            "Perspective",
+            cadmpeg_core::json!({"kind": "view", "shows": shows,
+                "direction": [0.0, -1.0, 0.0], "x_direction": [1.0, 0.0, 0.0],
+                "origin": {"x": 5.0, "y": 1.0, "z": 5.0}, "perspective": 80.0,
+                "edge_classes": {}, "curves": []}),
+        ),
+        (
+            "Section",
+            cadmpeg_core::json!({"kind": "view", "shows": shows,
+                "direction": [0.0, 0.0, 1.0], "x_direction": [1.0, 0.0, 0.0],
+                "origin": {"x": 2.0, "y": 3.0, "z": 4.0}, "edge_classes": {}, "curves": [],
+                "derivation": {"kind": "section", "origin": {"x": 0.0, "y": 0.0, "z": 0.5},
+                    "normal": [0.0, 0.0, 1.0]}}),
+        ),
+    ])
+}
+
+fn plain() -> Value {
+    cadmpeg_core::json!({"kind": "view", "shows": [], "direction": [0.0, 0.0, 1.0],
+        "x_direction": [1.0, 0.0, 0.0], "edge_classes": {}, "curves": []})
+}
+
+#[track_caller]
+fn agree(stated: &CadIr, back: &CadIr) {
+    assert_eq!(back.model.drawings.len(), stated.model.drawings.len());
+    for drawing in &stated.model.drawings {
+        let name = drawing.name.as_deref().expect("name");
+        let (stated, read) = (view(stated, name), view(back, name));
+        for (stated, read) in [
+            (stated.direction, read.direction),
+            (stated.x_direction, read.x_direction),
+        ] {
+            near(read.expect(name).as_raw(), stated.expect(name).as_raw());
+        }
+        let points = [stated.origin, read.origin].map(|origin| {
+            let origin = origin.expect(name).get();
+            [origin.x, origin.y, origin.z]
+        });
+        near(&points[1], &points[0]);
+        let distances = [stated, read].map(|view| view.perspective.map(PositiveLength::get));
+        assert_eq!(distances[0].is_some(), distances[1].is_some());
+        if let [Some(stated), Some(read)] = distances {
+            near(&[read], &[stated]);
+        }
+        assert_eq!(read.derivation, stated.derivation, "{name}");
+        assert_eq!(read.scale, None);
+        assert!(
+            matches!(&read.shows[..], [shown] if matches!(shown.entity, PmiTarget::Body { .. })),
+            "{name}: {:?}",
+            read.shows
+        );
+    }
+}
+
+#[test]
+fn saved_views_read_back_and_write_again() {
+    for schema in EDITIONS {
+        let ir = views();
+        let (text, _) = write(&ir, schema);
+        let back = read(&text);
+        agree(&ir, &back);
+        assert_eq!(back.geometry.bodies.len(), ir.geometry.bodies.len());
+        let (text, _) = write(&back, schema);
+        agree(&ir, &read(&text));
+    }
+}
+
+#[test]
+fn a_saved_view_with_no_origin_is_written_with_an_assumed_one() {
+    let ir = saved(&[("Top", plain())]);
+    let (text, report) = write(&ir, StepSchema::Ap242Edition2);
+    let messages = charged(&report, StepLossCode::DrawingCameraAssumed);
+    assert_eq!(messages.len(), 2, "{messages:#?}");
+    assert!(messages.iter().all(|message| message.contains(&id("Top"))));
+    assert_eq!(view(&read(&text), "Top").origin, None);
+}
+
+#[test]
+fn views_with_one_name_have_draughting_models_with_different_names() {
+    let mut ir = saved(&[("A", plain()), ("B", plain()), ("C", plain())]);
+    for drawing in &mut ir.model.drawings {
+        drawing.name = Some("Front".to_owned());
+    }
+    ir.model.drawings[2].name = None;
+    let (text, _) = write(&ir, StepSchema::Ap242Edition2);
+    let (exchange, _) =
+        crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
+            .expect("exchange");
+    let models = exchange.entities("DRAUGHTING_MODEL");
+    let names = models.map(|(_, model)| format!("{:?}", model.partials[0].parameters[0]));
+    let names = names.collect::<Vec<_>>();
+    let mut unique = names.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!((names.len(), unique.len()), (3, 3), "{names:?}");
+    let back = read(&text);
+    let named = back.model.drawings.iter();
+    let named = named.filter(|drawing| drawing.name.as_deref() == Some("Front"));
+    assert_eq!(named.count(), 2);
+    let unnamed = back.model.drawings.iter();
+    assert_eq!(unnamed.filter(|drawing| drawing.name.is_none()).count(), 1);
+}
+
+#[test]
+fn a_default_and_a_hidden_view_read_back() {
+    let mut ir = saved(&[("Default", plain()), ("Hidden", plain())]);
+    let option = NativeOption::Bool(Dimension::Literal(true));
+    let key = cadmpeg_ir::codec_name!("step:default_view");
+    ir.model.drawings[0].source_settings.insert(key, option);
+    ir.model.drawings[1].visible = Some(false);
+    let (text, report) = write(&ir, StepSchema::Ap242Edition2);
+    assert_eq!(
+        charged(&report, StepLossCode::DrawingReduced),
+        Vec::<&str>::new()
+    );
+    let back = read(&text);
+    for (name, default, visible) in [("Default", true, None), ("Hidden", false, Some(false))] {
+        let drawing = named(&back, name);
+        assert_eq!(
+            drawing.source_settings,
+            named(&ir, name).source_settings,
+            "{name}"
+        );
+        assert_eq!(drawing.source_settings.is_empty(), !default);
+        assert_eq!(drawing.visible, visible);
+    }
+}
+
+#[test]
+fn a_saved_view_that_states_no_axes_is_charged() {
+    let bare = cadmpeg_core::json!({"kind": "view", "shows": [], "edge_classes": {}, "curves": []});
+    let ir = saved(&[("Bare", bare)]);
+    let (text, report) = write(&ir, StepSchema::Ap242Edition2);
+    assert!(!text.contains("MODEL_GEOMETRIC_VIEW"));
+    let messages = charged(&report, StepLossCode::DrawingPresentationRecordsOmitted);
+    let [message] = messages.as_slice() else {
+        panic!("{messages:#?}");
+    };
+    assert!(message.contains(&id("Bare")), "{message}");
+}
+
+#[test]
+fn a_target_with_no_saved_views_names_each() {
+    for schema in [
+        StepSchema::Ap203Edition1,
+        StepSchema::Ap203Edition2,
+        StepSchema::Ap214,
+    ] {
+        let ir = views();
+        let (text, report) = write(&ir, schema);
+        assert!(!text.contains("CAMERA_MODEL_D3"));
+        let messages = charged(&report, StepLossCode::DrawingPresentationRecordsOmitted);
+        for name in ["Parallel", "Perspective", "Section"] {
+            assert!(
+                messages.iter().any(|message| message.contains(&id(name))),
+                "{name}: {messages:#?}"
+            );
+        }
+    }
+}

@@ -31,6 +31,8 @@ use crate::test_support::exchange::decode_source;
 use crate::test_support::two_cubes::append_second_cube;
 use crate::{StepSchema, StepWriteOptions};
 
+mod saved;
+
 const TOLERANCE: f64 = 1.0e-9;
 
 fn id(name: &str) -> String {

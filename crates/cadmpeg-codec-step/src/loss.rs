@@ -88,6 +88,9 @@ pub(crate) enum StepLossCode {
     SurfaceTransparencyConflict,
     SurfaceTransparencyMisplaced,
     DrawingFactUnstated,
+    ViewAnnotationsUnnamed,
+    ViewCountDiffers,
+    DefaultViewUnstated,
     TessellationItemBodyUnresolved,
     TessellationItemUndeclared,
     TessellationPlacementUnresolved,
@@ -360,6 +363,9 @@ impl StepLossCode {
             Self::SurfaceTransparencyConflict => "presentation.surface-transparency-conflict",
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
             Self::DrawingFactUnstated => "drawing.fact-unstated",
+            Self::ViewAnnotationsUnnamed => "drawing.view-annotations-unnamed",
+            Self::ViewCountDiffers => "drawing.view-count-differs",
+            Self::DefaultViewUnstated => "drawing.default-view-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
@@ -651,6 +657,9 @@ impl StepLossCode {
             | Self::SurfaceTransparencyConflict
             | Self::SurfaceTransparencyMisplaced
             | Self::DrawingFactUnstated
+            | Self::ViewAnnotationsUnnamed
+            | Self::ViewCountDiffers
+            | Self::DefaultViewUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
             | Self::ProductTitleOmitted
@@ -962,6 +971,9 @@ mod tests {
                 "presentation.surface-transparency-conflict",
                 "presentation.surface-transparency-misplaced",
                 "drawing.fact-unstated",
+                "drawing.view-annotations-unnamed",
+                "drawing.view-count-differs",
+                "drawing.default-view-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
                 "tessellation.placement-unresolved",

@@ -24,7 +24,7 @@ const HIDDEN: [EdgeClass; 4] = [
     EdgeClass::HiddenIso,
 ];
 
-const ORIGIN_ASSUMED: &str = "origin assumed";
+pub(super) const ORIGIN_ASSUMED: &str = "origin assumed";
 
 const NO_AXES: &str = "its camera, of which the document does not state the axes";
 const NO_SHOWN: &str = "its camera; the document does not state what it shows";
@@ -38,14 +38,14 @@ enum Shown<'a> {
     Bodies(BTreeSet<&'a str>),
 }
 
-struct Window {
-    origin: Point3,
-    assumed: bool,
+pub(super) struct Window {
+    pub(super) origin: Point3,
+    pub(super) assumed: bool,
     half: [f64; 2],
     heights: Option<[f64; 2]>,
 }
 
-type Plane = (Point3, UnitVector3);
+pub(super) type Plane = (Point3, UnitVector3);
 
 impl<'a> Writer<'_, 'a> {
     pub(super) fn camera(
@@ -54,23 +54,7 @@ impl<'a> Writer<'_, 'a> {
         views: &BTreeMap<&'a str, PlannedView<'a>>,
     ) -> Result<Ref, &'static str> {
         let view = planned.view;
-        let lost = match &view.derivation {
-            Some(ViewDerivation::Projected { .. }) => Some("the fact that it is projected"),
-            Some(ViewDerivation::Detail { .. }) => Some("the fact that it is a detail"),
-            Some(ViewDerivation::Section { of, mark, .. }) => (of.is_some() || mark.is_some())
-                .then_some("the view that its section is cut from, and its section mark"),
-            None => None,
-        };
-        if let Some(what) = lost {
-            self.charges.reduced(planned.drawing, what);
-        }
-        let removes_hidden = HIDDEN
-            .iter()
-            .all(|class| view.edge_classes.get(class) == Some(&false));
-        if !(view.edge_classes.is_empty() || removes_hidden && view.edge_classes.len() == 4) {
-            let what = "a class of edges that it draws or omits";
-            self.charges.reduced(planned.drawing, what);
-        }
+        let removes_hidden = self.projection(planned);
         let axes = view.axes().ok_or(NO_AXES)?;
         let [x, _, z] = axes;
         let frame = UnitVector3::new(x).zip(UnitVector3::new(z));
@@ -115,7 +99,8 @@ impl<'a> Writer<'_, 'a> {
             self.charges.assumed(planned.drawing, what);
         }
         let volume = self.view_volume(view, &window);
-        let camera = self.camera_model([x, z], &window, plane, volume, removes_hidden);
+        let name = if window.assumed { ORIGIN_ASSUMED } else { "" };
+        let camera = self.camera_model([x, z], &window, plane, volume, removes_hidden, name);
         let cameras = self.cameras.entry(representation.0).or_default();
         cameras.push(camera);
         let e = &mut self.b.emitter;
@@ -131,7 +116,31 @@ impl<'a> Writer<'_, 'a> {
         ))
     }
 
-    fn representation(&self, definition: Option<&ProductDefinition>) -> Option<Ref> {
+    /// Charges what a camera does not state of the projection of a view, and
+    /// states whether the camera removes the hidden edges.
+    pub(super) fn projection(&mut self, planned: &PlannedView<'a>) -> bool {
+        let view = planned.view;
+        let lost = match &view.derivation {
+            Some(ViewDerivation::Projected { .. }) => Some("the fact that it is projected"),
+            Some(ViewDerivation::Detail { .. }) => Some("the fact that it is a detail"),
+            Some(ViewDerivation::Section { of, mark, .. }) => (of.is_some() || mark.is_some())
+                .then_some("the view that its section is cut from, and its section mark"),
+            None => None,
+        };
+        if let Some(what) = lost {
+            self.charges.reduced(planned.drawing, what);
+        }
+        let removes_hidden = HIDDEN
+            .iter()
+            .all(|class| view.edge_classes.get(class) == Some(&false));
+        if !(view.edge_classes.is_empty() || removes_hidden && view.edge_classes.len() == 4) {
+            let what = "a class of edges that it draws or omits";
+            self.charges.reduced(planned.drawing, what);
+        }
+        removes_hidden
+    }
+
+    pub(super) fn representation(&self, definition: Option<&ProductDefinition>) -> Option<Ref> {
         let shape = match definition {
             Some(definition) => self
                 .b
@@ -143,7 +152,7 @@ impl<'a> Writer<'_, 'a> {
         self.b.shape_representations.get(&shape?).copied()
     }
 
-    fn bodies_alone(&mut self, bodies: &BTreeSet<&'a str>) -> Ref {
+    pub(super) fn bodies_alone(&mut self, bodies: &BTreeSet<&'a str>) -> Ref {
         let items = bodies
             .iter()
             .filter_map(|body| self.b.body_item_refs.get(*body))
@@ -162,7 +171,7 @@ impl<'a> Writer<'_, 'a> {
         representation
     }
 
-    fn view_volume(&mut self, view: &View, window: &Window) -> Ref {
+    pub(super) fn view_volume(&mut self, view: &View, window: &Window) -> Ref {
         let [across, up] = window.half;
         let reach = 2.0 * across.max(up);
         let [low, high] = window
@@ -198,13 +207,14 @@ impl<'a> Writer<'_, 'a> {
         )
     }
 
-    fn camera_model(
+    pub(super) fn camera_model(
         &mut self,
         [x, z]: [UnitVector3; 2],
         window: &Window,
         plane: Option<Plane>,
         volume: Ref,
         removes_hidden: bool,
+        name: &str,
     ) -> Ref {
         let e = &mut self.b.emitter;
         let system = geometry::placement(e, window.origin, z, x);
@@ -216,7 +226,7 @@ impl<'a> Writer<'_, 'a> {
             refs(&[plane])
         });
         let base = format!("{system},{volume}");
-        let name = string(if window.assumed { ORIGIN_ASSUMED } else { "" });
+        let name = string(name);
         match (removes_hidden, clipping) {
             (false, None) => e.emit("CAMERA_MODEL_D3", &format!("{name},{base}")),
             (true, None) => e.emit(
@@ -236,7 +246,7 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn shows(
+    pub(super) fn shows(
         &self,
         planned: &PlannedView<'a>,
         views: &BTreeMap<&'a str, PlannedView<'a>>,
@@ -262,8 +272,14 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn definition(&self, shows: &[InstanceTarget<PmiTarget>]) -> Option<&'a ProductDefinition> {
-        let mut named = shows.iter().map(|shown| self.contexts.of_target(shown));
+    pub(super) fn definition(
+        &self,
+        shows: &[InstanceTarget<PmiTarget>],
+    ) -> Option<&'a ProductDefinition> {
+        let shows = shows
+            .iter()
+            .filter(|shown| !matches!(shown.entity, PmiTarget::Annotation { .. }));
+        let mut named = shows.map(|shown| self.contexts.of_target(shown));
         let first = named.next().flatten();
         match first.filter(|first| named.all(|other| other == Some(*first))) {
             Some(id) => self.extents.definition(id),
@@ -321,7 +337,7 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
+pub(super) fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
     let Some(ViewDerivation::Section { origin, normal, .. }) = &view.derivation else {
         return Ok(None);
     };
@@ -332,7 +348,7 @@ fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
     plane.map(Some).ok_or(NO_PLANE)
 }
 
-fn window(
+pub(super) fn window(
     planned: &PlannedView<'_>,
     axes: [Vector3; 3],
     bounds: Option<Bounds>,
