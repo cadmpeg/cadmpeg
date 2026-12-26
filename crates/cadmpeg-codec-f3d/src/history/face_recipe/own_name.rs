@@ -342,7 +342,7 @@ impl FaceRecipeIndex {
         }
         let mut around = BTreeSet::new();
         for edge in edges {
-            if let Some([left, right]) = self.edge_faces.get(edge).map(Vec::as_slice) {
+            if let Some([left, right]) = self.edge_faces.slice(*edge) {
                 around.insert(if *left == face { *right } else { *left });
             }
         }

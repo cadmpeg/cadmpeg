@@ -1360,6 +1360,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
                 record_indexes: (30..36).collect(),
                 value_offsets: Vec::new(),
                 orientation: None,
+                chain_selection: None,
                 solid_flag: None,
             }),
             sweep_profile: None,
