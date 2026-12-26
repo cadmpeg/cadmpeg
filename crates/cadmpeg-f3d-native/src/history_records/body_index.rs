@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Historical bounds and the historical body index.
+//! The bodies of a historical topology and their kinds.
 
-use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
-use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
-use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use super::face_points::FaceBoundaries;
+use super::keyed_rows::KeyedRows;
+use super::{AsmHistoricalRelation, AsmHistoricalTopology};
+use cadmpeg_ir::topology::BodyKind;
 
-pub(super) struct HistoricalBodyIndex<'a> {
-    pub(super) body_regions: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) region_shells: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) shell_faces: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) shell_wire_edges: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) shell_free_vertices: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) boundaries: FaceBoundaries<'a>,
+pub struct HistoricalBodyIndex<'a> {
+    pub body_regions: KeyedRows<'a, AsmHistoricalRelation>,
+    pub region_shells: KeyedRows<'a, AsmHistoricalRelation>,
+    pub shell_faces: KeyedRows<'a, AsmHistoricalRelation>,
+    pub shell_wire_edges: KeyedRows<'a, AsmHistoricalRelation>,
+    pub shell_free_vertices: KeyedRows<'a, AsmHistoricalRelation>,
+    pub boundaries: FaceBoundaries<'a>,
 }
 
 impl<'a> HistoricalBodyIndex<'a> {
-    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+    pub fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             body_regions: KeyedRows::new(&topology.body_regions),
             region_shells: KeyedRows::new(&topology.region_shells),
@@ -26,7 +27,7 @@ impl<'a> HistoricalBodyIndex<'a> {
         }
     }
 
-    pub(super) fn shells(&self, body: i64) -> impl Iterator<Item = i64> + '_ {
+    pub fn shells(&self, body: i64) -> impl Iterator<Item = i64> + '_ {
         self.body_regions
             .members(body)
             .unwrap_or_default()
@@ -35,7 +36,7 @@ impl<'a> HistoricalBodyIndex<'a> {
             .copied()
     }
 
-    pub(super) fn is_faceless(&self, body: i64) -> bool {
+    pub fn is_faceless(&self, body: i64) -> bool {
         let mut shells = self.shells(body).peekable();
         shells.peek().is_some()
             && shells.all(|shell| {
@@ -45,7 +46,7 @@ impl<'a> HistoricalBodyIndex<'a> {
             })
     }
 
-    pub(super) fn solid_edges(&self, body: i64) -> Option<Vec<i64>> {
+    pub fn solid_edges(&self, body: i64) -> Option<Vec<i64>> {
         let mut solid_edges = Vec::new();
         let mut has_shell = false;
         for shell in self.shells(body) {
@@ -78,11 +79,11 @@ impl<'a> HistoricalBodyIndex<'a> {
         has_shell.then_some(solid_edges)
     }
 
-    pub(super) fn is_solid(&self, body: i64) -> bool {
+    pub fn is_solid(&self, body: i64) -> bool {
         self.solid_edges(body).is_some()
     }
 
-    pub(super) fn has_complete_solid_topology(&self, body: i64) -> bool {
+    pub fn has_complete_solid_topology(&self, body: i64) -> bool {
         let Some(regions) = self.body_regions.members(body) else {
             return false;
         };
@@ -134,4 +135,27 @@ impl<'a> HistoricalBodyIndex<'a> {
         }
         true
     }
+}
+
+/// The one kind of the bodies with faces that `after` has and `before` lacks.
+pub fn inserted_bodies_kind(
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+) -> Option<BodyKind> {
+    let bodies = HistoricalBodyIndex::new(after);
+    let mut kinds = after
+        .bodies
+        .iter()
+        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
+        .map(|body| {
+            bodies.has_complete_solid_topology(*body).then(|| {
+                if bodies.is_solid(*body) {
+                    BodyKind::Solid
+                } else {
+                    BodyKind::Sheet
+                }
+            })
+        });
+    let kind = kinds.next()??;
+    kinds.all(|other| other == Some(kind)).then_some(kind)
 }

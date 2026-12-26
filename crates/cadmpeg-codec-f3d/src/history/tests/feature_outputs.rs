@@ -392,7 +392,10 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
 
     let closed_solid =
         solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0));
-    assert!(super::super::historical_index::HistoricalBodyIndex::new(&closed_solid).is_solid(1));
+    assert!(
+        cadmpeg_f3d_native::history_records::body_index::HistoricalBodyIndex::new(&closed_solid)
+            .is_solid(1)
+    );
 
     let open_sheet = AsmHistoricalTopology {
         bodies: vec![1].into(),
@@ -432,7 +435,10 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
         .into(),
         ..AsmHistoricalTopology::default()
     };
-    assert!(!super::super::historical_index::HistoricalBodyIndex::new(&open_sheet).is_solid(1));
+    assert!(
+        !cadmpeg_f3d_native::history_records::body_index::HistoricalBodyIndex::new(&open_sheet)
+            .is_solid(1)
+    );
 }
 
 #[test]

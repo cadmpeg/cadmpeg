@@ -18,6 +18,7 @@ pub(crate) mod corner;
 pub(crate) mod flange;
 pub(crate) mod fold;
 pub(super) mod inputs;
+pub(super) mod joint;
 mod open_history;
 pub(crate) mod operands;
 pub(super) mod plate_inputs;
@@ -920,12 +921,21 @@ const BEND_CLASS_ID: [u8; 16] = [
     0xf2, 0x58, 0xf7, 0x4c, 0xd3, 0x11, 0x4f, 0x24, 0x60, 0x00, 0x47, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
 
+/// `whole_edge` holds the plates and bends of
+/// [`FeatureProjection::whole_edge_joints`](super::FeatureProjection).
 pub(crate) fn retained_control_losses(
     nodes: super::node::Nodes<'_>,
+    whole_edge: &std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use super::operation::Operation;
     use crate::loss::InventorLossCode;
-    nodes.stated().flat_map(|(node, operation)| {
+    nodes.stated().filter(|(node, operation)| {
+        let joint = match operation {
+            Operation::Corner { bend } => bend,
+            _ => &node.id,
+        };
+        !whole_edge.contains(joint)
+    }).flat_map(|(node, operation)| {
         let (code, controls) = match operation {
             Operation::WallWithUnreadAttachment { profile, side, .. } => {
                 let mut losses = vec![

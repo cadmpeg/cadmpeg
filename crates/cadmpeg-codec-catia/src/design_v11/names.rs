@@ -17,7 +17,8 @@ use cadmpeg_ir::design::names::{
     NativeName, NativeNameValue, TopoName,
 };
 use cadmpeg_ir::design::refs::{EntityRef, Position};
-use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, PrincipalEntity, Selection};
+use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -1055,6 +1056,23 @@ impl<'r, 'a> Names<'r, 'a> {
         Some(record)
     }
 
+    /// The owning pattern of a feature copy inside a `GenerativeTool` record.
+    fn pattern_of_copy(&self, record: &'r NamedRecord<'a>) -> Option<&'r NamedRecord<'a>> {
+        let holder = record
+            .object
+            .owner_entity_id()
+            .and_then(|id| self.named.record(self.graph, id))
+            .filter(|owner| owner.class() == classes::GENERATIVE_TOOL)?;
+        holder
+            .object
+            .owner_entity_id()
+            .and_then(|id| self.named.record(self.graph, id))
+            .filter(|pattern| {
+                self.stated.features.contains_key(&pattern.entity.entity_id)
+                    && classes::operation(pattern.class()) == Operation::Pattern
+            })
+    }
+
     fn cell(
         &self,
         entity: u32,
@@ -1064,7 +1082,15 @@ impl<'r, 'a> Names<'r, 'a> {
         kind: NameKind,
         room: &mut usize,
     ) -> Option<Rc<Cell>> {
-        let record = self.maker(entity)?;
+        let mut record = self.maker(entity)?;
+        if key.is_empty()
+            && !sources.is_empty()
+            && !self.stated.features.contains_key(&record.entity.entity_id)
+        {
+            if let Some(pattern) = self.pattern_of_copy(record) {
+                record = pattern;
+            }
+        }
         let class = record.class();
         if class == POSITION || selects(class) {
             return key
@@ -1618,20 +1644,12 @@ fn numbered(
         .iter()
         .map(|(entity, sketch)| (&sketch.id, *entity))
         .collect::<HashMap<_, _>>();
-    let mut elements = HashMap::new();
-    let mut repeated = HashSet::new();
-    for element in recorded.values() {
-        let number = named
-            .record(graph, element.entity)
-            .and_then(|record| record.properties().integers("ReportName")?.pop());
-        if let (Some(owner), Some(number)) = (owners.get(&element.pick.sketch), number) {
-            if elements.insert((*owner, number), element.clone()).is_some() {
-                repeated.insert((*owner, number));
-            }
-        }
-    }
-    elements.retain(|element, _| !repeated.contains(element));
-    elements
+    cadmpeg_core::decode::unique_entries(recorded.values().filter_map(|element| {
+        let record = named.record(graph, element.entity)?;
+        let number = record.properties().integers("ReportName")?.pop()?;
+        let owner = *owners.get(&element.pick.sketch)?;
+        Some(((owner, number), element.clone()))
+    }))
 }
 
 fn bounding_kind(class: &str) -> Option<NameKind> {
@@ -1667,6 +1685,8 @@ fn generates(class: &str) -> bool {
                 | Operation::Fill
                 | Operation::OffsetSurface
                 | Operation::ThickSurface
+                | Operation::Wall
+                | Operation::SheetMetal
                 | Operation::Curve(
                     Curve::Helix | Curve::Intersection | Curve::Projection | Curve::Combined
                 )
@@ -2041,7 +2061,10 @@ fn closing_order(nodes: &[Node<'_>]) -> Vec<usize> {
     order
 }
 
-pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
+pub(super) fn settle(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+) -> Result<Option<LossNote>, CodecError> {
     let Some(scope) = ir.design.scopes.first() else {
         return Ok(None);
     };
@@ -2049,9 +2072,10 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
         return Ok(None);
     }
     let dependencies = ir.design_dependencies().map_err(CodecError::malformed)?;
+    let pinned = pinned_positions(ctx, ir)?;
     let mut states = HashMap::new();
     for state in scope.current.iter().filter(|it| !it.bodies.is_empty()) {
-        let features = Rc::new(held(&dependencies, [&state.at]));
+        let features = Rc::new(held(&dependencies, &pinned, [&state.at]));
         for body in &state.bodies {
             states.insert(body.clone(), Rc::clone(&features));
         }
@@ -2087,8 +2111,36 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
     ))))
 }
 
+pub(super) fn pinned_positions<'i>(
+    ctx: &DecodeContext<'_>,
+    ir: &'i CadIr,
+) -> Result<HashMap<&'i FeatureId, Vec<&'i Position>>, CodecError> {
+    struct Collector<'a>(Vec<&'a Position>);
+    impl<'a> Visit<'a> for Collector<'a> {
+        fn selection<O: MemberOrder>(
+            &mut self,
+            selection: &'a Selection<O>,
+        ) -> Result<(), CodecError> {
+            if let Anchor::Pinned(position) = &selection.at {
+                self.0.push(position);
+            }
+            Ok(())
+        }
+    }
+    let mut pinned = HashMap::new();
+    for feature in &ir.design.features {
+        let mut collector = Collector(Vec::new());
+        feature.definition.operation.walk(ctx, &mut collector)?;
+        if !collector.0.is_empty() {
+            pinned.insert(&feature.id, collector.0);
+        }
+    }
+    Ok(pinned)
+}
+
 pub(super) fn held<'p>(
     dependencies: &DesignDependencies,
+    pinned: &HashMap<&FeatureId, Vec<&Position>>,
     positions: impl IntoIterator<Item = &'p Position>,
 ) -> BTreeSet<FeatureId> {
     let mut features = positions
@@ -2098,6 +2150,15 @@ pub(super) fn held<'p>(
         .collect::<BTreeSet<_>>();
     let mut open = features.iter().cloned().collect::<Vec<_>>();
     while let Some(feature) = open.pop() {
+        if let Some(states) = pinned.get(&feature) {
+            for state in states {
+                for on in dependencies.features_at(state).into_iter().flatten() {
+                    if features.insert(on.clone()) {
+                        open.push(on);
+                    }
+                }
+            }
+        }
         for edge in dependencies.direct_edges(&DependencyNode::Feature(feature)) {
             if let (DependencyNode::Feature(on), DependencyEdgeKind::FeatureRef) =
                 (edge.to, edge.kind)

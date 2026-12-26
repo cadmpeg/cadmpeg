@@ -4020,7 +4020,9 @@ fn stored_center_ref(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<String> {
-    let PmDcSketchEntityKind::Circle { center, .. } = &entity.kind else {
+    let (PmDcSketchEntityKind::Circle { center, .. }
+    | PmDcSketchEntityKind::Ellipse { center, .. }) = &entity.kind
+    else {
         return None;
     };
     let ordinal = center.index().checked_sub(1)?;
