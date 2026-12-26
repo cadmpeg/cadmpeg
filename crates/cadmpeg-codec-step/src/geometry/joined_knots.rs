@@ -36,11 +36,11 @@ pub(super) fn joined<R: Iterator<Item = (Point3, f64)>>(
     let mut poles = Vec::with_capacity(count);
     let (mut next, mut factor) = (0, 1.0);
     if !periodic && degree > 0 {
-        let interior = multiplicities.len().saturating_sub(1);
+        let runs = multiplicities.len();
         let mut before = 0;
         for (index, multiplicity) in multiplicities.iter_mut().enumerate() {
             let stated = *multiplicity;
-            if index > 0 && index < interior && stated > degree {
+            if index > 0 && index + 1 < runs && stated > degree {
                 let (last, first) = (before - 1, before + stated - degree - 1);
                 side_gap(row(last), row(first)).filter(|gap| *gap <= tolerance)?;
                 poles.extend((next..before).map(|pole| (pole, factor)));
