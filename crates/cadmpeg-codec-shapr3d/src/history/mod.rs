@@ -294,7 +294,7 @@ pub(crate) fn ensure_root_scope(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefin
         .model
         .product_definitions
         .first()
-        .map_or_else(crate::decode::root_definition_id, |def| def.id.clone());
+        .map_or_else(crate::ids::root_definition_id, |def| def.id.clone());
     if !ir.model.product_definitions.iter().any(|def| def.id == id) {
         ir.model.product_definitions.push(ProductDefinition::root(
             id.clone(),

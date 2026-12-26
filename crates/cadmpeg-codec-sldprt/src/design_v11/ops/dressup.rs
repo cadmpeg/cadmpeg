@@ -123,7 +123,10 @@ fn walked_faces(reader: &mut Reader<'_>) -> Option<FilletSet> {
     if !third.is_empty() {
         reader.unread("the hold lines of a face fillet");
     }
-    let (size, profile) = fillet_section(reader);
+    let (size, profile) = match face_distances(reader) {
+        Some((size, names)) => (Some(size), conic_beside(reader, &names)),
+        None => fillet_section(reader),
+    };
     let side = |faces| FaceSide { faces, hold: None };
     Some(FilletSet::Faces {
         first: side(first),
@@ -307,6 +310,26 @@ fn walked_size<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a str>)
         return None;
     }
     let names = vec![first, second];
+    let [first, second] =
+        [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
+    let feature = reader.feature.id.clone();
+    reader.out.fillet_distances.push(feature);
+    Some((FilletSize::Offsets { first, second }, names))
+}
+
+/// The size of a face fillet of two lengths: a distance on the faces of each
+/// side. The object does not tell which side each belongs to: `D1` is taken for
+/// the first one. The dimensions that state the size come with it.
+fn face_distances<'a>(reader: &mut Reader<'a>) -> Option<(FilletSize, Vec<&'a str>)> {
+    let mut names = reader.dimensions();
+    names.retain(|name| conic_rho(reader, name).is_none());
+    names.sort_unstable();
+    let [first, second] = names[..] else {
+        return None;
+    };
+    if !names.iter().all(|name| reader.holds(name, &LENGTH)) {
+        return None;
+    }
     let [first, second] =
         [first, second].map(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
     let feature = reader.feature.id.clone();

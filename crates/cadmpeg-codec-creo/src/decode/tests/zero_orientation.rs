@@ -3,7 +3,6 @@
 
 use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::equations::ConeEquation;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::equations::SphereEquation;
 use crate::decode::analytic::equations::TorusEquation;
 use crate::decode::analytic::planes::solve_carriers;
@@ -25,6 +24,7 @@ use crate::decode::sweep::pcurves::revolution_profile_boundary_pcurve;
 use crate::decode::sweep::pcurves::revolved_brep_surface;
 use crate::decode::sweep::pcurves::RevolutionBoundary;
 use crate::decode::sweep::surfaces::revolved_nurbs_surface;
+use crate::plane::PlaneEquation;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::surface_row;

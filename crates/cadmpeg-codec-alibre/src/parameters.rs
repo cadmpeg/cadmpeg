@@ -18,7 +18,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use crate::assembly::{Assembly, Constraint, MateKind};
 use crate::equation::{self, stored_value, value_kind};
-use crate::history::{Parameter, ParameterKind};
+use crate::history::Parameter;
+use crate::units::ParameterKind;
 use crate::units::{self, DisplayUnits};
 
 pub(crate) fn design_parameter(

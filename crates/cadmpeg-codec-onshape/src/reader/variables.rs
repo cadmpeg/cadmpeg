@@ -546,7 +546,7 @@ fn find_table<'a>(
             version: Some(ver),
             microversion: None,
         };
-        for (entry, ext_prefix) in super::external::entries(manifest) {
+        for (entry, ext_prefix) in crate::archive::external_entries(manifest) {
             let entry = Reference::of(entry);
             if wanted.same_element(&entry) && wanted.version == entry.version {
                 candidates.push(format!(

@@ -15,7 +15,7 @@ use cadmpeg_ir::report::loss::{
 };
 use cadmpeg_ir::report::Severity;
 
-use crate::brep::resolve::ENDPOINT_TOLERANCE;
+use crate::tolerance::ENDPOINT_TOLERANCE;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("pvz");
 

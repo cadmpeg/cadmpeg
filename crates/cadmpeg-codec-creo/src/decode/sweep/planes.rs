@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature plane equations and generated cylinder and cap extents.
 
-use super::super::uniqueness::exactly_one;
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::feature::entity::{FeatureEntityTable, FeatureEntityTableEntry};
+use crate::plane::PlaneEquation;
 use crate::surface::{
     PlaneEnvelope, PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceKind,
     SurfaceParameterRecord, SurfaceRow,
 };
+use crate::uniqueness::exactly_one;
 use crate::vecmath::{cross, dot, normalize, unit_length};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -66,7 +66,7 @@ pub(in super::super) fn feature_plane_equations(
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
-) -> Option<Vec<crate::decode::analytic::equations::PlaneEquation>> {
+) -> Option<Vec<crate::plane::PlaneEquation>> {
     let mut ids = BTreeSet::new();
     for row in scan
         .surfaces

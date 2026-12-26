@@ -518,7 +518,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) properties: &'a [PmDcFeatureProperty],
 }
 
-pub(crate) fn class_of(kind: &str) -> super::ClassId {
+pub(crate) fn class_of(kind: &str) -> crate::label::ClassId {
     if kind == DERIVED_TAG || kind.ends_with(&super::derived::CLASS_ID.to_string()) {
         super::derived::CLASS_ID
     } else {

@@ -25,7 +25,7 @@ use super::parameter::Parameter;
 use super::section::Section;
 use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
-use super::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
 
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceRecord<'a> {
@@ -65,6 +65,12 @@ impl SourceUnitCarriers {
             features: Vec::new(),
             body_prefix: (0, false),
         }
+    }
+
+    /// A distance between source-unit positions, in millimetres.
+    pub(super) fn millimetres(&self, distance: f64) -> f64 {
+        self.length_scale_mm
+            .map_or(distance, |scale| distance * scale.get())
     }
 
     fn scale_product_translation(&self, transform: &mut Transform) -> Result<(), CodecError> {
@@ -514,7 +520,7 @@ impl SourceUnitCarriers {
             ir,
             pcurve,
             surface_id,
-            &crate::decode::uniqueness::ExactIdPositions::new(
+            &crate::uniqueness::ExactIdPositions::new(
                 ir.geometry
                     .surfaces
                     .iter()
@@ -529,7 +535,7 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         pcurve: Pcurve,
         surface_id: &SurfaceId,
-        surfaces: &crate::decode::uniqueness::ExactIdPositions,
+        surfaces: &crate::uniqueness::ExactIdPositions,
     ) -> Result<(), CodecError> {
         let scales = {
             let surface = surfaces
@@ -1236,6 +1242,15 @@ mod tests {
             assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
             assert!(ir.geometry.coedges.is_empty());
         });
+    }
+
+    #[test]
+    fn a_source_distance_is_stated_in_millimetres() {
+        let inch = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        assert!((inch.millimetres(0.5) - 12.7).abs() <= 1.0e-12);
+        let millimetre = SourceUnitCarriers::new(PositiveReal::new(1.0));
+        assert!((millimetre.millimetres(0.5) - 0.5).abs() <= 1.0e-12);
+        assert!((SourceUnitCarriers::default().millimetres(0.5) - 0.5).abs() <= 1.0e-12);
     }
 
     #[test]
