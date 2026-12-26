@@ -6,9 +6,8 @@
 use cadmpeg_core::container::ContainerRole;
 
 use super::{
-    identify_variant, outer_container_declarations, parse_directory_region,
-    reconstruct_logical_stream, scan_bytes, summarize, Census, ContainerScan, Descriptor, Extent,
-    InnerDir, PointRunSolid, OUTER_MAGIC,
+    identify_variant, outer_container_declarations, parse_directory_region, scan_bytes, summarize,
+    Census, ContainerScan, Descriptor, Extent, InnerDir, PointRunSolid, OUTER_MAGIC,
 };
 use std::io::Cursor;
 
@@ -60,7 +59,82 @@ fn logical_stream_bytes_refuse_retained_limit() {
         matches!(limited, Err(cadmpeg_core::CodecError::ResourceLimit(limit))
         if limit.operation == "catia_logical_stream_bytes")
     );
-    assert_eq!(reconstruct_logical_stream(b"01234", &descriptor, 0), b"123");
+    assert_eq!(
+        descriptor
+            .logical_extents(0, 5)
+            .and_then(|extents| extents.read_all(b"01234"))
+            .as_deref(),
+        Some(b"123".as_slice())
+    );
+}
+
+#[test]
+fn fragmented_logical_record_streams_refuse_retained_limit_before_copy() {
+    use std::borrow::Cow;
+    let data = b"0123456789abcdef";
+    let descriptor = Descriptor {
+        name: "FragmentedAux".to_owned(),
+        desc_offset: 0,
+        extents: vec![
+            Extent {
+                phys_off: 1,
+                phys_len: 3,
+                trailing_word: 0,
+            },
+            Extent {
+                phys_off: 8,
+                phys_len: 3,
+                trailing_word: 0,
+            },
+        ],
+    };
+    let extents = descriptor
+        .logical_extents(0, data.len())
+        .expect("bounded fragmented extents");
+    assert_eq!(extents.len(), 6);
+    assert!(extents.contiguous_range().is_none());
+    assert_eq!(extents.physical(0), Some(1));
+    assert_eq!(extents.physical(3), Some(8));
+    assert_eq!(extents.logical(9), Some(4));
+
+    let refused = crate::test_support::with_retained_limit(5, |ctx| {
+        extents.read_all_retained(ctx, data, "catia_logical_stream_bytes")
+    });
+    assert!(
+        matches!(refused, Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+            if limit.operation == "catia_logical_stream_bytes")
+    );
+
+    let admitted = crate::test_support::with_retained_limit(6, |ctx| {
+        extents.read_all_retained(ctx, data, "catia_logical_stream_bytes")
+    })
+    .expect("fits exact retained budget");
+    assert_eq!(admitted.as_ref(), b"12389a");
+
+    let adjacent = Descriptor {
+        name: "AdjacentAux".to_owned(),
+        desc_offset: 0,
+        extents: vec![
+            Extent {
+                phys_off: 1,
+                phys_len: 3,
+                trailing_word: 0,
+            },
+            Extent {
+                phys_off: 4,
+                phys_len: 3,
+                trailing_word: 0,
+            },
+        ],
+    };
+    let adjacent_extents = adjacent
+        .logical_extents(0, data.len())
+        .expect("adjacent extents");
+    let borrowed = crate::test_support::with_retained_limit(0, |ctx| {
+        adjacent_extents.read_all_retained(ctx, data, "catia_logical_stream_bytes")
+    })
+    .expect("contiguous multi-extent stream borrows without retaining");
+    assert!(matches!(borrowed, Cow::Borrowed(b"123456")));
 }
 
 fn append_e5_test_record(bytes: &mut Vec<u8>, id: u32) {
@@ -546,13 +620,16 @@ fn logical_stream_reconstruction_is_atomic_over_its_extent_roster() {
         ],
     };
     assert_eq!(
-        reconstruct_logical_stream(b"0123456789", &descriptor, 0),
-        b"1278"
+        descriptor
+            .logical_extents(0, 10)
+            .and_then(|extents| extents.read_all(b"0123456789"))
+            .as_deref(),
+        Some(b"1278".as_slice())
     );
 
     let mut outside = descriptor.clone();
     outside.extents[1].phys_off = 9;
-    assert!(reconstruct_logical_stream(b"0123456789", &outside, 0).is_empty());
+    assert!(outside.logical_extents(0, 10).is_none());
 }
 
 #[test]
@@ -566,7 +643,7 @@ fn logical_stream_reconstruction_rejects_overflowing_physical_offsets() {
             trailing_word: 0,
         }],
     };
-    assert!(reconstruct_logical_stream(&[0], &descriptor, usize::MAX).is_empty());
+    assert!(descriptor.logical_extents(usize::MAX, 1).is_none());
 }
 
 #[test]
@@ -871,8 +948,11 @@ fn scan_parses_outer_directory_with_absolute_extents() {
     let descriptor = &outer.descriptors[0];
     assert_eq!(descriptor.name, "RootStorage");
     assert_eq!(
-        reconstruct_logical_stream(&bytes, descriptor, outer.inner),
-        b"outer logical stream"
+        descriptor
+            .logical_extents(outer.inner, bytes.len())
+            .and_then(|extents| extents.read_all(&bytes))
+            .as_deref(),
+        Some(b"outer logical stream".as_slice())
     );
 
     let summary = summarize_service(&scan);
@@ -959,9 +1039,10 @@ fn descriptor_adjacency_stops_at_the_first_gap() {
     let descriptor = &mut directory.descriptors[0];
     let extent = descriptor.extents[0].clone();
     descriptor.extents = vec![extent; 4_096];
-    assert!(
-        super::contiguous_descriptor_range(descriptor, directory.inner, scan.data.len()).is_none()
-    );
+    assert!(descriptor
+        .logical_extents(directory.inner, scan.data.len())
+        .and_then(|extents| extents.contiguous_range())
+        .is_none());
 }
 
 #[test]

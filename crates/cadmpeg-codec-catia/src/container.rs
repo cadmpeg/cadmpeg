@@ -37,6 +37,7 @@ use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::stream_descriptor_header as stream_desc;
 use crate::variant::Variant;
+use crate::wire::records::LogicalExtents;
 use crate::wire::records::SourceExtent;
 
 mod declared_contents;
@@ -894,23 +895,22 @@ fn select_e5_records(
             .map(move |one| (directory, one))
     });
     for (directory, descriptor) in descriptors {
-        if descriptor.extents.len() < 2
-            || contiguous_descriptor_range(descriptor, directory.inner, data.len()).is_some()
-        {
+        let Some(extents) = descriptor.logical_extents(directory.inner, data.len()) else {
+            continue;
+        };
+        if descriptor.extents.len() < 2 || extents.contiguous_range().is_some() {
             continue;
         }
-        let extents: Vec<Range<usize>> = descriptor
-            .extents
-            .iter()
-            .filter_map(|extent| extent.range(directory.inner))
-            .collect();
         if !extents
+            .ranges()
             .iter()
             .any(|extent| extent.start < range.end && range.start < extent.end)
         {
             continue;
         }
-        let bytes = reconstruct_logical_stream(data, descriptor, directory.inner);
+        let bytes = extents
+            .read_all_allocated(ctx, data, "catia_e5_stream_bytes")?
+            .into_owned();
         let count = coherent_e5_record_count(&bytes);
         let best_count = best.as_ref().map_or(0, |(count, _)| *count);
         if count < physical || count < best_count {
@@ -920,7 +920,7 @@ fn select_e5_records(
         best = Some((
             count,
             E5RecordStream {
-                extents,
+                extents: extents.into_ranges(),
                 content: E5Content::Assembled(bytes),
             },
         ));
@@ -939,7 +939,7 @@ fn select_e5_records(
 fn early_geometry_streams<'a>(
     data: &'a [u8],
     outer: Option<&'a InnerDir>,
-) -> impl Iterator<Item = Vec<Range<usize>>> + 'a {
+) -> impl Iterator<Item = LogicalExtents> + 'a {
     let mut seen = HashSet::new();
     outer
         .into_iter()
@@ -947,20 +947,21 @@ fn early_geometry_streams<'a>(
             outer
                 .descriptors
                 .iter()
-                .filter_map(|descriptor| logical_extents(descriptor, outer.inner))
+                .filter_map(|descriptor| descriptor.logical_extents(outer.inner, data.len()))
         })
-        .filter_map(move |extents| {
-            let mut length = 0usize;
+        .filter(move |extents| {
             let mut head = Vec::with_capacity(early_form::HEAD);
-            for (_, extent) in &extents {
-                let bytes = data.get(extent.clone())?;
-                length = length.checked_add(bytes.len())?;
+            for extent in extents.ranges() {
+                let Some(bytes) = data.get(extent.clone()) else {
+                    return false;
+                };
                 let missing = early_form::HEAD - head.len();
                 head.extend_from_slice(bytes.get(..missing).unwrap_or(bytes));
+                if head.len() == early_form::HEAD {
+                    break;
+                }
             }
-            let extents: Vec<_> = extents.into_iter().map(|(_, extent)| extent).collect();
-            (early_form::has_header(&head, length) && seen.insert(extents.clone()))
-                .then_some(extents)
+            early_form::has_header(&head, extents.len()) && seen.insert(extents.ranges().to_vec())
         })
 }
 
@@ -972,12 +973,7 @@ fn early_e5_records(
 ) -> Result<Option<E5RecordStream>, CodecError> {
     let mut best: Option<(Vec<Range<usize>>, EarlyRecords)> = None;
     for extents in early_geometry_streams(data, outer) {
-        let length = extents.iter().map(Range::len).sum();
-        ctx.retain_bytes(u64_from_index(length), "catia_e5_stream_bytes")?;
-        let mut bytes = Vec::with_capacity(length);
-        for extent in &extents {
-            bytes.extend_from_slice(&data[extent.clone()]);
-        }
+        let bytes = extents.read_all_retained(ctx, data, "catia_e5_stream_bytes")?;
         let Some(records) = early_form::read(&bytes) else {
             continue;
         };
@@ -985,7 +981,7 @@ fn early_e5_records(
             .as_ref()
             .is_none_or(|(_, longest)| records.bytes.len() > longest.bytes.len())
         {
-            best = Some((extents, records));
+            best = Some((extents.into_ranges(), records));
         }
     }
     let Some((extents, records)) = best else {
@@ -1155,14 +1151,10 @@ pub(crate) fn logical_record_streams<'scan>(
         };
         let stream = if let Some(bytes) = shared {
             Cow::Borrowed(bytes)
-        } else if let Some(range) =
-            contiguous_descriptor_range(descriptor, directory.inner, scan.data.len())
-        {
-            Cow::Borrowed(&scan.data[range])
+        } else if let Some(extents) = descriptor.logical_extents(directory.inner, scan.data.len()) {
+            extents.read_all_retained(ctx, &scan.data, "catia_logical_stream_bytes")?
         } else {
-            let bytes = reconstruct_logical_stream(&scan.data, descriptor, directory.inner);
-            ctx.retain_bytes(u64_from_index(bytes.len()), "catia_logical_stream_bytes")?;
-            Cow::Owned(bytes)
+            continue;
         };
         if !stream.is_empty() {
             streams.push(stream);
@@ -1177,40 +1169,20 @@ pub(crate) fn logical_record_streams<'scan>(
     Ok(streams)
 }
 
-fn contiguous_descriptor_range(
-    descriptor: &Descriptor,
-    inner: usize,
-    file_len: usize,
-) -> Option<Range<usize>> {
-    let Range { start, mut end } = descriptor.extents.first()?.range(inner)?;
-    for extent in &descriptor.extents[1..] {
-        let next = extent.range(inner)?;
-        if next.start != end {
-            return None;
+impl Descriptor {
+    pub(crate) fn logical_extents(&self, inner: usize, file_len: usize) -> Option<LogicalExtents> {
+        let mut ranges = Vec::with_capacity(self.extents.len());
+        for extent in &self.extents {
+            ranges.push(extent.range(inner)?);
         }
-        end = next.end;
+        LogicalExtents::within(ranges, file_len)
     }
-    (end <= file_len).then_some(start..end)
-}
-
-fn logical_extents(descriptor: &Descriptor, inner: usize) -> Option<Vec<(usize, Range<usize>)>> {
-    let mut logical = 0usize;
-    descriptor
-        .extents
-        .iter()
-        .map(|extent| {
-            let range = extent.range(inner)?;
-            let before = logical;
-            logical = logical.checked_add(range.len())?;
-            Some((before, range))
-        })
-        .collect()
 }
 
 pub(crate) struct FragmentedStream {
     name: String,
     bytes: Vec<u8>,
-    extents: Vec<(usize, Range<usize>)>,
+    extents: LogicalExtents,
 }
 
 impl FragmentedStream {
@@ -1218,25 +1190,24 @@ impl FragmentedStream {
         let mut streams = Vec::<Self>::new();
         let mut room = data.len();
         for descriptor in &directory.descriptors {
-            let Some(extents) = logical_extents(descriptor, directory.inner) else {
+            let Some(extents) = descriptor.logical_extents(directory.inner, data.len()) else {
                 continue;
             };
             let holds = extents
+                .ranges()
                 .iter()
-                .any(|(_, extent)| offsets.iter().any(|offset| extent.contains(offset)));
-            if holds
-                && contiguous_descriptor_range(descriptor, directory.inner, data.len()).is_none()
-            {
-                let Some(left) = usize::try_from(descriptor.logical_length())
-                    .ok()
-                    .and_then(|length| room.checked_sub(length))
-                else {
+                .any(|extent| offsets.iter().any(|offset| extent.contains(offset)));
+            if holds && extents.contiguous_range().is_none() {
+                let Some(left) = room.checked_sub(extents.len()) else {
+                    continue;
+                };
+                let Some(bytes) = extents.read_all(data) else {
                     continue;
                 };
                 room = left;
                 streams.push(Self {
                     name: descriptor.name.clone(),
-                    bytes: reconstruct_logical_stream(data, descriptor, directory.inner),
+                    bytes: bytes.into_owned(),
                     extents,
                 });
             }
@@ -1253,21 +1224,11 @@ impl FragmentedStream {
     }
 
     pub(crate) fn physical(&self, logical: usize) -> Option<usize> {
-        let index = self
-            .extents
-            .partition_point(|(before, _)| *before <= logical)
-            .checked_sub(1)?;
-        let (before, extent) = self.extents.get(index)?;
-        let offset = extent.start.checked_add(logical - before)?;
-        extent.contains(&offset).then_some(offset)
+        self.extents.physical(logical)
     }
 
     pub(crate) fn logical(&self, physical: usize) -> Option<usize> {
-        let (before, extent) = self
-            .extents
-            .iter()
-            .find(|(_, extent)| extent.contains(&physical))?;
-        before.checked_add(physical - extent.start)
+        self.extents.logical(physical)
     }
 }
 
@@ -1405,14 +1366,12 @@ fn descriptor_bytes<'a>(
     descriptor: &Descriptor,
     inner: usize,
 ) -> Option<(Cow<'a, [u8]>, Option<u64>)> {
-    if let Some(range) = contiguous_descriptor_range(descriptor, inner, data.len()) {
-        return Some((
-            Cow::Borrowed(&data[range.clone()]),
-            Some(u64_from_index(range.start)),
-        ));
-    }
-    let bytes = reconstruct_logical_stream(data, descriptor, inner);
-    (!bytes.is_empty()).then_some((Cow::Owned(bytes), None))
+    let extents = descriptor.logical_extents(inner, data.len())?;
+    let contiguous = extents
+        .contiguous_range()
+        .map(|range| u64_from_index(range.start));
+    let bytes = extents.read_all(data)?;
+    (!bytes.is_empty()).then_some((bytes, contiguous))
 }
 
 fn stream_bytes_from_outer<'a>(
@@ -1938,28 +1897,6 @@ fn descriptor_name(dirbuf: &[u8], ds: usize) -> String {
     Utf16Ascii(&header_name[..name_len]).to_string()
 }
 
-fn reconstruct_logical_stream(data: &[u8], descriptor: &Descriptor, inner: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    if logical_stream_length(data.len(), descriptor, inner).is_none() {
-        return out;
-    }
-    for extent in &descriptor.extents {
-        let start = inner + index_from_u32(extent.phys_off);
-        let end = start + index_from_u32(extent.phys_len);
-        out.extend_from_slice(&data[start..end]);
-    }
-    out
-}
-
-fn logical_stream_length(file_len: usize, descriptor: &Descriptor, inner: usize) -> Option<usize> {
-    let mut length = 0usize;
-    for extent in &descriptor.extents {
-        let range = extent.range(inner).filter(|range| range.end <= file_len)?;
-        length = length.checked_add(range.len())?;
-    }
-    (length <= file_len).then_some(length)
-}
-
 pub(crate) fn outer_container_declarations(
     data: &[u8],
     outer: &InnerDir,
@@ -1979,14 +1916,10 @@ fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInv
         return OuterContainerInventory::default();
     }
     let names = declared_contents::DirectoryNames::new(data, outer);
-    if let Some(range) = contiguous_descriptor_range(data_descriptor, outer.inner, data.len()) {
-        return parse_outer_container_declarations(&data[range], |name| {
-            names
-                .as_ref()
-                .and_then(|names| declared_contents::resolve(data, outer, names, name))
-        });
-    }
-    let logical = reconstruct_logical_stream(data, data_descriptor, outer.inner);
+    let logical = data_descriptor
+        .logical_extents(outer.inner, data.len())
+        .and_then(|extents| extents.read_all(data))
+        .unwrap_or(Cow::Borrowed(&[]));
     parse_outer_container_declarations(&logical, |name| {
         names
             .as_ref()
@@ -2208,13 +2141,8 @@ fn brep_stream(
     ) else {
         return Ok((None, Some(MainDataStream::Standalone(out))));
     };
-    if let Some(length) = logical_stream_length(data.len(), surf, dir.inner) {
-        ctx.retain_bytes(u64_from_index(length), "catia_brep_surface_bytes")?;
-        for extent in &surf.extents {
-            let start = dir.inner + index_from_u32(extent.phys_off);
-            let end = start + index_from_u32(extent.phys_len);
-            out.extend_from_slice(&data[start..end]);
-        }
+    if let Some(extents) = surf.logical_extents(dir.inner, data.len()) {
+        extents.append_retained(ctx, &mut out, data, "catia_brep_surface_bytes")?;
     }
     Ok((Some(out), Some(MainDataStream::BrepPrefix(main_length))))
 }
@@ -2224,20 +2152,20 @@ fn main_data_stream(
     data: &[u8],
     dir: &InnerDir,
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    let Some(stream) = reconstruct_main_data_stream(data, dir) else {
-        return Ok(None);
-    };
-    ctx.retain_bytes(u64_from_index(stream.len()), "catia_logical_stream_bytes")?;
-    Ok(Some(stream))
-}
-
-fn reconstruct_main_data_stream(data: &[u8], dir: &InnerDir) -> Option<Vec<u8>> {
-    let main = unique_largest_descriptor(
+    let Some(main) = unique_largest_descriptor(
         dir.descriptors
             .iter()
             .filter(|descriptor| descriptor.name == "MainDataStream"),
-    )?;
-    Some(reconstruct_logical_stream(data, main, dir.inner))
+    ) else {
+        return Ok(None);
+    };
+    let Some(extents) = main.logical_extents(dir.inner, data.len()) else {
+        ctx.retain_bytes(0, "catia_logical_stream_bytes")?;
+        return Ok(Some(Vec::new()));
+    };
+    extents
+        .read_owned_retained(ctx, data, "catia_logical_stream_bytes")
+        .map(Some)
 }
 
 fn unique_largest_descriptor<'a>(

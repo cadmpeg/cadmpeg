@@ -3,8 +3,7 @@
 use cadmpeg_core::decode::test_support::work_charged;
 
 use super::super::{
-    brep_stream, parse_outer_stream_directory, reconstruct_logical_stream, scan_bytes, InnerDir,
-    DIR_MAGIC, OUTER_MAGIC,
+    brep_stream, parse_outer_stream_directory, scan_bytes, InnerDir, DIR_MAGIC, OUTER_MAGIC,
 };
 use crate::test_support::test_container::{descriptor, fragmented_catpart};
 use crate::test_support::test_e5::append_e5_record;
@@ -67,7 +66,11 @@ fn stream(file: &[u8], directory: &InnerDir, name: &str) -> Vec<u8> {
         .iter()
         .find(|descriptor| descriptor.name == name)
         .expect("catalogued stream");
-    reconstruct_logical_stream(file, descriptor, directory.inner)
+    descriptor
+        .logical_extents(directory.inner, file.len())
+        .and_then(|extents| extents.read_all(file))
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_default()
 }
 
 #[test]

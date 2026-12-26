@@ -11,7 +11,7 @@ use crate::layout::consolidated_wide_face_roster_prefix as prefix;
 use crate::wire::bytes::allocation_reference;
 use crate::wire::records::{
     parse_consolidated_record, records_are_contiguous, ConsolidatedFamily as Family,
-    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
+    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents, SourceExtent,
 };
 
 pub(super) type RecordKey = (usize, usize);
@@ -181,21 +181,9 @@ pub(super) fn logical_bytes<'a>(
     data: &'a [u8],
     extents: &[SourceExtent],
 ) -> Result<Cow<'a, [u8]>, CodecError> {
-    if let [extent] = extents {
-        return Ok(Cow::Borrowed(&data[extent.range()]));
-    }
-    let length = extents.iter().try_fold(0usize, |size, extent| {
-        size.checked_add(extent.range().len())
-            .ok_or_else(|| CodecError::malformed("CATIA roster source length overflow"))
-    })?;
-    let mut bytes = ctx.alloc_filled(length, 0, "CATIA face roster source")?;
-    let mut at = 0;
-    for extent in extents {
-        let range = extent.range();
-        bytes[at..at + range.len()].copy_from_slice(&data[range.clone()]);
-        at += range.len();
-    }
-    Ok(Cow::Owned(bytes))
+    let logical = LogicalExtents::from_source_extents(extents)
+        .ok_or_else(|| CodecError::malformed("CATIA roster source length overflow"))?;
+    logical.read_all_allocated(ctx, data, "CATIA face roster source")
 }
 
 pub(super) fn legacy_body(group: &[ConsolidatedRecord], data: &[u8]) -> bool {
@@ -294,5 +282,18 @@ mod tests {
                 .expect("valid fixture roster")
                 .is_empty());
         });
+    }
+
+    #[test]
+    fn adjacent_extents_borrow_without_copying() {
+        let data = b"0123456789";
+        let extents = [
+            SourceExtent::within(data, 1, 4).expect("first"),
+            SourceExtent::within(data, 4, 7).expect("second"),
+        ];
+        let borrowed =
+            crate::test_support::with_service_context(|ctx| logical_bytes(ctx, data, &extents))
+                .expect("adjacent extents borrow");
+        assert!(matches!(borrowed, Cow::Borrowed(b"123456")));
     }
 }

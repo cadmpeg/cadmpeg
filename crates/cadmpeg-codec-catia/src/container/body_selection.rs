@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::{reconstruct_logical_stream, ContainerScan, Descriptor};
+use super::{ContainerScan, Descriptor};
 use crate::layout::visible_body_list_prefix as prefix;
 use crate::wire::records::SourceExtent;
 
@@ -74,10 +74,11 @@ pub(crate) fn shown(
     else {
         return Ok(None);
     };
-    slots(
-        ctx,
-        &reconstruct_logical_stream(&scan.data, selection, directory.inner),
-    )
+    let Some(extents) = selection.logical_extents(directory.inner, scan.data.len()) else {
+        return Ok(None);
+    };
+    let bytes = extents.read_all_allocated(ctx, &scan.data, "CATIA visible body list")?;
+    slots(ctx, &bytes)
 }
 
 pub(crate) fn bind(
