@@ -118,6 +118,43 @@ fn two_vertices_end_the_two_sides() {
 }
 
 #[test]
+fn a_start_and_an_end_at_points_give_the_direction_in_both_orders() {
+    for (start, stop, expected) in [
+        (5.0, 3.0, true),
+        (3.0, 5.0, false),
+        (5.0, -8.0, true),
+        (-8.0, 5.0, false),
+    ] {
+        for stored in [false, true] {
+            let form = Form {
+                start: DesignExtrudeStart::FromFace,
+                ..to_point(stored)
+            };
+            let from_start = limited(form, vec![vertex(131, start), vertex(141, stop)])
+                .groups([
+                    faces(1, 130, 131, DesignExtrudeFaceRole::Start),
+                    end(2, 140, 141),
+                ])
+                .stated();
+            let form = Form {
+                reversed: stored,
+                ..to(DesignExtrudeExtent::TwoSidedToFaces)
+            };
+            let two_sides = limited(form, vec![vertex(131, stop), vertex(141, start)])
+                .groups([end(1, 130, 131), end(2, 140, 141)])
+                .stated();
+            let case = format!("{start} {stop} {stored}");
+            assert_eq!(reversed(&from_start), Some(expected), "{case}");
+            assert!(!from_start.noted(DIRECTION), "{case}");
+            if start * stop < 0.0 {
+                assert_eq!(reversed(&two_sides), Some(expected), "{case}");
+                assert_eq!(two_sides.noted(DIRECTION), stored && !expected, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_vertex_starts_the_travel_without_a_start_offset() {
     let form = Form {
         start: DesignExtrudeStart::FromFace,
