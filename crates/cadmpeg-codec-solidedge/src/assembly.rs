@@ -30,6 +30,7 @@
 
 mod attachments;
 pub(crate) mod collection;
+mod mirror;
 mod pattern;
 mod visibility;
 
@@ -696,18 +697,10 @@ pub(crate) fn project(
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
-    let stale = pattern::stale_references(cluster, types);
     let mut attachments: Option<Option<attachments::Attachments>> = None;
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
     for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
-        if stale.contains(&id) {
-            losses.push(SolidEdgeLossCode::AssemblyPatternCopyExcluded.note(format!(
-                "reference object {id:#x} is a stale pattern copy; it is not an occurrence and \
-                 is not transferred"
-            )));
-            continue;
-        }
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                 "occurrence object {id:#x} is listed twice; the second entry is not transferred"
@@ -774,6 +767,7 @@ pub(crate) fn project(
             id,
             relations::Placed {
                 occurrence: occurrence_id(id),
+                site: stored.site,
                 transform: stored.transform,
                 grounded: stored.grounded,
             },
@@ -845,7 +839,16 @@ pub(crate) fn project(
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
     pattern::project(cluster, types, &stated, root, ir, losses);
-    relations::project(ctx, token, (cluster, types), &placements, root, ir, losses)
+    let mirrored_copies = mirror::project(cluster, types, &placements, root, ir);
+    relations::project(
+        ctx,
+        token,
+        (cluster, types),
+        (&placements, &mirrored_copies),
+        root,
+        ir,
+        losses,
+    )
 }
 
 #[cfg(test)]

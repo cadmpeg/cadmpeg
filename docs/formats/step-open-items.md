@@ -460,6 +460,19 @@ with the datum feature linked to the face and once with only the datum linked,
 from the same system. Compare the usages and the callout associations of the
 two exports.
 
+### AP-20. Order of the lines of a note
+
+**Question.** Which attribute states the order of the lines of a note whose
+`semantic text` representation has several `DESCRIPTIVE_REPRESENTATION_ITEM`s?
+
+**Known.** `REPRESENTATION.items` is a set, and each item of such a note has the
+same name. In the notes found, the order of the items in the file is the order
+in which the lines read. `step.md` §8 takes that order and reports
+`pmi.note-line-order-assumed`.
+
+**Need.** A clause of the CAx-IF PMI recommended practices on a note with
+several items, or an export whose items are not in the order of the drawn lines.
+
 ### AP-4065. Presentation annotations with multiple unordered text or placement carriers
 
 **Question.** When a presentation annotation reaches multiple text carriers with no order, or multiple placement carriers with no unique placement, how should the annotation compose its text and select its frame?

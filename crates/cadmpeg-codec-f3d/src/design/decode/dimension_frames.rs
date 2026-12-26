@@ -7,8 +7,10 @@ use cadmpeg_core::decode::index_from_u32;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
-    asset_settings_registration, decode_types, stream_types_by_class_tag, AssetSettingsRegistration,
+    asset_settings_registration, decode_types, metadata_for_bulk_stream,
+    scan_cached_primary_frames, stream_types_by_class_tag, AssetSettingsRegistration,
 };
+use crate::design::decode::record::is_fatal;
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
@@ -756,75 +758,69 @@ fn is_decimal_integer_token(token: &[u8]) -> bool {
     !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
 }
 
+/// Whether `bytes` close the operand sequence of a standard recipe prefix: a
+/// zero operand count, or a counted run of operands whose names have an empty
+/// token. The run ends where `bytes` end; after a run of one name, two zero
+/// bytes can follow.
 fn recipe_reference_suffix(bytes: &[u8]) -> bool {
+    /// Bytes of an operand with one name that stores one Design reference.
+    const MINIMUM_OPERAND_SIZE: usize = 24;
+
     if bytes == [0; 4] {
         return true;
     }
-    let Some(entry_count) = View::u32_le_at(bytes, 0).filter(|count| *count != 0) else {
+    let Some(operand_count) = View::u32_le_at(bytes, 0)
+        .map(index_from_u32)
+        .filter(|count| (1..=bytes.len() / MINIMUM_OPERAND_SIZE).contains(count))
+    else {
         return false;
     };
-    let entry_count = index_from_u32(entry_count);
-    // Each suffix entry holds `[1, 0, 0, count, refs..., 0]`, at least 24 bytes.
-    let Some(remaining) = bytes.len().checked_sub(4) else {
-        return false;
-    };
-    if entry_count
-        .checked_mul(24)
-        .is_none_or(|min_bytes| min_bytes > remaining)
-    {
-        return false;
-    }
+    let mut name_total = 0usize;
     let mut at = 4usize;
-    for entry in 0..entry_count {
-        let Some(tag) = View::u32_le_at(bytes, at) else {
-            return false;
-        };
-        if tag != 1
-            || View::u32_le_at(bytes, at + 4) != Some(0)
-            || View::u32_le_at(bytes, at + 8) != Some(0)
-        {
-            return false;
-        }
-        let Some(reference_count) = View::u32_le_at(bytes, at + 12).filter(|count| *count != 0)
+    for _ in 0..operand_count {
+        let Some(name_count) = View::u32_le_at(bytes, at)
+            .map(index_from_u32)
+            .filter(|count| (1..=bytes.len() / 4).contains(count))
         else {
             return false;
         };
-        let Some(reference_bytes) = usize::try_from(reference_count)
-            .ok()
-            .and_then(|count| count.checked_mul(4))
-        else {
-            return false;
-        };
-        let Some(terminator_at) = at
-            .checked_add(16)
-            .and_then(|o| o.checked_add(reference_bytes))
-        else {
-            return false;
-        };
-        let refs_ok = (0..index_from_u32(reference_count)).all(|ordinal| {
-            View::u32_le_at(bytes, at + 16 + 4 * ordinal).is_some_and(|reference| reference != 0)
-        });
-        if !refs_ok {
-            return false;
-        }
-        if entry + 1 == entry_count {
-            let term_len = bytes.len().checked_sub(terminator_at);
-            let allowed = if entry_count == 1 {
-                matches!(term_len, Some(4 | 6))
-            } else {
-                term_len == Some(4)
+        at += 4;
+        for _ in 0..name_count {
+            let Some(next) = tokenless_name_end(bytes, at) else {
+                return false;
             };
-            return allowed && bytes[terminator_at..].iter().all(|byte| *byte == 0);
+            at = next;
         }
-        if View::u32_le_at(bytes, terminator_at) != Some(0) {
-            return false;
-        }
-        let Some(next) = terminator_at.checked_add(4) else {
-            return false;
-        };
-        at = next;
+        name_total += name_count;
     }
-    false
+    match bytes.get(at..) {
+        Some([]) => true,
+        Some([0, 0]) => name_total == 1,
+        _ => false,
+    }
+}
+
+/// The end of the name at `at` of a closing operand: an empty length-prefixed
+/// token, the token integer zero, a counted run of nonzero Design references,
+/// and the discriminator zero.
+fn tokenless_name_end(bytes: &[u8], at: usize) -> Option<usize> {
+    if View::u32_le_at(bytes, at)? != 0 || View::u32_le_at(bytes, at.checked_add(4)?)? != 0 {
+        return None;
+    }
+    let references_at = at.checked_add(12)?;
+    let reference_count = cadmpeg_core::decode::bounded_len(
+        u64::from(View::u32_le_at(bytes, at.checked_add(8)?).filter(|count| *count != 0)?),
+        4,
+        bytes.len().checked_sub(references_at)?,
+    )?;
+    let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
+    let references = bytes.get(references_at..references_end)?;
+    if references.chunks_exact(4).any(|word| word == [0; 4])
+        || View::u32_le_at(bytes, references_end)? != 0
+    {
+        return None;
+    }
+    references_end.checked_add(4)
 }
 
 pub(crate) struct RecipeTags<'a> {
@@ -1623,12 +1619,35 @@ pub(crate) fn decode_dimension_annotation_frames(
             .entry((stream, companion.record_index()))
             .or_insert(companion.byte_offset());
     }
+    let scope_offsets: HashMap<_, _> = scopes
+        .iter()
+        .filter_map(|scope| {
+            Some((
+                (native_stream(&scope.id)?, scope.record_index),
+                scope.byte_offset(),
+            ))
+        })
+        .collect();
+    let mut owned_extents = HashMap::new();
+    let mut parameter_of_owner = HashMap::new();
     let mut ends = HashMap::new();
     let mut governed = HashMap::new();
     for owner in owners {
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
+        if let Some(parameter) = parameters.get(&(stream, owner.parameter_record_index())) {
+            parameter_of_owner.insert((stream, owner.record_index()), *parameter);
+        }
+        if let (Some(&scope), Some(parameter)) = (
+            scope_offsets.get(&(stream, owner.scope_record_index())),
+            parameters.get(&(stream, owner.parameter_record_index())),
+        ) {
+            owned_extents.insert(
+                (stream, owner.record_index()),
+                scope..parameter.byte_offset(),
+            );
+        }
         let key = (stream, owner.companion_record_index());
         if dimension_companions.contains(&key) {
             governed
@@ -1741,6 +1760,60 @@ pub(crate) fn decode_dimension_annotation_frames(
                 }
             }
         }
+        for (start, end) in registered_dimension_frames(scan, &entry.name)? {
+            if decoded.get(&(stream, u64_from_index(start))) == Some(&false) {
+                continue;
+            }
+            let Some(mut frame) = parse_dimension_annotation_frame(
+                bytes,
+                start,
+                end,
+                None,
+                &governed_owners,
+                FrameReferences {
+                    geometry_indices,
+                    sketch_entities,
+                    null_locus,
+                },
+            )
+            .filter(|frame| {
+                owned_extents
+                    .get(&(stream, frame.governing_owner_record_index))
+                    .is_some_and(|extent| {
+                        extent.contains(&frame.byte_offset())
+                            && extent.contains(&frame.paired_byte_offset())
+                    })
+            }) else {
+                continue;
+            };
+            let repeats = parameter_of_owner
+                .get(&(stream, frame.governing_owner_record_index))
+                .is_some_and(|parameter| {
+                    crate::design::dimensions::repeats_a_radial_size(
+                        parameter,
+                        frame.owner_reference,
+                        curves
+                            .iter()
+                            .filter(|curve| native_stream(&curve.id) == Some(stream)),
+                    )
+                });
+            if repeats {
+                continue;
+            }
+            // The type table names the record of the frame, so a `Position`
+            // between the frame and its owner does not leave it assumed.
+            if decoded
+                .insert((stream, frame.byte_offset()), false)
+                .is_none()
+            {
+                frame.id = design_record_id(
+                    &entry.name,
+                    ":design-dimension-annotation-frame#",
+                    frame.byte_offset(),
+                );
+                out.push(frame);
+            }
+        }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     let mut past_a_position = BTreeMap::new();
@@ -1754,6 +1827,36 @@ pub(crate) fn decode_dimension_annotation_frames(
 enum Anchor {
     Start,
     End,
+}
+
+/// The extent of each record of `bulk_entry_name` that the sibling
+/// `MetaStream` registers to a dimension frame type. A stream whose record
+/// index does not read has none.
+fn registered_dimension_frames(
+    scan: &ContainerScan,
+    bulk_entry_name: &str,
+) -> Result<Vec<(usize, usize)>, CodecError> {
+    let Some(meta) = metadata_for_bulk_stream(scan, bulk_entry_name)?.filter(|meta| {
+        meta.types
+            .iter()
+            .any(|row| typed::is_dimension_frame_type(row.type_guid.as_str()))
+    }) else {
+        return Ok(Vec::new());
+    };
+    let frames = match scan_cached_primary_frames(scan, bulk_entry_name) {
+        Ok(frames) => frames.unwrap_or_default(),
+        Err(error) if is_fatal(&error) => return Err(error),
+        Err(_) => return Ok(Vec::new()),
+    };
+    Ok(frames
+        .iter()
+        .filter(|frame| {
+            meta.types
+                .get(frame.type_ordinal)
+                .is_some_and(|row| typed::is_dimension_frame_type(row.type_guid.as_str()))
+        })
+        .map(|frame| (frame.start, frame.end))
+        .collect())
 }
 
 pub(super) fn annotation_property_block(

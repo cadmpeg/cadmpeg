@@ -2001,9 +2001,11 @@ Parsed by:
 | 0 | `nominal_size` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
 | 1 | `designation` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
 | 2 | `standard` | `lp_utf16` | little | spec | nominal-size, designation, and standard strings |
-| 3 | `controls` | `u32[6]` | little | spec | six u32 controls |
-| 4 | `class` | `lp_utf16` | little | spec | a counted UTF-16LE class string |
-| 5 | `table_strings` | `array` | little | spec | Eight strings; the eighth is the pitch field. |
+| 3 | `controls_prefix` | `u32[4]` | little | spec | four u32 controls |
+| 4 | `control_text` | `lp_utf16` | little | spec | a counted UTF-16LE control text |
+| 5 | `controls_suffix` | `u32` | little | spec | one u32 control |
+| 6 | `class` | `lp_utf16` | little | spec | a counted UTF-16LE class string |
+| 7 | `table_strings` | `array` | little | spec | Eight strings; the eighth is the pitch field. |
 
 ## `pm_dc_coil_property_slots`
 
@@ -2091,7 +2093,9 @@ Parsed by:
 | 26 | 4 | `second_value` | `u32` | little | spec | second_value u32 |
 | 30 | 4 | `third_value` | `u32` | little | spec | third_value u32 |
 | 34 | 12 | `datums` | `u32[3]` | little | spec | datums u32[3] |
-| 46 | 36 | `datum_modifiers` | `u8[36]` | little | spec | datum_modifiers u8[36] |
+| 46 | 12 | `datum_modifiers` | `u32[3]` | little | spec | datum_modifiers u32[3] |
+| 58 | 12 | `common_datums` | `u32[3]` | little | spec | common_datums u32[3] |
+| 70 | 12 | `common_datum_modifiers` | `u32[3]` | little | spec | common_datum_modifiers u32[3] |
 
 ## `pm_dc_frame_row_v28`
 
@@ -2112,7 +2116,9 @@ Parsed by:
 | 26 | 4 | `second_value` | `u32` | little | spec | second_value u32 |
 | 30 | 4 | `third_value` | `u32` | little | spec | third_value u32 |
 | 34 | 12 | `datums` | `u32[3]` | little | spec | datums u32[3] |
-| 46 | 36 | `datum_modifiers` | `u8[36]` | little | spec | datum_modifiers u8[36] |
+| 46 | 12 | `datum_modifiers` | `u32[3]` | little | spec | datum_modifiers u32[3] |
+| 58 | 12 | `common_datums` | `u32[3]` | little | spec | common_datums u32[3] |
+| 70 | 12 | `common_datum_modifiers` | `u32[3]` | little | spec | common_datum_modifiers u32[3] |
 | 82 | 16 | `identifier` | `u8[16]` | little | spec | frame identifier u8[16] |
 | 98 | 4 | `frame_reference` | `u32` | little | spec | frame_reference u32 |
 
@@ -2173,8 +2179,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `lead` | `u32` | little | spec | u32 0, u32 0, `associative_id:u32` · value `0` |
-| 4 | 4 | `second` | `u32` | little | spec | u32 0, u32 0, `associative_id:u32` · value `0` |
+| 0 | 4 | `lead` | `u32` | little | spec | u32 0, `second:u32`, `associative_id:u32` · value `0` |
+| 4 | 4 | `second` | `u32` | little | spec | u32 0, `second:u32`, `associative_id:u32` |
 | 8 | 4 | `associative_id` | `u32` | little | spec | `associative_id:u32` |
 | 12 | 4 | `role` | `u32` | little | spec | `role:u32` |
 

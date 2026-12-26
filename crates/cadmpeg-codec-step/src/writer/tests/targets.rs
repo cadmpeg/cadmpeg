@@ -270,7 +270,7 @@ fn a_dialect_changing_explicit_write_charges_displacement_by_name() {
 
 /// The catalog is exactly the six schemas the writer emits, in both directions,
 /// and each is reachable by its alias as well as its id. The read-side identity
-/// rows — `step:ap242`, `step:unknown`, and the three alternate encodings — are
+/// rows — `step:ap242`, `step:unknown`, and the four alternate encodings — are
 /// deliberately absent: no request makes this writer produce them.
 #[test]
 fn the_catalog_is_the_schemas_the_writer_emits() {
@@ -303,6 +303,7 @@ fn the_catalog_is_the_schemas_the_writer_emits() {
         "step:unknown",
         "step:part28-xml",
         "step:ap242-bo-model-xml",
+        "step:ap242-domain-model-xml",
         "step:part26-hdf5",
     ] {
         assert!(targets.find(id).is_none(), "{id}");

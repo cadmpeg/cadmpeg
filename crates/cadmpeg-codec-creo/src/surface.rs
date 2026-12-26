@@ -63,6 +63,8 @@ pub(crate) enum SurfaceKind {
     Spline,
     /// `geom_type = 0x29`: fillet surface family.
     Fillet,
+    /// `geom_type = 0x2b`: surface of revolution (`srf_rev`).
+    Revolution,
     Extrusion(ExtrusionVariant),
 }
 
@@ -93,6 +95,7 @@ impl SurfaceKind {
             Self::TorusOrSphere => 0x26,
             Self::Spline => 0x28,
             Self::Fillet => 0x29,
+            Self::Revolution => 0x2b,
             Self::Extrusion(ExtrusionVariant::Linear) => 0x2a,
             Self::Extrusion(ExtrusionVariant::TabulatedCylinder) => 0x2c,
         }
@@ -4800,6 +4803,32 @@ fn legacy_inline_surface_body(
                 }));
             }
         }
+        if kind == SurfaceKind::Cylinder {
+            if let Some((close, frame)) = (0..body.len()).find_map(|close| {
+                (body[close] == psb::token::COMPOUND_CLOSE)
+                    .then(|| {
+                        cylinder_frame_readers::decode_positional_orthonormal_cylinder_frame(
+                            &body[..close],
+                            cache,
+                        )
+                    })
+                    .flatten()
+                    .map(|frame| (close, frame))
+            }) {
+                return Ok(Some(InlineSurfaceBody {
+                    rotation_frame: false,
+                    terminal_close: Some(close),
+                    matrix_frame: false,
+                    carrier: Some(InlineSurfaceCarrier::Cylinder {
+                        frame,
+                        split_bounds: None,
+                    }),
+                    rotation_cylinder: false,
+                    type26_minor_radius: InlineType26MinorRadius::Absent,
+                    withheld_cone_origin_start: None,
+                }));
+            }
+        }
         return inline_surface_suffix_body(ctx, kind, body, cache);
     };
     let Some(local_start) = envelope.close.checked_add(1) else {
@@ -6090,7 +6119,10 @@ pub(crate) fn parameter_records_for_rows_cached(
                 _ => decode_tabulated_cylinder_frame(&record.body, cache)
                     .map(|(frame, _)| InlineSurfaceCarrier::Tabulated { variant, frame }),
             },
-            SurfaceKind::Plane | SurfaceKind::Spline | SurfaceKind::Fillet => None,
+            SurfaceKind::Plane
+            | SurfaceKind::Spline
+            | SurfaceKind::Fillet
+            | SurfaceKind::Revolution => None,
         };
         if let Some(suffix_start) = inline.and_then(|layout| layout.withheld_cone_origin_start) {
             record.carrier = SurfaceParameterCarrier::WithheldConeOrigin { suffix_start };
@@ -7772,6 +7804,7 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
 ) -> Option<ScalarTokenTable<'a>> {
     token_slots(body, count, |cursor| match body[cursor] {
         0x04 => Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1)),
+        0x0d => Some((0.25, cursor + 1)),
         0x0e => Some((0.5, cursor + 1)),
         _ => {
             let (value, next) = surface_row_token(body, cursor, cache)?;
@@ -7787,6 +7820,9 @@ fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
     plane_envelope_run_slots(body, count, |cursor, previous| {
+        if body.get(cursor) == Some(&0x0d) {
+            return Some((0.25, 1, cursor + 1));
+        }
         scalar::sweep::run(body, cursor, previous, cache)
     })
 }

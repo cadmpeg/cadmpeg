@@ -9,7 +9,8 @@ use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::hole::{
-    DesignHoleEdge, DesignHoleExtent, DesignHoleStandard,
+    DesignHoleEdge, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleStandard,
+    DesignPlacementFace,
 };
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -337,6 +338,36 @@ fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names()
     let mut faced = plane_point_document(72, None, [work_plane(73)], [plane_row(META, 72)]);
     faced.records.design_face_operands.push(face());
     assert_eq!(names(hole(&faced.stated()).start.as_ref().unwrap()), [70]);
+}
+
+#[test]
+fn an_older_hole_charges_only_its_travel_along_the_normal() {
+    for (word, control, z, assumed) in [
+        (None, 0, -1.0, false),
+        (None, 1, 1.0, true),
+        (Some(located(HOLE_TAP_SIMPLE)), 1, 1.0, false),
+    ] {
+        let stated = document(DesignHoleExtent {
+            leading_word: word,
+            direction_control: Some(located(control)),
+            ..extent()
+        })
+        .stated();
+        assert!(!stated.lost("the drilling direction"));
+        let held = hole(&stated);
+        assert_eq!(
+            held.direction,
+            Some(Construction::new(
+                Vec::new(),
+                UnitVector3::normalized(Vector3::new(0.0, 0.0, z))
+            ))
+        );
+        assert!(held.native_options.is_empty());
+        assert_eq!(
+            stated.noted(F3dLossCode::HoleDirectionControlAssumed),
+            assumed
+        );
+    }
 }
 
 #[test]
@@ -1461,13 +1492,19 @@ fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
     }
 }
 
-fn selecting_document(placement: Option<(i64, bool)>) -> Document {
+const PLACED: DesignPlacementFace = DesignPlacementFace {
+    slot: 3,
+    drilled: false,
+    replaced: false,
+};
+
+fn selecting_document(placement: Option<DesignPlacementFace>) -> Document {
     let mut scope = hole_scope(extent());
     let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
         panic!("hole scope")
     };
     let construction = slot.point.as_mut().unwrap();
-    let mut selection = cadmpeg_core::json!({
+    let selection = cadmpeg_core::json!({
             "record_index": 100, "byte_offset": 0, "class_tag": "333",
             "asset_id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "asset_id_offset": 0,
             "context_id": "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB", "context_id_offset": 0,
@@ -1475,20 +1512,37 @@ fn selecting_document(placement: Option<(i64, bool)>) -> Document {
             "primary_identity": 18044, "primary_identity_offset": 0,
             "next_record_index": 104, "next_byte_offset": 0
     });
-    if let Some((slot, drilled)) = placement {
-        selection["placement_face"] = cadmpeg_core::json!({"slot": slot, "drilled": drilled});
-    }
-    construction.face_selection = Some(json::from_value(selection).unwrap());
+    let mut selection: DesignHoleFaceSelection = json::from_value(selection).unwrap();
+    selection.placement_face = placement;
+    construction.face_selection = Some(selection);
     Document::new([scope])
 }
 
 #[test]
 fn a_start_face_that_only_the_placement_selects_is_noted() {
-    for drilled in [false, true] {
-        let placed = selecting_document(Some((3, drilled))).stated();
-        assert_eq!(placed.noted(F3dLossCode::HoleStartFaceAssumed), !drilled);
+    let note = |placement| {
+        let placed = selecting_document(Some(placement)).stated();
         assert_eq!(names(hole(&placed).start.as_ref().unwrap()), [100]);
-    }
+        let code = F3dLossCode::HoleStartFaceAssumed.kind();
+        let mut notes = placed.losses.iter().filter(|loss| loss.code == code);
+        let note = notes.next().map(|loss| loss.message.clone());
+        assert!(notes.next().is_none());
+        note
+    };
+    assert_eq!(
+        note(DesignPlacementFace {
+            drilled: true,
+            ..PLACED
+        }),
+        None
+    );
+    let updated = note(PLACED).unwrap();
+    let replaced = note(DesignPlacementFace {
+        replaced: true,
+        ..PLACED
+    })
+    .unwrap();
+    assert_ne!(updated, replaced);
     let unplaced = selecting_document(None).stated();
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
@@ -1497,7 +1551,7 @@ fn sketch_selecting_document(identity: u64) -> Document {
     use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
-    let mut document = selecting_document(Some((3, false)));
+    let mut document = selecting_document(Some(PLACED));
     document
         .records
         .design_sketch_placements
@@ -1550,4 +1604,109 @@ fn a_proven_direct_face_keeps_precedence_over_the_carriers_sketch_plane() {
     let start = hole(&stated).start.as_ref().unwrap();
     assert_eq!(names(start), [70]);
     assert!(!format!("{:?}", start.picks).contains("SketchFrame"));
+}
+
+#[test]
+fn a_standard_without_its_name_is_charged() {
+    let blank = |standard: &str| {
+        document(DesignHoleExtent {
+            leading_word: Some(located(HOLE_TAP_CLEARANCE)),
+            standard: Some(DesignHoleStandard {
+                offset: 0,
+                standard: standard.to_owned(),
+                fit: "Normal".to_owned(),
+                size: "M4".to_owned(),
+                fastener: "Socket Head".to_owned(),
+            }),
+            ..extent()
+        })
+        .stated()
+    };
+    let stated = blank(" ");
+    assert_eq!(hole(&stated).standard, None);
+    assert!(stated.marked && stated.lost("the standard size"));
+    assert!(!blank("ISO").lost("the standard size"));
+}
+
+#[test]
+fn a_hole_whose_sketch_point_resolves_to_no_entity_keeps_its_position_with_a_loss() {
+    let mut scope = hole_scope(extent());
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    slot.point = Some(
+        json::from_value(cadmpeg_core::json!({
+            "point_record_index": 1, "point_record_byte_offset": 2,
+            "position": [0.0, 0.0, 0.0], "position_offset": 3,
+            "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+            "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+            "reference_type": 13, "reference_type_offset": 7,
+            "input_record_indices": [8], "input_record_offsets": [9],
+            "locations": [{
+                "record_index": 5, "position": [1.0, 2.0, 3.0],
+                "position_offset": 6, "reference_type": 10
+            }]
+        }))
+        .unwrap(),
+    );
+    let stated = Document::new([scope]).stated();
+    assert!(stated.marked && stated.lost("the sketch point of a position"));
+    let HolePositions::Placed(placed) = &hole(&stated).positions else {
+        panic!("a stored position: {:?}", hole(&stated).positions)
+    };
+    assert_eq!(placed.len(), 1);
+
+    let other = Document::new([hole_scope(extent())]).stated();
+    assert!(!other.lost("the sketch point of a position"));
+}
+
+#[test]
+fn a_start_face_among_operands_without_a_start_face_form_is_charged() {
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
+    let references = [20, 21, 22, 23, 24, 25, 28, 29, 33];
+    let assumed = |references: &[u32], faces: Vec<DesignFaceOperand>| {
+        let scope = crate::design_v11::body::tests::referring(hole_scope(extent()), references);
+        let mut document =
+            Document::new([scope]).groups([group(6, 28, &[29], DesignOperandRole::ROLE_0X5)]);
+        document.records.design_face_operands.extend(faces);
+        document
+            .records
+            .design_body_recipe_operands
+            .push(body_recipe(29, 7, &[]));
+        document.stated().noted(F3dLossCode::HoleStartFaceAssumed)
+    };
+    let four = || {
+        vec![
+            face_at(20, 0, Face),
+            face_at(21, 1, BoundedFace),
+            face_at(22, 2, BoundedFace),
+            face_at(23, 3, BoundedFace),
+        ]
+    };
+    let follower = || face_at(33, 8, BoundedFace);
+    let pair = |second| vec![face_at(20, 0, BoundedFace), second];
+
+    assert!(!assumed(&references, four()));
+    let mut followed = four();
+    followed.push(follower());
+    assert!(!assumed(&references, followed));
+    assert!(!assumed(&references, pair(face_at(21, 1, BoundedFace))));
+    assert!(!assumed(&references, pair(follower())));
+    assert!(!assumed(&references, vec![face_at(20, 0, Face)]));
+    assert!(!assumed(
+        &[20, 21, 22, 23, 24, 28, 29, 33, 34],
+        vec![face_at(33, 7, BoundedFace), face_at(34, 8, BoundedFace)]
+    ));
+
+    let mut gap = four();
+    gap[3] = face_at(25, 5, BoundedFace);
+    assert!(assumed(&references, gap));
+    assert!(assumed(&references, pair(face_at(21, 1, Face))));
+    assert!(assumed(&references, pair(face_at(21, 0, BoundedFace))));
+    assert!(assumed(&references, pair(face_at(75, 1, BoundedFace))));
+    let swapped = [33, 21, 22, 23, 24, 25, 28, 29, 20];
+    assert!(assumed(
+        &swapped,
+        vec![face_at(33, 0, BoundedFace), face_at(20, 8, Face)]
+    ));
 }

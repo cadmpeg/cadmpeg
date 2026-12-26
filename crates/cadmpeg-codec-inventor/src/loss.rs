@@ -65,6 +65,7 @@ pub(crate) enum InventorLossCode {
     SketchGroupMemberNative,
     SketchBoxRoleMismatch,
     SketchMemberCurveNative,
+    SketchMemberCurveFitted,
     SketchMemberCurveWeightsNative,
     SketchPolygonControlVerticesDiffer,
     SketchCircleParameterNative,
@@ -405,6 +406,7 @@ impl InventorLossCode {
             Self::SketchGroupMemberNative => "sketch.group-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
             Self::SketchMemberCurveNative => "sketch.member-curve-native",
+            Self::SketchMemberCurveFitted => "sketch.member-curve-fitted",
             Self::SketchMemberCurveWeightsNative => "sketch.member-curve-weights-native",
             Self::SketchPolygonControlVerticesDiffer => "sketch.polygon-control-vertices-differ",
             Self::SketchCircleParameterNative => "sketch.circle-parameter-native",
@@ -931,6 +933,7 @@ impl InventorLossCode {
             | Self::SketchBoxRoleMismatch
             | Self::SketchMemberCurveWeightsNative
             | Self::SketchMemberCurveNative
+            | Self::SketchMemberCurveFitted
             | Self::SketchPolygonControlVerticesDiffer
             | Self::SketchCircleParameterNative
             | Self::SketchSplinePointNative
@@ -1092,6 +1095,7 @@ mod tests {
                 "sketch.group-member-native",
                 "sketch.box-role-mismatch",
                 "sketch.member-curve-native",
+                "sketch.member-curve-fitted",
                 "sketch.member-curve-weights-native",
                 "sketch.polygon-control-vertices-differ",
                 "sketch.circle-parameter-native",

@@ -3,12 +3,12 @@
 use super::{bind, Inputs};
 use crate::design::extrude_travel::TravelStart;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history::face_operand_history::OwnNameFace;
+use crate::history::face_operand_history::{FaceNames, OwnNameFace};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{
     bounded_face_member, changed_boundary_operand, delta_state, face_name_tag, operand_group_wire,
-    referencing_history_scope, tetrahedron_topology,
+    referencing_history_scope, standard_prefix_operand, tetrahedron_topology,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -225,8 +225,35 @@ fn a_profile_member_takes_the_face_that_its_recipe_names() {
     let [own] = bound.named.as_slice() else {
         panic!("one named face")
     };
-    assert_eq!(own.face, 100);
+    assert_eq!((own.face, own.names), (100, FaceNames::FirstOperand));
     assert_eq!(bound.losses.len(), 1, "the group no longer stays native");
+}
+
+#[test]
+fn a_profile_member_named_by_an_earlier_feature_takes_the_face_that_the_operation_replaces() {
+    let mut operand = member(110, 0);
+    operand.recipe_references = standard_prefix_operand().recipe_references;
+    for reference in &mut operand.recipe_references {
+        reference.design_reference = -5;
+    }
+    let named = |case| bound(case, vec![operand.clone()]);
+
+    for case in [Case::of(planar()), Case::deleting(planar(), &[])] {
+        let bound = named(case);
+        assert!(!is_native(&bound));
+        assert_eq!(bound.faces, [[100]]);
+        assert_eq!(bound.named.len(), 1);
+        assert_eq!(bound.named[0].names, FaceNames::EarlierFeatures);
+        assert_eq!(bound.losses.len(), 1);
+    }
+
+    // The Join deletes another face and keeps face 100.
+    let kept = named(Case::deleting(planar(), &[101]));
+    assert!(is_native(&kept));
+    assert_eq!(kept.faces, [Vec::<i64>::new()]);
+
+    let curved = named(Case::of(tetrahedron_topology()));
+    assert!(is_native(&curved));
 }
 
 #[test]
@@ -303,4 +330,44 @@ fn the_faces_of_a_group_lie_on_one_plane() {
     assert_eq!(stepped.faces, [Vec::<i64>::new(), Vec::new()]);
     assert!(stepped.named.is_empty());
     assert_eq!(stepped.losses.len(), 2);
+}
+
+#[test]
+fn members_with_the_same_names_take_all_the_faces_that_repeat_them() {
+    let taken = |heights: [f64; 2], records: &[u32], own: Option<i64>| {
+        let faces = [(100, heights[0]), (101, heights[1])];
+        let mut topology = on_planes(tetrahedron_topology(), &faces);
+        topology.persistent_subentity_tags = [100, 101]
+            .map(|face| face_name_tag(face, "face0", &[0]))
+            .to_vec()
+            .into();
+        let mut members = (0..)
+            .zip(records)
+            .map(|(ordinal, record)| {
+                let mut member = member(*record, ordinal);
+                member.recipe_nodes.pop();
+                member
+            })
+            .collect::<Vec<_>>();
+        if let Some(face) = own {
+            members[0].resolved_face_slots = vec![face];
+        }
+        bound(Case::of(topology), members)
+    };
+    let order = F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.kind();
+    for (own, faces) in [(None, [[100], [101]]), (Some(101), [[101], [100]])] {
+        let bound = taken([0.0, 0.0], &[110, 111], own);
+        assert!(!is_native(&bound));
+        assert_eq!(bound.faces, faces);
+        assert!(bound.losses.iter().any(|loss| loss.code == order));
+    }
+    for (heights, records) in [
+        ([0.0, 1.0], &[110, 111][..]),
+        ([0.0, 0.0], &[110, 111, 112]),
+        ([0.0, 0.0], &[110]),
+    ] {
+        let bound = taken(heights, records, None);
+        assert!(is_native(&bound), "{heights:?} {records:?}");
+        assert!(bound.faces.iter().all(Vec::is_empty));
+    }
 }

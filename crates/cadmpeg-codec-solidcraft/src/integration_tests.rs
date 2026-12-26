@@ -210,9 +210,28 @@ fn the_final_cached_state_decodes_into_one_closed_body() {
         codes.iter().all(|code| !code.contains("cache.body")),
         "{codes:?}"
     );
-    assert!(codes
+    assert!(
+        codes
+            .iter()
+            .all(|code| !code.ends_with("cache.model-undecoded")),
+        "{codes:?}"
+    );
+    assert_eq!(result.ir().design.evaluations.len(), 2);
+
+    let model_only = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::CACHED_DESIGN),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(model_only
+        .report()
+        .losses
         .iter()
-        .any(|code| code.ends_with("cache.model-undecoded")));
+        .any(|loss| loss.code.to_string().ends_with("cache.model-undecoded")));
 }
 
 fn loss_codes_after_append(member: &str, byte: u8) -> Vec<String> {
@@ -1512,6 +1531,132 @@ fn generated_primitive_keeps_its_parameter_binding() {
     let result: serde_json::Value =
         cadmpeg_core::serde_erase::json::from_slice(&generated).unwrap();
     assert_eq!(result["features"][0]["length"], "w");
+}
+
+#[test]
+fn sheet_contour_decodes_to_contour_flange_and_refuses_invalid_inputs() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+
+    let sketch = json!({
+        "id": 1,
+        "name": "Contour",
+        "suppressed": false,
+        "type": "sketch",
+        "plane": {"type": "origin", "name": "XZ"},
+        "sketch": {
+            "points": [
+                {"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                {"id": "p1", "pos": [0.0, 0.0], "fixed": false},
+                {"id": "p2", "pos": [40.0, 0.0], "fixed": false},
+                {"id": "p3", "pos": [40.0, -30.0], "fixed": false}
+            ],
+            "curves": [
+                {"id": "l1", "type": "line", "a": 1, "b": 2, "construction": false},
+                {"id": "l2", "type": "line", "a": 2, "b": 3, "construction": false}
+            ],
+            "constraints": []
+        }
+    });
+    let document = json!({
+        "format": "solidcraft/87",
+        "name": "Sheet",
+        "units": "mm",
+        "params": [{"name": "len", "expr": "50 mm", "unit": "mm", "model": false}],
+        "features": [
+            sketch,
+            {
+                "id": 2,
+                "name": "ContourFlange",
+                "suppressed": false,
+                "type": "sheet_contour",
+                "sketch": 1,
+                "curves": ["l1", "l2"],
+                "distance": "len",
+                "thickness": "2 mm",
+                "bend_radius": "1.5 mm"
+            }
+        ]
+    });
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let report =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .unwrap();
+    assert!(report.is_ok(), "{:?}", report.findings);
+    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[1].definition.operation
+    else {
+        panic!("expected SheetMetal feature");
+    };
+    let SheetMetalKind::ContourFlange {
+        edges,
+        extent,
+        thickness,
+        bend,
+        ..
+    } = &sheet.kind
+    else {
+        panic!("expected ContourFlange");
+    };
+    assert!(edges.is_none());
+    assert!(extent.is_some());
+    assert!(thickness.is_some());
+    assert!(bend.radius.is_some());
+
+    // Unknown field or non-positive distance falls back cleanly to native.
+    for bad in [
+        json!({"id": 2, "type": "sheet_contour", "sketch": 1, "curves": ["l1"], "distance": "0 mm"}),
+        json!({"id": 2, "type": "sheet_contour", "sketch": 1, "curves": ["l1"], "distance": "10 mm", "unknown_option": true}),
+    ] {
+        let doc = json!({
+            "format": "solidcraft/87", "name": "BadSheet", "units": "mm",
+            "params": [], "features": [sketch, bad]
+        });
+        let res = SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&doc).unwrap()),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert!(res.report().losses.iter().any(|loss| loss
+            .code
+            .to_string()
+            .ends_with("history.features-undecoded")));
+    }
+}
+
+#[test]
+fn cached_intermediate_states_validate_and_respect_chain_depth_limit() {
+    let full = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::CACHED_DESIGN),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let report =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(full.ir(), full.source_fidelity())
+            .unwrap();
+    assert!(report.is_ok(), "{:?}", report.findings);
+    assert_eq!(full.ir().design.evaluations.len(), 2);
+
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_state_chain_depth = 1;
+    let capped = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::CACHED_DESIGN),
+            &options,
+        )
+        .unwrap();
+    assert_eq!(capped.ir().design.evaluations.len(), 1);
+    assert!(capped
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string().ends_with("cache.model-undecoded")));
 }
 
 mod live_chain;

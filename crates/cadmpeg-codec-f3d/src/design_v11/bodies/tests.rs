@@ -11,6 +11,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::scalar::NonZeroReal;
 
 use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use cadmpeg_f3d_native::records::feature::direct_face::{
     DesignMoveOperation, DesignThickenOperation,
@@ -236,6 +237,38 @@ fn a_matrix_that_reflects_is_no_motion() {
     assert_eq!(transform.transformation.resolved, None);
 }
 
+#[test]
+fn a_matrix_in_a_scope_of_another_component_than_the_root_is_read_in_its_frame() {
+    let motion = DesignMoveOperation {
+        transform: moved(1.0),
+        scope_body_group: Some(Located {
+            value: 100,
+            offset: 0,
+        }),
+        ..DesignMoveOperation::default()
+    };
+    let component = cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap();
+    for (component, in_scope, assumed) in [
+        (None, true, false),
+        (Some(component.clone()), true, true),
+        (Some(component), false, false),
+    ] {
+        let mut motion = motion.clone();
+        if !in_scope {
+            motion.scope_body_group = None;
+        }
+        let mut document =
+            Document::new([move_scope(motion)]).groups([group(0, 100, &[101], BODIES)]);
+        document.component = component;
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureMoveTransformAssumed),
+            assumed
+        );
+        assert!(transformed(&stated).transformation.resolved.is_some());
+    }
+}
+
 fn scale_document(factors: DesignScaleFactors) -> Document {
     let scope = holding(DesignFeatureKind::Scale, |payload| {
         if let DesignScopePayloadMut::Scale(stored) = payload {
@@ -340,4 +373,26 @@ fn members_of_one_group_bind_to_their_own_bodies() {
             }
         );
     }
+}
+
+#[test]
+fn a_replace_face_identity_assumption_names_the_identity() {
+    use crate::loss::F3dLossCode;
+    let identity = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    let scope = holding(DesignFeatureKind::ReplaceFace, |payload| {
+        let DesignScopePayloadMut::ReplaceFace(slot) = payload else {
+            panic!("ReplaceFace scope");
+        };
+        let mut stored = replacement(false);
+        stored.trailing_identity = identity.to_owned().try_into().unwrap();
+        *slot = Some(stored);
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], FACES), group(2, 110, &[111], SUPPORT)])
+        .stated();
+    assert!(crate::design_v11::body::tests::noted_with(
+        &stated,
+        F3dLossCode::ReplaceFaceIdentityAssumed,
+        identity,
+    ));
 }

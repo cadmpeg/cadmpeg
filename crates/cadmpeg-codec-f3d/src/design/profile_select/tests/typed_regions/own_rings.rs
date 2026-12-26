@@ -4,7 +4,7 @@ use super::super::super::own_rings::{group_regions, resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -398,16 +398,17 @@ fn a_stored_hole_ring_can_make_several_holes() {
 }
 
 #[test]
-fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
+fn lines_can_run_against_the_flags_of_a_ring_on_request() {
     let mut rounded = SIDES;
     rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
     let flags = Coincident::AssumedWithLinesAgainstFlags;
     for (outline, against, lengths) in [
         (SIDES, &[1][..], Some(vec![4])),
-        (SIDES, &[1, 3][..], None),
-        (SIDES, &[1, 2, 3, 4][..], None),
-        (rounded, &[3][..], Some(vec![4])),
+        (SIDES, &[1, 3][..], Some(vec![4])),
+        (SIDES, &[1, 2, 3, 4][..], Some(vec![4])),
+        (rounded, &[1, 3, 4][..], Some(vec![4])),
         (rounded, &[2][..], None),
+        (rounded, &[1, 2, 3, 4][..], None),
     ] {
         let ring = WHOLE_SIDES.map(|(id, _)| (id, [u32::from(against.contains(&id)), 1, 1]));
         let rings = [ring.to_vec()];
@@ -502,5 +503,205 @@ fn a_side_that_crosses_one_circle_and_misses_another_is_divided_where_it_touches
             (Some(vec![4]), false),
             "first circle larger by {larger_by}"
         );
+    }
+}
+
+/// A curve that was changed after the pick has another number of pieces than
+/// its entries count. When it divides the area, the pick can be either part.
+#[test]
+fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
+    let fields = |id| (id, [0, 1, 1]);
+    // A line that ran along the bottom side was moved away.
+    let moved = (Shape::Line((0.0, -3.0), (20.0, -3.0)), OLDER);
+    // The arc below the top side ended at the right side. Now it runs on.
+    let [from, corner] = [(-6.0_f64).atan2(-8.0), (-6.0_f64).atan2(8.0)].map(|angle| angle + TAU);
+    let extended = [
+        SIDES[0],
+        SIDES[1],
+        Shape::Arc((12.0, 16.0), 10.0, [from, corner + 0.3]),
+        Shape::Line((4.0, 10.0), (0.0, 10.0)),
+    ];
+    let left = (Shape::Line((0.0, 10.0), (0.0, 0.0)), OLDER);
+    // Side 3 ended at the inner corner. Now it runs on to `end`.
+    let stepped = |end| {
+        [
+            SIDES[0],
+            Shape::Line((20.0, 0.0), (20.0, 6.0)),
+            Shape::Line((20.0, 6.0), end),
+            SIDES[3],
+        ]
+    };
+    let step = [
+        (Shape::Line((12.0, 6.0), (12.0, 10.0)), OLDER),
+        (Shape::Line((12.0, 10.0), (0.0, 10.0)), OLDER),
+    ];
+    // The arc ended at the top side. Now it runs on and cuts off a corner.
+    let cut_corner = [
+        Shape::Line((-2.0, 0.0), (16.0, 0.0)),
+        Shape::Line((16.0, 0.0), (16.0, 6.0)),
+        Shape::Arc((6.0, 6.0), 10.0, [0.0, 2.7]),
+        Shape::Line((-2.0, 14.0), (-2.0, 0.0)),
+    ];
+    let top = (Shape::Line((0.0, 14.0), (-2.0, 14.0)), OLDER);
+    // The arc runs on and crosses the top side again: it closes two areas.
+    let twice = [
+        SIDES[0],
+        SIDES[1],
+        Shape::Arc((15.0, 10.0), 5.0, [0.0, 4.0_f64.atan2(-3.0) + 0.2]),
+        Shape::Line((0.0, 14.0), (0.0, 0.0)),
+    ];
+    let across = (Shape::Line((18.0, 14.0), (0.0, 14.0)), OLDER);
+    let cut_back = (1, [0, 2, 2]);
+    let notch = [
+        (Shape::Line((8.0, 0.0), (8.0, 3.0)), OLDER),
+        (Shape::Line((8.0, 3.0), (12.0, 3.0)), OLDER),
+        (Shape::Line((12.0, 3.0), (12.0, 0.0)), OLDER),
+    ];
+    for (name, outline, extra, ring, lengths) in [
+        (
+            "moved away",
+            SIDES,
+            vec![moved],
+            [&WHOLE_SIDES[..], &[(5, [0, 2, 3])]].concat(),
+            Some(vec![4]),
+        ),
+        (
+            "moved into the area",
+            SIDES,
+            vec![(Shape::Circle((10.0, 5.0), 2.0), OLDER)],
+            [&WHOLE_SIDES[..], &[(5, [0, 1, 2])]].concat(),
+            None,
+        ),
+        (
+            "extended",
+            extended,
+            vec![left],
+            vec![fields(1), fields(2), (3, [1, 1, 1]), fields(4), fields(5)],
+            Some(vec![5]),
+        ),
+        (
+            "extended into the area",
+            stepped((5.0, 6.0)),
+            step.to_vec(),
+            [1, 2, 3, 4, 5, 6].map(fields).to_vec(),
+            Some(vec![6]),
+        ),
+        (
+            "extended across the area",
+            stepped((0.0, 6.0)),
+            step.to_vec(),
+            [1, 2, 3, 4, 5, 6].map(fields).to_vec(),
+            None,
+        ),
+        (
+            "extended across a corner",
+            cut_corner,
+            vec![top],
+            [1, 2, 3, 4, 5].map(fields).to_vec(),
+            None,
+        ),
+        (
+            "cut back",
+            SIDES,
+            Vec::new(),
+            [&[cut_back][..], &WHOLE_SIDES[1..]].concat(),
+            Some(vec![4]),
+        ),
+        (
+            "two areas",
+            twice,
+            vec![across],
+            [1, 2, 3, 4, 5].map(fields).to_vec(),
+            None,
+        ),
+        (
+            "three curves cut back",
+            SIDES,
+            Vec::new(),
+            [
+                &[cut_back, (2, [0, 2, 2]), (3, [0, 1, 2])][..],
+                &WHOLE_SIDES[3..],
+            ]
+            .concat(),
+            Some(vec![4]),
+        ),
+        (
+            "every curve cut back",
+            SIDES,
+            Vec::new(),
+            WHOLE_SIDES.map(|(id, _)| (id, [0, 1, 2])).to_vec(),
+            None,
+        ),
+        (
+            "two entries of one curve",
+            SIDES,
+            Vec::new(),
+            [&[cut_back, (1, [0, 1, 2])][..], &WHOLE_SIDES[1..]].concat(),
+            Some(vec![4]),
+        ),
+        (
+            "two entries in two directions",
+            SIDES,
+            Vec::new(),
+            [&[cut_back, (1, [1, 1, 2])][..], &WHOLE_SIDES[1..]].concat(),
+            None,
+        ),
+        (
+            "two entries on both sides of a notch",
+            SIDES,
+            notch.to_vec(),
+            [
+                &[(1, [0, 1, 4]), (1, [0, 4, 4])][..],
+                &WHOLE_SIDES[1..],
+                &[5, 6, 7].map(fields),
+            ]
+            .concat(),
+            Some(vec![8]),
+        ),
+    ] {
+        let rings = [ring];
+        let changed = Coincident::AssumedWithChangedCurves;
+        assert_eq!(
+            loop_lengths(outline, &extra, &rings, changed),
+            (lengths, false),
+            "{name}"
+        );
+        assert_eq!(
+            loop_lengths(outline, &extra, &rings, Coincident::Assumed),
+            (None, false),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_ring_with_a_changed_curve_can_have_lines_against_their_flags() {
+    let moved = [(Shape::Line((0.0, -3.0), (20.0, -3.0)), OLDER)];
+    let mut rounded = SIDES;
+    rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
+    for (name, outline, against, changed, lengths) in [
+        ("a line against", SIDES, 1, None, Some(vec![4])),
+        ("an arc against", rounded, 2, None, None),
+        ("none against", SIDES, 0, Some(vec![4]), Some(vec![4])),
+    ] {
+        let mut ring = WHOLE_SIDES
+            .map(|(id, _)| (id, [u32::from(id == against), 1, 1]))
+            .to_vec();
+        ring.push((5, [0, 2, 3]));
+        let rings = [ring];
+        for (coincident, lengths) in [
+            (Coincident::AssumedWithLinesAgainstFlags, None),
+            (Coincident::AssumedWithChangedCurves, changed),
+            (
+                Coincident::AssumedWithChangedCurvesAndLinesAgainstFlags,
+                lengths,
+            ),
+        ] {
+            assert_eq!(
+                loop_lengths(outline, &moved, &rings, coincident),
+                (lengths, false),
+                "{name}"
+            );
+        }
     }
 }

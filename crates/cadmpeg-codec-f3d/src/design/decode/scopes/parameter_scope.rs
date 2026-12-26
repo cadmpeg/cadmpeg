@@ -42,7 +42,7 @@ use super::direct_face::exact_scale_operation;
 use super::direct_face::marked_move_transform_loss;
 use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
-use super::draft::exact_draft_operation_with_owners;
+use super::draft::{earlier_draft_control_loss, exact_draft_operation_with_owners};
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
@@ -975,7 +975,12 @@ fn decode_header_chunk(
         }
         {
             let construction = exact_direct_face_operation(bytes, records, &scope);
-            let scope_offset = scope.byte_offset();
+            let auxiliary = match &construction {
+                Some(direct_face::DesignDirectFaceOperation::Shell(value)) => {
+                    super::direct_face::shell_auxiliary_references_loss(&scope, value)
+                }
+                _ => None,
+            };
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::OffsetFaces(slot),
@@ -985,17 +990,7 @@ fn decode_header_chunk(
                     scope::DesignScopePayloadMut::Shell(slot),
                     Some(direct_face::DesignDirectFaceOperation::Shell(value)),
                 ) => {
-                    if !value.auxiliary_references.is_empty() {
-                        losses.push(
-                                crate::loss::F3dLossCode::FeatureShellAuxiliaryReferencesNative
-                                    .note(format!(
-                                        "Shell scope at {} in {} projects from its wall slot and face group; its auxiliary references {:?} have no neutral form.",
-                                        scope_offset,
-                                        stream_ctx.entry_name,
-                                        value.auxiliary_references
-                                    )),
-                            );
-                    }
+                    losses.extend(auxiliary);
                     *slot = Some(value);
                 }
                 _ => {}
@@ -1290,11 +1285,20 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction =
-                exact_draft_operation_with_owners(bytes, records, &scope, parameter_owners);
+            let type_version = class_types
+                .get(&scope.class_tag.code())
+                .map(|row| row.version);
+            let construction = exact_draft_operation_with_owners(
+                bytes,
+                records,
+                &scope,
+                type_version,
+                parameter_owners,
+            );
             if let scope::DesignScopePayloadMut::Draft(slot) = scope.payload_mut() {
                 *slot = construction;
             }
+            losses.extend(earlier_draft_control_loss(&scope, type_version));
         }
         {
             let construction = exact_circular_pattern_construction_with_owners(
@@ -1303,33 +1307,9 @@ fn decode_header_chunk(
                 &scope,
                 parameter_owners,
             )?;
-            if let Some(stored) = &construction {
-                let linked = matches!(
-                    stored.axis,
-                    cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
-                ) && records
-                    .frames(stored.axis_record_index)
-                    .any(|(start, end)| {
-                        matches!(
-                            end.checked_sub(start),
-                            Some(
-                                crate::layout::circular_pattern_linked_axis_record::LEN
-                                    | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
-                                    | crate::layout::circular_pattern_typed_linked_axis_record::LEN
-                            )
-                        )
-                    });
-                if linked {
-                    losses.push(
-                        crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
-                            format!(
-                            "scope {} retains auxiliary axis selection links in its native bytes",
-                            scope.id
-                        ),
-                        ),
-                    );
-                }
-            }
+            losses.extend(construction.as_ref().and_then(|stored| {
+                super::pattern::linked_axis_loss(bytes, records, &scope.id, stored)
+            }));
             if let scope::DesignScopePayloadMut::CPattern(slot)
             | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
             {

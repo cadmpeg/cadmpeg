@@ -64,22 +64,48 @@ fn standard_color_valid(value: i64) -> bool {
     matches!(value, 0..=8)
 }
 
-fn drawing_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
-    entry.entity_type == 404
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirectoryMetadataValidity {
+    Canonical,
+    Noncanonical,
+    Invalid,
+}
+
+fn drawing_directory_validity(
+    entry: &DirectoryEntry,
+    global_table: GlobalTable,
+) -> DirectoryMetadataValidity {
+    if !(entry.entity_type == 404
         && matches!(entry.form, 0 | 1)
-        && entry.status.subordinate() == Some(Subordinate::Independent)
-        && match global_table {
-            GlobalTable::V4_0 | GlobalTable::Legacy => {
-                entry.status.use_flag(global_table) != Some(UseFlag::Geometry)
-            }
-            GlobalTable::V5_0 | GlobalTable::V5Later => {
-                entry.status.use_flag(global_table) == Some(UseFlag::Annotation)
-                    && entry.structure == 0
-                    && entry.line_font.is_none_or(|value| value == 0)
-                    && entry.line_weight.is_none_or(|value| value == 0)
-                    && entry.color.is_none_or(|value| value == 0)
+        && entry.status.subordinate() == Some(Subordinate::Independent))
+    {
+        return DirectoryMetadataValidity::Invalid;
+    }
+    match global_table {
+        GlobalTable::V4_0 | GlobalTable::Legacy => {
+            if entry.status.use_flag(global_table) == Some(UseFlag::Geometry) {
+                DirectoryMetadataValidity::Invalid
+            } else {
+                DirectoryMetadataValidity::Canonical
             }
         }
+        GlobalTable::V5_0 | GlobalTable::V5Later => {
+            let canonical_use = entry.status.use_flag(global_table) == Some(UseFlag::Annotation);
+            let noncanonical_use = entry.status.use_flag(global_table) == Some(UseFlag::Definition);
+            if !(canonical_use || noncanonical_use) {
+                return DirectoryMetadataValidity::Invalid;
+            }
+            let canonical_fields = entry.structure == 0
+                && entry.line_font.is_none_or(|value| value == 0)
+                && entry.line_weight.is_none_or(|value| value == 0)
+                && entry.color.is_none_or(|value| value == 0);
+            if canonical_use && canonical_fields {
+                DirectoryMetadataValidity::Canonical
+            } else {
+                DirectoryMetadataValidity::Noncanonical
+            }
+        }
+    }
 }
 
 fn view_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
@@ -106,10 +132,16 @@ fn views_visible_directory_valid(entry: &DirectoryEntry, global_table: GlobalTab
             || entry.status.use_flag(global_table) == Some(UseFlag::Annotation))
 }
 
-fn clipping_plane_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
-    entry.entity_type == 108
-        && match global_table {
-            GlobalTable::V4_0 => matches!(
+fn clipping_plane_validity(
+    entry: &DirectoryEntry,
+    global_table: GlobalTable,
+) -> DirectoryMetadataValidity {
+    if entry.entity_type != 108 {
+        return DirectoryMetadataValidity::Invalid;
+    }
+    match global_table {
+        GlobalTable::V4_0 => {
+            if matches!(
                 entry.status.use_flag(global_table),
                 Some(
                     UseFlag::Geometry
@@ -117,9 +149,18 @@ fn clipping_plane_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bo
                         | UseFlag::Definition
                         | UseFlag::Parametric
                 )
-            ),
-            _ => entry.status.use_flag(global_table) == Some(UseFlag::Annotation),
+            ) {
+                DirectoryMetadataValidity::Canonical
+            } else {
+                DirectoryMetadataValidity::Invalid
+            }
         }
+        _ => match entry.status.use_flag(global_table) {
+            Some(UseFlag::Annotation) => DirectoryMetadataValidity::Canonical,
+            Some(UseFlag::Definition) => DirectoryMetadataValidity::Noncanonical,
+            _ => DirectoryMetadataValidity::Invalid,
+        },
+    }
 }
 
 pub(super) fn project(
@@ -222,8 +263,23 @@ pub(super) fn project(
                     })
             })
         });
-        if drawing_directory_valid(entry, global.global_table()) && views_valid && annotations_valid
+        let directory_validity = drawing_directory_validity(entry, global.global_table());
+        if directory_validity != DirectoryMetadataValidity::Invalid
+            && views_valid
+            && annotations_valid
         {
+            if directory_validity == DirectoryMetadataValidity::Noncanonical {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 404 uses noncanonical entity-use flag or display \
+                         fields; drawing retained",
+                        entry.sequence
+                    ),
+                );
+            }
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -250,6 +306,7 @@ pub(super) fn project(
         let scale_valid = record
             .number_or(2, if entry.form == 0 { 1.0 } else { 0.0 })
             .is_some_and(|value| value.is_finite() && value > 0.0);
+        let mut noncanonical_clipping_planes = Vec::new();
         let form_valid = if entry.form == 0 {
             let transform_valid = if entry.transform == 0 {
                 true
@@ -279,7 +336,14 @@ pub(super) fn project(
                     value == 0
                         || u32::try_from(value).ok().is_some_and(|sequence| {
                             entries.get(&sequence).is_some_and(|target| {
-                                clipping_plane_valid(target, global.global_table())
+                                match clipping_plane_validity(target, global.global_table()) {
+                                    DirectoryMetadataValidity::Canonical => true,
+                                    DirectoryMetadataValidity::Noncanonical => {
+                                        noncanonical_clipping_planes.push(sequence);
+                                        true
+                                    }
+                                    DirectoryMetadataValidity::Invalid => false,
+                                }
                             })
                         })
                 })
@@ -324,6 +388,18 @@ pub(super) fn project(
             && scale_valid
             && form_valid
         {
+            for plane_sequence in noncanonical_clipping_planes {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 410 clipping plane D{plane_sequence} entity-use flag \
+                         is not annotation; view retained",
+                        entry.sequence
+                    ),
+                );
+            }
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(

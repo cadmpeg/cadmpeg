@@ -2,14 +2,15 @@
 //! Select the faces of an Extrude profile by the names that the recipes of its
 //! members store for them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::extrude_target::share_plane;
-use super::face_operand_history::OwnNameFace;
+use super::face_operand_history::{earlier_feature_face, FaceNames, OwnNameFace};
+use super::face_recipe::own_name::faces_with_full_name;
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
 use super::topology_cache::TopologyQueryCache;
@@ -89,7 +90,9 @@ pub(crate) fn bind(
             .flat_map(StateInterval::transitions)
             .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
-        if !name_faces(&members, input, &topology, &deleted, losses) {
+        let named = name_faces(&members, input, &topology, &deleted, losses);
+        let shared = take_shared_faces(&members, input, &topology);
+        if !named && shared.is_none() {
             continue;
         }
         let Some(faces) = member_faces(&members, input.operands) else {
@@ -107,6 +110,12 @@ pub(crate) fn bind(
         };
         extrusion.profile = ProfileRef::Planar(selected);
         extrusion.inferred = true;
+        if let Some(shared) = shared {
+            losses.push(F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(
+                "Extrude profile group {group}: its {} members carry the same names, and the faces {shared:?} repeat them; the members without a face of their own take the faces in face-slot order.",
+                members.len()
+            )));
+        }
         if input.contradicted.contains(&group) {
             for loss in &mut *losses {
                 loss.message = loss.message.replacen(&stays_native, &takes_faces, 1);
@@ -130,8 +139,8 @@ fn name_faces(
     let mut held = HashMap::<i64, usize>::new();
     let mut recipes = None;
     let mut queries = TopologyQueryCache::default();
-    for index in members {
-        let Some(operand) = input.operands.get(*index) else {
+    for member in members {
+        let Some(operand) = input.operands.get(*member) else {
             continue;
         };
         faces.extend(&operand.resolved_face_slots);
@@ -145,12 +154,18 @@ fn name_faces(
             continue;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let own = recipes
-            .get_or_insert_with(|| FaceRecipeIndex::new(topology))
-            .resolve_deleted_own_name(operand, topology, deleted, &work);
-        let face = match own {
-            Ok(Some(face)) => face,
-            Ok(None) => continue,
+        let index = recipes.get_or_insert_with(|| FaceRecipeIndex::new(topology));
+        let (face, names) = match index.resolve_deleted_own_name(operand, topology, deleted, &work)
+        {
+            Ok(Some(face)) => (face, FaceNames::FirstOperand),
+            Ok(None) => {
+                let named = earlier_feature_face(operand, index, losses)
+                    .filter(|face| deleted.is_empty() || deleted.contains(face));
+                let Some(face) = named else {
+                    continue;
+                };
+                (face, FaceNames::EarlierFeatures)
+            }
             Err(BudgetExhausted) => {
                 losses.push(F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that its first prefix operand names; its source recipe is retained.",
@@ -164,25 +179,65 @@ fn name_faces(
                 .is_some_and(|lanes| lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches)
         {
             *held.entry(face).or_default() += 1;
-            named.push((*index, face));
+            named.push((*member, face, names));
         }
     }
-    named.retain(|(_, face)| held.get(face) == Some(&1));
-    faces.extend(named.iter().map(|(_, face)| *face));
+    named.retain(|(_, face, _)| held.get(face) == Some(&1));
+    faces.extend(named.iter().map(|(_, face, _)| *face));
     let tolerances = (input.linear_tolerance, input.angular_tolerance);
     if named.is_empty() || !share_plane(&faces, topology, tolerances) {
         return false;
     }
-    for (index, face) in named {
+    for (index, face, names) in named {
         if let Some(operand) = input.operands.get_mut(index) {
             operand.resolved_face_slots = vec![face];
             input.own_names.push(OwnNameFace {
                 operand: operand.id.clone(),
                 face,
+                names,
             });
         }
     }
     true
+}
+
+/// Give each unresolved member of a group one face, where all members name the
+/// same faces in one plane and there is one for each of them.
+fn take_shared_faces(
+    members: &[usize],
+    input: &mut Inputs<'_>,
+    topology: &AsmHistoricalTopology,
+) -> Option<BTreeSet<i64>> {
+    let mut shared = None::<BTreeSet<i64>>;
+    let mut held = BTreeSet::new();
+    let mut open = Vec::new();
+    for index in members {
+        let operand = input.operands.get(*index)?;
+        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        let named = faces_with_full_name(operand, topology, &work).ok()?;
+        if named.len() != members.len() || shared.as_ref().is_some_and(|faces| *faces != named) {
+            return None;
+        }
+        match operand.resolved_face_slots[..] {
+            [] if operand.resolved_active_face.is_none() => open.push(*index),
+            [face] if named.contains(&face) && held.insert(face) => {}
+            _ => return None,
+        }
+        shared = Some(named);
+    }
+    let shared = shared.filter(|_| members.len() > 1 && !open.is_empty())?;
+    let faces = shared.iter().copied().collect::<Vec<_>>();
+    if !share_plane(
+        &faces,
+        topology,
+        (input.linear_tolerance, input.angular_tolerance),
+    ) {
+        return None;
+    }
+    for (index, face) in open.into_iter().zip(shared.difference(&held)) {
+        input.operands[index].resolved_face_slots = vec![*face];
+    }
+    Some(shared)
 }
 
 fn member_faces(members: &[usize], operands: &[DesignFaceOperand]) -> Option<Vec<i64>> {

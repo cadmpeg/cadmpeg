@@ -7,7 +7,22 @@ use super::{clone, property, PropertyRecord};
 use crate::native::ObjectRecord;
 
 pub(super) fn is_feature(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    clone::is_clone(object, properties) || is_unread(object, properties)
+    clone::is_clone(object, properties)
+        || is_legacy_array(object, properties)
+        || is_unread(object, properties)
+}
+
+pub(super) fn is_legacy_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    object.type_name == "Part::FeaturePython"
+        && property(properties, "Proxy")
+            .is_some_and(|proxy| proxy.is_python_class("Draft", "_Array"))
+        && property(properties, "Shape").is_some_and(|shape| !shape.side_entries().is_empty())
+        && property(properties, "Base").is_some_and(|base| {
+            matches!(
+                base.links(),
+                [Some(link)] if link.document().is_none() && link.subelements().is_empty() && link.object().is_some()
+            )
+        })
 }
 
 fn is_unread(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
@@ -50,7 +65,10 @@ pub(crate) fn features<'a>(
     let named = properties
         .iter()
         .filter(|property| {
-            property.name == "Proxy" && (class(property).is_some() || is_arch_class(property))
+            property.name == "Proxy"
+                && (class(property).is_some()
+                    || is_arch_class(property)
+                    || property.is_python_class("Draft", "_Array"))
         })
         .map(|property| property.owner.as_str())
         .collect::<HashSet<_>>();

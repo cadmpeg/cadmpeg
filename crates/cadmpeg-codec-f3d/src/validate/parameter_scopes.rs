@@ -2,11 +2,11 @@
 //! Validation of parameter scopes and their feature operands.
 
 use super::assembly::{
-    as_built_locator_layout, as_built_operand_frame_link, operand_list_combine_offsets_hold,
-    rigid_alignment_scalars_hold, rigid_group_members_link, valid_assembly_operand_path_link,
-    valid_axial_assembly_targets, valid_class_307_joint_origin_qualifier,
-    valid_class_363_operand_path_link, valid_component_insert_role,
-    valid_component_pattern_occurrences,
+    as_built_locator_layout, as_built_operand_frame_link, combine_form_frame_holds,
+    operand_list_combine_offsets_hold, rigid_alignment_scalars_hold, rigid_group_members_link,
+    valid_assembly_operand_path_link, valid_axial_assembly_targets,
+    valid_class_307_joint_origin_qualifier, valid_class_363_operand_path_link,
+    valid_component_insert_role, valid_component_pattern_occurrences,
 };
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
@@ -35,9 +35,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJoi
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeFaceRole, DesignOperandRole,
-};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -56,7 +54,7 @@ pub(super) fn extrude_limit_faces_hold<'a>(
             return false;
         };
         held.insert(limit.group_record_index)
-            && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+            && group.extrude_face_role().is_some()
             && matches!(group.members(), [member] if member.value == limit.record_index)
             && group.frame.auxiliary_records.len() == 2
             && !limit.own.is_same_occurrence(&limit.target)
@@ -1500,27 +1498,21 @@ pub(super) fn validate_parameter_scopes(
                                 header.byte_offset.checked_add(44) == Some(selector_asset_id_offset)
                             })
                     };
-                let compact_scope =
-                    design::decode::scopes::parameter_scope::parameter_scope_payload_length(scope)
-                        == Some(314)
-                        && scope.combine_named_tail().is_none();
-                let extended_reference_scope = scope.class_tag.as_str() == "329"
-                    && scope.paired_class_tag.as_str() == "261"
-                    && scope.canonical_name_frame_length() == Some(363)
-                    && scope.combine_named_tail().is_none();
                 scope.reference_members().len() >= 4
                     && scope.reference_members().len().is_multiple_of(2)
                     && selections.len() == scope.reference_members().len() / 2
                     && actual_selections.len() == selections.len()
                     && actual_selections == expected_selections
                     && operation.tools.iter().all(valid_external)
+                    && combine_form_frame_holds(scope, operation.form)
                     && match operation.form {
                         records::feature::combine::DesignCombineForm::Standard => {
-                            !compact_scope
-                                && !extended_reference_scope
-                                && scope.byte_offset().checked_add(20).is_some_and(
-                                    |expected_offset| operation.operation_offset == expected_offset,
-                                )
+                            scope
+                                .byte_offset()
+                                .checked_add(20)
+                                .is_some_and(|expected_offset| {
+                                    operation.operation_offset == expected_offset
+                                })
                                 && scope.byte_offset().checked_add(25).is_some_and(
                                     |expected_offset| {
                                         operation.keep_tools_offset == expected_offset
@@ -1528,10 +1520,12 @@ pub(super) fn validate_parameter_scopes(
                                 )
                         }
                         records::feature::combine::DesignCombineForm::Compact => {
-                            compact_scope
-                                && scope.byte_offset().checked_add(21).is_some_and(
-                                    |expected_offset| operation.operation_offset == expected_offset,
-                                )
+                            scope
+                                .byte_offset()
+                                .checked_add(21)
+                                .is_some_and(|expected_offset| {
+                                    operation.operation_offset == expected_offset
+                                })
                                 && scope.byte_offset().checked_add(25).is_some_and(
                                     |expected_offset| {
                                         operation.keep_tools_offset == expected_offset
@@ -1539,15 +1533,15 @@ pub(super) fn validate_parameter_scopes(
                                 )
                         }
                         records::feature::combine::DesignCombineForm::OperandLists => {
-                            !compact_scope
-                                && !extended_reference_scope
-                                && operand_list_combine_offsets_hold(scope.byte_offset(), operation)
+                            operand_list_combine_offsets_hold(scope.byte_offset(), operation)
                         }
                         records::feature::combine::DesignCombineForm::ExtendedReference => {
-                            extended_reference_scope
-                                && scope.byte_offset().checked_add(31).is_some_and(
-                                    |expected_offset| operation.operation_offset == expected_offset,
-                                )
+                            scope
+                                .byte_offset()
+                                .checked_add(31)
+                                .is_some_and(|expected_offset| {
+                                    operation.operation_offset == expected_offset
+                                })
                                 && scope.byte_offset().checked_add(30).is_some_and(
                                     |expected_offset| {
                                         operation.keep_tools_offset == expected_offset

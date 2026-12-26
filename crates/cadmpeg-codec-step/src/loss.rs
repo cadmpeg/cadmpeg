@@ -235,6 +235,7 @@ pub(crate) enum StepLossCode {
     AngleUnitFactorCorrected,
     LengthUnitContradicted,
     OccurrencePlacementInferred,
+    CompositeOmitted,
     CsgPlantOrientationAmbiguous,
     CsgSolidUnsynthesized,
     CsgBooleanUnevaluated,
@@ -243,6 +244,9 @@ pub(crate) enum StepLossCode {
     TorusSheetUnresolved,
     TorusSheetAssumed,
     CalloutTextApart,
+    PmiNoteUnread,
+    PmiDimensionTextUnread,
+    PmiNoteLineOrderAssumed,
     PmiAspectUnresolved,
     PmiAspectDirectionAssumed,
     PmiDatumFeatureItemsAssumed,
@@ -487,6 +491,7 @@ impl StepLossCode {
             Self::AngleUnitFactorCorrected => "geometry.angle-unit-factor-corrected",
             Self::LengthUnitContradicted => "geometry.length-unit-contradicted",
             Self::OccurrencePlacementInferred => "product.occurrence-placement-inferred",
+            Self::CompositeOmitted => "product.composite-omitted",
             Self::CsgPlantOrientationAmbiguous => "csg.plant-orientation-ambiguous",
             Self::CsgSolidUnsynthesized => "csg.solid-unsynthesized",
             Self::CsgBooleanUnevaluated => "csg.boolean-unevaluated",
@@ -495,6 +500,9 @@ impl StepLossCode {
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
             Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
+            Self::PmiNoteUnread => "pmi.note-unread",
+            Self::PmiDimensionTextUnread => "pmi.dimension-text-unread",
+            Self::PmiNoteLineOrderAssumed => "pmi.note-line-order-assumed",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
             Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
@@ -597,7 +605,7 @@ impl StepLossCode {
             | Self::PcurveGlobalFidelityUnproved
             | Self::OccurrenceExpansionOutputTruncated => LossTaxonomy::DecodeDiagnostic,
             Self::ParseDraftGrammar => LossTaxonomy::SourceDialectUnverified,
-            Self::OpaqueRecordPreserved => LossTaxonomy::RecordNotTyped,
+            Self::OpaqueRecordPreserved | Self::CompositeOmitted => LossTaxonomy::RecordNotTyped,
             Self::ImplementationLevelUnverified
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
@@ -782,6 +790,9 @@ impl StepLossCode {
             | Self::PmiDimensionKindQuantityMismatch
             | Self::DimensionalLimitsOmitted
             | Self::CalloutTextApart
+            | Self::PmiNoteUnread
+            | Self::PmiDimensionTextUnread
+            | Self::PmiNoteLineOrderAssumed
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
             | Self::PmiDatumFeatureItemsAssumed
@@ -1053,6 +1064,7 @@ mod tests {
                 "geometry.angle-unit-factor-corrected",
                 "geometry.length-unit-contradicted",
                 "product.occurrence-placement-inferred",
+                "product.composite-omitted",
                 "csg.plant-orientation-ambiguous",
                 "csg.solid-unsynthesized",
                 "csg.boolean-unevaluated",
@@ -1061,6 +1073,9 @@ mod tests {
                 "geometry.torus-sheet-unresolved",
                 "geometry.torus-sheet-assumed",
                 "pmi.callout-text-apart",
+                "pmi.note-unread",
+                "pmi.dimension-text-unread",
+                "pmi.note-line-order-assumed",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
                 "pmi.datum-feature-items-assumed",

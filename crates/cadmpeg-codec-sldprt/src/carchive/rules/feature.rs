@@ -7,10 +7,12 @@ pub(crate) mod axis;
 pub(crate) mod base_body;
 pub(crate) mod bend_data;
 mod blend;
+mod body_move;
 mod bounding_box;
 pub(crate) mod dome;
 pub(crate) mod loft;
 pub(crate) mod pmark_close;
+pub(crate) mod wrap;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;
@@ -33,6 +35,7 @@ pub(crate) mod ref_plane;
 mod revolve_head;
 mod short_head;
 mod sketched_bend;
+pub(crate) mod split_line;
 pub(crate) mod surface_extension;
 mod sweep_options;
 mod thread;
@@ -1195,7 +1198,7 @@ mod tests;
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
-    WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -1523,7 +1526,9 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
         if plane && ref_plane::plndata_at(reader, reader.p)? {
+            let datum = reader.closed_datum();
             reader.ptr(None)?;
+            reader.extend_datum(datum);
         }
         while class == "moFoldUpDownSketchFolder_c"
             && cursor + 1 < count
@@ -3751,6 +3756,8 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         // An end at a face: zero bytes and the face reference after the end condition.
         r.p = face_at;
         let face = r.ptr(None)?;
+        let named = r.entity_in(face_at..r.p);
+        r.turn_faces.push((start, named));
         // The face's handle block and box, the end's values and zero bytes up to the next object.
         let Some(next) = r
             .find(&M12345, r.p, r.p + REVOLVE_FACE_REACH)
@@ -6743,8 +6750,13 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moShell_c")?;
     r.skip(58);
     r.ptr(Some(PMARK))?;
-    if isclass(r, r.p, SUOBLIST)? && !empty_list_at(r, r.p) {
-        return Err(bad("shell: face list after the mark record"));
+    if isclass(r, r.p, SUOBLIST)? {
+        if !empty_list_at(r, r.p) {
+            // The face list stands after the mark record: the block's objects are read in turn.
+            return Err(bad("shell: face list after the mark record"));
+        }
+        // It is the first list of the shell all the same.
+        r.note_empty_list(r.p);
     }
     let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
         return Err(bad("shell tail: no thickness"));
@@ -7455,7 +7467,12 @@ const MOVE_COPY_TAIL_REACH: usize = 512;
 /// 3x3 rotation of nine f64 and the transform block up to the
 /// `moMatrixIndexHelper_c` object.
 pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
+    let data = r.p;
     let point = r.ptr(None)?;
+    let reference = (!point.is_null()).then(|| TurnReference {
+        line: point.obj_class() == Some("moLineRef_w"),
+        entity: r.entity_in(data..r.p),
+    });
     let mut axis = V::None;
     if point.obj_class() == Some("moLineRef_w") {
         // A line reference: zero bytes and the line's axis tail.
@@ -7489,6 +7506,7 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
+    body_move::note(r, data, r.p, reference);
     let rotation = f64s(r, 9)?;
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))

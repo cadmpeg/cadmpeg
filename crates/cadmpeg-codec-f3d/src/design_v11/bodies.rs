@@ -210,6 +210,15 @@ pub(super) fn move_bodies(
     let motion = motion(stored, source);
     if motion.resolved.is_some() {
         let scope = source.scope;
+        if stored.scope_body_group.is_some()
+            && source.component.is_some()
+            && !source.read.in_root_component(scope)
+        {
+            source.assume(
+                F3dLossCode::FeatureMoveTransformAssumed,
+                "the matrix that the scope stores is read in the coordinates of the component that owns the feature (DR-306)",
+            );
+        }
         let owners = scope
             .reference_members()
             .values()
@@ -521,7 +530,10 @@ pub(super) fn replace_faces(
             if stored.trailing_identity.as_str() != NULL_GUID {
                 source.assume(
                     F3dLossCode::ReplaceFaceIdentityAssumed,
-                    "the trailing identity is assumed not to change the operation (DR-810)",
+                    format_args!(
+                        "the trailing identity {} is assumed not to change the operation (DR-810)",
+                        stored.trailing_identity.as_str()
+                    ),
                 );
             }
         }

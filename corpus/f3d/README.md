@@ -61,6 +61,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `motion_link_reversed.f3d` | The as-built joint is revolute; `30°` are linked to `60°`, and `isReversed` is true |
 | `motion_link_revolute_slider.f3d` | The as-built joint is a slider; `30°` are linked to `5 mm`, and `isReversed` is false |
 
+### Joint limits with an offset
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box, and component `B` is a `10 mm` cube. One joint connects the bottom face of `B` to the top face of `A`. It has an offset on its free axis and two limits, is driven away from the offset position, and the position is captured.
+
+| File | Description |
+| --- | --- |
+| `joint_revolute_angle_offset_limits.f3d` | Revolute joint about z: angle offset `20°`, limits `-30°` to `60°`, driven to `25°` |
+| `joint_slider_offset_limits.f3d` | Slider along z: Z offset `5 mm`, limits `-5 mm` to `15 mm`, driven to `6 mm` |
+
 ### Joint to the origin of its component
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
@@ -102,6 +111,10 @@ Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d
 | `region_three_of_four_cells.f3d` | `5 mm` Extrude of three of the four `10 × 10 mm` cells of one Sketch | `1500.0 mm³`, `8 faces` |
 | `region_two_holes_joined_by_line.f3d` | `5 mm` Extrude of a `40 × 20 mm` rectangle without two `15 × 14 mm` rectangles (`380 mm²`); a line joins the two inner rectangles | `1900.0 mm³`, `14 faces` |
 | `strip_cut.f3d` | Cut whose single Sketch-profile operand selects 3 of 5 profiles (`3.0`, `14.61354`, and `2.0 mm²`), followed by a rectangular pattern of the cut | `Extrude1`: `990 mm³`, `6 faces`; cut: `975.38646 mm³`, `10 faces`; pattern: `898.882541 mm³`, `30 faces` |
+
+### Extrude of a face and a sketch region
+
+Built through the Fusion API in Fusion `2706.1.17` (`extrude_face_and_region.f3d`). `Extrude1` makes a `40 × 30 × 10 mm` box. Sketch `U` on the top face of the box holds a circle of radius `5 mm` at `(60, 15) mm`. `Extrude2` is a New Body Extrude by `5 mm` whose profile is the top face and the circle. Fusion reports three bodies: the box of `12000 mm³`, `6000 mm³` over the face, and `392.6991 mm³` over the circle.
 
 ### Timeline state
 

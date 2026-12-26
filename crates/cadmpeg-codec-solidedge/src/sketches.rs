@@ -1248,7 +1248,9 @@ struct ProfileGroup {
 
 struct PendingSketch {
     sketch: SketchId,
+    owner_object: u32,
     primary_profile: u32,
+    frame: FrameValue,
     pattern: bool,
     curve_members: Vec<(u32, u32)>,
     cw_arcs: BTreeSet<u32>,
@@ -1573,7 +1575,7 @@ fn emit_sketch_group(
         owner: feature_id(owner_object),
         name: None,
         plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-            resolved: Some(frame),
+            resolved: Some(frame.clone()),
             ..Construction::default()
         })),
         origin: None,
@@ -1587,7 +1589,9 @@ fn emit_sketch_group(
     });
     state.contexts.push(PendingSketch {
         sketch: gid,
+        owner_object,
         primary_profile,
+        frame,
         pattern: is_pattern,
         curve_members,
         cw_arcs,
@@ -1931,7 +1935,9 @@ pub(crate) fn project(
                 .collect();
             relations::SketchContext {
                 profile: pending.primary_profile,
+                owner_object: pending.owner_object,
                 sketch: pending.sketch,
+                frame: pending.frame,
                 curves,
                 cw_arcs: pending.cw_arcs,
                 members: pending.members,
@@ -1939,7 +1945,8 @@ pub(crate) fn project(
             }
         })
         .collect();
-    let projected = relations::project(ctx, cluster, types, &relation_contexts)?;
+    let listed_index = crate::features::ListedIndex::from_listed(listed);
+    let projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
             "{count} profile member(s) of class {class} are not read: {reason}"

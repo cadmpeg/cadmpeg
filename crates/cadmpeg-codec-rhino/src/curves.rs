@@ -793,7 +793,7 @@ pub(crate) fn polycurve_transitions(
         .collect())
 }
 
-fn piece_ends(
+pub(crate) fn piece_ends(
     ctx: &DecodeContext<'_>,
     piece: &DecodedCurve,
 ) -> Result<Option<[Point3; 2]>, GeometryError> {

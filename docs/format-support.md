@@ -77,7 +77,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | IronCAD `.ics`                                     | L3    |
 | Onshape bundle                                     | L4    |
 | Parasolid transmit files                           | L0    |
-| Shapr3D `.shapr`                                   | L0    |
+| Shapr3D `.shapr`                                   | L4    |
 
 <!-- /generated: ladder-table -->
 
@@ -657,27 +657,28 @@ See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-cover
 
 **Ladder: L8.**
 
-| Dialect                   | Read                   | Write    |
-| ------------------------- | ---------------------- | -------- |
-| `step:ap203-e1`           | L9                     | verified |
-| `step:ap203-e2`           | detected               | emitted  |
-| `step:ap214`              | L9                     | verified |
-| `step:ap242`              | L9                     | none     |
-| `step:ap242-e1`           | detected               | emitted  |
-| `step:ap242-e2`           | L9                     | verified |
-| `step:ap242-e3`           | detected               | verified |
-| `step:part28-xml`         | refused                | none     |
-| `step:ap242-bo-model-xml` | refused                | none     |
-| `step:part26-hdf5`        | refused                | none     |
-| `step:unknown`            | unclassified-recovered | none     |
+| Dialect                       | Read                   | Write    |
+| ----------------------------- | ---------------------- | -------- |
+| `step:ap203-e1`               | L9                     | verified |
+| `step:ap203-e2`               | detected               | emitted  |
+| `step:ap214`                  | L9                     | verified |
+| `step:ap242`                  | L9                     | none     |
+| `step:ap242-e1`               | detected               | emitted  |
+| `step:ap242-e2`               | L9                     | verified |
+| `step:ap242-e3`               | detected               | verified |
+| `step:part28-xml`             | refused                | none     |
+| `step:ap242-bo-model-xml`     | refused                | none     |
+| `step:ap242-domain-model-xml` | refused                | none     |
+| `step:part26-hdf5`            | refused                | none     |
+| `step:unknown`                | unclassified-recovered | none     |
 
 <!-- /generated: dialects step -->
 
-Full-document decode and verified round-trip across AP203, AP214, and AP242 establish L8. L4, L6, and L7 mates are inapplicable to these schemas. Part 28 XML, Part 26 HDF5, AP242 BO-Model XML, and AP242 construction-history entities lie outside the declared bands. Absence of an in-tree independent native-application acceptance matrix blocks L9.
+Full-document decode and verified round-trip across AP203, AP214, and AP242 establish L8. L4, L6, and L7 mates are inapplicable to these schemas. Part 28 XML, Part 26 HDF5, AP242 BO-Model XML, AP242 Domain Model XML, and AP242 construction-history entities lie outside the declared bands. Absence of an in-tree independent native-application acceptance matrix blocks L9.
 
 ### Read profile
 
-- **Container and ZIP packaging (Band-wide + extra):** Parses Part 21 headers, `DATA` sections, edition-3 `ANCHOR`/`REFERENCE`/`SIGNATURE` sections, and PKZIP 2.04g packages containing `ISO-10303.p21` (subsidiary graph merging is outside scope). Every source byte is accounted for as structural, typed, or named opaque.
+- **Container and packages (Band-wide + extra):** Parses Part 21 headers, `DATA` sections, edition-3 `ANCHOR`/`REFERENCE`/`SIGNATURE` sections, GZIP streams (`.stpZ`), and ZIP packages (`.stpZ`, `.stpA`) whose root is `ISO-10303.p21`, the one file that `stpa.ini` names, or the only Part 21 member (subsidiary graph merging is outside scope). Every source byte is accounted for as structural, typed, or named opaque.
 - **Geometry and topology (Band-wide / admitted set):** Transfers millimeter-normalized points, placements, analytic curves/surfaces, polylines, NURBS, trimmed/composite/surface curves, 2D pcurves, offsets, sweeps, revolutions, curve-bounded surfaces, manifold and faceted B-reps, sheet and wire models, seam/subedge structures, and singular loops.
 - **Tessellation, product, presentation, and PMI (Band-wide):** Transfers AP242 shared tessellation without duplicating exact solids; product definitions, occurrences, mapped items, and external references; layers, styles, colors, transparency, semantic and presentation PMI, validation properties, limits-and-fits, and core drawing structure (sheets, views, cameras, curves).
 
@@ -727,11 +728,11 @@ See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-
 
 <!-- /generated: dialects ironcad -->
 
-Connected ACIS and Parasolid B-rep decoding with unit normalization and scene placement establishes L3. Legacy scenes lacking `Brep Data` or containing unrecognized kernel record tags are listed gaps; feature history in `Shape Data` blocks L4.
+Connected ACIS and Parasolid B-rep decoding with unit normalization and scene placement establishes L3. Legacy scenes lacking `Brep Data` or containing unrecognized kernel record tags are listed gaps. Extruded and revolved shapes with their profiles are extras above L3; shapes of `Shape Data` without a typed operation block L4.
 
 ### Read profile
 
-- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. Feature history and additional scene streams remain open.
+- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. States the shapes of a part as an ordered history, with typed extrusions, full revolutions, and profile sketches where the kernel record of the shape confirms them. Edge selections, end treatments, drafts, partial turns, and additional scene streams remain open.
 - **Write:** None.
 
 See [`formats/ironcad.md`](formats/ironcad.md) and [`formats/ironcad-open-items.md`](formats/ironcad-open-items.md).
@@ -851,11 +852,11 @@ See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and 
 
 ## Shapr3D `.shapr`
 
-**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, or `Shapes`) and an optional `.metadata` JSON sidecar.
+**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (and optional `.metadata` JSON sidecar) or a raw SQLite 3 database in earliest schemas, with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, `Shapes`, or `HistoryImportedBodies` / `HistoryImportedPrototypes`.
 
 <!-- generated: dialects shapr3d -->
 
-**Ladder: L0.**
+**Ladder: L4.**
 
 | Dialect             | Read     | Write |
 | ------------------- | -------- | ----- |
@@ -864,11 +865,16 @@ See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and 
 
 <!-- /generated: dialects shapr3d -->
 
-Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, and `.metadata` parsing establish L0. Parasolid body partition decoding, parametric history, and sketch decoding remain open.
+Content detection, container inspection, streaming SQLite 3 table reading, connected Parasolid B-rep transfer, item/folder/material/placement/unit decoding, sketches with constraints and legacy construction geometry, and ordered parametric history with variables, expressions, suppression, output attribution, and typed modeling operations establish L4. Open `body.partial` carrier families and native per-face material lineage block L5; remaining native/partial history operations, unresolved topology references, unsettled sketch constraint types, and additional expression operators block L6. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so `shapr3d:workspace` remains `detected`.
 
 ### Read profile
 
-- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/history.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Container and workspace metadata:** Detects both ZIP and raw SQLite 3 `.shapr` files, lists container members, parses all SQLite 3 page sizes, overflow chains (deduplicated and bounded against memory amplification), DDL defaults, rowid aliases, and `WITHOUT ROWID` tables, extracts `Settings` (two- and three-column layouts) and `.metadata` into `SourceMeta` attributes, and reports early scan stops via `shapr3d:workspace.scan-capped`.
+- **Bodies (Partial):** Transfers solid, sheet, and wire Parasolid bodies from `BodyRevisionBlocks` (paired with `BodyRevisionDeltas`, verifying backward-only main lines while accepting absent off-line links and reporting partial uncommitted partitions), `BodyRevisionPartitions` (applying higher-phase tombstones, filtering metadata-only emptied partitions, and omitting partitions with no live instance remaining in the single `ReplayResult` call replay while emitting each live instance of shared partitions), `Shapes` (mapping `Hidden` to visibility and stripping zero `user_fields` trailers), and fallback `HistoryImportedBodies` / `HistoryImportedPrototypes` (including inline `BodyData` when `ImportedPrototypeID` is null, and applying MessagePack rigid transforms converted from meters to millimeters). Attaches Parasolid `SDL/TYSA_COLOUR`, `SDL/TYSA_NAME`, and source attributes through the shared Parasolid attribute transfer (`BodyHost::attach_native`) without overwriting explicit Shapr3D names or colors and without promoting literal `"NONE"` placeholders to face names (the raw attribute stays in `ir.model.attributes`). Falls through all-deleted or all-uncommitted tiers cleanly. States a root `ProductDefinition` owning decoded bodies and sketch containers. Emits explicit losses (`shapr3d:body.unreadable`, `shapr3d:body.partial`, `shapr3d:body.delta-unverified`, `shapr3d:body.chunk-incomplete`, `shapr3d:body.revision-uncommitted`, `shapr3d:body.transform-unreadable`, `shapr3d:body.source-unsupported`).
+- **Items, folders, materials, and units (Partial):** Decodes MessagePack payloads (with a crate-local decoder), `HistoryNames` chains (one-time JSON parsing, bounded duplicate canonicalization, iterative `Type = 19` unwrapping, and copy-instance `Type = 0` `qualifier = 4` naming), `ModelerEffects` and 3/5/6-slot `PersistedCalls` records via a single `ReplayResult` replay, `Metadata` / `MetadataAssignments`, `HistoryFolders` / `Folders` / `ShapeGroups` into `PresentationLayer`, `MaterialInstances` (JSON and 7-slot MessagePack, filtering the `1337.0` sentinel and reporting `0xCAFEBABE`), single-face colors on imported bodies matched by Parasolid `node_id`, fallback imported-body metadata binding, legacy `Shapes` names/visibility/groups, unbaked rigid `PersistedCalls` slot-3 transforms, and `WorkspaceKey.UnitKey` (with `shapr3d:item.*`, `shapr3d:material.*`, `shapr3d:document.units-assumed`, and `shapr3d:folder.noncanonical`). Explicit Shapr3D names and colors override Parasolid attributes; `0xA0A0A4`, `0xCAFEBABE`, and unset rows leave `SDL/TYSA_COLOUR` intact.
+- **Sketches, constraints, and legacy construction geometry (Partial):** Decodes `SketchControllers` plane frames (meters to millimeters, orthonormalized right-handed), `ConstructionSketches` flags, JSON `SketchCurves` (lines, arcs, circles, polynomial/rational/periodic NURBS with interior control point roles, fit splines keeping unit tangent directions and omitting derivative magnitudes with `shapr3d:sketch.spline-magnitude-omitted`, and ellipses), legacy typed curve tables (`SketchLines`, `SketchArcs`, `SketchCircles`, `SketchSplines`, `ConstraintPoints` with shared curve-point roles), `ConstraintPointProperties` coincidence chains and locked points, `StandaloneConstraintPoints` origin references, `Symbols` center points, confirmed JSON `Constraints` families (`0`, `1`, `2`, `3` aligned, `4`, `5`, `6`, `7`, `8`, `9`, `11`, `12`, `16`, `17`, `21`), all legacy typed `Constraint*` tables through the same path, and legacy `ConstructionGeometryPlanes` / `ConstructionGeometryLines` datums. Display label offset tables (`ConstraintVisualMementos`, `ConstraintVisuals`) and `ConstraintParameters` caches emit no loss. Unverified, broken, or sparse constraints stay `SketchRelation::Native` with `shapr3d:sketch.constraint-native`; unverified legacy constraint tables that decode to neutral relations emit `shapr3d:sketch.constraint-unverified`; hidden flags, missing references, history constraint/reference tables, symbol grouping, auxiliary tables, unsupported curves, unreadable rows, and scan caps emit precise `shapr3d:sketch.*` losses.
+- **Modeling history and topology references (Partial):** Reads `HistoryTreeNodes` in JSON and MessagePack encodings in DFS display order with bounded graph and expression-DAG traversal, applies `Settings.HistorySuppressedNodes`, decodes variables and expression ASTs as design parameters (with dimensional binary-operator rules), resolves `HistoryNames` and call-table records strictly against topologies emitted for live single-instance bodies (including `Extrude` `Type = 1` qualifiers `0`–`2` as `TopoName::Generated` faces and exact topological agreement for weak names `Type = 8`–`10`; `Type = 20`, shared partitions, and vanished or ambiguous targets stay unresolved native picks), lowers `MaterializeSketchPlane` (promoted under each sketch's owner), `Extrude` (including negative variable/expression reversal, start offset, symmetric span with `shapr3d:history.extrude-option-partial`, and to-face target), `MaterializeImportedBodies` (recording `shapr3d:removed_imported_body_ids` when removed), `Delete` (with `shapr3d:history.option-partial` on `DeleteFaces`), `Transform`, `OffsetFace`, `Fillet` (including variable/expression radii), `Chamfer` (resolving `p[2]` and guarding unequal or non-positive `p[4]`), `Align`, `CreateCGPlaneWithFaceOffset` (guarding non-zero/non-literal offsets), `CreateCGPlaneWithMidPlane`, `Rotate`, `Shell`, `Loft`, `Boolean`, `Union`, `Subtract`, `Split`, `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, and `ProjectEdge` into typed features, attributes live outputs through `Stored.bodies`, `TopoName::Generated`, `shapr3d:output_state`, and a single rollback-position `CurrentState`, and retains other operations as `Native` features with explicit loss codes.
+- **Drawings:** Out of scope; populated drawing tables exist in workspaces containing drawings (`Drawings`, `DrawingViewToBodyAssociations` / `DrawingViewToNamedBodyAssociations`, `Paperspace*`).
 - **Write:** None.
 
 See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).

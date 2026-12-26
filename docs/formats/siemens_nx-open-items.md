@@ -224,13 +224,13 @@ schemas.
 identify registry metadata. They do not define a field's value-record grammar
 or assign its semantic role.
 
-### OM-02. `SKETCH` constraints, dimensions, and non-conic geometry
+### OM-02. `SKETCH` constraints, dimensions, and rational splines
 
-**Question.** How are sketch constraints, driving dimensions, construction/reference flags, non-conic curves (splines, ellipses), and the `feature_history` scalar-pair fallback records serialized and linked to solved sketch entities?
+**Question.** How are sketch constraints, driving dimensions, construction/reference flags, rational B-splines with non-unit weights, and the `feature_history` scalar-pair fallback records serialized and linked to solved sketch entities?
 
-**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, and `Arc` entities. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded.
+**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc` (including included curves), `Ellipse`, and open or periodic unit-weight `Nurbs` entities, and distinguishes genuinely empty sketches from unprojected sketches. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded.
 
-**Need.** We must identify the `model`-section encoding of sketch constraints, driving dimensions, construction/reference flags, and spline/conic sketch entities, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
+**Need.** We must identify the `model`-section encoding of sketch constraints, driving dimensions, construction/reference flags, and non-unit-weight rational spline sketch entities, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
 
 ### OM-03. `DATUM_PLANE` parametric inputs and matrix-free planes
 
@@ -246,7 +246,7 @@ or assign its semantic role.
 
 **Question.** Which serialized relations identify the parametric construction inputs (references, offsets, and orientation rules) of a `DATUM_CSYS` operation?
 
-**Known.** `siemens_nx.md` §7.1 defines the eight-reference `DATUM_CSYS` lane whose slots 2, 3, and 4 resolve through the external-object link table to `model`-section `DatumAxis` objects stating the resolved `FrameValue`, while keeping construction inputs `Unread`.
+**Known.** `siemens_nx.md` §7.1 defines the eight-reference `DATUM_CSYS` lane whose slots 0 and 1 resolve to a `UGS::CSYS` frame and whose slots 2, 3, and 4 resolve through the external-object link table to `model`-section `DatumAxis` objects stating the resolved `FrameValue`, while keeping construction inputs `Unread`.
 
 **Need.** We must identify how the remaining slots, descriptor blocks, and scalar pairs specify the parametric inputs and constraints that construct the frame.
 
@@ -388,13 +388,13 @@ Every reference uses the same object-index form and resolves only to an
 offset-store block. No selector vocabulary, target schema, or relation to a
 face or feature set assigns either group a selection role. Compact values that equal operation ordinals do not identify member features. An empty byte lane does not establish an empty neutral selected set.
 
-### OM-18. Pattern construction-reference roles
+### OM-18. Pattern seed-selection and reference-pattern roles
 
-**Question.** Which serialized relations assign seed, transform, and control roles within the logical pattern construction payload, separate counted reference lane, and `Geometry Instance` storage field?
+**Question.** Which serialized relations bind seed features or bodies, reference-pattern layouts, and `Geometry Instance` storage fields to patterned operations?
 
-**Known.** `siemens_nx.md` §7.1 "`Pattern Feature` and `Pattern Geometry` payloads contain at most one ten-slot construction-reference graph in one of two exact layouts." defines both graphs and their ordered logical payload. `siemens_nx.md` §7.1 "`Pattern Feature` payloads contain at most one counted reference lane." defines the separate counted lane. `siemens_nx.md` §7.1 "A `Geometry Instance` reference addresses one offset-store block." defines its storage target without an instance-record boundary.
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project linear and circular `Pattern Feature` and `Pattern Geometry` layouts (directions or axis, integer instance counts, and pitch expressions) into `PatternLayout::Linear` and `PatternLayout::Circular` while leaving `seeds` as `Unread`. `siemens_nx.md` §7.1 also defines the ten-slot construction-reference graph, the separate counted reference lane, and the `Geometry Instance` offset-store reference.
 
-**Need.** Identify the inner field framing, semantic target namespace, and relation to counted rows and operation inputs before constructing neutral pattern dependencies and transforms.
+**Need.** Identify the seed-selection and reference-pattern links before projecting seed picks and non-linear/non-circular pattern layouts.
 
 **Conflict.** Graph slots address storage fragments. Physical block boundaries split inner fields, and a `Geometry Instance` target can begin or end inside a recurring inner frame. Graph slot order, repeated anchors, and terminal slots do not assign seed or transform roles. A counted reference can share an operation-input target without identifying that input as a seed or defining its relation to a transform row.
 
@@ -510,7 +510,7 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Question.** Which logical fields assign authored construction roles and policy controls to the four scalars, counted column sequence, and independent state lane?
 
-**Known.** `siemens_nx.md` §7.1 "A bounded `SWP104` payload begins with one construction branch" defines one-based parameter and profile class indices. §7.1 "Member and successor references are non-null canonical payload object indices." defines the consecutive physical column sequence. Its block boundaries do not delimit logical fields. The witness count is independent of the member count. The parameter classes distinguish revolved, swept, and cable constructions; the shared operation label does not select a sweep by itself. The decoder states a branch whose parameter class is `UGS::SWEEP_revolved_parms_mbf` or `UGS::SWEEP_swept_parms`, and whose profile class is `UGS::CM_profile`, as an unresolved revolve or sweep operation; a cable branch stays native.
+**Known.** `siemens_nx.md` §7.1 "A bounded `SWP104` payload begins with one construction branch" defines one-based parameter and profile class indices. §7.1 "Member and successor references are non-null canonical payload object indices." defines the consecutive physical column sequence. Its block boundaries do not delimit logical fields. The witness count is independent of the member count. The parameter classes distinguish revolved, swept, and cable constructions; the shared operation label does not select a sweep by itself. Cross-section OM joins in §7.1 project revolved `SWP104` operations (axis, start and end angle expressions, Boolean mode, and owning sketch profile) and `UGS::SWEEP_cable_parms` tube operations (outer and optional inner diameter expressions and Boolean mode) while leaving unprojected paths, profiles, and policies unread; swept `UGS::SWEEP_swept_parms` branches remain unresolved.
 
 **Need.** Decode the logical rows across column boundaries and join their native endpoints to the profile, path, result mode, orientation, transition, transformation, tangent propagation, simplification, twist, and scale fields required for a neutral feature.
 
@@ -776,15 +776,22 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Need.** We must add golden fixtures to lock the admitted framing and to measure coverage-floor progress for these families.
 
-### OM-66. Current body set beside plain cached-body images
+### OM-66. Assumed body-record states, and parts without decisive body records
 
-**Question.** Which serialized relation selects the current bodies of a part whose partition and plain cached-body streams both carry bodies?
+**Question.** Which serialized relation selects the current bodies of a part whose body records are absent or not decisive, and what do the `blank` and `disposition` fields of a body record state?
 
-**Known.** `siemens_nx.md` §7.2 "A complex part contains current body images and historical or tool bodies" names plain cached tool bodies and requires feature-history operand bindings when `RMFastLoad` membership does not select the current images. When membership selects no body, the decoder withholds the plain-stream bodies of a part that also has partition-stream bodies and charges `history.plain-images-withheld`. The terminal-lineage selector then selects among the remaining bodies; `history.sub-body-composition-unresolved` remains when it does not resolve them.
+**Known.** `siemens_nx.md` §7.2 "The model OM section holds one body record for a body image." defines the record, the segment that it names, and the settled values. When the records are not decisive and membership selects no body, the decoder withholds the plain-stream bodies of a part that also has partition-stream bodies and charges `history.plain-images-withheld`. The terminal-lineage selector then selects among the remaining bodies; `history.sub-body-composition-unresolved` remains when it does not resolve them.
 
-A part can hold one partition solid and ten plain-stream sheets; the partition solid equals the solid of its same-revision STEP export in face count, surface kinds, area, volume, and vertex box, and the plain-stream sheets have no counterpart in that export. A part with an NX-written STEP export can contain one partition body and two to five plain-stream bodies; the export contains only the partition body. No plain-stream body has a body of the same kind and face count in a same-revision STEP export. A plain-stream plane can have no vertices; that comparison excludes it.
+In `nist_ctc_03_asme1_nx1980_rc.prt`, one record names the partition solid with `disposition` `02`. Twelve records name the sheets of the plain streams with `disposition` `81 0f`, and the STEP export of the same revision contains only the solid. Every body image of this part has a record.
 
-**Need.** Identify the serialized state that marks a body image as current, and the rule for parts with several partition streams.
+The decoder reads four other states by assumption, and charges `history.body-record-state-assumed` when a selection uses one:
+
+- `blank` `04`: the part does not export the body.
+- `body_kind` 4: the body has no faces, and the part does not export it.
+- `disposition` as a direct token other than `02`: the same as `02`.
+- A body image that no record names: a historical or tool body.
+
+**Need.** Confirm the four assumed readings. Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4.
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
 
@@ -832,11 +839,11 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 ### OM-4065D. Incomplete operand binding for core solid and dress-up features
 
-**Question.** Which serialized OM fields bind the unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLOCK`, and `RIB` operations (such as section profiles, hole standards and depths, chamfer edge selections and distances, block origin and corner dimensions, and rib wall thickness)?
+**Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as face or edge selections, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
 
-**Known.** The decoder projects these operations to typed neutral feature definitions and charges `nx/feature.construction-incomplete` for operands not read from the OM payload.
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits, direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge, face, or seed picks, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
 
-**Need.** For each family, save a minimal single-feature part twice, changing one authored control (dimension, edge selection, start/end limit, or direction) per save, and compare the operation payload frames and referenced expression nodes.
+**Need.** For each family, save a minimal single-feature part twice, changing one authored control (edge or face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
 
 ### OM-4065E. Operation label order and main-line mark order
 

@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
 use super::{fan_matches, has_distinct_edges, sides_hold, ClauseDirection, FaceRecipeIndex};
 use crate::design::decode::operands::recipe_structure::{
-    edge_recipe_entries, recipe_delimiter, recipe_ordinal_tag,
+    edge_recipe_entries, is_recipe_ordinal_tag, recipe_delimiter, recipe_ordinal_tag,
 };
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
 use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
@@ -275,7 +275,9 @@ fn parse_mixed_nodes(
                 });
                 stack.push((next, tail));
             }
-            [edge_ord, -1, 2, f0, -1..=1, f1, -1..=1, sc, -1 | 0, tail @ ..] if *edge_ord >= -1 => {
+            [edge_ord, -1, 2, f0, t0, f1, t1, sc, -1 | 0, tail @ ..]
+                if *edge_ord >= -1 && is_recipe_ordinal_tag(*t0) && is_recipe_ordinal_tag(*t1) =>
+            {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,
@@ -305,7 +307,9 @@ fn parse_mixed_nodes(
                     stack.push((next, tail));
                 }
             }
-            [edge_ord, -1, 1, f0, -1..=1, sc, -1 | 0, tail @ ..] if *edge_ord >= 0 => {
+            [edge_ord, -1, 1, f0, t0, sc, -1 | 0, tail @ ..]
+                if *edge_ord >= 0 && is_recipe_ordinal_tag(*t0) =>
+            {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,
@@ -506,8 +510,7 @@ fn pair_node_matches(
     if side_edges.iter().all(Vec::is_empty) {
         return Ok(index.node_matches(structure, edge, &lanes.faces, ClauseDirection::Either));
     }
-    let (Some(faces), Some(&Some(vertices))) =
-        (index.edge_faces.get(&edge), index.endpoints.get(&edge))
+    let (Some(faces), Some(vertices)) = (index.edge_faces.slice(edge), index.endpoints.get(edge))
     else {
         return Ok(false);
     };
@@ -545,7 +548,7 @@ fn mixed_node_incident_matches(
                 lane_contains(&lanes.faces, *face_ordinal, face)
                     && index
                         .edge_faces
-                        .get(&edge)
+                        .slice(edge)
                         .is_some_and(|faces| faces.contains(&face))
             }
             MixedNode::EdgeOnly { .. } => true,
@@ -572,7 +575,7 @@ fn mixed_node_matches(
             ..
         } => pair_node_matches(index, structure, side_edges, edge, lanes, budget),
         MixedNode::EdgeFace { sides, .. } => {
-            let Some(&Some(vertices)) = index.endpoints.get(&edge) else {
+            let Some(vertices) = index.endpoints.get(edge) else {
                 return Ok(false);
             };
             sides_hold(sides.len(), vertices, |side, end| {

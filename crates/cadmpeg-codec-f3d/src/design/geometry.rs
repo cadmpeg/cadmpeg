@@ -344,6 +344,27 @@ pub(super) struct SelectionWork {
     paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
 }
 
+/// One open profile selection of [`ProfileGeometryWork::open_selection`].
+pub(super) struct OpenSelection<'a> {
+    work: &'a ProfileGeometryWork,
+    owner: String,
+    coincident: [usize; 2],
+    losses: &'a RefCell<Vec<LossNote>>,
+}
+
+impl Drop for OpenSelection<'_> {
+    fn drop(&mut self) {
+        self.work.finish_selection();
+        let mut losses = self.losses.borrow_mut();
+        for loss in self.work.coincident_losses(self.coincident, &self.owner) {
+            // Several selections of one owner give one loss.
+            if !losses.contains(&loss) {
+                losses.push(loss);
+            }
+        }
+    }
+}
+
 impl ProfileForks {
     pub(super) fn local(&self) -> ProfileGeometryWork {
         let local = ProfileGeometryWork {
@@ -1061,21 +1082,19 @@ impl ProfileGeometryWork {
         ]
     }
 
-    pub(crate) fn coincident_losses(
-        &self,
-        before: [usize; 2],
-        feature: &cadmpeg_ir::design::ids::FeatureId,
-    ) -> Vec<LossNote> {
+    /// One loss that names `owner` for each assumption on coincident curves
+    /// that a selection closed after the counts `before` made.
+    pub(crate) fn coincident_losses(&self, before: [usize; 2], owner: &str) -> Vec<LossNote> {
         let [direction, circle_piece] = self.coincident_selections();
         let mut losses = Vec::new();
         if direction != before[0] {
             losses.push(F3dLossCode::FeatureProfileCoincidentDirectionAssumed.note(format!(
-                "Feature {feature} selects a profile that depends on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124)."
+                "{owner} selects a profile that depends on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124)."
             )));
         }
         if circle_piece != before[1] {
             losses.push(F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.note(format!(
-                "Feature {feature} selects a profile through a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
+                "{owner} selects a profile through a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
             )));
         }
         losses
@@ -1199,6 +1218,22 @@ impl ProfileGeometryWork {
         ]
     }
 
+    /// Open a selection of `owner`. The end of the returned value closes it as
+    /// [`Self::finish_selection`] does, and adds its
+    /// [`Self::coincident_losses`] to `losses`.
+    pub(super) fn open_selection<'a>(
+        &'a self,
+        owner: String,
+        losses: &'a RefCell<Vec<LossNote>>,
+    ) -> OpenSelection<'a> {
+        OpenSelection {
+            work: self,
+            owner,
+            coincident: self.coincident_selections(),
+            losses,
+        }
+    }
+
     pub(crate) fn finish_selection(&self) {
         for (skipped, selections) in self.selection_flags() {
             if skipped.take() {
@@ -1289,8 +1324,9 @@ impl ProfileGeometryWork {
         }
         let arrangement = self.arrangement_skipped_selections.get();
         if arrangement != 0 {
+            use counted_incidence::named_pieces::MAX_CHANGED_RING_CHOICES;
             losses.push(F3dLossCode::FeatureProfileArrangementCapped.note(format!(
-                "{arrangement} extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK})."
+                "{arrangement} extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES ({MAX_CHANGED_RING_CHOICES}) choices of pieces."
             )));
         }
         let densification = self.densification_skipped_selections.get();
