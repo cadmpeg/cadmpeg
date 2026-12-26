@@ -78,7 +78,8 @@ pub enum XtLoss {
         /// Schema number of the field-list set the stream frames with.
         lists: crate::records::AssumedFieldLists,
     },
-    /// A blend surface states an undocumented subtype.
+    /// A blend surface states subtype `E`, and no support of it is the
+    /// zero-radius canal of an edge.
     CarrierBlendSubtypeAssumed {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
@@ -87,8 +88,8 @@ pub enum XtLoss {
         /// Serialized subtype byte.
         subtype: u8,
     },
-    /// A swept surface with a stated scale transfers as the sweep at unit
-    /// parameter speed.
+    /// A swept surface whose stated scale is not the least curvature radius of
+    /// its section transfers as the sweep at unit parameter speed.
     CarrierSweptScaleAssumed {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
@@ -443,9 +444,10 @@ pub enum XtProjectIssue {
         /// The fields that hold a value, in schema order.
         fields: Vec<&'static str>,
     },
-    /// An emitted BODY lists child BODY nodes, each the owner of one REGION
-    /// of the BODY with that region's SHELL: each child reads as the part of
-    /// the BODY in that REGION, and no child body is projected.
+    /// An emitted BODY lists child BODY nodes, each the owner of a run of the
+    /// REGION chain of the BODY that holds the child's SHELL: each child reads
+    /// as the part of the BODY in those REGION nodes, and no child body is
+    /// projected.
     BodyChildPartsAssumed {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
@@ -1071,14 +1073,16 @@ impl std::fmt::Display for XtLoss {
                 offset, subtype, ..
             } => write!(
                 f,
-                "BLEND_SURF at stream byte {offset} states undocumented subtype {}; the \
-                 surface transfers as a circular rolling-ball blend",
+                "BLEND_SURF at stream byte {offset} states subtype {}, and no support of it is \
+                 the zero-radius canal of an edge; the surface transfers as a circular \
+                 rolling-ball blend",
                 subtype.escape_ascii()
             ),
             Self::CarrierSweptScaleAssumed { offset, .. } => write!(
                 f,
-                "SWEPT_SURF at stream byte {offset} states a scale; the surface transfers as \
-                 the sweep at unit parameter speed"
+                "SWEPT_SURF at stream byte {offset} states a scale that is not the least \
+                 curvature radius of its section; the surface transfers as the sweep at unit \
+                 parameter speed"
             ),
             Self::CarrierSpunFrameAssumed {
                 offset,
@@ -1371,7 +1375,7 @@ impl std::fmt::Display for XtProjectIssue {
             } => write!(
                 f,
                 "BODY {body_xmt} lists child BODY {}; each reads as the part of BODY {body_xmt} \
-                 in the REGION that names it as owner, and no child body is projected",
+                 in each REGION that names it as owner, and no child body is projected",
                 parts
                     .iter()
                     .map(u32::to_string)

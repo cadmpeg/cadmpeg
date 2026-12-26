@@ -16,6 +16,7 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
@@ -80,6 +81,7 @@ use crate::xt::carrier::support_uv::{
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
     SerializedSupportUv, SupportUvCompletionScope, SupportUvLaneWork,
 };
+use crate::xt::carrier::sweep::scale_is_section_radius;
 use crate::xt::emitted::carrier::run_charts_through_vertices;
 use crate::xt::emitted::project::BoundedChart;
 use crate::xt::give_up::{give_up_record, give_up_unread, PartStream, PendingParts};
@@ -104,7 +106,9 @@ use crate::xt::project::{
     TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
-use crate::xt::topology::{spun_construction, CompositeCurve, Graph, Node, OffsetSurface};
+use crate::xt::topology::{
+    spun_construction, CompositeCurve, Graph, Node, OffsetSurface, SweptSurface,
+};
 use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curves};
 use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
@@ -1043,7 +1047,7 @@ fn decode_stream(
         &mut carriers.bindings(),
         SupportPass::Defer,
     );
-    emit_swept_and_spun_surfaces(state, pass, &mut carriers, &mut procedural_admission)?;
+    emit_swept_and_spun_surfaces(ctx, state, pass, &mut carriers, &mut procedural_admission)?;
     let shaded_meshes = emit_meshes(state, pass, &mut carriers)?;
     if !pending_offsets.is_empty() {
         resolve_stream_offsets(
@@ -1569,8 +1573,19 @@ fn emit_blend_surfaces(
         pending_blend_spines,
         ..
     } = carriers;
+    let edge_canals: BTreeSet<u32> = view
+        .blend_surfaces
+        .iter()
+        .filter(|blend| blend.state.is_edge_canal())
+        .map(|blend| blend.xmt)
+        .collect();
     for (bi, blend) in view.blend_surfaces.iter().copied().enumerate() {
-        if blend.subtype != b'R' {
+        let rolls_on_edge = blend
+            .state
+            .support_xmts()
+            .iter()
+            .any(|support| edge_canals.contains(support));
+        if blend.subtype == b'E' && !rolls_on_edge {
             native_facts.push(XtLoss::CarrierBlendSubtypeAssumed {
                 stream: si,
                 offset: blend.pos,
@@ -2739,7 +2754,39 @@ fn bind_blend_spines(state: &mut DecodeState, carriers: &mut StreamCarriers) {
     }
 }
 
+/// The swept surfaces whose stated scale is the least curvature radius of their
+/// section.
+fn section_radius_scales(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    swept_surfaces: &[SweptSurface],
+    curves_by_xmt: &BTreeMap<u32, CurveId>,
+) -> Result<BTreeSet<u32>, CodecError> {
+    let mut scales = BTreeMap::<&CurveId, Vec<(u32, f64)>>::new();
+    for swept in swept_surfaces {
+        if let Some((section, scale)) = curves_by_xmt.get(&swept.section).zip(swept.scale) {
+            scales.entry(section).or_default().push((swept.xmt, scale));
+        }
+    }
+    let mut out = BTreeSet::new();
+    if scales.is_empty() {
+        return Ok(out);
+    }
+    for curve in &ir.geometry.curves {
+        let (Some(scales), Some(section)) = (scales.get(&curve.id), curve.geometry.solved()) else {
+            continue;
+        };
+        for &(xmt, scale) in scales {
+            if scale_is_section_radius(EvaluationAdmission::Decode(ctx), section, scale)? {
+                out.insert(xmt);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn emit_swept_and_spun_surfaces(
+    ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
@@ -2763,6 +2810,8 @@ fn emit_swept_and_spun_surfaces(
         curves_by_xmt,
         ..
     } = carriers;
+    let section_radius_scales =
+        section_radius_scales(ctx, ir, &view.swept_surfaces, curves_by_xmt)?;
     for (wi, swept) in view.swept_surfaces.iter().enumerate() {
         if surfaces_by_xmt.contains_key(&swept.xmt) {
             continue;
@@ -2847,7 +2896,7 @@ fn emit_swept_and_spun_surfaces(
                 None,
             ),
         )?;
-        if swept.scale_stated {
+        if swept.scale.is_some() && !section_radius_scales.contains(&swept.xmt) {
             native_facts.push(XtLoss::CarrierSweptScaleAssumed {
                 stream: si,
                 offset: swept.pos,

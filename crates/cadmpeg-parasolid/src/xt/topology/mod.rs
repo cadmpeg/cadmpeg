@@ -882,8 +882,9 @@ pub struct SweptSurface {
     pub section: u32,
     /// Unit sweep direction.
     pub direction: SumSquaresUnitVector3,
-    /// Whether the record states a scale, which the sweep does not apply.
-    pub scale_stated: bool,
+    /// Stated scale in metres, which the sweep does not apply. `None` where
+    /// the record stores the null real.
+    pub scale: Option<f64>,
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
 }
@@ -1147,7 +1148,7 @@ impl Graph {
                     xmt: node.xmt(),
                     section,
                     direction,
-                    scale_stated: !is_null_real(scale),
+                    scale: (!is_null_real(scale)).then_some(scale),
                     pos: node.pos(),
                 })
             })

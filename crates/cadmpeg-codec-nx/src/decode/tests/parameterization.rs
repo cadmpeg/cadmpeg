@@ -13,6 +13,7 @@ use cadmpeg_test_support::{edit, EditableDecodeResult};
 use crate::test_support::test_bytes::record_offset;
 use crate::test_support::test_deltas::fully_extend_common_header;
 use crate::test_support::test_deltas::offset_surface_with_fully_extended_common_header;
+use crate::test_support::test_deltas::swept_surface_topology_partition_stream;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_streams::blend_surface_with_extended_support_reference;
 use crate::test_support::test_streams::blend_surface_with_forward_blend_support;
@@ -25,7 +26,7 @@ use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref};
 use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
@@ -623,6 +624,41 @@ fn decode_transfers_a_blend_of_an_undocumented_subtype_by_assumption() {
         loss.code == crate::loss::NxLossCode::CarrierBlendSubtypeAssumed.kind()
             && loss.message.contains("subtype E")
     }));
+}
+
+#[test]
+fn a_blend_of_subtype_e_states_no_assumption_where_a_support_is_an_edge_canal() {
+    let mut stream = blend_surface_with_forward_blend_support();
+    let blend = record_offset(&stream, 56, 12);
+    let support = record_offset(&stream, 56, 20);
+    stream[blend + 19] = b'E';
+    let assumed = |stream: &[u8]| {
+        decode_prt(prt_with_partition(stream))
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::NxLossCode::CarrierBlendSubtypeAssumed.kind())
+    };
+    assert!(assumed(&stream));
+    put_f64(&mut stream, support + 26, 0.0);
+    put_f64(&mut stream, support + 34, 0.0);
+    assert!(!assumed(&stream));
+}
+
+#[test]
+fn a_swept_scale_states_no_assumption_where_it_is_the_radius_of_the_section() {
+    let mut stream = swept_surface_topology_partition_stream();
+    let swept = record_offset(&stream, 67, 12);
+    let assumed = |stream: &[u8]| {
+        decode_prt(prt_with_partition(stream))
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::NxLossCode::CarrierSweptScaleAssumed.kind())
+    };
+    assert!(assumed(&stream));
+    put_f64(&mut stream, swept + 45, 1.0e4);
+    assert!(!assumed(&stream));
 }
 
 #[test]
