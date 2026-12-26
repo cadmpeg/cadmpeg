@@ -183,74 +183,71 @@ impl CarrierEquation {
         }
     }
 
+    /// The form of a carrier that turns about an axis. The axis of a sphere is
+    /// any axis through its center.
+    pub(in crate::decode) fn revolved_form(self) -> Option<RevolvedForm> {
+        let ruled = |radius, slope, ratio| RevolvedProfile::Ruled {
+            radius,
+            slope,
+            ratio,
+        };
+        let circular = |offset, radius| RevolvedProfile::Circular { offset, radius };
+        let (origin, axis, reference, profile) = match self {
+            Self::Plane(_) => return None,
+            Self::Cylinder(cylinder) => (
+                cylinder.origin,
+                unit_direction(cylinder.axis)?,
+                cylinder.ref_direction,
+                ruled(cylinder.radius, 0.0, 1.0),
+            ),
+            Self::Cone(cone) => (
+                cone.origin,
+                unit_direction(cone.axis)?,
+                cone.ref_direction,
+                ruled(cone.radius, cone.half_angle.tan(), cone.ratio),
+            ),
+            Self::Sphere(sphere) => (
+                sphere.center,
+                UnitVector3::Z_AXIS,
+                sphere.ref_direction,
+                circular(0.0, sphere.radius),
+            ),
+            Self::Torus(torus) => (
+                torus.center,
+                unit_direction(torus.axis)?,
+                torus.ref_direction,
+                circular(torus.major_radius, torus.minor_radius),
+            ),
+        };
+        let reference = axis.perpendicular_part(reference.into());
+        let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
+        let (x, z) = (*x.as_raw(), *axis.as_raw());
+        Some(RevolvedForm {
+            origin: origin.into(),
+            x,
+            y: z.cross(x),
+            z,
+            profile,
+        })
+    }
+
     pub(in crate::decode) fn distance_and_radius(
         self,
         point: [f64; 3],
     ) -> Option<(f64, Option<f64>)> {
         let point = Point3::from(point);
-        let form = |origin: [f64; 3], axis: UnitVector3, reference: [f64; 3], profile| {
-            let reference = axis.perpendicular_part(reference.into());
-            let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
-            let (x, z) = (*x.as_raw(), *axis.as_raw());
-            RevolvedForm {
-                origin: origin.into(),
-                x,
-                y: z.cross(x),
-                z,
-                profile,
-            }
-        };
-        let (form, radius) = match self {
-            Self::Plane(plane) => {
-                let (origin, normal) = plane.directed()?;
-                let distance = point.vector_from(origin).dot(*normal.as_raw());
-                return Some((distance, None));
-            }
-            Self::Cylinder(cylinder) => {
-                let profile = RevolvedProfile::Ruled {
-                    radius: cylinder.radius,
-                    slope: 0.0,
-                    ratio: 1.0,
-                };
-                let axis = unit_direction(cylinder.axis)?;
-                (
-                    form(cylinder.origin, axis, cylinder.ref_direction, profile),
-                    cylinder.radius,
-                )
-            }
-            Self::Cone(cone) => {
-                let profile = RevolvedProfile::Ruled {
-                    radius: cone.radius,
-                    slope: cone.half_angle.tan(),
-                    ratio: cone.ratio,
-                };
-                let axis = unit_direction(cone.axis)?;
-                let form = form(cone.origin, axis, cone.ref_direction, profile);
+        if let Self::Plane(plane) = self {
+            let (origin, normal) = plane.directed()?;
+            let distance = point.vector_from(origin).dot(*normal.as_raw());
+            return Some((distance, None));
+        }
+        let form = self.revolved_form()?;
+        let radius = match form.profile {
+            RevolvedProfile::Ruled { radius, .. } => {
                 let height = point.vector_from(form.origin).dot(form.z);
-                (form, form.radius_at(height).abs().max(cone.radius))
+                form.radius_at(height).abs().max(radius)
             }
-            Self::Sphere(sphere) => {
-                let profile = RevolvedProfile::Circular {
-                    offset: 0.0,
-                    radius: sphere.radius,
-                };
-                let axis = UnitVector3::Z_AXIS;
-                (
-                    form(sphere.center, axis, sphere.ref_direction, profile),
-                    sphere.radius,
-                )
-            }
-            Self::Torus(torus) => {
-                let profile = RevolvedProfile::Circular {
-                    offset: torus.major_radius,
-                    radius: torus.minor_radius,
-                };
-                let axis = unit_direction(torus.axis)?;
-                (
-                    form(torus.center, axis, torus.ref_direction, profile),
-                    torus.minor_radius.max(torus.major_radius),
-                )
-            }
+            RevolvedProfile::Circular { offset, radius } => radius.max(offset),
         };
         Some((form.signed_distance(point)?, Some(radius)))
     }

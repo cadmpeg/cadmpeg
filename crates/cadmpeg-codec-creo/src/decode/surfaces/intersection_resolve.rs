@@ -12,54 +12,14 @@ use crate::decode::analytic::equations::{
 };
 use crate::vecmath::dot;
 
-use super::intersection_candidates::{
-    apex_plane_cone_generator_candidates, axis_containing_plane_torus_circle_candidates,
-    axis_normal_plane_torus_circle_candidates, coaxial_cone_cylinder_circle_candidates,
-    coaxial_cone_sphere_circle_candidates, coaxial_cone_torus_circle_candidates,
-    coaxial_cones_section_candidates, coaxial_cylinder_sphere_circle_candidates,
-    coaxial_cylinder_torus_circle_candidates, coaxial_sphere_torus_circle_candidates,
-    coaxial_tori_circle_candidates, parallel_cylinder_generator_candidates,
-    parallel_plane_cylinder_generator_candidates,
-};
-use super::intersections::carrier_intersection_curve;
+use crate::decode::uniqueness::exactly_one;
+
+use super::intersection_candidates::Component;
+use super::intersections::carrier_intersection_components;
 
 const EPS_ON_CURVE: f64 = 1.0e-7;
 const EPS_AXIS_COMPONENT: f64 = 1.0e-10;
 const EPS_CENTER_AGREEMENT: f64 = 1.0e-9;
-
-pub(super) fn multi_component_intersection_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> impl Iterator<Item = (CurveGeometry, &'static str)> {
-    parallel_plane_cylinder_generator_candidates(first, second)
-        .into_iter()
-        .chain(parallel_cylinder_generator_candidates(first, second))
-        .chain(coaxial_cylinder_sphere_circle_candidates(first, second))
-        .chain(coaxial_cone_cylinder_circle_candidates(first, second))
-        .chain(coaxial_cones_section_candidates(first, second))
-        .chain(apex_plane_cone_generator_candidates(first, second))
-        .chain(coaxial_cone_sphere_circle_candidates(first, second))
-        .chain(coaxial_cone_torus_circle_candidates(first, second))
-        .chain(coaxial_cylinder_torus_circle_candidates(first, second))
-        .chain(coaxial_sphere_torus_circle_candidates(first, second))
-        .chain(coaxial_tori_circle_candidates(first, second))
-        .chain(axis_normal_plane_torus_circle_candidates(first, second))
-        .chain(axis_containing_plane_torus_circle_candidates(first, second))
-}
-
-fn carrier_intersection_components(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> Vec<(CurveGeometry, &'static str)> {
-    let mut components = Vec::new();
-    for component in carrier_intersection_curve(first, second)
-        .into_iter()
-        .chain(multi_component_intersection_candidates(first, second))
-    {
-        components.push(component);
-    }
-    components
-}
 
 pub(in super::super) fn intersect_plane_with_carrier_components(
     plane: PlaneEquation,
@@ -159,57 +119,41 @@ fn curve_contains_points_impl(
     }
 }
 
-pub(in super::super) fn select_unique_curve_candidate(
-    candidates: impl IntoIterator<Item = (CurveGeometry, &'static str)>,
-    points: [[f64; 3]; 2],
-) -> Option<(CurveGeometry, &'static str)> {
-    let mut candidates = candidates
-        .into_iter()
-        .filter(|(geometry, _)| curve_contains_points(geometry, points));
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(candidate)
-}
-
+/// The one candidate, of those through `points` where these are known.
 pub(in super::super) fn resolve_curve_candidates(
-    candidates: impl IntoIterator<Item = (CurveGeometry, &'static str)>,
+    candidates: impl IntoIterator<Item = Component>,
     points: Option<[[f64; 3]; 2]>,
-) -> Option<(CurveGeometry, &'static str)> {
-    if let Some(points) = points {
-        return select_unique_curve_candidate(candidates, points);
-    }
-    let mut candidates = candidates.into_iter();
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(candidate)
+) -> Option<Component> {
+    exactly_one(candidates.into_iter().filter(|(geometry, _)| {
+        points.is_none_or(|points| curve_contains_points(geometry, points))
+    }))
 }
 
 pub(in super::super) fn fc14_held_coordinate(
     coordinates: &[crate::curve::FcCurveCoordinates],
     curve_id: u32,
 ) -> Option<f64> {
-    let mut records = coordinates
-        .iter()
-        .filter(|record| record.curve_id == curve_id && record.subtype == 0x14);
-    let record = records.next()?;
-    records.next().is_none().then_some(())?;
+    let record = exactly_one(
+        coordinates
+            .iter()
+            .filter(|record| record.curve_id == curve_id && record.subtype == 0x14),
+    )?;
     let mut tokens = record
         .tokens
         .iter()
         .filter(|token| token.raw.first() == Some(&0x2d));
     let first = tokens.next()?;
-    for _ in 0..3 {
-        let token = tokens.next()?;
-        (token.raw == first.raw && token.value_mm == first.value_mm).then_some(())?;
-    }
     (first.value_mm.is_finite()
+        && tokens.clone().count() >= 3
         && tokens.all(|token| token.raw == first.raw && token.value_mm == first.value_mm))
     .then_some(first.value_mm)
 }
 
 pub(in super::super) fn select_fc14_axis_coordinate_candidate(
-    candidates: impl IntoIterator<Item = (CurveGeometry, &'static str)>,
+    candidates: impl IntoIterator<Item = Component>,
     held_coordinate: f64,
-) -> Option<(CurveGeometry, &'static str)> {
-    let mut matching = candidates.into_iter().filter(|(geometry, tag)| {
+) -> Option<Component> {
+    exactly_one(candidates.into_iter().filter(|(geometry, tag)| {
         if *tag != "coaxial_cone_cylinder_secant_circle" {
             return false;
         }
@@ -234,9 +178,7 @@ pub(in super::super) fn select_fc14_axis_coordinate_candidate(
         let center = [center.x, center.y, center.z];
         let scale = center[axis_index].abs().max(held_coordinate.abs()).max(1.0);
         (center[axis_index] - held_coordinate).abs() <= EPS_CENTER_AGREEMENT * scale
-    });
-    let candidate = matching.next()?;
-    matching.next().is_none().then_some(candidate)
+    }))
 }
 
 #[cfg(test)]
@@ -273,6 +215,7 @@ mod tests {
         let points = super::intersect_plane_with_carrier_components(plane, cone, sphere);
         assert!(points.contains(&[0.0, -1.0, -1.0]));
         assert!(points.contains(&[0.0, 1.0, -1.0]));
+        assert_eq!(points.len(), 2, "each point once: {points:?}");
     }
 
     #[test]

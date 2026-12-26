@@ -6,17 +6,12 @@ use crate::decode::analytic::equations::{
     ConeEquation, CylinderEquation, PlaneEquation, SphereEquation, TorusEquation,
 };
 use crate::decode::analytic::planes::{point_on_carrier, solve_carriers};
-use crate::decode::surfaces::intersection_candidates::{
-    apex_plane_cone_generator_candidates, axis_normal_plane_torus_circle_candidates,
-    coaxial_cone_cylinder_circle_candidates, coaxial_cone_sphere_circle_candidates,
-    coaxial_cylinder_sphere_circle_candidates, coaxial_cylinder_torus_circle_candidates,
-    coaxial_sphere_torus_circle_candidates, coaxial_tori_circle_candidates,
-    parallel_cylinder_generator_candidates, parallel_plane_cylinder_generator_candidates,
-};
 use crate::decode::surfaces::intersection_resolve::{
-    fc14_held_coordinate, select_fc14_axis_coordinate_candidate, select_unique_curve_candidate,
+    fc14_held_coordinate, resolve_curve_candidates, select_fc14_axis_coordinate_candidate,
 };
-use crate::decode::surfaces::intersections::carrier_intersection_curve;
+use crate::decode::surfaces::intersections::{
+    carrier_intersection_components, carrier_intersection_curve,
+};
 use cadmpeg_ir::geometry::CurveGeometry::Solved;
 use cadmpeg_ir::geometry::SolvedCurveGeometry::{Circle, Ellipse, Hyperbola, Line, Parabola};
 use cadmpeg_ir::math::Point3;
@@ -157,20 +152,18 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                 })
     );
     assert!(carrier_intersection_curve(secant, cylinder).is_none());
-    let generators = parallel_plane_cylinder_generator_candidates(secant, cylinder);
+    let generators = carrier_intersection_components(secant, cylinder);
     assert_eq!(generators.len(), 2);
-    assert!(matches!(select_unique_curve_candidate(
-            parallel_plane_cylinder_generator_candidates(secant, cylinder),
-            [[0.0, 2.0, -1.0], [0.0, 2.0, 4.0]],
-        ), Some((Solved(Line(line_curve)), "plane_cylinder_secant_generator"))
+    assert!(matches!(resolve_curve_candidates(
+            carrier_intersection_components(secant, cylinder), Some([[0.0, 2.0, -1.0], [0.0, 2.0, 4.0]])), Some((Solved(Line(line_curve)), "plane_cylinder_secant_generator"))
                 if {
                     let origin = line_curve.origin().get();
     let direction = *line_curve.direction().as_raw();
                     (origin.y - 2.0).abs() < EPS_CARRIER_INTERSECTION && direction.z == 1.0
                 }));
-    assert!(select_unique_curve_candidate(
-        parallel_plane_cylinder_generator_candidates(secant, cylinder),
-        [[0.0, 0.0, -1.0], [0.0, 0.0, 4.0]],
+    assert!(resolve_curve_candidates(
+        carrier_intersection_components(secant, cylinder),
+        Some([[0.0, 0.0, -1.0], [0.0, 0.0, 4.0]])
     )
     .is_none());
 
@@ -221,14 +214,12 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         parallel_cylinder([4.0, 0.0, 1.0], 3.0),
     ];
     assert_eq!(
-        parallel_cylinder_generator_candidates(secant_cylinders[0], secant_cylinders[1]).len(),
+        carrier_intersection_components(secant_cylinders[0], secant_cylinders[1]).len(),
         2
     );
     let height = 5.0_f64.sqrt();
-    assert!(matches!(select_unique_curve_candidate(
-            parallel_cylinder_generator_candidates(secant_cylinders[0], secant_cylinders[1]),
-            [[2.0, height, -2.0], [2.0, height, 4.0]],
-        ), Some((Solved(Line(line_curve)), "parallel_cylinder_secant_generator"))
+    assert!(matches!(resolve_curve_candidates(
+            carrier_intersection_components(secant_cylinders[0], secant_cylinders[1]), Some([[2.0, height, -2.0], [2.0, height, 4.0]])), Some((Solved(Line(line_curve)), "parallel_cylinder_secant_generator"))
                 if {
                     let origin = line_curve.origin().get();
     let direction = *line_curve.direction().as_raw();
@@ -236,9 +227,9 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                         && (origin.y - height).abs() < EPS_CARRIER_INTERSECTION
                         && direction.z == 1.0
                 }));
-    assert!(select_unique_curve_candidate(
-        parallel_cylinder_generator_candidates(secant_cylinders[0], secant_cylinders[1]),
-        [[2.0, 0.0, -2.0], [2.0, 0.0, 4.0]],
+    assert!(resolve_curve_candidates(
+        carrier_intersection_components(secant_cylinders[0], secant_cylinders[1]),
+        Some([[2.0, 0.0, -2.0], [2.0, 0.0, 4.0]])
     )
     .is_none());
 
@@ -345,15 +336,14 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         Some([5.0, 0.0, 0.0])
     );
     assert!(
-        matches!(carrier_intersection_curve(cylinder, sphere), Some((Solved(Circle(circle_curve)), "coaxial_cylinder_sphere_circle"))
+        matches!(carrier_intersection_curve(cylinder, sphere), Some((Solved(Circle(circle_curve)), "coaxial_cylinder_sphere_tangent_circle"))
                 if {
                     let center = circle_curve.center().get();
         let radius = circle_curve.radius().get();
                     center == Point3::new(0.0, 0.0, 0.0) && radius == 2.0
                 })
     );
-    let cylinder_sphere_tangent_candidates =
-        coaxial_cylinder_sphere_circle_candidates(cylinder, sphere);
+    let cylinder_sphere_tangent_candidates = carrier_intersection_components(cylinder, sphere);
     assert!(
         matches!(cylinder_sphere_tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_cylinder_sphere_tangent_circle")]
                 if {
@@ -374,21 +364,19 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
     let coaxial_secant = parallel_cylinder([0.0, 0.0, 0.0], 1.0);
     let sphere_offset = 3.0_f64.sqrt();
     assert_eq!(
-        coaxial_cylinder_sphere_circle_candidates(coaxial_secant, sphere).len(),
+        carrier_intersection_components(coaxial_secant, sphere).len(),
         2
     );
-    assert!(matches!(select_unique_curve_candidate(
-            coaxial_cylinder_sphere_circle_candidates(coaxial_secant, sphere),
-            [[1.0, 0.0, sphere_offset], [-1.0, 0.0, sphere_offset]],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_cylinder_sphere_secant_circle"))
+    assert!(matches!(resolve_curve_candidates(
+            carrier_intersection_components(coaxial_secant, sphere), Some([[1.0, 0.0, sphere_offset], [-1.0, 0.0, sphere_offset]])), Some((Solved(Circle(circle_curve)), "coaxial_cylinder_sphere_secant_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
                     (center.z - sphere_offset).abs() < EPS_CARRIER_INTERSECTION && radius == 1.0
                 }));
-    assert!(select_unique_curve_candidate(
-        coaxial_cylinder_sphere_circle_candidates(coaxial_secant, sphere),
-        [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]],
+    assert!(resolve_curve_candidates(
+        carrier_intersection_components(coaxial_secant, sphere),
+        Some([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]])
     )
     .is_none());
     let upper_circle_tangent = CarrierEquation::Plane(PlaneEquation {
@@ -584,22 +572,22 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         normal: [1.0, 0.0, 0.0],
     });
     assert!(carrier_intersection_curve(cone_degenerate_plane, cone).is_none());
-    let cone_generators = apex_plane_cone_generator_candidates(cone_degenerate_plane, cone);
+    let cone_generators = carrier_intersection_components(cone_degenerate_plane, cone);
     assert_eq!(cone_generators.len(), 2);
-    assert!(matches!(select_unique_curve_candidate(
-        cone_generators,
-        [[0.0, 1.0, -1.0], [0.0, 2.0, 0.0]],
-    ), Some((Solved(Line(line_curve)), "plane_cone_secant_generator"))
-            if {
-                let origin = line_curve.origin().get();
-                (origin.z + 2.0).abs() < EPS_CARRIER_INTERSECTION
-            }));
+    assert!(matches!(resolve_curve_candidates(
+    cone_generators, Some([[0.0, 1.0, -1.0], [0.0, 2.0, 0.0]])), Some((Solved(Line(line_curve)), "plane_cone_secant_generator"))
+        if {
+            let origin = line_curve.origin().get();
+            (origin.z + 2.0).abs() < EPS_CARRIER_INTERSECTION
+        }));
     let elliptical_generators =
-        apex_plane_cone_generator_candidates(cone_degenerate_plane, elliptical_cone);
+        carrier_intersection_components(cone_degenerate_plane, elliptical_cone);
     assert_eq!(elliptical_generators.len(), 2);
-    let (elliptical_generator, tag) =
-        select_unique_curve_candidate(elliptical_generators, [[0.0, 1.0, 0.0], [0.0, 2.0, 2.0]])
-            .expect("selected elliptical cone generator");
+    let (elliptical_generator, tag) = resolve_curve_candidates(
+        elliptical_generators,
+        Some([[0.0, 1.0, 0.0], [0.0, 2.0, 2.0]]),
+    )
+    .expect("selected elliptical cone generator");
     assert_eq!(tag, "plane_cone_secant_generator");
     for parameter in [-1.0, 0.0, 1.0] {
         let point = cadmpeg_ir::eval::decode::curve_point(
@@ -639,8 +627,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                     (center.z + 1.0).abs() < EPS_CARRIER_INTERSECTION && (radius - 1.0).abs() < EPS_CARRIER_INTERSECTION
                 })
     );
-    let cone_sphere_tangent_candidates =
-        coaxial_cone_sphere_circle_candidates(cone, cone_tangent_sphere);
+    let cone_sphere_tangent_candidates = carrier_intersection_components(cone, cone_tangent_sphere);
     assert!(
         matches!(cone_sphere_tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_cone_sphere_tangent_circle")]
                 if {
@@ -661,23 +648,28 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
     assert!((cone_sphere_vertex[0] - 1.0).abs() < 1.0e-12);
     assert!(cone_sphere_vertex[1].abs() < 1.0e-12);
     assert!((cone_sphere_vertex[2] + 1.0).abs() < 1.0e-12);
-    assert!(carrier_intersection_curve(sphere, cone).is_none());
+    assert!(
+        matches!(carrier_intersection_curve(sphere, cone), Some((Solved(Circle(circle_curve)), "coaxial_cone_sphere_secant_circle"))
+                if {
+                    let center = circle_curve.center().get();
+        let radius = circle_curve.radius().get();
+                    center.z.abs() < EPS_CARRIER_INTERSECTION && (radius - 2.0).abs() < EPS_CARRIER_INTERSECTION
+                })
+    );
     let cone_secant_sphere = CarrierEquation::Sphere(SphereEquation {
         center: [0.0, 0.0, 0.0],
         ref_direction: [1.0, 0.0, 0.0],
         radius: 5.0,
     });
-    let cone_sphere_candidates = coaxial_cone_sphere_circle_candidates(cone, cone_secant_sphere);
+    let cone_sphere_candidates = carrier_intersection_components(cone, cone_secant_sphere);
     assert_eq!(cone_sphere_candidates.len(), 2);
     let upper_parameter = (-4.0 + 184.0_f64.sqrt()) / 4.0;
     let upper_radius = 2.0 + upper_parameter;
-    assert!(matches!(select_unique_curve_candidate(
-            cone_sphere_candidates,
-            [
+    assert!(matches!(resolve_curve_candidates(
+            cone_sphere_candidates, Some([
                 [upper_radius, 0.0, upper_parameter],
                 [0.0, upper_radius, upper_parameter],
-            ],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_cone_sphere_secant_circle"))
+            ])), Some((Solved(Circle(circle_curve)), "coaxial_cone_sphere_secant_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
@@ -687,13 +679,10 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
 
     let coaxial_cone_cylinder = parallel_cylinder([0.0, 0.0, 0.0], 3.0);
     assert!(carrier_intersection_curve(cone, coaxial_cone_cylinder).is_none());
-    let cone_cylinder_candidates =
-        coaxial_cone_cylinder_circle_candidates(cone, coaxial_cone_cylinder);
+    let cone_cylinder_candidates = carrier_intersection_components(cone, coaxial_cone_cylinder);
     assert_eq!(cone_cylinder_candidates.len(), 2);
-    assert!(matches!(select_unique_curve_candidate(
-            cone_cylinder_candidates,
-            [[3.0, 0.0, 1.0], [0.0, 3.0, 1.0]],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_cone_cylinder_secant_circle"))
+    assert!(matches!(resolve_curve_candidates(
+            cone_cylinder_candidates, Some([[3.0, 0.0, 1.0], [0.0, 3.0, 1.0]])), Some((Solved(Circle(circle_curve)), "coaxial_cone_cylinder_secant_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
@@ -723,7 +712,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         Some(1.0)
     );
     assert!(matches!(select_fc14_axis_coordinate_candidate(
-            coaxial_cone_cylinder_circle_candidates(cone, coaxial_cone_cylinder),
+            carrier_intersection_components(cone, coaxial_cone_cylinder),
             1.0,
         ), Some((Solved(Circle(circle_curve)), "coaxial_cone_cylinder_secant_circle"))
                 if {
@@ -737,7 +726,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
     assert_eq!(fc14_held_coordinate(&[mixed_coordinates], 77), None);
     assert_eq!(
         select_fc14_axis_coordinate_candidate(
-            coaxial_cone_cylinder_circle_candidates(cone, coaxial_cone_cylinder),
+            carrier_intersection_components(cone, coaxial_cone_cylinder),
             0.0,
         ),
         None
@@ -758,8 +747,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
     assert!(cone_cylinder_vertex[1].abs() < 1.0e-12);
     assert!((cone_cylinder_vertex[2] - 1.0).abs() < 1.0e-12);
     assert!(
-        coaxial_cone_cylinder_circle_candidates(cone, parallel_cylinder([1.0, 0.0, 0.0], 3.0),)
-            .is_empty()
+        carrier_intersection_components(cone, parallel_cylinder([1.0, 0.0, 0.0], 3.0),).is_empty()
     );
 
     let torus = CarrierEquation::Torus(TorusEquation {
@@ -782,19 +770,16 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                 })
     );
     assert!(carrier_intersection_curve(equator, torus).is_none());
-    let plane_torus_candidates = axis_normal_plane_torus_circle_candidates(equator, torus);
+    let plane_torus_candidates = carrier_intersection_components(equator, torus);
     assert_eq!(plane_torus_candidates.len(), 2);
-    assert!(matches!(select_unique_curve_candidate(
-            plane_torus_candidates,
-            [[7.0, 0.0, 0.0], [0.0, 7.0, 0.0]],
-        ), Some((Solved(Circle(circle_curve)), "plane_torus_secant_circle"))
+    assert!(matches!(resolve_curve_candidates(
+            plane_torus_candidates, Some([[7.0, 0.0, 0.0], [0.0, 7.0, 0.0]])), Some((Solved(Circle(circle_curve)), "plane_torus_secant_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
                     center == Point3::new(0.0, 0.0, 0.0) && radius == 7.0
                 }));
-    let plane_torus_tangent_candidates =
-        axis_normal_plane_torus_circle_candidates(torus_tangent, torus);
+    let plane_torus_tangent_candidates = carrier_intersection_components(torus_tangent, torus);
     assert!(
         matches!(plane_torus_tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "plane_torus_tangent_circle")]
                 if {
@@ -815,7 +800,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                 })
     );
     let cylinder_torus_tangent_candidates =
-        coaxial_cylinder_torus_circle_candidates(outer_tangent_cylinder, torus);
+        carrier_intersection_components(outer_tangent_cylinder, torus);
     assert!(
         matches!(cylinder_torus_tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_cylinder_torus_tangent_circle")]
                 if {
@@ -825,14 +810,11 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                 })
     );
     let secant_cylinder = parallel_cylinder([0.0, 0.0, 0.0], 6.0);
-    let cylinder_torus_candidates =
-        coaxial_cylinder_torus_circle_candidates(secant_cylinder, torus);
+    let cylinder_torus_candidates = carrier_intersection_components(secant_cylinder, torus);
     assert_eq!(cylinder_torus_candidates.len(), 2);
     let section_height = 3.0_f64.sqrt();
-    assert!(matches!(select_unique_curve_candidate(
-            cylinder_torus_candidates,
-            [[6.0, 0.0, section_height], [0.0, 6.0, section_height],],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_cylinder_torus_secant_circle"))
+    assert!(matches!(resolve_curve_candidates(
+            cylinder_torus_candidates, Some([[6.0, 0.0, section_height], [0.0, 6.0, section_height],])), Some((Solved(Circle(circle_curve)), "coaxial_cylinder_torus_secant_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
@@ -865,7 +847,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                 })
     );
     let sphere_torus_tangent_candidates =
-        coaxial_sphere_torus_circle_candidates(torus_tangent_sphere, torus);
+        carrier_intersection_components(torus_tangent_sphere, torus);
     assert!(
         matches!(sphere_torus_tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_sphere_torus_tangent_circle")]
                 if {
@@ -879,17 +861,14 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         ref_direction: [1.0, 0.0, 0.0],
         radius: 5.0,
     });
-    let sphere_torus_candidates =
-        coaxial_sphere_torus_circle_candidates(torus_secant_sphere, torus);
+    let sphere_torus_candidates = carrier_intersection_components(torus_secant_sphere, torus);
     assert_eq!(sphere_torus_candidates.len(), 2);
     let sphere_torus_height = 3.84_f64.sqrt();
-    assert!(matches!(select_unique_curve_candidate(
-            sphere_torus_candidates,
-            [
+    assert!(matches!(resolve_curve_candidates(
+            sphere_torus_candidates, Some([
                 [4.6, 0.0, sphere_torus_height],
                 [0.0, 4.6, sphere_torus_height],
-            ],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_sphere_torus_secant_circle"))
+            ])), Some((Solved(Circle(circle_curve)), "coaxial_sphere_torus_secant_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
@@ -969,7 +948,7 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
                     center == Point3::new(0.0, 0.0, 0.0) && (radius - 7.0).abs() < EPS_CARRIER_INTERSECTION
                 })
     );
-    let tori_tangent_candidates = coaxial_tori_circle_candidates(torus, second_torus);
+    let tori_tangent_candidates = carrier_intersection_components(torus, second_torus);
     assert!(
         matches!(tori_tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_tori_tangent_circle")]
                 if {
@@ -985,13 +964,11 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         major_radius: 6.0,
         minor_radius: 2.0,
     });
-    let tori_candidates = coaxial_tori_circle_candidates(torus, secant_torus);
+    let tori_candidates = carrier_intersection_components(torus, secant_torus);
     assert_eq!(tori_candidates.len(), 2);
     let tori_height = 3.75_f64.sqrt();
-    assert!(matches!(select_unique_curve_candidate(
-            tori_candidates,
-            [[5.5, 0.0, tori_height], [0.0, 5.5, tori_height]],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_tori_secant_circle"))
+    assert!(matches!(resolve_curve_candidates(
+            tori_candidates, Some([[5.5, 0.0, tori_height], [0.0, 5.5, tori_height]])), Some((Solved(Circle(circle_curve)), "coaxial_tori_secant_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();

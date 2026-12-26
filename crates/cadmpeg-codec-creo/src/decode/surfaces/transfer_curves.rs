@@ -32,12 +32,12 @@ use crate::decode::analytic::vertices::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 
+use super::intersection_candidates::{Component, FixedCandidates};
 use super::intersection_resolve::curve_contains_points;
 use super::intersection_resolve::{
-    fc14_held_coordinate, multi_component_intersection_candidates, resolve_curve_candidates,
-    select_fc14_axis_coordinate_candidate,
+    fc14_held_coordinate, resolve_curve_candidates, select_fc14_axis_coordinate_candidate,
 };
-use super::intersections::carrier_intersection_curve;
+use super::intersections::carrier_intersection_components;
 use super::nurbs_boundaries::{
     cubic_extrusion_plane_generator_curve, nurbs_plane_boundary_curve,
     shared_extrusion_generator_curve,
@@ -46,7 +46,7 @@ use super::nurbs_boundaries::{
 pub(in super::super) fn analytic_curve_branches(
     geometry: &CurveGeometry,
     tag: &'static str,
-) -> super::intersection_candidates::FixedCandidates<(CurveGeometry, &'static str)> {
+) -> FixedCandidates<Component> {
     let opposite =
         if let CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) = geometry {
             Some((
@@ -83,31 +83,20 @@ fn resolve_carrier_intersection_curve(
     points: Option<[[f64; 3]; 2]>,
     spread: Option<f64>,
     allow_unresolved_endpoint_witness: bool,
-) -> std::option::Option<(cadmpeg_ir::geometry::CurveGeometry, &'static str)> {
-    let (geometry, tag) = carrier_intersection_curve(first, second)?;
-    let candidates = analytic_curve_branches(&geometry, tag);
-    let selected = match points {
-        Some(points) => exactly_one(
-            candidates
-                .iter()
-                .enumerate()
-                .filter(|(_, (geometry, _))| curve_contains_points(geometry, points))
-                .map(|(index, _)| index),
-        ),
-        None => (candidates.len() == 1).then_some(0),
-    };
-    let selected = selected.or_else(|| {
-        (tag == "plane_intersection_line"
-            && (points.is_none()
-                || allow_unresolved_endpoint_witness
+) -> Option<Component> {
+    let components = carrier_intersection_components(first, second);
+    let branches = components
+        .iter()
+        .flat_map(|(geometry, tag)| analytic_curve_branches(geometry, tag));
+    resolve_curve_candidates(branches, points).or_else(|| {
+        let line = exactly_one(components.into_iter())?;
+        (line.1 == "plane_intersection_line"
+            && (allow_unresolved_endpoint_witness
                 || points
                     .zip(spread)
-                    .is_some_and(|(points, spread)| line_passes_within(&geometry, points, spread))))
-        .then_some(())
-        .filter(|()| candidates.len() == 1)
-        .map(|()| 0)
-    });
-    selected.and_then(|index| candidates.into_iter().nth(index))
+                    .is_some_and(|(points, spread)| line_passes_within(&line.0, points, spread))))
+        .then_some(line)
+    })
 }
 
 /// Sine of the angle between two plane normals within which they are parallel.
@@ -561,13 +550,12 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             allow_unresolved_endpoint_witness,
         )
         .or_else(|| {
-            let candidates = multi_component_intersection_candidates(first, second);
             if points.is_some() {
-                resolve_curve_candidates(candidates, points)
-            } else {
-                let held = fc14_held_coordinate(&scan.curves.fc_coordinates, row.id)?;
-                select_fc14_axis_coordinate_candidate(candidates, held)
+                return None;
             }
+            let held = fc14_held_coordinate(&scan.curves.fc_coordinates, row.id)?;
+            let candidates = carrier_intersection_components(first, second);
+            select_fc14_axis_coordinate_candidate(candidates, held)
         })
         .or_else(|| shared_carrier_lines.remove(&row.id))
         .or_else(|| {
