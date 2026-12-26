@@ -2439,3 +2439,90 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the SpaceClaim/Discovery OPC package identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-scdoc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# AutoCAD DXF (.dxf)
+# --------------------------------------------------------------------------
+# An AutoCAD DXF drawing is either line-oriented ASCII/text group-code and
+# value pairs opening with optional 999 comments and (0, "SECTION"), (2, name),
+# or a binary DXF stream opening with the 22-byte sentinel
+# "AutoCAD Binary DXF\r\n\x1a\x00" followed by 1-byte (pre-R13) or 2-byte LE
+# (R13+) group codes.
+[format.dxf]
+complete = false
+
+[[dialect]]
+id = "dxf:ac1006"
+title = "AutoCAD R10 DXF (AC1006)"
+discriminants = { acadver = "AC1006" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1009"
+title = "AutoCAD R11/R12 DXF (AC1009)"
+discriminants = { acadver = "AC1009" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1012"
+title = "AutoCAD R13 DXF (AC1012)"
+discriminants = { acadver = "AC1012" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1014"
+title = "AutoCAD R14 DXF (AC1014)"
+discriminants = { acadver = "AC1014" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1015"
+title = "AutoCAD 2000-2002 DXF (AC1015)"
+discriminants = { acadver = "AC1015" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1018"
+title = "AutoCAD 2004-2006 DXF (AC1018)"
+discriminants = { acadver = "AC1018" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1021"
+title = "AutoCAD 2007-2009 DXF (AC1021)"
+discriminants = { acadver = "AC1021" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1024"
+title = "AutoCAD 2010-2012 DXF (AC1024)"
+discriminants = { acadver = "AC1024" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1027"
+title = "AutoCAD 2013-2017 DXF (AC1027)"
+discriminants = { acadver = "AC1027" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1032"
+title = "AutoCAD 2018+ DXF (AC1032)"
+discriminants = { acadver = "AC1032" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:unversioned"
+title = "Headerless or unrecognized-version AutoCAD DXF"
+discriminants = { acadver = "absent or outside AC1006..AC1032" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# ASCII or binary DXF section framing.
+id = "dxf:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside AutoCAD DXF framing"
+discriminants = { framing = "any other input" }
+witness = "code:crates/cadmpeg-codec-dxf/src/stream.rs"
