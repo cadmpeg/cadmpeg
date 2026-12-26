@@ -1222,6 +1222,8 @@ pub(crate) enum PlaneRelation {
     Tangent,
     /// At this angle, in radians.
     Angle(f64),
+    /// At the angle that the dimension of the plane holds.
+    DimensionAngle,
     /// Midway between this reference and another one.
     Midway,
 }
@@ -1233,6 +1235,8 @@ pub(crate) struct WalkedPlaneReference {
     pub(crate) relation: Option<PlaneRelation>,
     /// What the reference names, where it names one entity.
     pub(crate) entity: Option<WalkedEntity>,
+    /// The sketch line that the reference names, where it names one.
+    pub(crate) line: Option<WalkedLine>,
 }
 
 /// The references of a plane that constraints place (`moConstraintRefplaneInterfaceData_c`).
