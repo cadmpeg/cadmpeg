@@ -300,7 +300,7 @@ pub(crate) fn contiguous_run(values: &[i64]) -> Option<std::ops::Range<i64>> {
     if max.checked_sub(min)?.checked_add(1)? != count {
         return None;
     }
-    let mut seen = vec![0_u64; values.len().div_ceil(64)];
+    let mut seen: Vec<u64> = (0..values.len().div_ceil(64)).map(|_| 0_u64).collect();
     for &value in values {
         let offset = usize::try_from(value - min).ok()?;
         let (word, bit) = (offset / 64, 1_u64 << (offset % 64));
