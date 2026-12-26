@@ -925,7 +925,7 @@ impl ReplayReceipt {
 /// State of a pending Pass-1 (or settled Pass-2) scope candidate.
 pub(crate) enum PendingOutcome {
     Resident {
-        projection: DeferredScopeProjection,
+        projection: Box<DeferredScopeProjection>,
         receipt: ReplayReceipt,
     },
     Spilled(ReplayReceipt),
@@ -953,7 +953,7 @@ impl PendingScope {
     ) -> Self {
         Self {
             outcome: PendingOutcome::Resident {
-                projection,
+                projection: Box::new(projection),
                 receipt,
             },
             arena,
