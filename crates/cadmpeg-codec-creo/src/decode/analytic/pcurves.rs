@@ -137,9 +137,10 @@ impl ModelSurfacePositions {
             let Some(face_id) = crate::identity::numbered_identity(id, prefix) else {
                 continue;
             };
-            cadmpeg_core::decode::extend_unique(
+            cadmpeg_core::decode::insert_unique(
                 &mut self.positions,
-                [((face_id, namespace), position)],
+                (face_id, namespace),
+                position,
             );
         }
     }

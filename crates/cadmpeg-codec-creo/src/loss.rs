@@ -136,6 +136,7 @@ pub(crate) enum CreoLossCode {
     TopologyUnownedComponent,
     TopologyNonBodyComponent,
     TopologyExplicitUnownedSurface,
+    TopologyRowOwnersInferred,
     TopologyVertexIdentifierUnstatable,
     TopologyFaceBoundaryUnstated,
     FeatureNeutralSemanticsIncomplete,
@@ -325,6 +326,7 @@ impl CreoLossCode {
             Self::TopologyUnownedComponent => "topology.unowned-component",
             Self::TopologyNonBodyComponent => "topology.non-body-component",
             Self::TopologyExplicitUnownedSurface => "topology.explicit-unowned-surface",
+            Self::TopologyRowOwnersInferred => "topology.row-owners-inferred",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
@@ -427,6 +429,7 @@ impl CreoLossCode {
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
             Self::GeometryLengthUnitAssumed
+            | Self::TopologyRowOwnersInferred
             | Self::RevolvedRowExtentAssumed
             | Self::PmiAssociationsUnresolved
             | Self::PmiRecordUnresolved
@@ -587,6 +590,7 @@ impl CreoLossCode {
             | Self::PmiDatumTargetUnresolved
             | Self::PmiTargetNamespaceAmbiguous => LossTaxonomy::PmiOmitted,
             Self::GeometryLengthUnitAssumed
+            | Self::TopologyRowOwnersInferred
             | Self::RevolvedRowExtentAssumed
             | Self::PmiDimensionLimitFormAssumed
             | Self::PmiLengthUnitAssumed
@@ -886,6 +890,7 @@ mod tests {
                 "topology.unowned-component",
                 "topology.non-body-component",
                 "topology.explicit-unowned-surface",
+                "topology.row-owners-inferred",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
                 "feature.neutral-semantics-incomplete",

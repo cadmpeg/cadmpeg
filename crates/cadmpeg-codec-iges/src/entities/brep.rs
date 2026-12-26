@@ -1989,34 +1989,56 @@ pub(super) fn project(
             tolerance,
             _marker: std::marker::PhantomData,
         };
-        let forks = ctx.fork_each(
-            schedule.workers,
-            &body_definitions,
-            |fork_ctx, definition| {
-                let mut edges_lookup = BrepEdgesLookup::ReadOnly(&base_edges_by_curve);
-                let mut pcurve_lookup = BrepPcurveLookup::Shared {
-                    source: ir,
-                    cache: &pcurve_cache,
-                };
-                Some(stage_brep_body(
+        let body_face_count = |definition: &BodyDefinition<'_>| -> usize {
+            definition
+                .shells
+                .iter()
+                .filter_map(|(sequence, _)| shell_definitions.get(sequence))
+                .map(|shell| shell.faces.len())
+                .sum()
+        };
+        let mut order: Vec<usize> = (0..body_definitions.len()).collect();
+        order.sort_by(|&left, &right| {
+            body_face_count(&body_definitions[right])
+                .cmp(&body_face_count(&body_definitions[left]))
+                .then_with(|| left.cmp(&right))
+        });
+        let forks = ctx.fork_each(schedule.workers, &order, |fork_ctx, &orig_idx| {
+            let definition = &body_definitions[orig_idx];
+            let mut edges_lookup = BrepEdgesLookup::ReadOnly(&base_edges_by_curve);
+            let mut pcurve_lookup = BrepPcurveLookup::Shared {
+                source: ir,
+                cache: &pcurve_cache,
+            };
+            Some((
+                orig_idx,
+                stage_brep_body(
                     definition,
                     &shared,
                     &mut edges_lookup,
                     &mut pcurve_lookup,
                     fork_ctx,
-                ))
-            },
-        );
-        let mut potential_edge_curves = BTreeSet::<String>::new();
+                ),
+            ))
+        });
+        let mut ordered_forks: Vec<Option<_>> = (0..body_definitions.len()).map(|_| None).collect();
         for forked in forks {
-            let Ok(ref staged) = forked.value else {
+            let orig_idx = forked.value.0;
+            ordered_forks[orig_idx] = Some(forked);
+        }
+        let mut potential_edge_curves = BTreeSet::<String>::new();
+        for slot in ordered_forks {
+            let Some(forked) = slot else {
+                break;
+            };
+            let Ok(ref staged) = forked.value.1 else {
                 break;
             };
             if !staged.read_curves.is_disjoint(&potential_edge_curves) || !ctx.commit_fork(&forked)
             {
                 break;
             }
-            if let Ok(staged) = forked.value {
+            if let Ok(staged) = forked.value.1 {
                 if staged.candidate.is_some() {
                     potential_edge_curves.extend(staged.added_curves.iter().cloned());
                 }

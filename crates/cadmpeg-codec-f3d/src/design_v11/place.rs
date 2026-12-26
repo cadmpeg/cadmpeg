@@ -43,28 +43,27 @@ pub(super) fn creations(
     let mut carriers = HashMap::new();
     for carrier in &records.design_component_occurrences {
         if let Some(stream) = native_stream(&carrier.id) {
-            carriers
-                .entry((stream, carrier.record_index))
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(carrier));
+            cadmpeg_core::decode::insert_unique(
+                &mut carriers,
+                (stream, carrier.record_index),
+                carrier,
+            );
         }
     }
     let mut occurrences = HashMap::new();
     for occurrence in places.occurrences {
         if let Some(native) = occurrence.native_ref.as_ref() {
-            occurrences
-                .entry(native.as_str())
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(occurrence));
+            cadmpeg_core::decode::insert_unique(&mut occurrences, native.as_str(), occurrence);
         }
     }
     let mut groups = HashMap::new();
     for group in &records.design_new_components {
         if let Some(stream) = native_stream(&group.id) {
-            groups
-                .entry((stream, u64::from(group.record_index)))
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(group));
+            cadmpeg_core::decode::insert_unique(
+                &mut groups,
+                (stream, u64::from(group.record_index)),
+                group,
+            );
         }
     }
     let scopes = records

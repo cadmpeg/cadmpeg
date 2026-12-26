@@ -20,6 +20,7 @@ use crate::test_support::test_feature_tree::{named_part, NamedEntity, Property, 
 use crate::test_support::test_naming_report::{self as synthetic, MemberRow, ResultRow};
 use crate::test_support::with_service_context;
 
+mod pinned_and_sheet_metal;
 mod targets;
 
 const PAD: u8 = 20;
@@ -1083,7 +1084,7 @@ fn a_current_face_has_the_name_of_the_last_solid() {
     }];
     for (of, keeps) in [(PAD, true), (DRAFT, true), (FILLET, false)] {
         part.design.names = table(feature(&part, of));
-        let loss = settle(&mut part).expect("settled names");
+        let loss = with_service_context(|ctx| settle(ctx, &mut part)).expect("settled names");
         assert_eq!(loss.is_none(), keeps);
         let [entry] = part.design.names.entries().values().collect::<Vec<_>>()[..] else {
             panic!("one entry");
@@ -1120,11 +1121,15 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         placement: None,
     });
     part.design.names = table(fillet);
-    assert!(settle(&mut part).expect("settled names").is_none());
+    assert!(with_service_context(|ctx| settle(ctx, &mut part))
+        .expect("settled names")
+        .is_none());
 
     part.design.scopes[0].current.clear();
     part.design.names = table(feature(&part, PAD));
-    assert!(settle(&mut part).expect("settled names").is_some());
+    assert!(with_service_context(|ctx| settle(ctx, &mut part))
+        .expect("settled names")
+        .is_some());
     assert!(part
         .design
         .names

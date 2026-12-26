@@ -72,12 +72,10 @@ pub(crate) fn validate_native(
             family.type_name(),
         ))
     });
-    let table_meta = cadmpeg_core::decode::unique_index(
-        valid_meta.clone().map(|(token, id, _)| ((token, id), ())),
-    );
-    let record_meta = cadmpeg_core::decode::unique_index(
-        valid_meta.map(|(token, _, family)| ((token, family), ())),
-    );
+    let table_meta =
+        cadmpeg_core::decode::unique_keys(valid_meta.clone().map(|(token, id, _)| (token, id)));
+    let record_meta =
+        cadmpeg_core::decode::unique_keys(valid_meta.map(|(token, _, family)| (token, family)));
     let sections = cadmpeg_core::decode::unique_index(
         sections
             .iter()
@@ -87,13 +85,10 @@ pub(crate) fn validate_native(
     for table in &tables {
         let valid = table.valid(ctx)?
             && table_tokens.insert(table.segment_token.as_str())
-            && matches!(
-                table_meta.get(&(
-                    table.segment_token.as_str(),
-                    table.segment_id.to_string().as_str()
-                )),
-                Some(Some(()))
-            )
+            && table_meta.contains(&(
+                table.segment_token.as_str(),
+                table.segment_id.to_string().as_str(),
+            ))
             && [
                 MetaSectionNumber::Seven,
                 MetaSectionNumber::Eight,
@@ -148,10 +143,7 @@ pub(crate) fn validate_native(
             })
             && links_valid(record)
             && identities.insert((&record.segment_token, record.ordinal))
-            && matches!(
-                record_meta.get(&(record.segment_token.as_str(), record.family.type_name())),
-                Some(Some(()))
-            )
+            && record_meta.contains(&(record.segment_token.as_str(), record.family.type_name()))
             && source
                 .get(&(record.segment_token.as_str(), record.ordinal))
                 .and_then(|frame| *frame)

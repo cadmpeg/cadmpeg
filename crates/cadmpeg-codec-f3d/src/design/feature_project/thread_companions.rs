@@ -41,10 +41,7 @@ pub(super) fn insert_positions<'a>(
         {
             continue;
         }
-        companions
-            .entry(ordinal)
-            .and_modify(|thread| *thread = None)
-            .or_insert(Some(thread.record_index));
+        cadmpeg_core::decode::insert_unique(&mut companions, ordinal, thread.record_index);
     }
 
     let mut insertions = Vec::new();
