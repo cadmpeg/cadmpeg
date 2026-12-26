@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{characteristic, transfer};
+use super::aspect::SelectedTargets;
+use super::{characteristic, Source, Transfer};
 use crate::decode::ModelingGraphScope;
+use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
-use cadmpeg_core::decode::View;
+use crate::test_support::test_feature_tree::{named_stream, NamedEntity, Property};
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiTarget};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
+use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiTarget, PresentationForm};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::Exactness;
 
@@ -46,6 +52,14 @@ const CATALOG: &[&str] = &[
     "blob",
     "blob-data",
     ".005/.25X.25",
+    "AnnotBloc",
+    "CATTPSAnnotDataUpgrade01",
+    "component",
+    "CATMmrRGE",
+    "Components",
+    "RGESpecObject",
+    "AgregatedGeom",
+    "RGEComponent",
 ];
 
 fn selector(name: &str, compact: bool) -> Vec<u8> {
@@ -137,6 +151,9 @@ struct Options {
     magnitude_trailer: Option<u8>,
     definition_end: u8,
     main_value: f64,
+    material: u32,
+    /// The control frame that the tolerance links.
+    link: Option<u32>,
 }
 
 impl Default for Options {
@@ -154,6 +171,8 @@ impl Default for Options {
             magnitude_trailer: None,
             definition_end: 0x81,
             main_value: 0.762,
+            material: 0,
+            link: None,
         }
     }
 }
@@ -298,10 +317,16 @@ fn primitive(
 }
 
 fn fixture(options: Options) -> Vec<u8> {
+    stream(source_records(options))
+}
+
+/// The entity and the object of each source record. The record at `n` has the
+/// identity `n + 1`.
+fn source_records(options: Options) -> Vec<(Vec<u8>, Vec<u8>)> {
     let id = |value| options.base + value;
     let mut declarations = scalar_declaration(
         ["TolBloc", "CATTPSToleranceData"],
-        &[options.subtype, 0, 0, 1, 9],
+        &[options.subtype, 0, options.material, 1, 9],
         (!matches!(options.case, FixtureCase::KeylessMain)).then(|| {
             key(id(match options.case {
                 FixtureCase::WrongMainKey => 3,
@@ -348,7 +373,24 @@ fn fixture(options: Options) -> Vec<u8> {
         FixtureCase::MultipleTargets => vec![Some(id(11)), Some(id(14))],
         _ => vec![Some(id(11))],
     };
-    let mut fields = instance_field(["TTRSBloc", "CATTPSTTRSData"], &target_refs, &[], options);
+    let mut fields = Vec::new();
+    if let Some(link) = options.link {
+        fields.extend(field_pair(
+            ["AnnotBloc", "CATTPSAnnotDataUpgrade01"],
+            options,
+        ));
+        let link = super::control_frame::tests::link(link);
+        fields.extend([0x82, 0xe5]);
+        fields.extend(u32::try_from(link.len()).expect("small link").to_le_bytes());
+        fields.extend(link);
+        fields.extend([0x81, 0x81, 2]);
+    }
+    fields.extend(instance_field(
+        ["TTRSBloc", "CATTPSTTRSData"],
+        &target_refs,
+        &[],
+        options,
+    ));
     if matches!(options.case, FixtureCase::InstanceBlobDecoy) {
         fields.extend(field_pair(["blob", "blob-data"], options));
         fields.extend([0x82, 0xe5]);
@@ -389,6 +431,7 @@ fn fixture(options: Options) -> Vec<u8> {
         instance(
             fields,
             2 + with_drf_fields
+                + u8::from(options.link.is_some())
                 + u8::from(matches!(options.case, FixtureCase::InstanceBlobDecoy))
                 + u8::from(matches!(options.case, FixtureCase::DuplicateField)),
         ),
@@ -511,14 +554,18 @@ fn fixture(options: Options) -> Vec<u8> {
         None,
         options,
     ));
-    let mut bytes = Vec::new();
-    let mut objects = Vec::new();
     if matches!(options.case, FixtureCase::MultipleTargets) {
         records.push((
             inline_entity(id(14), ["aspect", "CATMmrTTRS"], Vec::new(), options),
             instance(Vec::new(), 0),
         ));
     }
+    records
+}
+
+fn stream(records: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut objects = Vec::new();
     for (entity, object) in records {
         bytes.extend(frame(5, entity));
         objects.extend(frame(9, object));
@@ -572,6 +619,54 @@ fn assert_transfer_withholds_all(bytes: &[u8], native: &CatiaNative, scope: &Mod
     });
     assert_eq!(stats.annotations, 0);
     assert!(ir.model.pmi.is_empty());
+}
+
+/// Transfers a part without current geometry and without a drawing container.
+fn transfer(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    ir: &mut CadIr,
+    annotations: &mut cadmpeg_ir::AnnotationBuilder,
+    native: &CatiaNative,
+    scope: &ModelingGraphScope,
+) -> Result<Transfer, CodecError> {
+    super::transfer(
+        ctx,
+        source,
+        ir,
+        annotations,
+        &Source {
+            native,
+            named: &NamedRecords::new(&[], native),
+            scope,
+            targets: &SelectedTargets::default(),
+        },
+    )
+}
+
+/// Transfers a part with the current geometry `targets` and the drawing
+/// container `drawing`.
+fn decode_with(bytes: &[u8], targets: &SelectedTargets, drawing: &[u8]) -> (CadIr, Transfer) {
+    let native = CatiaNative::decode_with_record_ranges(bytes, &[]);
+    let drawn = CatiaNative::decode(drawing);
+    let mut ir = CadIr::empty();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let stats = crate::test_support::with_service_context(|ctx| {
+        super::transfer(
+            ctx,
+            View::over_retained(bytes),
+            &mut ir,
+            &mut annotations,
+            &Source {
+                native: &native,
+                named: &NamedRecords::new(drawing, &drawn),
+                scope: &ModelingGraphScope::Unscoped,
+                targets,
+            },
+        )
+        .expect("source-bound PMI")
+    });
+    (ir, stats)
 }
 
 fn decode(bytes: &[u8]) -> (CadIr, super::Transfer) {
@@ -1434,6 +1529,9 @@ fn provenance_retention_refusal_keeps_model_and_annotation_tables_unchanged() {
 
 #[test]
 fn actual_output_budget_admits_incremental_staging_and_reuse_at_zero_remaining_budget() {
+    // Each of the two transfers reads the shape aspect of the two tolerances,
+    // of three datums, and again of the datum of the secondary.
+    const ASPECTS_READ: usize = 2 * 6;
     let bytes = fixture(Options {
         secondary: 1,
         ..Options::default()
@@ -1448,7 +1546,8 @@ fn actual_output_budget_admits_incremental_staging_and_reuse_at_zero_remaining_b
         .sum::<usize>();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = u64::try_from(expected.model.pmi.len()).expect("output count");
+    policy.limits.max_entities =
+        u64::try_from(expected.model.pmi.len() + ASPECTS_READ).expect("output count");
     policy.limits.max_retained_bytes = u64::try_from(retained).expect("output bytes");
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("bounded source");
@@ -1589,4 +1688,242 @@ fn an_unknown_datum_transition_keeps_the_quantity_without_shortening_the_system(
             ..
         }]
     ));
+}
+
+const FRAME: u8 = 40;
+const MAXIMUM: u32 = 9 << 24;
+
+fn displayed(rows: &[u8], cells: &[&'static str]) -> NamedEntity {
+    NamedEntity::new(FRAME, "DftGDT")
+        .property("BoxNumber", Property::Integers(rows.to_vec()))
+        .property("StringList", Property::Texts(cells.to_vec()))
+}
+
+fn tolerances(ir: &CadIr) -> Vec<&PmiDefinition> {
+    let definitions = ir.model.pmi.iter().map(|p| &p.definition);
+    definitions
+        .filter(|it| matches!(it, PmiDefinition::GeometricTolerance { .. }))
+        .collect()
+}
+
+#[test]
+fn a_displayed_frame_states_the_modifiers_of_its_tolerance_and_its_datums() {
+    let drawing = named_stream(&[displayed(
+        &[4],
+        &[
+            r"{{\ql\f1 \symb <DIAMETER>}{\ql\f1 .030}{\ql\f1 \symb <MAXMATERIAL>}}",
+            r"{{\ql\f1 A}}",
+            r"{{\ql\f1 B}{\ql\f1 \symb <MAXMATERIAL>}}",
+            r"{{\ql\f1 C}}",
+        ],
+    )
+    .property("LowerText", Property::Text(r"{{\ql\f1 2 SURFACES}}"))]);
+    for (material, read) in [(MAXIMUM, true), (0, false)] {
+        let bytes = fixture(Options {
+            wide: true,
+            subtype: 13,
+            material,
+            link: Some(FRAME.into()),
+            ..Options::default()
+        });
+        let (ir, stats) = decode_with(&bytes, &SelectedTargets::default(), &drawing);
+        assert_eq!(stats.main_tolerances, 1);
+        assert_eq!(stats.unresolved_semantics, usize::from(!read));
+        let [PmiDefinition::GeometricTolerance {
+            modifiers,
+            zones,
+            datum_system: Some(system),
+            ..
+        }] = tolerances(&ir)[..]
+        else {
+            panic!("one tolerance with datums");
+        };
+        let forms = zones.iter().map(|zone| &zone.form).collect::<Vec<_>>();
+        let system = ir.model.pmi.iter().find(|p| p.id == *system);
+        let PmiDefinition::DatumSystem { references } = &system.expect("system").definition else {
+            panic!("datum system");
+        };
+        let datums = references.as_slice().iter();
+        let datums = datums.map(|it| it.modifiers.as_slice()).collect::<Vec<_>>();
+        if read {
+            assert_eq!(*modifiers, [ToleranceModifier::MaximumMaterialRequirement]);
+            assert_eq!(forms, [&ToleranceZoneForm::CylindricalOrCircular]);
+            assert_eq!(
+                datums,
+                [&[][..], &[DatumModifier::MaximumMaterialRequirement], &[]]
+            );
+        } else {
+            assert!(modifiers.is_empty() && forms.is_empty());
+            assert!(datums.iter().all(|modifiers| modifiers.is_empty()));
+        }
+        let tolerance = ir
+            .model
+            .pmi
+            .iter()
+            .find(|p| matches!(p.definition, PmiDefinition::GeometricTolerance { .. }))
+            .expect("tolerance");
+        let note = ir.model.pmi.iter().find_map(|p| match &p.definition {
+            PmiDefinition::Presentation(note) => Some(note),
+            _ => None,
+        });
+        let note = note.expect("the text below the frame");
+        assert_eq!(note.form, Some(PresentationForm::Note));
+        assert_eq!(note.text.as_deref(), Some("2 SURFACES"));
+        assert_eq!(note.semantics, std::slice::from_ref(&tolerance.id));
+    }
+}
+
+#[test]
+fn a_composite_frame_displays_one_row_for_each_segment() {
+    let cells = [
+        r"{{\ql\f1 .762}{\ql\f1 \symb <ST>}}",
+        r"{{\ql\f1 A}}",
+        r"{{\ql\f1 B}}",
+        r"{{\ql\f1 C}}",
+        r"{{\ql\f1 .127}}",
+        r"{{\ql\f1 A}}",
+    ];
+    for (rows, unresolved) in [(&[4, 2][..], 0), (&[4, 1], 2), (&[6], 2), (&[4, 3], 2)] {
+        let bytes = fixture(Options {
+            subtype: 22,
+            secondary: 1,
+            link: Some(FRAME.into()),
+            ..Options::default()
+        });
+        let drawing = named_stream(&[displayed(rows, &cells)]);
+        let (ir, stats) = decode_with(&bytes, &SelectedTargets::default(), &drawing);
+        assert_eq!(stats.secondary_tolerances, 1);
+        assert_eq!(stats.unresolved_semantics, unresolved, "{rows:?}");
+        let modifiers = tolerances(&ir).into_iter().map(|it| match it {
+            PmiDefinition::GeometricTolerance { modifiers, .. } => modifiers.as_slice(),
+            _ => &[],
+        });
+        let main: &[_] = if unresolved == 0 {
+            &[ToleranceModifier::StatisticalTolerance]
+        } else {
+            &[]
+        };
+        assert_eq!(modifiers.collect::<Vec<_>>(), [main, &[]]);
+    }
+}
+
+/// A record of the source graph and the entities and parameters of its fields.
+type Grouped = (
+    u32,
+    &'static str,
+    Vec<([&'static str; 2], Vec<u32>, Vec<u32>)>,
+);
+
+const GROUP: [&str; 2] = ["Components", "RGESpecObject"];
+const SELECTION: [&str; 2] = ["AgregatedGeom", "RGEComponent"];
+
+fn group(id: u32, members: &[u32]) -> Grouped {
+    (id, "CATMmrTTRS", vec![(GROUP, members.to_vec(), vec![])])
+}
+
+fn component(id: u32, selection: u32) -> Grouped {
+    (id, "CATMmrRGE", vec![(SELECTION, vec![], vec![selection])])
+}
+
+/// The targets of the tolerance, where `grouped` states its shape aspect as
+/// record 11 and the members of the aspect.
+fn aspect_targets(
+    grouped: &[Grouped],
+    targets: impl FnOnce(u64) -> SelectedTargets,
+) -> (Vec<PmiTarget>, Transfer) {
+    let options = Options::default();
+    let mut records = source_records(options);
+    for (id, class, fields) in grouped {
+        let some = |ids: &[u32]| ids.iter().copied().map(Some).collect::<Vec<_>>();
+        let body = fields.iter().flat_map(|(names, references, parameters)| {
+            instance_field(*names, &some(references), &some(parameters), options)
+        });
+        let count = u8::try_from(fields.len()).expect("few fields");
+        let schema = if *class == "CATMmrTTRS" {
+            "aspect"
+        } else {
+            "component"
+        };
+        // Shape aspects have no owner.
+        let mut object = vec![0, 0x81 + count];
+        object.extend(body);
+        let record = (
+            inline_entity(*id, [schema, class], Vec::new(), options),
+            object,
+        );
+        match records.get_mut(usize::try_from(*id).expect("small id") - 1) {
+            Some(stored) => *stored = record,
+            None => records.push(record),
+        }
+    }
+    let bytes = stream(records);
+    let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
+    let targets = targets(native.object_graphs[0].byte_offset);
+    let (ir, stats) = decode_with(&bytes, &targets, &[]);
+    let tolerance = ir
+        .model
+        .pmi
+        .iter()
+        .find(|p| matches!(p.definition, PmiDefinition::GeometricTolerance { .. }));
+    let targets = tolerance.expect("a tolerance").targets.iter();
+    (targets.map(|it| it.entity.clone()).collect(), stats)
+}
+
+fn face(name: &str) -> PmiTarget {
+    PmiTarget::Face {
+        face: cadmpeg_ir::ids::FaceId::mint(format!("test:model:face#{name}")).expect("an id"),
+    }
+}
+
+fn selected(graph: u64, faces: &[(u32, &[&str])]) -> SelectedTargets {
+    let key = |id| crate::native::display::record_key(graph, id);
+    faces
+        .iter()
+        .map(|(id, names)| (key(*id), names.iter().map(|name| face(name)).collect()))
+        .collect()
+}
+
+#[test]
+fn a_shape_aspect_targets_the_geometry_of_its_groups_once() {
+    let grouped = [
+        group(11, &[14, 15, 16]),
+        component(14, 90),
+        group(15, &[17, 14]),
+        component(16, 92),
+        component(17, 91),
+    ];
+    let (targets, stats) = aspect_targets(&grouped, |graph| {
+        selected(graph, &[(90, &["a"]), (91, &["b", "a"]), (92, &["c"])])
+    });
+    assert_eq!(targets, ["a", "b", "c"].map(face));
+    assert_eq!(stats.unresolved_bindings, 0);
+    assert_eq!(stats.unresolved_target_bindings, 0);
+}
+
+#[test]
+fn a_component_without_current_geometry_keeps_its_own_identity() {
+    for other in [
+        component(15, 91),
+        // A constructed element has no selection.
+        (15, "CATMmrRGE", vec![(SELECTION, vec![], vec![])]),
+    ] {
+        let grouped = [group(11, &[14, 15]), component(14, 90), other];
+        let (targets, stats) = aspect_targets(&grouped, |graph| selected(graph, &[(90, &["a"])]));
+        let [resolved, unresolved] = targets.as_slice() else {
+            panic!("two targets: {targets:?}");
+        };
+        assert_eq!(*resolved, face("a"));
+        assert!(unresolved
+            .unresolved_text()
+            .is_some_and(|id| id.starts_with("catia:")));
+        // The three datums and the tolerance share the aspect.
+        assert_eq!(stats.unresolved_bindings, 4);
+    }
+}
+
+#[test]
+fn a_shape_aspect_that_contains_itself_ends() {
+    let grouped = [group(11, &[14, 15]), group(14, &[11]), component(15, 90)];
+    let (targets, _) = aspect_targets(&grouped, |graph| selected(graph, &[(90, &["a"])]));
+    assert_eq!(targets, [face("a")]);
 }
