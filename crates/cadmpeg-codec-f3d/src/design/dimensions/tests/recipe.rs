@@ -3,16 +3,16 @@ use super::project_dimension_constraints;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
-use crate::ids::neutral_parameter_id_parts;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::DesignDimensionLocus;
-use crate::records::dimensions::DesignDimensionLocusGroup;
-use crate::records::dimensions::DesignDimensionRecipeRecord;
-use crate::records::parameters::DesignParameterCompanion;
-use crate::records::recipes::ConstructionRecipeKind;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_geometry::SketchPoint;
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::ids::neutral_parameter_id_parts;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocus;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionRecipeRecord;
+use cadmpeg_f3d_native::records::parameters::DesignParameterCompanion;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
@@ -23,38 +23,45 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let stream = "f3d:A";
     let placement = DesignSketchPlacement {
         display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
 
         id: format!("{stream}:design-sketch-placement#0"),
         scope_record_index: Some(10),
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
 
-        class_tag: crate::records::references::DesignClassTag::try_from("356".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "356".to_owned(),
+        )
+        .unwrap(),
         record_index: 11,
 
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "259".to_owned(),
+        )
+        .unwrap(),
     };
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#20"),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 20,
             source_ordinal: 4,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-4".into(),
                 Some(21),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             )
@@ -63,7 +70,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -74,13 +81,15 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         },
     )
     .unwrap();
-    let owner = crate::records::parameters::DesignParameterOwner::try_from(
-        crate::records::parameters::DesignParameterOwnerWire {
+    let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
             byte_offset: 0,
             frame_length: 104,
-            class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
@@ -96,17 +105,16 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let companion = DesignParameterCompanion::unbound(
         format!("{stream}:design-parameter-companion#22"),
         0,
-        crate::records::references::DesignClassTag::try_from("408".to_owned()).unwrap(),
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("408".to_owned())
+            .unwrap(),
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
         0,
     )
-    .bound(crate::records::parameters::DesignCompanionPayload::new(
-        58,
-        200,
-        Vec::new(),
-    ));
+    .bound(
+        cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::new(58, 200, Vec::new()),
+    );
     let recipe = |ordinal, record_index| DesignDimensionRecipeRecord {
         id: format!("{stream}:design-dimension-recipe-record#{record_index}"),
         companion_record_index: 22,
@@ -114,7 +122,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         recipe_id: format!("{stream}:construction-recipe#{record_index}"),
         recipe_kind: ConstructionRecipeKind::Edge,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("423".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "423".to_owned(),
+        )
+        .unwrap(),
         record_index,
         frame_length: 10,
         prefix_offset: 0,
@@ -202,14 +213,14 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
             crate::design::sketches::SketchDistanceMeasurement::Vertical { first, second },
             crate::design::sketches::SketchDistanceMeasurement::Distance { .. },
             crate::design::sketches::SketchDistanceMeasurement::Distance { .. },
-        ] if first == &crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-first").unwrap())
-            && second == &crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-second").unwrap())
+        ] if first == &cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-first").unwrap())
+            && second == &cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#point-second").unwrap())
     ));
 
     let mut radial_parameter = parameter.clone();
     radial_parameter
         .try_set_source(
-            crate::records::parameters::DesignParameterSource::new(
+            cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Radial Dimension-4".into(),
                 radial_parameter.owner_record_index(),
                 radial_parameter.family_discriminator(),
@@ -254,21 +265,21 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     )));
 
     let annotation_point =
-        SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: format!("{stream}:sketch-point#50"),
             record_index: 50,
             owner_reference: Some(100),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned())
                 .unwrap(),
             byte_offset: 0,
             coordinate_offset: 0,
-            companion: crate::records::sketch_geometry::SketchPointCompanion {
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                 incident_curves: Vec::new(),
             },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                50,
-                crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+                std::num::NonZeroU64::new(50).unwrap(),
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,
             ),
@@ -281,7 +292,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         record_index: 51,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,
@@ -306,12 +320,15 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         id: format!("{stream}:design-dimension-locus-group#60"),
         companion_record_index: 22,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "292".to_owned(),
+        )
+        .unwrap(),
         record_index: 60,
         frame_length: 100,
         loci: vec![
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 50,
                     offset: 0,
                 },
@@ -321,7 +338,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
                 role_offset: 0,
             },
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 51,
                     offset: 0,
                 },
@@ -337,8 +354,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         owner_role_offset: 0,
         state: 0,
         state_offset: 0,
-        next_class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-            .unwrap(),
+        next_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         next_record_index: 61,
         next_byte_offset: 100,
     };
@@ -380,7 +399,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         record_index,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,
@@ -400,12 +422,15 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         id: format!("{stream}:design-dimension-locus-group#40"),
         companion_record_index: 22,
         byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "292".to_owned(),
+        )
+        .unwrap(),
         record_index: 40,
         frame_length: 100,
         loci: vec![
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 40,
                     offset: 0,
                 },
@@ -415,7 +440,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
                 role_offset: 0,
             },
             DesignDimensionLocus {
-                returned: crate::records::identity::Located {
+                returned: cadmpeg_f3d_native::records::identity::Located {
                     value: 41,
                     offset: 0,
                 },
@@ -431,8 +456,10 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         owner_role_offset: 0,
         state: 0,
         state_offset: 0,
-        next_class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-            .unwrap(),
+        next_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "300".to_owned(),
+        )
+        .unwrap(),
         next_record_index: 42,
         next_byte_offset: 100,
     };
@@ -465,7 +492,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let mut radial_parameter = parameter.clone();
     radial_parameter
         .try_set_source(
-            crate::records::parameters::DesignParameterSource::new(
+            cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Radial Dimension-2".into(),
                 radial_parameter.owner_record_index(),
                 radial_parameter.family_discriminator(),
@@ -605,7 +632,6 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
                 && operand_ref == companion.id())
     )));
 
-    // The native kind is the kind stem; the instance name is a native property.
     for (source_kind, kind) in [
         ("Linear Dimension-2", "Linear Dimension"),
         ("Linear Dimension-3", "Linear Dimension"),
@@ -619,7 +645,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         let mut instance = parameter.clone();
         instance
             .try_set_source(
-                crate::records::parameters::DesignParameterSource::new(
+                cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                     source_kind.into(),
                     instance.owner_record_index(),
                     instance.family_discriminator(),
@@ -670,7 +696,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
     let mut radial_parameter = parameter.clone();
     radial_parameter
         .try_set_source(
-            crate::records::parameters::DesignParameterSource::new(
+            cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Radial Dimension-2".into(),
                 radial_parameter.owner_record_index(),
                 radial_parameter.family_discriminator(),
@@ -714,14 +740,9 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
             && native_ref == companion.id()
     )));
 
-    let empty_companion =
-        companion
-            .clone()
-            .bound(crate::records::parameters::DesignCompanionPayload::new(
-                58,
-                0,
-                Vec::new(),
-            ));
+    let empty_companion = companion.clone().bound(
+        cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::new(58, 0, Vec::new()),
+    );
     let retained = project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
             placements: std::slice::from_ref(&placement),
@@ -769,8 +790,8 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
             definition,
             ..
         }] if matches!(definition, SketchConstraintDefinition::DistanceLoci {
-                first: crate::design::sketches::SketchLocus::Start(first),
-                second: crate::design::sketches::SketchLocus::End(second),
+                first: cadmpeg_ir::design::stated_relation::SketchLocus::Start(first),
+                second: cadmpeg_ir::design::stated_relation::SketchLocus::End(second),
                 parameter: actual_parameter,
             } if first == line.id()
             && second == line.id()
@@ -834,8 +855,8 @@ fn recipe_dimension_requires_one_axis_aligned_point_pair() {
     assert!(matches!(
         crate::design::dimensions::recipe_linear_dimension_candidates(&entities, &sketch, 2.0, &parameter, 0.0).as_slice(),
         [SketchConstraintDefinition::VerticalDistance { first, second, parameter: actual }]
-            if *first == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap())
-                && *second == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap())
+            if *first == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first").unwrap())
+                && *second == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second").unwrap())
                 && *actual == parameter
     ));
     entities.push(point("synthetic:test:id#ambiguous", 10.0, 8.0));
@@ -906,19 +927,19 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             if entities.as_slice() == [SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
     ));
 
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: "f3d:A:design-parameter#1".into(),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 1,
             source_ordinal: 1,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-2".into(),
                 Some(2),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             )
@@ -927,7 +948,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -984,6 +1005,20 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     );
     let mut point_entities = entities.clone();
     point_entities.push(point);
+    assert!(matches!(
+        crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
+        Some(SketchConstraintDefinition::Distance {
+            entities,
+            ..
+        }) if entities.as_slice()
+            == [SketchEntityId::mint("synthetic:test:id#point").unwrap(), SketchEntityId::mint("synthetic:test:id#first").unwrap()]
+    ));
+
+    point_entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#same-place").unwrap(),
+        sketch.clone(),
+        SketchGeometry::point(Point2::new(0.0, 2.0)).unwrap(),
+    ));
     assert!(matches!(
         crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
         Some(SketchConstraintDefinition::Distance {
@@ -1054,8 +1089,8 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
     assert!(matches!(
         crate::design::dimensions::recipe_extension_point_dimension(&candidates, &entities, &sketch),
         Some(SketchConstraintDefinition::HorizontalDistance { first, second, parameter: actual })
-            if first == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#carrier-start").unwrap())
-                && second == crate::design::sketches::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#extension").unwrap())
+            if first == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#carrier-start").unwrap())
+                && second == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#extension").unwrap())
                 && actual == parameter
     ));
 
@@ -1083,19 +1118,19 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
 #[test]
 fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let parameter = crate::records::parameters::DesignParameter::try_from(
-        crate::records::parameters::DesignParameterDraft {
+    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: "f3d:A:design-parameter#1".into(),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
                 .unwrap(),
             record_index: 1,
             source_ordinal: 1,
-            source: crate::records::parameters::DesignParameterSource::new(
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
                 "Linear Dimension-2".into(),
                 Some(2),
-                Some(crate::records::identity::Located {
-                    value: crate::records::parameters::DesignParameterDiscriminator::Code0,
+                Some(cadmpeg_f3d_native::records::identity::Located {
+                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
                     offset: 22,
                 }),
             )
@@ -1104,7 +1139,7 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
             expression_offset: 40,
             source_kind_offset: 60,
 
-            unit: Some(crate::records::identity::RecordedValue {
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: "mm".into(),
                 offset: 70,
             }),
@@ -1144,18 +1179,18 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
             ..
         } if measurements == vec![
             crate::design::sketches::SketchDistanceMeasurement::Distance {
-                first: crate::design::sketches::SketchLocus::Entity(
+                first: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#outer-a").unwrap()
                 ),
-                second: crate::design::sketches::SketchLocus::Entity(
+                second: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#inner-a").unwrap()
                 ),
             },
             crate::design::sketches::SketchDistanceMeasurement::Distance {
-                first: crate::design::sketches::SketchLocus::Entity(
+                first: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#outer-b").unwrap()
                 ),
-                second: crate::design::sketches::SketchLocus::Entity(
+                second: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(
                     SketchEntityId::mint("synthetic:test:id#inner-b").unwrap()
                 ),
             },

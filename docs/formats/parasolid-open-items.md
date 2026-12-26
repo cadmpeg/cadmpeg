@@ -172,8 +172,8 @@ branch point and the singularity with the chord.
 **Question.** Which field lists does a direct schema token
 `SCH_<modeller>_<schema>` state when its schema number has no established
 field lists, such as pre-11004 schemas (`1012`, `3000`, `4035`, `4039`, `5041`,
-`5054`, `5059`, `7007`, `9003`, `9008`, `10004`), `12102`, `16004`, `16100`,
-`18007`, `19008`, or `31001`? Which field lists do the node
+`5054`, `5059`, `7007`, `9003`, `9008`, `10004`), `12102`, `14000`, `16004`,
+`16100`, `18007`, `19008`, or `31001`? Which field lists do the node
 type 176 of schema 26105 and the mesh and polyline types of schema 30000
 state?
 
@@ -183,80 +183,45 @@ base-13006, schema-30100, schema-26105, and schema-30000 field lists. Schema
 that both declare. A direct stream whose schema number is below 13006 and at
 least 11004 frames to its terminator under the base-11004 lists, and one whose
 schema number is from 30100 to 32001 frames to its terminator under the
-schema-30100 lists. Pre-11004 direct schemas and direct schemas `16004`,
-`18007` (including bare-binary streams), and `19008` have no established field
-lists; text and bare-binary readers stop before their node sequences and charge
+schema-30100 lists. Pre-11004 direct schemas and direct schemas `18007`
+(including bare-binary streams) and `19008` have no established field lists;
+text and bare-binary readers stop before their node sequences and charge
 `kernel.schema-base-unestablished`, `source.text-stream-stopped`, or
-`source.bare-stream-unframed`. A schema-16100 stream frames to its terminator
-under the base-13006 lists with
-the schema-30100 LIST list. A direct schema-26105 stream that transmits several
-bodies starts with a type-176 node of u32 `n_entries`, u32
-`index_map_offset`, pointers `next_block` 176 and `reference` 1001, and a
+`source.bare-stream-unframed`. A direct stream whose schema number is 14000,
+16004, or 16100 frames to its terminator under the base-13006 lists with the
+schema-30100 LIST list; under the base-11004 or the plain base-13006 lists a
+schema-14000 stream stops at the node after its first LIST node. The reader
+takes those lists for each schema number from 14000 to 16100. A direct
+schema-26105 stream that transmits several bodies starts with a type-176 node
+of u32 `n_entries`, u32 `index_map_offset`, pointers `next_block` 176 and `reference` 1001, and a
 variable pointer array `entries` 1001. The entries name the BODY nodes of the
 stream. The schema-30000 mesh and polyline types 185, 189 to 193, 200, and 201
 frame under their schema-30100 lists.
 
 **Need.** One model with an assembly, several bodies, a mesh, and a polyline,
-transmitted with each of the schemas 12102, 16100, 26105, 30000, and 31001 in
-the embedded form. Compare the declared field lists with the node lengths of
+transmitted with each of the schemas 12102, 14000, 16100, 26105, 30000, and
+31001 in the embedded form. Compare the declared field lists with the node lengths of
 the same model transmitted in the direct form.
 
 **Conflict.** None.
 
-## Native parameter of an `xyz3` chart point
+## Section of a blend at the `t` of an SP_CURVE
 
-**Question.** Which native parameter does an INTERSECTION state at each point
-of an `xyz3` CHART_s record?
+**Question.** At which section of a BLEND_SURF with an `xyz3` spine chart does
+an SP_CURVE point with spine parameter `t` lie?
 
-**Known.** `parasolid.md` §6.3 gives the CHART_s layout. An `xyz3` row states
-no parameter. The decoder gives the chart points the chord-rule parameters
-`base_parameter + base_scale · Σ chord`, with chords in metres. A
-TRIMMED_CURVE on an INTERSECTION basis states `point_1` and `point_2` at the
-edge vertex positions. Its `parm_1` and `parm_2` are the chord-rule
-parameters of those positions multiplied by a factor from 0.97 to 1.02. Where
-that factor moves an evaluated end off its vertex by more than the edge,
-vertex, and cache-fit tolerances, the decoder gives the EDGE the range that
-its vertices give on the chart (`parasolid.md` §5.3). The same parameter is
-the `t` lane of an SP_CURVE on a BLEND_SURF whose spine is an `xyz3` chart.
-Read as the chord-rule parameter of the spine chart, with the section in the
-plane normal to the chart chord, the stored end points of such an SP_CURVE
-miss the canal by 1e-4 mm to 1.5 mm. Each stored point lies on the canal
-within 1e-9 mm at a spine parameter that differs from the stored `t` by up to
-1.5 % of the parameter travelled. The two ends of one constant-`t` section
-curve lie on canal sections of two different spine parameters. On an exact
-spine (a line, circle, ellipse, or B-curve) every stored end point meets the
-canal within 1e-5 mm. The decoder does not admit an SP_CURVE on an `xyz3`
-spine, and its edge keeps an opaque curve.
+**Known.** `parasolid.md` §6.3 gives the native parameters of an `xyz3` chart.
+The two ends of one constant-`t` section curve lie on canal sections of two
+different spine points. Each stored point lies on the canal within 1e-9 mm.
+On an exact spine (a line, circle, ellipse, or B-curve) every stored end point
+meets the canal within 1e-5 mm. Read with the accumulated chords as spine
+parameters, and with the section in the plane normal to the chart chord, the
+stored end points miss the canal by 1e-4 mm to 1.5 mm. The decoder does not
+admit an SP_CURVE on an `xyz3` spine, and its edge keeps an opaque curve.
 
-**Need.** One intersection curve transmitted as a partition and with its
-Deltas, so that one INTERSECTION has an `xyz3` chart and an `ext11` chart, and
-a constant-radius blend on that curve. Compare the native `t` lane with the
-chord-rule parameters of the chart points, the TRIMMED_CURVE `parm_1` and
-`parm_2`, and the SP_CURVE `t` lanes on the blend.
-
-**Conflict.** None.
-
-## Parameter of a closed chart outside its domain
-
-**Question.** Does a TRIMMED_CURVE on a closed INTERSECTION chart state a
-parameter outside the chart's domain as a chart parameter plus whole periods
-of the domain width?
-
-**Known.** A TRIMMED_CURVE whose interval crosses the seam of a closed
-non-periodic degree-1 polynomial chart states one parameter past an end of the
-chart domain, and its stored point lies near the chart at that parameter less
-the domain width. The decoder reduces such a parameter by whole periods of the
-domain width and admits the wrapper when the chart end poles coincide within
-`1e-8` m, each stored point lies within the larger of `chordal_error` and
-`1e-8` m of the chart there, and the wrapper spans at most one period. Other seam-crossing wrappers miss
-the chart at the reduced parameter by up to 3 % of the domain width, which is
-the parameter difference of the item "Native parameter of an `xyz3` chart
-point". The decoder does not admit those wrappers, and their edges keep an
-opaque curve.
-
-**Need.** A closed intersection curve split into two edges, one of which
-crosses the chart seam, transmitted as a partition and with its Deltas.
-Compare the TRIMMED_CURVE parameters with the `ext11` native `t` lane.
+**Need.** The distance of the stored end points of such SP_CURVEs from the
+canal section at the native spine parameter, with the section plane normal to
+the chart chord and normal to the exact spine tangent.
 
 **Conflict.** None.
 
@@ -293,42 +258,39 @@ and on a little-endian machine. Compare the header and node bytes.
 
 **Conflict.** None.
 
-## SWEPT_SURF scale
+## SWEPT_SURF scale samples
 
-**Question.** What does the SWEPT_SURF `scale` field state?
+**Question.** At which section parameters does the writer take the least
+curvature radius that the SWEPT_SURF `scale` states?
 
-**Known.** `parasolid.md` §6.1 gives the SWEPT_SURF record: `scale:f64` at
-`+45` after the unit `sweep` vector. The section moves along the unit `sweep`
-direction, and `v` is the distance along `sweep` in metres. A SWEPT_SURF can
-store a `scale` far from one, or the null real. The pcurve ends of its FIN
-curves then reach the edge vertices when `v` is a distance in metres, and miss
-them when `v` is a multiple of `sweep × scale`. The decoder reads a linear
-sweep along `sweep` and no other use of `scale`.
+**Known.** `parasolid.md` §6.1 gives `scale` as the least curvature radius of
+the section. For most B_CURVE sections it is the least radius at the midpoints
+of the knot spans, and for others it is the least radius at the two ends. For a
+periodic B_CURVE section `scale` can agree with neither, although it lies near
+the radii of the section. The decoder charges a loss for a
+`scale` that agrees with neither.
 
-**Need.** One extruded face saved with each extrusion length and draft control
-changed in turn. Compare `scale` with the extrusion length, the draft, and a
-surface point at a known parameter.
+**Need.** One extruded face with a periodic B_CURVE section and one with an open
+B_CURVE section. Move one section pole between saves. Compare `scale` with the
+curvature radius over the section.
 
 **Conflict.** None.
 
-## Blend subtype `E`
+## Blend subtype `E` on a blend with a radius
 
-**Question.** Which blend law does the BLEND_SURF subtype byte `0x45` (`E`)
-select?
+**Question.** What does the BLEND_SURF subtype byte `0x45` (`E`) state where no
+support of the record is the zero-radius canal of an edge?
 
-**Known.** `parasolid.md` §6.5 gives the subtype `R` canal law and the
-subtype `E` record. An `E` record has the same three support references, four
-doubles, and tail references as an `R` record. Its two support offsets have
-equal magnitudes, and both thumb weights are `1.0`. Support 0 is a subtype `R`
-record with zero offsets, the zero-radius canal of an edge, and the `E` spine
-lies on the pipe about that edge. A circular rolling ball on the zero-radius
-canal touches the edge. The decoder reads an `E` record with the `R` fields
-and the `R` canal law.
+**Known.** `parasolid.md` §6.5 gives the subtype `E` record and its reading
+where one support is the zero-radius canal of an edge. An `E` record can
+instead name a BLEND_SURF with nonzero offsets as that support. Its spine then
+lies at the sum of the two radii from the spine of that support, as for a
+subtype `R` ball that touches the support from outside. The decoder reads the
+record with the `R` canal law and charges a loss.
 
-**Need.** A blend that rolls on an edge, saved once with each cross-section
-control that the application offers. Compare the subtype byte with the
-cross-section, and compare surface points at known `(t,s)` with the `R` canal
-law.
+**Need.** One blend against an existing blend that is stored as subtype `E`, and
+the same blend stored as subtype `R`. Compare the records, and compare surface
+points at known `(t,s)` with the `R` canal law.
 
 **Conflict.** None.
 
@@ -338,13 +300,12 @@ law.
 surface parameter to the revolution angle?
 
 **Known.** `parasolid.md` §6.1 gives the SPUN_SURF record: `x_axis:v` at
-`+133` and `scale:f64` at `+157`. Null `start`, `end`, `start_param`, and
-`end_param` values select a full revolution. A record with null angular
-limits states a finite `scale` and a unit `x_axis`. The decoder reads a record
-with angular limits as the same axis revolution of its profile.
+`+133` and `scale:f64` at `+157`. Finite `start_param` and `end_param`
+values bound the profile curve. A record with null profile limits can state
+a finite `scale` and a unit `x_axis`.
 
 **Need.** A revolved face saved with a full revolution and with a partial
-revolution at two start angles. Compare `x_axis`, `scale`, and the angular
+revolution at two start angles. Compare `x_axis`, `scale`, and the profile
 limits with a surface point at a known parameter.
 
 **Conflict.** None.

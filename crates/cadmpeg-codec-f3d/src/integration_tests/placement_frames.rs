@@ -3,8 +3,11 @@
 //! System.
 
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::selection::Picks;
 
 use super::decode;
 use crate::loss::F3dLossCode;
@@ -19,12 +22,10 @@ const AXES: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// The solved frame of the one frame datum of the design, if it states one.
 fn frame(placement: Placement) -> Option<FrameValue> {
     read(placement).0
 }
 
-/// The solved frame of the design and whether its input count is assumed.
 fn read(placement: Placement) -> (Option<FrameValue>, bool) {
     let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -59,7 +60,6 @@ fn close(actual: [f64; 3], expected: [f64; 3]) {
     }
 }
 
-/// `frame` has this origin in millimetres and these x and z axes.
 fn assert_frame(frame: Option<FrameValue>, origin: [f64; 3], x: [f64; 3], z: [f64; 3]) {
     let frame = frame.expect("a solved frame");
     let at = frame.origin.get();
@@ -70,8 +70,6 @@ fn assert_frame(frame: Option<FrameValue>, origin: [f64; 3], x: [f64; 3], z: [f6
     close([axis.x, axis.y, axis.z], z);
 }
 
-/// The matrix of the vertex (40, 30, 10) mm with offsets 1, 2 and 3 mm and the
-/// rotation `Rx(10°) · Ry(20°) · Rz(30°)`.
 #[test]
 fn a_coordinate_system_states_its_turned_axes_and_its_unturned_offsets() {
     let (sin_x, cos_x) = 10_f64.to_radians().sin_cos();
@@ -107,9 +105,6 @@ fn a_coordinate_system_states_its_turned_axes_and_its_unturned_offsets() {
     }
 }
 
-/// The face frame at (20, 15, 10) mm turns by 30 degrees about z, then by 180
-/// degrees about its x axis. The offsets 1, 2 and 3 mm run along the turned
-/// axes.
 #[test]
 fn a_flipped_joint_origin_states_its_solved_frame() {
     let (sin, cos) = 30_f64.to_radians().sin_cos();
@@ -154,6 +149,56 @@ fn an_unflipped_joint_origin_states_its_solved_frame() {
         [1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0],
     );
+}
+
+fn input_records(placement: Placement) -> Vec<Vec<i64>> {
+    let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
+    let mut frames = result.ir().design.features.iter().filter_map(|feature| {
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            return None;
+        };
+        match &datum.element {
+            DatumElement::Frame(frame) => Some(frame.inputs.as_slice()),
+            _ => None,
+        }
+    });
+    let inputs = frames.next().expect("a frame datum");
+    inputs
+        .iter()
+        .map(|input| {
+            let Some(InputReference::Picks(selection)) = &input.reference else {
+                panic!("a selection")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("a named pick")
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("one pick")
+            };
+            match pick.native.as_ref().map(|name| &name.value) {
+                Some(NativeNameValue::Integers(record)) => record.clone(),
+                name => panic!("a record number, found {name:?}"),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_frame_states_each_input_record_of_its_carrier() {
+    for (owner, inputs) in [
+        (Owner::JointOrigin, 1),
+        (Owner::JointOrigin, 3),
+        (Owner::CoordinateSystem, 2),
+    ] {
+        let placement = Placement {
+            owner,
+            inputs,
+            flip: 0,
+            matrix: AXES,
+        };
+        let expected = (0..inputs).map(|_| vec![2402]).collect::<Vec<_>>();
+        assert_eq!(input_records(placement), expected);
+    }
 }
 
 #[test]
@@ -215,7 +260,6 @@ fn a_joint_origin_carrier_with_the_identity_marker_states_the_identity_frame() {
             [1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0],
         );
-        // The offsets and the angle stay parameters of the feature.
         let ir = wire(result.ir());
         let origin = rows(&ir["design"]["features"])
             .iter()

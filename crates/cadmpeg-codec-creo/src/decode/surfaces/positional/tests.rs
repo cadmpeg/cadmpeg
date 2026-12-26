@@ -1,167 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::feature_row;
+use crate::test_support::resolved_surface_parameters;
+use crate::test_support::run_transfer;
+use crate::test_support::surface_row;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::wire;
 use std::io::Cursor;
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::build_prt;
 use crate::CreoCodec;
 
 #[test]
-fn tabulated_cylinder_refusals_record_one_loss() {
-    let records = ["missing chart".to_string()];
-    let mut losses = Vec::new();
-    super::note_tabulated_cylinder_refusals(7, 42, "directrix", &records, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].message,
-        "VisibGeom surface row 7 states a tabulated-cylinder replay at offset 42 whose directrix lane forms no carrier: missing chart");
-}
-
-fn scan_with_tabulated_replay() -> crate::container::ContainerScan<'static> {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.curves
-        .tabulated_cylinder_replays
-        .push(crate::surface::TabulatedCylinderCurveReplay {
-            body: Vec::new(),
-            surface_id: 7,
-            curve_id: 9,
-            curve_type: 0x13,
-            flip: 1,
-            tangent_condition: 0,
-            degree: 3,
-            parameter_body: Vec::new(),
-            control_point_ids: [1, 2, 3, 4],
-            successor_reference: 5,
-            control_point_bodies: std::array::from_fn(|_| Vec::new().into()),
-            control_points: [None; 4],
-            terminal_reference: 6,
-            offset: 0,
-            surface_row_offset: 0,
-        });
-    scan
-}
-
-#[test]
-fn line_extrusion_replay_without_surface_row_transfers_nothing() {
-    let scan = scan_with_tabulated_replay();
-    let count = crate::decode::with_service_context(|ctx| {
-        super::transfer_positional_line_extrusion_planes(
-            ctx,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("transfer positional line extrusion planes");
-    assert_eq!(count, 0);
-}
-
-#[test]
-fn tabulated_replay_without_surface_row_transfers_nothing() {
-    let scan = scan_with_tabulated_replay();
-    let count = crate::decode::with_service_context(|ctx| {
-        super::transfer_tabulated_cylinder_spline_extrusions(
-            ctx,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &mut Vec::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("transfer tabulated cylinder spline extrusions");
-    assert_eq!(count, 0);
-}
-
-fn positional_round_result() -> Result<usize, CodecError> {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(crate::feature::rows::FeatureRow {
-        feature_id: 913,
-        root_schema_class: Some(crate::feature::schema::SchemaClass::Round),
-        stream_offset: 0,
-        body: vec![0; 2].try_into().expect("row body"),
-        body_offset: 0,
-        offset: 0,
-    });
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::TorusOrSphere,
-        feature_id: 913,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 7,
-    });
-    scan.features
-        .legacy_rounds
-        .push(crate::legacy_feature::LegacyRoundFeature {
-            feature_id: 913,
-            radius: crate::feature::dimensions::RoundDimensionRadius::Constant(
-                cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("positive radius"),
-            ),
-            edge_ids: None,
-            offset: 0,
-        });
-    crate::decode::with_service_context(|ctx| {
-        super::transfer_positional_tori(
-            ctx,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-}
-#[test]
-fn positional_torus_round_without_frame_transfers_nothing() {
-    assert_eq!(
-        positional_round_result().expect("compute the positional round result"),
-        0
-    );
-}
-
-#[test]
 fn unresolved_round_type26_frames_are_not_admitted_as_constant_tori() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(crate::feature::rows::FeatureRow {
-        feature_id: 913,
-        root_schema_class: Some(crate::feature::schema::SchemaClass::Round),
-        stream_offset: 0,
-        body: vec![0; 2].try_into().expect("row body"),
-        body_offset: 0,
-        offset: 0,
-    });
+    scan.features.rows.push(feature_row(
+        913,
+        Some(crate::feature::schema::SchemaClass::Round),
+    ));
     scan.surfaces.rows.extend([
-        crate::surface::SurfaceRow {
-            id: 7,
-            kind: crate::surface::SurfaceKind::TorusOrSphere,
-            feature_id: 913,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 7,
-        },
-        crate::surface::SurfaceRow {
-            id: 8,
-            kind: crate::surface::SurfaceKind::TorusOrSphere,
-            feature_id: 913,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 8,
-        },
+        surface_row(7, crate::surface::SurfaceKind::TorusOrSphere, 913, 7),
+        surface_row(8, crate::surface::SurfaceKind::TorusOrSphere, 913, 8),
     ]);
-    let parameter = |surface_id, minor_radius| crate::surface::SurfaceParameterRecord {
-        surface_id,
-        body: Vec::new(),
-        scalar_tokens: Vec::new(),
-        opaque_spans: Vec::new(),
-        scalar_frames: Vec::new(),
-        carrier: crate::surface::SurfaceParameterCarrier::Resolved(
+    let parameter = |surface_id, minor_radius| {
+        resolved_surface_parameters(
+            surface_id,
+            usize::try_from(surface_id).expect("fixture index fits usize"),
             crate::surface::InlineSurfaceCarrier::Torus(
                 crate::surface::PositionalTorusFrame::new(
                     [0.0, 0.0, 0.0],
@@ -172,11 +39,7 @@ fn unresolved_round_type26_frames_are_not_admitted_as_constant_tori() {
                 )
                 .expect("valid positional torus frame"),
             ),
-        ),
-        boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-        offset: usize::try_from(surface_id).expect("fixture index fits usize"),
-        type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-        body_offset: usize::try_from(surface_id).expect("fixture index fits usize"),
+        )
     };
     scan.surfaces
         .parameters
@@ -184,14 +47,8 @@ fn unresolved_round_type26_frames_are_not_admitted_as_constant_tori() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| super::transfer_positional_tori(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        ))
-        .expect("valid source object identity"),
+        run_transfer(super::transfer_positional_tori, &scan, &mut ir)
+            .expect("valid source object identity"),
         0
     );
     assert!(ir.geometry.surfaces.is_empty());
@@ -223,14 +80,8 @@ fn transfers_an_exact_zero_major_inline_frame_as_a_sphere() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| super::transfer_positional_tori(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        ))
-        .expect("valid source object identity"),
+        run_transfer(super::transfer_positional_tori, &scan, &mut ir)
+            .expect("valid source object identity"),
         1
     );
     let Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) =
@@ -291,30 +142,33 @@ fn positional_sphere_is_in_millimeters_at_ir_admission() {
     assert_eq!(source.radius().get(), 2.0);
 }
 
+const LOWER_SPHERE_BODY: [u8; 33] = [
+    0x18, 0x18, 0x01, 0x11, 0x2e, 0xb0, 0x12, 0x47, 0x05, 0x33, 0x2d, 0x2d, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x29, 0x47, 0x05, 0x33, 0x2e, 0x05, 0x33, 0x2d, 0x31, 0xa6, 0x66, 0x66, 0x66, 0x66, 0x66,
+    0x18,
+];
+const UPPER_SPHERE_BODY: [u8; 33] = [
+    0x18, 0x18, 0x01, 0x11, 0x2e, 0xb8, 0x12, 0x47, 0x05, 0x33, 0x2d, 0x28, 0xb3, 0x33, 0x33, 0x33,
+    0x33, 0x33, 0x47, 0x05, 0x33, 0x2e, 0x05, 0x33, 0x2d, 0x2e, 0x00, 0x00, 0x00, 0x00, 0x00, 0xd7,
+    0x18,
+];
+
+fn push_envelope_sphere_row(payload: &mut Vec<u8>, id: u8, body: &[u8]) {
+    payload.extend_from_slice(&[id, 0x26, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(body);
+    payload.push(0xe3);
+    payload.extend_from_slice(
+        b"srf_prim_ptr(torus)\0\xe0\x01radius1\0\x18\xe0\x01radius2\0\x2e\x05\x33\xe3",
+    );
+}
+
 #[test]
 fn paired_envelope_spheres_do_not_join_rows_from_neighboring_surface_frames() {
-    let lower = [
-        0x18, 0x18, 0x01, 0x11, 0x2e, 0xb0, 0x12, 0x47, 0x05, 0x33, 0x2d, 0x2d, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0x29, 0x47, 0x05, 0x33, 0x2e, 0x05, 0x33, 0x2d, 0x31, 0xa6, 0x66, 0x66, 0x66,
-        0x66, 0x66, 0x18,
-    ];
-    let upper = [
-        0x18, 0x18, 0x01, 0x11, 0x2e, 0xb8, 0x12, 0x47, 0x05, 0x33, 0x2d, 0x28, 0xb3, 0x33, 0x33,
-        0x33, 0x33, 0x33, 0x47, 0x05, 0x33, 0x2e, 0x05, 0x33, 0x2d, 0x2e, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0xd7, 0x18,
-    ];
-    let prototype = b"srf_prim_ptr(torus)\0\xe0\x01radius1\0\x18\xe0\x01radius2\0\x2e\x05\x33\xe3";
     let mut payload = Vec::new();
     payload.extend_from_slice(b"srf_array\0\xf8\x01");
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&lower);
-    payload.push(0xe3);
-    payload.extend_from_slice(prototype);
+    push_envelope_sphere_row(&mut payload, 7, &LOWER_SPHERE_BODY);
     payload.extend_from_slice(b"srf_array\0\xf8\x01");
-    payload.extend_from_slice(&[8, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&upper);
-    payload.push(0xe3);
-    payload.extend_from_slice(prototype);
+    push_envelope_sphere_row(&mut payload, 8, &UPPER_SPHERE_BODY);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
     let result = CreoCodec
@@ -338,27 +192,10 @@ fn paired_envelope_spheres_do_not_join_rows_from_neighboring_surface_frames() {
 
 #[test]
 fn paired_envelope_spheres_do_not_join_rows_from_two_prototypes_in_one_frame() {
-    let lower = [
-        0x18, 0x18, 0x01, 0x11, 0x2e, 0xb0, 0x12, 0x47, 0x05, 0x33, 0x2d, 0x2d, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0x29, 0x47, 0x05, 0x33, 0x2e, 0x05, 0x33, 0x2d, 0x31, 0xa6, 0x66, 0x66, 0x66,
-        0x66, 0x66, 0x18,
-    ];
-    let upper = [
-        0x18, 0x18, 0x01, 0x11, 0x2e, 0xb8, 0x12, 0x47, 0x05, 0x33, 0x2d, 0x28, 0xb3, 0x33, 0x33,
-        0x33, 0x33, 0x33, 0x47, 0x05, 0x33, 0x2e, 0x05, 0x33, 0x2d, 0x2e, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0xd7, 0x18,
-    ];
-    let prototype = b"srf_prim_ptr(torus)\0\xe0\x01radius1\0\x18\xe0\x01radius2\0\x2e\x05\x33\xe3";
     let mut payload = Vec::new();
     payload.extend_from_slice(b"srf_array\0\xf8\x02");
-    payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&lower);
-    payload.push(0xe3);
-    payload.extend_from_slice(prototype);
-    payload.extend_from_slice(&[8, 0x26, 4, 0x01, 0, 0]);
-    payload.extend_from_slice(&upper);
-    payload.push(0xe3);
-    payload.extend_from_slice(prototype);
+    push_envelope_sphere_row(&mut payload, 7, &LOWER_SPHERE_BODY);
+    push_envelope_sphere_row(&mut payload, 8, &UPPER_SPHERE_BODY);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
     let data = build_prt("two-prototypes-one-frame", &[("ND:0:VisibGeom:0", payload)]);
@@ -386,101 +223,6 @@ fn paired_envelope_spheres_do_not_join_rows_from_two_prototypes_in_one_frame() {
     );
 }
 
-fn construction_copy_scan(tabulated: bool) -> crate::container::ContainerScan<'static> {
-    let mut scan = scan_with_tabulated_replay();
-    if tabulated {
-        scan.curves.tabulated_cylinder_replays[0].control_points = [
-            Some([1.0, 2.0]),
-            Some([2.0, 2.5]),
-            Some([3.0, 3.5]),
-            Some([4.0, 4.0]),
-        ];
-    } else {
-        scan.curves.tabulated_cylinder_replays.clear();
-    }
-    scan.surfaces.rows.push(crate::decode::tests::surface_row(
-        7,
-        1,
-        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::TabulatedCylinder),
-    ));
-    scan.surfaces.rows[0].offset = 0;
-    let frame = |offset, values: &[f64]| crate::surface::SurfaceParameterScalarFrame {
-        offset,
-        slots: values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| crate::surface::SurfaceParameterScalar {
-                value: Some(*value),
-                raw: vec![0].into(),
-                offset: offset + index,
-            })
-            .collect(),
-    };
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 7,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: vec![crate::surface::SurfaceParameterOpaqueSpan {
-                raw: vec![0x00, 0x0c, 0x9a].into(),
-                offset: 3,
-            }],
-            scalar_frames: vec![
-                frame(0, &[0.0, 0.0, 1.0]),
-                frame(6, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
-            ],
-            carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                crate::surface::InlineSurfaceCarrier::Tabulated {
-                    variant: crate::surface::ExtrusionVariant::TabulatedCylinder,
-                    frame: crate::surface::TabulatedCylinderFrame::new(
-                        [1.0, 2.0, 5.0, 4.0, 4.0, 10.0],
-                        [0xa2, 0x42, 0x88, 0xa3, 0x18, 0x8a],
-                    )
-                    .expect("finite frame"),
-                },
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
-        });
-    scan
-}
-
-#[test]
-fn positional_line_extrusion_transfers_one_construction_surface() {
-    let scan = construction_copy_scan(false);
-    let count = crate::decode::with_service_context(|ctx| {
-        super::transfer_positional_line_extrusion_planes(
-            ctx,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-            &mut cadmpeg_ir::AnnotationBuilder::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("transfer positional line extrusion planes");
-    assert_eq!(count, 1);
-}
-
-#[test]
-fn tabulated_extrusion_transfers_one_construction_surface() {
-    let scan = construction_copy_scan(true);
-    let count = crate::decode::with_service_context(|ctx| {
-        super::transfer_tabulated_cylinder_spline_extrusions(
-            ctx,
-            &scan,
-            &mut cadmpeg_ir::document::CadIr::empty(),
-            &mut cadmpeg_ir::AnnotationBuilder::new(),
-            &mut Vec::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-        )
-    })
-    .expect("transfer tabulated cylinder spline extrusions");
-    assert_eq!(count, 1);
-}
-
 fn append_arc_z_rail_bytes(
     out: &mut Vec<u8>,
     center: [f64; 3],
@@ -496,7 +238,6 @@ fn append_arc_z_rail_bytes(
             buf.extend_from_slice(&val.to_be_bytes());
         }
     };
-    // id = -1 (f6), type = 15 (0f), gen_info = e2, flip = 1 (01)
     out.extend_from_slice(&[0xf6, 0x0f, 0xe2, 0x01]);
     for c in center {
         push_scalar(out, c);
@@ -508,7 +249,6 @@ fn append_arc_z_rail_bytes(
     for c in end2 {
         push_scalar(out, c);
     }
-    // t0 = 0 (0x18), t1 = pi/2 (0x12), z_vec = [0, 0, 1] (0x18, 0x18, 0x0f)
     out.extend_from_slice(&[0x18, 0x12, 0x18, 0x18, 0x0f]);
 }
 
@@ -523,7 +263,6 @@ fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
 
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x2a, 4, 0x01, 0, 0]);
-    // Identity local_sys + height = 10
     payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
     payload.extend_from_slice(&[0x2f, 0x24, 0x00]);
     append_arc_z_rail_bytes(
@@ -561,7 +300,7 @@ fn positional_0x2a_ruled_srf_arc_z_decodes_and_evaluates_as_ruled_surface() {
             )
         }));
 
-    let surface_id = SurfaceId::mint("creo:visibgeom:surface#7").expect("valid surface id");
+    let surface_id = mint::<SurfaceId>("creo:visibgeom:surface#7");
     let surface = decoded
         .ir()
         .geometry

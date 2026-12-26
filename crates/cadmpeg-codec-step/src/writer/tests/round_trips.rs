@@ -3,26 +3,24 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{
-    nurbs::{NurbsCurve, NurbsSurface},
-    pcurve::PcurveGeometry,
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    nurbs::NurbsCurve, pcurve::PcurveGeometry, Curve, CurveGeometry, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, SurfaceId};
+use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::export;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::has_loss;
+use crate::StepSchema;
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
 
 fn curve_geometry_for_sheet_pcurve(
     geometry: &PcurveGeometry,
@@ -79,13 +77,14 @@ fn curve_geometry_for_sheet_pcurve(
         }
         PcurveGeometry::Parabola(parabola_pcurve) => {
             let vertex = parabola_pcurve.vertex();
-            let x_axis = parabola_pcurve.x_axis();
+            let x_axis = parabola_pcurve.x_axis().get();
+            let length = x_axis.u.hypot(x_axis.v);
             let focal_distance = parabola_pcurve.focal_distance();
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
                 cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
                     point(vertex.get()),
                     Vector3::new(0.0, 0.0, 1.0),
-                    vector(x_axis.get()),
+                    vector(Point2::new(x_axis.u / length, x_axis.v / length)),
                     focal_distance.get(),
                 )
                 .unwrap(),
@@ -196,6 +195,122 @@ fn curve_geometry_for_sheet_pcurve(
     })
 }
 
+#[test]
+fn a_trim_against_the_direction_of_its_basis_is_written_as_it_was_read() {
+    let source = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
+        .replace(
+            "#54=LINE('',#51,#53);",
+            "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);\n#71=LINE('',#51,#53);",
+        );
+    let decoded = decode_source(source.into_bytes());
+    let written = written_step(decoded.ir(), StepSchema::Ap214).0;
+    assert!(written.contains(",(1.),(0.),.F.,.PARAMETER.)"), "{written}");
+}
+
+#[test]
+fn a_trim_of_a_trim_is_written_as_it_was_read() {
+    let sheet = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);");
+    for trims in [
+        ["(-1.),(2.),.T.", "(1.),(2.),.T."],
+        ["(-1.),(2.),.T.", "(2.),(1.),.F."],
+        ["(2.),(-1.),.F.", "(1.),(2.),.T."],
+        ["(2.),(-1.),.F.", "(2.),(1.),.F."],
+    ] {
+        let [inner, outer] = trims;
+        let decoded = decode_source(
+            sheet
+                .replace(
+                    "#54=LINE('',#51,#53);",
+                    &format!(
+                        "#54=TRIMMED_CURVE('',#72,{outer},.PARAMETER.);
+#72=TRIMMED_CURVE('',#71,{inner},.PARAMETER.);
+#71=LINE('',#51,#53);"
+                    ),
+                )
+                .into_bytes(),
+        );
+        let written = written_step(decoded.ir(), StepSchema::Ap214).0;
+        for trim in trims {
+            assert!(
+                written.contains(&format!(",{trim},.PARAMETER.)")),
+                "{trims:?}: {written}"
+            );
+        }
+    }
+}
+
+/// The side of an offset follows the direction of the record of its basis, and
+/// ISO 10303-42 gives a `PARABOLA` record and a trim their own direction.
+#[test]
+fn an_offset_states_the_side_that_the_record_of_its_basis_gives(
+) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::{
+        OffsetPcurve, ParabolaPcurve, PcurveGeometry, TrimmedPcurve,
+    };
+    use cadmpeg_ir::math::Point2;
+
+    let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
+    let template = decode_source(bytes).into_parts().0;
+    let parabola = |y_axis| {
+        PcurveGeometry::Parabola(
+            ParabolaPcurve::try_new(Point2::new(2.0, 3.0), Point2::new(1.0, 0.0), y_axis, 1.5)
+                .unwrap(),
+        )
+    };
+    let (counterclockwise, clockwise) = (Point2::new(0.0, 1.0), Point2::new(0.0, -1.0));
+    let trimmed = |basis, same_sense| {
+        PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new([0.0, 3.0], same_sense, Box::new(basis)).unwrap(),
+        )
+    };
+    let offset = |basis, distance| {
+        PcurveGeometry::Offset(OffsetPcurve::try_new(distance, Box::new(basis)).unwrap())
+    };
+    for (basis, stated) in [
+        (parabola(counterclockwise), "0.25"),
+        (parabola(clockwise), "-0.25"),
+        (trimmed(parabola(counterclockwise), true), "0.25"),
+        (trimmed(parabola(counterclockwise), false), "-0.25"),
+        (trimmed(parabola(clockwise), true), "0.25"),
+        (trimmed(parabola(clockwise), false), "-0.25"),
+    ] {
+        let geometry = offset(basis, 0.25);
+        let mut ir = template.clone();
+        align_sheet_edge_to_pcurve(&mut ir, &geometry)?;
+        ir.geometry.pcurves[0].geometry = geometry;
+
+        let written = written_step(&ir, StepSchema::Ap214).0;
+        let record = written
+            .lines()
+            .find(|line| line.contains("OFFSET_CURVE_2D("))
+            .expect("the record of the offset");
+        assert!(record.contains(&format!(",{stated},.F.")), "{record}");
+    }
+
+    let record = ParabolaPcurve::with_curve_parameter(
+        Point2::new(2.0, 3.0),
+        Point2::new(1.0, 0.0),
+        Point2::new(0.0, 1.0),
+        1.5,
+    )
+    .unwrap();
+    for (geometry, parameter) in [
+        (offset(parabola(clockwise), 0.25), 1.0),
+        (offset(PcurveGeometry::Parabola(record), -0.25), -1.0 / 3.0),
+    ] {
+        let point = pcurve_uv(EvaluationAdmission::Standard, &geometry, parameter).unwrap();
+        assert!(
+            (point.u - 2.403_84).abs() < 1.0e-5 && (point.v - 2.079_06).abs() < 1.0e-5,
+            "{point:?}"
+        );
+    }
+    Ok(())
+}
+
 fn align_sheet_edge_to_pcurve(
     ir: &mut CadIr,
     geometry: &PcurveGeometry,
@@ -276,67 +391,6 @@ fn align_sheet_edge_to_pcurve(
     Ok(())
 }
 
-/// Emit a single surface carrier in isolation and return the DATA lines joined.
-fn emit_surface_only(g: &SurfaceGeometry) -> String {
-    let mut e = crate::writer::Emitter::new();
-    crate::geometry::surface(&mut e, g.solved().expect("solved surface"))
-        .expect("surface geometry is writable");
-    e.into_lines().join("\n")
-}
-
-#[test]
-fn negative_cone_writes_reversed_axis_positive_angle_and_exact_points() {
-    const EPS_CONE_POINT: f64 = 1.0e-9;
-    let origin = Point3::new(1.0, 2.0, 3.0);
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    let reference = Vector3::new(1.0, 0.0, 0.0);
-    let source = SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            origin, axis, reference, 2.0, 1.0, -0.5,
-        )
-        .expect("finite cone"),
-    );
-    let text = emit_surface_only(&SurfaceGeometry::Solved(source.clone()));
-    assert!(text.contains("CARTESIAN_POINT('',(1.,2.,3.))"));
-    assert!(text.contains("DIRECTION('',(-0.,-0.,-1.))"));
-    assert!(text.contains("DIRECTION('',(1.,0.,0.))"));
-    assert!(text.contains("CONICAL_SURFACE('',#4,2.,0.5)"));
-
-    let written = SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            origin,
-            Vector3::new(-axis.x, -axis.y, -axis.z),
-            reference,
-            2.0,
-            1.0,
-            0.5,
-        )
-        .expect("written STEP cone"),
-    );
-    for (u, v) in [(0.0, 0.0), (0.3, 0.7), (-1.2, 1.1), (2.5, -0.4)] {
-        let source_point = cadmpeg_ir::eval::decode::surface_point_solved(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &source,
-            u,
-            v,
-        )
-        .expect("source point")
-        .get();
-        let written_point = cadmpeg_ir::eval::decode::surface_point_solved(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &written,
-            -u,
-            -v,
-        )
-        .expect("written point")
-        .get();
-        let distance = (source_point.x - written_point.x)
-            .hypot(source_point.y - written_point.y)
-            .hypot(source_point.z - written_point.z);
-        assert!(distance < EPS_CONE_POINT);
-    }
-}
-
 #[test]
 fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
     const EPS_CONE_ROUND_TRIP_POINT: f64 = 1.0e-9;
@@ -363,9 +417,7 @@ fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(source.clone());
 
     let output = export(&ir);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written cone");
+    let decoded = decode_source(output);
     let (surface_id, written) = decoded
         .ir()
         .geometry
@@ -446,51 +498,15 @@ fn negative_cone_nested_trim_keeps_outer_local_ranges() {
     assert!(output.contains(",0.1,0.2,0.5,1.,.T.,.T.)"));
 }
 
-/// Emit a single curve carrier in isolation and return the DATA lines joined.
-fn emit_curve_only(g: &CurveGeometry) -> String {
-    let mut e = crate::writer::Emitter::new();
-    crate::geometry::curve(&mut e, g.solved().expect("solved curve"))
-        .expect("curve geometry is writable");
-    e.into_lines().join("\n")
-}
-
-fn buf_line_count(buf: &[u8]) -> usize {
-    // Count DATA-section instance lines: those starting with '#'.
-    String::from_utf8_lossy(buf)
-        .lines()
-        .filter(|l| l.starts_with('#'))
-        .count()
-}
-
-/// A minimal single-cylinder-surface document exercising analytic emission and
-/// interning of shared points/directions.
-pub(super) fn cylinder_surface_doc() -> CadIr {
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:surface#cyl").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir
+fn buf_line_count(text: &str) -> usize {
+    text.lines().filter(|l| l.starts_with('#')).count()
 }
 
 #[test]
 pub(crate) fn writer_round_trips_rational_nurbs_pcurves(
 ) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
     let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
-    let mut ir = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode sheet")
-        .into_parts()
-        .0;
+    let mut ir = decode_source(bytes).into_parts().0;
     ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
         nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             1,
@@ -507,17 +523,8 @@ pub(crate) fn writer_round_trips_rational_nurbs_pcurves(
     let geometry = ir.geometry.pcurves[0].geometry.clone();
     align_sheet_edge_to_pcurve(&mut ir, &geometry)?;
 
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write NURBS pcurve");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode NURBS pcurve");
+    let output = written_step(&ir, StepSchema::Ap214).0;
+    let decoded = decode_source(output);
     assert!(matches!(
         &decoded.ir().geometry.pcurves[0].geometry,
         cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs }
@@ -537,11 +544,7 @@ fn writer_round_trips_every_exact_step_pcurve_family(
     use cadmpeg_ir::transform::Transform2;
 
     let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
-    let template = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode sheet")
-        .into_parts()
-        .0;
+    let template = decode_source(bytes).into_parts().0;
     let x_axis = Point2::new(0.6, 0.8);
     let y_axis = Point2::new(-0.8, 0.6);
     let cases = [
@@ -565,11 +568,11 @@ fn writer_round_trips_every_exact_step_pcurve_family(
             .unwrap(),
         ),
         PcurveGeometry::Parabola(
-            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::try_new(
+            cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
                 Point2::new(2.0, 3.0),
                 x_axis,
                 y_axis,
-                1.5,
+                0.5,
             )
             .unwrap(),
         ),
@@ -632,16 +635,7 @@ fn writer_round_trips_every_exact_step_pcurve_family(
         let mut ir = template.clone();
         ir.geometry.pcurves[0].geometry = geometry.clone();
         align_sheet_edge_to_pcurve(&mut ir, &geometry)?;
-        let mut output = Vec::new();
-        write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("write exact pcurve");
-        let output_text = String::from_utf8(output).expect("STEP output is UTF-8");
-        // A placed line is written as the line it places.
+        let output_text = written_step(&ir, StepSchema::Ap214).0;
         let expected = if matches!(&geometry, PcurveGeometry::Transformed(_)) {
             assert!(!output_text.contains("CURVE_REPLICA"));
             PcurveGeometry::Line(
@@ -654,12 +648,7 @@ fn writer_round_trips_every_exact_step_pcurve_family(
         } else {
             geometry.clone()
         };
-        let decoded = StepCodec::default()
-            .decode(
-                &mut Cursor::new(output_text.into_bytes()),
-                &DecodeOptions::default(),
-            )
-            .expect("decode exact pcurve");
+        let decoded = decode_source(output_text.into_bytes());
         assert_eq!(decoded.ir().geometry.pcurves[0].geometry, expected);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
         assert!(decoded
@@ -672,64 +661,71 @@ fn writer_round_trips_every_exact_step_pcurve_family(
 }
 
 #[test]
-pub(crate) fn writer_round_trips_rigid_body_placements() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].transform = Some(
-        cadmpeg_ir::transform::Transform::affine([
-            [0.0, -1.0, 0.0, 15.0],
-            [1.0, 0.0, 0.0, 4.0],
-            [0.0, 0.0, 1.0, 2.0],
-        ])
-        .expect("affine transform"),
-    );
-    let options = StepWriteOptions {
-        ..StepWriteOptions::default()
-    };
-    let mut output = Vec::new();
-    write_step(&ir, &mut output, StepSchema::Ap214, &options).expect("write placed body");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode placed body");
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        decoded.ir().geometry.bodies[0].transform,
-        ir.geometry.bodies[0].transform
-    );
-}
+fn a_trimmed_parabola_keeps_its_points_through_the_parameter_of_its_record(
+) -> Result<(), cadmpeg_ir::geometry::nurbs::NurbsError> {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::{ParabolaPcurve, PcurveGeometry, TrimmedPcurve};
+    use cadmpeg_ir::math::Point2;
 
-#[test]
-pub(crate) fn writer_round_trips_product_body_ownership() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let mut product = cadmpeg_ir::products::ProductDefinition::root(
-        cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:product-definition#product-0")
-            .expect("identity grammar"),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    );
-    product.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-    product.source_name = Some("Cube part".into());
-    product.label = Some("Cube part".into());
-    product.part_number = Some("PART-001".into());
-    product.bodies = vec![ir.geometry.bodies[0].id.clone()];
-    ir.model.product_definitions = vec![product];
-    let options = StepWriteOptions {
-        ..StepWriteOptions::default()
-    };
-    let mut output = Vec::new();
-    write_step(&ir, &mut output, StepSchema::Ap242Edition3, &options)
-        .expect("write product-owned body");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode product-owned body");
-    assert_eq!(decoded.ir().model.product_definitions.len(), 1);
-    assert_eq!(
-        decoded.ir().model.product_definitions[0]
-            .part_number
-            .as_deref(),
-        Some("PART-001")
-    );
-    assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
-    assert!(decoded.ir().model.product_definitions[0].is_root());
-    assert!(decoded.ir().model.occurrences.is_empty());
+    let bytes = include_bytes!("../../../tests/fixtures/ap214_sheet.p21");
+    let template = decode_source(bytes).into_parts().0;
+    // ISO 10303-42 has `C + F (u² x + 2 u y)`: the record has the parameter
+    // `u = t / (2 F)`. The second pair turns clockwise, so its record runs the
+    // other way.
+    for (y_axis, sense, trims) in [
+        (Point2::new(-0.8, 0.6), ".T.", [0.25, 2.0]),
+        (Point2::new(0.8, -0.6), ".F.", [-0.25, -2.0]),
+    ] {
+        let parabola = PcurveGeometry::Parabola(
+            ParabolaPcurve::try_new(Point2::new(2.0, 3.0), Point2::new(0.6, 0.8), y_axis, 1.5)
+                .unwrap(),
+        );
+        let mut ir = template.clone();
+        let trimmed = PcurveGeometry::Trimmed(
+            TrimmedPcurve::try_new([0.75, 6.0], true, Box::new(parabola.clone())).unwrap(),
+        );
+        align_sheet_edge_to_pcurve(&mut ir, &trimmed)?;
+        ir.geometry.pcurves[0].geometry = trimmed;
+
+        let written = written_step(&ir, StepSchema::Ap214).0;
+        let record = written
+            .lines()
+            .find(|line| line.contains("TRIMMED_CURVE("))
+            .expect("the record of the trim");
+        assert!(record.contains(&format!("{sense},.PARAMETER.")), "{record}");
+        let stated = record.split('(').skip(2).map(|rest| {
+            let (value, _) = rest.split_once(')').unwrap();
+            value.parse::<f64>().unwrap()
+        });
+        assert!(
+            stated
+                .zip(trims)
+                .filter(|(stated, expected)| (stated - expected).abs() < 1.0e-12)
+                .count()
+                == 2,
+            "{record}"
+        );
+        let decoded = decode_source(written.into_bytes());
+        let PcurveGeometry::Trimmed(trimmed) = &decoded.ir().geometry.pcurves[0].geometry else {
+            panic!("the pcurve is a trimmed curve");
+        };
+        let point = |geometry: &PcurveGeometry, parameter: f64| {
+            pcurve_uv(EvaluationAdmission::Standard, geometry, parameter).unwrap()
+        };
+        let mut read = trimmed.parameter_range().endpoints();
+        if sense == ".F." {
+            read.reverse();
+        }
+        for (source, target) in [0.75, 6.0].into_iter().zip(read) {
+            let (expected, actual) = (point(&parabola, source), point(trimmed.basis(), target));
+            assert!(
+                (expected.u - actual.u).hypot(expected.v - actual.v) < 1.0e-12,
+                "{expected:?} is not {actual:?}"
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn wire_body_ir(alpha: f64) -> CadIr {
@@ -772,20 +768,10 @@ pub(super) fn wire_body_ir(alpha: f64) -> CadIr {
 #[test]
 pub(crate) fn writer_round_trips_edge_based_wire_bodies() {
     let ir = wire_body_ir(1.0);
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write wire body");
-    let text = String::from_utf8(output.clone()).expect("wire STEP is UTF-8");
+    let text = written_step(&ir, StepSchema::Ap214).0;
     assert!(text.contains("CURVE_STYLE"));
     assert_eq!(text.matches("STYLED_ITEM").count(), 1);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode wire body");
+    let decoded = decode_source(text);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(
         decoded.ir().geometry.bodies[0].kind,
@@ -794,33 +780,23 @@ pub(crate) fn writer_round_trips_edge_based_wire_bodies() {
     assert_eq!(decoded.ir().geometry.edges.len(), 1);
     assert_eq!(decoded.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_eq!(
-        decoded.ir().geometry.bodies[0].color,
-        Some(cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.8, 1.0).expect("valid color"))
+        shown_color(decoded.ir(), &decoded.ir().geometry.bodies[0].id),
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.8, 1.0)
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn translucent_direct_wire_body_color_reports_curve_style_alpha_loss() {
     let ir = wire_body_ir(0.5);
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write translucent wire body");
-    let text = String::from_utf8(output).expect("wire STEP is UTF-8");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(text.contains("CURVE_STYLE"));
     assert!(!text.contains("SURFACE_STYLE_TRANSPARENT"));
-    assert!(report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::WireBodyTransparencyOmitted.kind()
-            && loss.message.contains("wire body")
-            && loss.message.contains("transparency")
-    }));
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::WireBodyTransparencyOmitted.kind(),
+        &["wire body", "transparency"]
+    ));
 }
 
 #[test]
@@ -837,17 +813,8 @@ fn writer_round_trips_standalone_points_and_curves() {
     ir.geometry.edges.clear();
     ir.geometry.vertices.clear();
 
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write standalone geometry");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode standalone geometry");
+    let output = written_step(&ir, StepSchema::Ap214).0;
+    let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.curves.len(), 1);
     assert_eq!(decoded.ir().geometry.points.len(), ir.geometry.points.len());
     assert!(decoded.ir().geometry.bodies.is_empty());
@@ -878,24 +845,14 @@ pub(crate) fn ap242_writer_round_trips_indexed_tessellation_and_exact_body_link(
             faces: Vec::new(),
         }),
     );
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write AP242 tessellation");
+    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.message.contains("tessellation")));
-    let text = String::from_utf8(bytes.clone()).expect("STEP text");
     assert_eq!(text.matches("TRIANGULATED_FACE(").count(), 1);
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode AP242 tessellation");
+    let decoded = decode_source(text);
     assert_eq!(decoded.ir().model.tessellations.len(), 1);
     let mesh = &decoded.ir().model.tessellations[0];
     assert_eq!(mesh.vertices().len(), 3);
@@ -941,17 +898,8 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
         },
     ]);
 
-    let mut output = Vec::new();
-    write_step(
-        &source,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write conics");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode conics");
+    let output = written_step(&source, StepSchema::Ap214).0;
+    let decoded = decode_source(output);
     assert!(decoded
         .ir()
         .geometry
@@ -967,80 +915,7 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
 }
 
 #[test]
-pub(crate) fn standalone_geometry_uses_general_shape_representation() {
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#line").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    let output = export(&ir);
-    assert!(output.contains("SHAPE_REPRESENTATION('',"));
-    assert!(!output.contains("ADVANCED_BREP_SHAPE_REPRESENTATION"));
-}
-
-#[test]
-fn cube_has_valid_part21_envelope() {
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.starts_with("ISO-10303-21;\n"));
-    assert!(s.contains("HEADER;"));
-    assert!(s.contains("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));"));
-    assert!(s.contains("\nDATA;\n"));
-    assert!(s.trim_end().ends_with("END-ISO-10303-21;"));
-    // ENDSEC appears twice: once closing HEADER, once closing DATA.
-    assert_eq!(s.matches("ENDSEC;").count(), 2);
-}
-
-#[test]
-fn cube_emits_full_brep_hierarchy() {
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.contains("MANIFOLD_SOLID_BREP"));
-    assert!(s.contains("CLOSED_SHELL"));
-    // Six planar faces, twelve unique edges, eight vertices.
-    assert_eq!(s.matches("ADVANCED_FACE").count(), 6);
-    assert_eq!(s.matches("= PLANE(").count(), 6);
-    assert_eq!(s.matches("EDGE_CURVE").count(), 12);
-    assert_eq!(s.matches("VERTEX_POINT").count(), 8);
-    // 6 loops * 4 coedges = 24 oriented edges.
-    assert_eq!(s.matches("ORIENTED_EDGE").count(), 24);
-    assert_eq!(s.matches("= EDGE_LOOP(").count(), 6);
-    assert_eq!(s.matches("FACE_OUTER_BOUND").count(), 0);
-    assert_eq!(s.matches("FACE_BOUND").count(), 6);
-    // Every line edge carries a LINE curve.
-    assert_eq!(s.matches("= LINE(").count(), 12);
-}
-
-#[test]
-fn cube_product_and_context_boilerplate_present() {
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    for kw in [
-        "APPLICATION_CONTEXT",
-        "APPLICATION_PROTOCOL_DEFINITION",
-        "PRODUCT(",
-        "PRODUCT_DEFINITION(",
-        "PRODUCT_DEFINITION_SHAPE",
-        "SHAPE_DEFINITION_REPRESENTATION",
-        "ADVANCED_BREP_SHAPE_REPRESENTATION",
-        "GEOMETRIC_REPRESENTATION_CONTEXT",
-        "UNCERTAINTY_MEASURE_WITH_UNIT",
-    ] {
-        assert!(s.contains(kw), "missing {kw}");
-    }
-    // mm document → millimetre SI length unit.
-    assert!(s.contains("SI_UNIT(.MILLI.,.METRE.)"));
-}
-
-#[test]
 fn every_reference_resolves() {
-    // Collect declared instance ids (#n = ...) and every #n referenced anywhere;
-    // a valid Part 21 graph references only declared instances.
     let s = export(&unit_cube().expect("unit cube fixture is admitted"));
     let mut declared = std::collections::HashSet::new();
     for line in s.lines() {
@@ -1053,8 +928,6 @@ fn every_reference_resolves() {
         }
     }
     assert!(!declared.is_empty());
-    // Scan referenced ids: '#' followed by digits, but skip the leading id of a
-    // declaration line (handled by only scanning after the first '=').
     for line in s.lines() {
         let Some(eq) = line.find('=') else { continue };
         let body = &line[eq + 1..];
@@ -1093,9 +966,7 @@ fn unclassified_face_loops_round_trip_without_inventing_outer_roles() {
     let output = export(&ir);
     assert_eq!(output.matches("FACE_OUTER_BOUND").count(), 0);
     assert_eq!(output.matches("FACE_BOUND").count(), 6);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.faces.len(), ir.geometry.faces.len());
     assert!(decoded.ir().geometry.faces.iter().all(|face| matches!(
         face.loops,
@@ -1110,17 +981,13 @@ fn periodic_two_rim_face_keeps_unclassified_bounds_through_export() {
         original.to_owned(),
         original.replace("FACE_BOUND", "FACE_OUTER_BOUND"),
     ] {
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_source(source);
         assert_eq!(decoded.ir().geometry.faces.len(), 1);
         assert_eq!(decoded.ir().geometry.loops.len(), 2);
         let output = export(decoded.ir());
         assert_eq!(output.matches("FACE_OUTER_BOUND").count(), 0);
         assert_eq!(output.matches("FACE_BOUND").count(), 2);
-        let round_trip = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .unwrap();
+        let round_trip = decode_source(output);
         assert_eq!(round_trip.ir().geometry.faces.len(), 1);
         assert_eq!(round_trip.ir().geometry.loops.len(), 2);
         assert!(matches!(
@@ -1138,18 +1005,13 @@ fn periodic_two_rim_face_keeps_unclassified_bounds_through_export() {
 
 #[test]
 fn reports_entity_counts_and_no_geometry_loss_for_cube() {
-    let mut buf = Vec::new();
-    let report = write_step(
+    let (buf, report) = written_step(
         &unit_cube().expect("unit cube fixture is admitted"),
-        &mut buf,
         StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    );
     assert_eq!(report.census.total(), buf_line_count(&buf));
     assert_eq!(report.census.counts.get("ADVANCED_FACE"), Some(&6));
     assert_eq!(report.census.counts.get("VERTEX_POINT"), Some(&8));
-    // The cube is fully representable: no error/blocking losses.
     assert_eq!(
         report
             .losses
@@ -1162,54 +1024,30 @@ fn reports_entity_counts_and_no_geometry_loss_for_cube() {
 
 #[test]
 fn writer_round_trips_binding_scoped_appearance_visibility() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_ir::ids::AppearanceId;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let appearance = AppearanceId::mint("test:model:appearance#hidden").expect("identity grammar");
-    ir.model.appearances.push(Appearance {
-        id: appearance.clone(),
-        name: Some("hidden face".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.8, 0.2, 0.1, 1.0).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    });
+    ir.model.appearances.push(bare_appearance(
+        appearance.clone(),
+        Some("hidden face"),
+        Some(cadmpeg_ir::topology::Color::new(0.8, 0.2, 0.1, 1.0).expect("valid color")),
+    ));
     ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "test:model:appearance-binding#hidden-face"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::Face(ir.geometry.faces[0].id.clone()).into(),
-        appearance,
-        precedence: None,
-        source_entity_id: None,
         visible: Some(false),
-        channels: std::collections::BTreeMap::new(),
-        native_ref: None,
+        ..bare_binding(
+            "test:model:appearance-binding#hidden-face",
+            AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),
+            appearance,
+        )
     });
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write hidden appearance binding");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report.losses.is_empty(), "{:#?}", report.losses);
-    let text = String::from_utf8(output).expect("STEP output is UTF-8");
     assert!(text.contains("INVISIBILITY"));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode hidden appearance binding");
+    let decoded = decode_source(text);
     assert!(decoded
         .ir()
         .model
@@ -1222,7 +1060,7 @@ fn writer_round_trips_binding_scoped_appearance_visibility() {
 fn writer_round_trips_surface_appearance_transparency() {
     const EPS_ALPHA: f64 = 0.000_001;
 
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::ids::AppearanceId;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -1230,77 +1068,33 @@ fn writer_round_trips_surface_appearance_transparency() {
         AppearanceId::mint("test:model:appearance#transparent").expect("identity grammar");
     let second_appearance =
         AppearanceId::mint("test:model:appearance#more-transparent").expect("identity grammar");
-    ir.model.appearances.push(Appearance {
-        id: appearance.clone(),
-        name: Some("transparent face".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.8, 0.2, 0.1, 0.35).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    });
-    ir.model.appearances.push(Appearance {
-        id: second_appearance.clone(),
-        name: Some("more transparent face".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.8, 0.2, 0.1, 0.65).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "test:model:appearance-binding#transparent-face"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::Face(ir.geometry.faces[0].id.clone()).into(),
+    ir.model.appearances.push(bare_appearance(
+        appearance.clone(),
+        Some("transparent face"),
+        Some(cadmpeg_ir::topology::Color::new(0.8, 0.2, 0.1, 0.35).expect("valid color")),
+    ));
+    ir.model.appearances.push(bare_appearance(
+        second_appearance.clone(),
+        Some("more transparent face"),
+        Some(cadmpeg_ir::topology::Color::new(0.8, 0.2, 0.1, 0.65).expect("valid color")),
+    ));
+    ir.model.appearance_bindings.push(bare_binding(
+        "test:model:appearance-binding#transparent-face",
+        AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),
         appearance,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::new(),
-        native_ref: None,
-    });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "test:model:appearance-binding#more-transparent-face"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::Face(ir.geometry.faces[1].id.clone()).into(),
-        appearance: second_appearance,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
+    ir.model.appearance_bindings.push(bare_binding(
+        "test:model:appearance-binding#more-transparent-face",
+        AppearanceTarget::Face(ir.geometry.faces[1].id.clone()),
+        second_appearance,
+    ));
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write transparent surface appearance");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report.losses.is_empty(), "{:#?}", report.losses);
-    let text = String::from_utf8(output).expect("STEP output is UTF-8");
     assert!(text.contains("SURFACE_STYLE_TRANSPARENT"));
     assert!(text.contains("SURFACE_STYLE_RENDERING_WITH_PROPERTIES"));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode transparent surface appearance");
+    let decoded = decode_source(text);
     let alphas = decoded
         .ir()
         .model
@@ -1330,22 +1124,12 @@ fn writer_round_trips_presentation_layer_visibility() {
         native_ref: None,
     });
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write hidden presentation layer");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report.losses.is_empty(), "{:#?}", report.losses);
-    let text = String::from_utf8(output).expect("STEP output is UTF-8");
     assert!(text.contains("PRESENTATION_LAYER_ASSIGNMENT('hidden layer','layer visibility',"));
     assert!(text.contains("INVISIBILITY"));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode hidden presentation layer");
+    let decoded = decode_source(text);
     let layer = decoded
         .ir()
         .model
@@ -1374,21 +1158,11 @@ fn writer_round_trips_empty_presentation_layer_label() {
         native_ref: None,
     });
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write empty-label presentation layer");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report.losses.is_empty(), "{:#?}", report.losses);
-    let text = String::from_utf8(output).expect("STEP output is UTF-8");
     assert!(text.contains("PRESENTATION_LAYER_ASSIGNMENT('','unnamed layer',"));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode empty-label presentation layer");
+    let decoded = decode_source(text);
     let layer = decoded
         .ir()
         .model
@@ -1410,186 +1184,18 @@ fn writer_round_trips_empty_presentation_layer_label() {
 }
 
 #[test]
-fn analytic_surfaces_map_to_their_step_entities() {
-    // Build one doc per analytic kind and check the keyword appears.
-    let cases: Vec<(SurfaceGeometry, &str)> = vec![
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    5.0,
-                )
-                .unwrap(),
-            )),
-            "CYLINDRICAL_SURFACE",
-        ),
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                    1.0,
-                    0.5,
-                )
-                .unwrap(),
-            )),
-            "CONICAL_SURFACE",
-        ),
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                    Point3::new(1.0, 2.0, 3.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    4.0,
-                )
-                .unwrap(),
-            )),
-            "SPHERICAL_SURFACE",
-        ),
-        (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    3.0,
-                    1.0,
-                )
-                .unwrap(),
-            )),
-            "TOROIDAL_SURFACE",
-        ),
-    ];
-    for (geom, kw) in cases {
-        let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("test:model:surface#s").expect("identity grammar"),
-            geometry: geom,
-            source_object: None,
-        });
-        // Surfaces alone aren't reachable from a shell, so they won't be emitted
-        // by the topology walk; emit directly via the geometry module instead.
-        let s = emit_surface_only(&ir.geometry.surfaces[0].geometry);
-        assert!(s.contains(kw), "missing {kw} in {s}");
-    }
-}
-
-#[test]
-fn analytic_surface_placements_preserve_orientation() {
-    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            4.0,
-        )
-        .unwrap(),
-    ));
-    let s = emit_surface_only(&geometry);
-    assert!(s.contains("DIRECTION('',(0.,1.,0.))"));
-    assert!(s.contains("DIRECTION('',(0.,0.,1.))"));
-}
-
-#[test]
-fn nurbs_curve_non_rational_uses_with_knots() {
-    let n = NurbsCurve::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    let s = emit_curve_only(&CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n)));
-    assert!(s.contains("B_SPLINE_CURVE_WITH_KNOTS"));
-    // Clamped end knots collapse to multiplicity 3.
-    assert!(s.contains("(3,3)"), "knot multiplicities: {s}");
-    assert!(!s.contains("RATIONAL"));
-}
-
-#[test]
-fn nurbs_curve_rational_uses_complex_form() {
-    let n = NurbsCurve::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
-        ],
-        Some(vec![1.0, 0.5, 1.0]),
-        false,
-    )
-    .unwrap();
-    let s = emit_curve_only(&CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n)));
-    assert!(s.contains("RATIONAL_B_SPLINE_CURVE"));
-    assert!(s.contains("BOUNDED_CURVE()"));
-}
-
-#[test]
-pub(crate) fn nurbs_surface_grid_orientation_is_u_major() {
-    let n = NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let s = emit_surface_only(&SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(n)));
-    assert!(s.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
-}
-
-#[test]
-fn v1_document_uses_canonical_millimeter_unit() {
-    let ir = unit_cube().expect("unit cube fixture is admitted");
-    let s = export(&ir);
-    assert!(s.contains("SI_UNIT(.MILLI.,.METRE.)"));
-    assert!(!s.contains("CONVERSION_BASED_UNIT"));
-}
-
-#[test]
-fn real_formatting_always_has_decimal_point() {
-    // Coordinates like 10 must serialize as 10. (a Part 21 real), never 10.
-    let s = export(&unit_cube().expect("unit cube fixture is admitted"));
-    assert!(s.contains("10.")); // cube corner coordinate
-    assert!(!s.contains("(10,")); // no bare integer coordinate
-}
-
-#[test]
 fn writer_emits_both_carriers_for_mixed_general_bodies() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let edge = ir.geometry.edges[0].id.clone();
     ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::General;
     ir.geometry.shells[0].add_wire_edge(edge);
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write mixed general body");
-    assert!(!report.losses.iter().any(|loss| {
-        loss.code == StepLossCode::WireRegionNoConnectedEdgeSet.kind()
-            && loss.message.contains("wire region")
-    }));
-    let text = String::from_utf8(output).expect("mixed general STEP is UTF-8");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(!has_loss(
+        &report.losses,
+        StepLossCode::WireRegionNoConnectedEdgeSet.kind(),
+        &["wire region"]
+    ));
     assert!(text.contains("SHELL_BASED_SURFACE_MODEL"));
     assert!(text.contains("EDGE_BASED_WIREFRAME_MODEL"));
 }
@@ -1610,78 +1216,29 @@ fn writer_orders_edge_loop_coedges_by_oriented_endpoints() {
         .replace_ring(coedges, vertex_uses)
         .expect("reordered loop ring remains valid");
 
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &source,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("writer should recover a continuous loop order");
+    let (bytes, report) = written_step(&source, StepSchema::Ap214);
     assert!(!report.losses.iter().any(|loss| {
         loss.code == StepLossCode::LoopNoContinuousOrdering.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
             && loss.message.contains("continuous vertex-to-vertex")
     }));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode reordered edge loops");
+    let decoded = decode_source(bytes);
     assert_eq!(
         decoded.ir().geometry.faces.len(),
         source.geometry.faces.len()
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
-fn writer_declares_each_supported_target_schema_exactly() {
-    for schema in [
-        StepSchema::Ap203Edition1,
-        StepSchema::Ap203Edition2,
-        StepSchema::Ap214,
-        StepSchema::Ap242Edition1,
-        StepSchema::Ap242Edition2,
-        StepSchema::Ap242Edition3,
-    ] {
-        let options = StepWriteOptions {
-            ..StepWriteOptions::default()
-        };
-        let mut bytes = Vec::new();
-        write_step(
-            &unit_cube().expect("unit cube fixture is admitted"),
-            &mut bytes,
-            schema,
-            &options,
-        )
-        .expect("write target schema");
-        let text = std::str::from_utf8(&bytes).expect("ASCII STEP output");
-        assert!(text.contains(&format!("FILE_SCHEMA(('{}'));", schema.file_schema())));
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode target-schema output");
-    }
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn exporting_a_salvaged_noncanonical_unit_repairs_partial_order() {
     let bytes = include_bytes!("../../../tests/fixtures/noncanonical_solid_angle.p21");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode noncanonical unit fixture");
-    let mut output = Vec::new();
-    write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("export salvaged IR");
+    let decoded = decode_source(bytes);
+    let output = written_step(decoded.ir(), StepSchema::Ap214).0;
 
     let (exchange, diagnostics) =
-        crate::test_support::with_service_context(&output, crate::parse::parse_inner)
+        crate::test_support::with_service_context(output.as_bytes(), crate::parse::parse_inner)
             .expect("parse repaired output");
     assert!(diagnostics.is_empty());
     let unit = exchange
@@ -1746,21 +1303,12 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     assert!(cadmpeg_ir::validate_neutral(&ir)
         .expect("neutral validation")
         .is_ok());
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("export");
+    let output = written_step(&ir, StepSchema::Ap242Edition3).0;
     let (exchange, _) =
-        crate::test_support::with_service_context(&output, crate::parse::parse_inner)
+        crate::test_support::with_service_context(output.as_bytes(), crate::parse::parse_inner)
             .expect("exchange");
     assert_eq!(exchange.entities("CONNECTED_EDGE_SET").count(), 2);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("round trip");
+    let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
     assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validation")
@@ -1777,24 +1325,15 @@ fn ap242_annotation_mesh_round_trips_as_presentation() {
     let mut ir = unit_cube().unwrap();
     ir.model.pmi = decoded.ir().model.pmi.clone();
     ir.model.tessellations = decoded.ir().model.tessellations.clone();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::TessellationPmiUnwritable.kind()));
-    let text = std::str::from_utf8(&bytes).unwrap();
+    let text = &bytes;
     assert!(text.contains("TESSELLATED_ANNOTATION_OCCURRENCE("));
     assert!(!text.contains("TESSELLATED_SHAPE_REPRESENTATION("));
-    let round = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let round = decode_source(bytes);
     let mesh = &round.ir().model.tessellations[0];
     let cadmpeg_ir::tessellation::Meshed::Presentation { presentation } = &mesh.of else {
         panic!("mesh must name its annotation")

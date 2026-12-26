@@ -3,29 +3,24 @@
 //! exchanges, and across a STEP write round trip compared without entity
 //! identities.
 
-use std::io::Cursor;
-
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::report::MeasureReport;
-use cadmpeg_measure::test_support::round_trip::{measured, measures_agree};
+use cadmpeg_measure::test_support::round_trip::{measured, measured_selection, measures_agree};
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::MeasureOptions;
 
-use crate::export::write_step;
 use crate::test_support::box_brep::{box_shell, solid_representation, BoxFaceUse};
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_and_decoded;
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
-/// Allowance of a measured value against its expression beyond the value's
-/// numeric error, per unit of the larger of the expected magnitude and 1.
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
-/// The orientation findings of `ir`.
-fn orientation_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
+pub(super) fn orientation_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
@@ -38,7 +33,6 @@ fn orientation_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
         .collect()
 }
 
-/// The measured volume of the one body of `report` and its numeric error.
 fn body_volume(report: &MeasureReport) -> (f64, f64) {
     let [body] = report.bodies().as_slice() else {
         panic!("one body row");
@@ -59,9 +53,6 @@ fn assert_close(computed: f64, expected: f64, numeric: f64) {
     );
 }
 
-/// The 10 mm cube under a rigid placement that turns `+x` into `+y` and
-/// moves the origin to `(15, 4, 2)`: volume 1000, area 600, and the centroid
-/// `(5, 5, 5)` placed at `(10, 9, 7)`.
 #[test]
 fn writer_round_trip_keeps_measured_body_geometry() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -73,17 +64,8 @@ fn writer_round_trip_keeps_measured_body_geometry() {
         ])
         .expect("affine transform"),
     );
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write placed body");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode placed body");
+    let output = written_step(&ir, StepSchema::Ap242Edition3).0;
+    let decoded = decode_source(output);
     let (_, _, after) = measures_agree("placed cube", &ir, decoded.ir())
         .expect("the round trip keeps its measured geometry");
     let [body] = after.bodies().as_slice() else {
@@ -109,9 +91,6 @@ fn writer_round_trip_keeps_measured_body_geometry() {
     assert_close(point.z, 7.0, error);
 }
 
-/// Exchanges whose faces are used through `ORIENTED_OPEN_SHELL(.F.)` or
-/// `ORIENTED_CLOSED_SHELL(.F.)` decode to faces whose sense and loop winding
-/// state one oriented normal.
 #[test]
 fn reversed_shell_exchanges_have_no_orientation_findings() {
     let sources: [(&str, &[u8]); 16] = [
@@ -191,9 +170,7 @@ fn reversed_shell_exchanges_have_no_orientation_findings() {
         ),
     ];
     for (name, source) in sources {
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("decode reversed-shell exchange");
+        let decoded = decode_source(source);
         assert!(
             !decoded.ir().geometry.faces.is_empty(),
             "{name} decodes faces"
@@ -203,10 +180,6 @@ fn reversed_shell_exchanges_have_no_orientation_findings() {
     }
 }
 
-/// The 10 mm cube at the origin with the `2 x 3 x 4` box void at
-/// `(2, 3, 1)` encloses `1000 - 24 = 976`. The void is the outward box shell
-/// used through `ORIENTED_CLOSED_SHELL(.F.)`, so its CADIR faces point into
-/// the void, and the volume holds after a STEP write round trip.
 #[test]
 fn reversed_void_shell_measures_the_enclosed_volume_through_a_round_trip() {
     let outer = box_shell(10, [0.0; 3], [10.0; 3], BoxFaceUse::Outward);
@@ -236,17 +209,8 @@ fn reversed_void_shell_measures_the_enclosed_volume_through_a_round_trip() {
     let (volume, error) = body_volume(&before);
     assert_close(volume, 976.0, error);
 
-    let mut output = Vec::new();
-    write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write solid with a void");
-    let round_trip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written solid with a void");
+    let output = written_step(decoded.ir(), StepSchema::Ap214).0;
+    let round_trip = decode_source(output);
     let findings = orientation_findings(round_trip.ir());
     assert!(findings.is_empty(), "{findings:#?}");
     let (_, _, after) = measures_agree("solid with a void", decoded.ir(), round_trip.ir())
@@ -255,29 +219,18 @@ fn reversed_void_shell_measures_the_enclosed_volume_through_a_round_trip() {
     assert_close(volume, 976.0, error);
 }
 
-/// A solid cylinder with radius 10 and height 30, whose closed circle edges
-/// store no parameter range, keeps its measured geometry through a STEP
-/// write round trip under every written schema.
 #[test]
 fn solid_cylinder_round_trip_keeps_measured_geometry() {
     let ir = cadmpeg_test_support::solids::solid_cylinder();
     for schema in [StepSchema::Ap214, StepSchema::Ap242Edition3] {
-        let mut output = Vec::new();
-        write_step(&ir, &mut output, schema, &StepWriteOptions::default())
-            .expect("write the cylinder");
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode the written cylinder");
+        let output = written_step(&ir, schema).0;
+        let decoded = decode_source(output);
         assert_eq!(decoded.ir().geometry.bodies.len(), ir.geometry.bodies.len());
         measures_agree("cylinder", &ir, decoded.ir())
             .expect("the round trip keeps its measured geometry");
     }
 }
 
-/// The unit-square NURBS patch less the `0.5 x 0.5` hole, whose outer
-/// boundary is the patch's implicit parameter rectangle, keeps its area
-/// `1 - 0.25` through a STEP write round trip in either face sense: the
-/// written outer bound winds with the face about its oriented normal.
 #[test]
 fn implicit_outer_patch_round_trip_keeps_the_face_domain() {
     use crate::test_support::curve_bounded::{implicit_outer_sheet, unit_square_patch, HOLE_SIDE};
@@ -286,17 +239,8 @@ fn implicit_outer_patch_round_trip_keeps_the_face_domain() {
         cadmpeg_ir::topology::Sense::Reversed,
     ] {
         let ir = implicit_outer_sheet(unit_square_patch(), sense);
-        let mut output = Vec::new();
-        write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("write the patch");
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode the written patch");
+        let output = written_step(&ir, StepSchema::Ap214).0;
+        let decoded = decode_source(output);
         let (_, before, after) = measures_agree("implicit outer patch", &ir, decoded.ir())
             .expect("the round trip keeps its measured geometry");
         for report in [&before, &after] {
@@ -317,10 +261,7 @@ fn implicit_outer_patch_round_trip_keeps_the_face_domain() {
     }
 }
 
-/// A wedge of a plate and a post joined by a concave fillet on a torus of
-/// major radius 6 and minor radius -2. The fillet is the quarter of the tube
-/// that faces the axis and the plate.
-fn fillet_wedge(angles: [f64; 2]) -> CadIr {
+pub(super) fn fillet_wedge(angles: [f64; 2]) -> CadIr {
     use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
     revolved_wedge(
         [1.0, 0.0],
@@ -341,14 +282,9 @@ fn fillet_wedge(angles: [f64; 2]) -> CadIr {
     )
 }
 
-/// Half-angle of the groove arc of [`groove_wedge`], which is centered on the
-/// outward radial direction.
 const GROOVE_HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_3;
 
-/// A wedge of a ring wall with a round groove on a torus of major radius 6 and
-/// minor radius -2. Under the written minor radius of 2, the groove lies on
-/// both sides of the latitude seam.
-fn groove_wedge(angles: [f64; 2]) -> CadIr {
+pub(super) fn groove_wedge(angles: [f64; 2]) -> CadIr {
     use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
     let wall = 6.0 + 2.0 * GROOVE_HALF_ANGLE.cos();
     let reach = 2.0 * GROOVE_HALF_ANGLE.sin();
@@ -372,9 +308,7 @@ fn groove_wedge(angles: [f64; 2]) -> CadIr {
     )
 }
 
-/// A wedge of a plate with a spherical dish of radius -13 centered on the axis
-/// at `z = 15`, which meets the plate top at `rho = 12`.
-fn dish_wedge(angles: [f64; 2]) -> CadIr {
+pub(super) fn dish_wedge(angles: [f64; 2]) -> CadIr {
     use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
     revolved_wedge(
         [1.0, 0.0],
@@ -393,28 +327,8 @@ fn dish_wedge(angles: [f64; 2]) -> CadIr {
     )
 }
 
-/// The angular windows of the wedges: one off the longitude seam, one across it.
 const WEDGE_WINDOWS: [[f64; 2]; 2] = [[0.3, 0.3 + std::f64::consts::FRAC_PI_2], [-0.7, 0.7]];
 
-fn written_and_decoded(ir: &CadIr) -> (String, CadIr) {
-    let mut output = Vec::new();
-    write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write the wedge");
-    let text = String::from_utf8(output.clone()).expect("STEP output is UTF-8");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode the written wedge")
-        .into_parts()
-        .0;
-    (text, decoded)
-}
-
-/// The `same_sense` of the one written face on the record named `entity`.
 fn same_sense_on(text: &str, entity: &str) -> bool {
     let record = |line: &str| line.split(" = ").next().map(str::to_owned);
     let surface = text
@@ -429,8 +343,6 @@ fn same_sense_on(text: &str, entity: &str) -> bool {
     face.contains(".T.")
 }
 
-/// The volume of the one body of `ir`: its measured value, or else the value
-/// its face senses state.
 fn volume_by_face_sense(ir: &CadIr) -> (f64, f64) {
     use cadmpeg_measure::value::Reading;
     let report = measured("wedge", ir).expect("measure the wedge");
@@ -454,35 +366,20 @@ fn volume_by_face_sense(ir: &CadIr) -> (f64, f64) {
     )
 }
 
-/// The report of `ir` with a row for every face.
 fn measured_faces(ir: &CadIr) -> MeasureReport {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
-    let input = cadmpeg_measure::MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
     let selection = cadmpeg_measure::Selection {
         all_faces: true,
         ..cadmpeg_measure::Selection::default()
     };
-    let report = cadmpeg_measure::Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &selection)
-        .expect("measure the faces");
-    ctx.finish_session().expect("session stays unrefused");
-    report
+    measured_selection("every face", ir, &selection).expect("measure the faces")
 }
 
-/// The integral of `rho` over the fillet profile by Pappus: two rectangles and
-/// the corner square, less the quarter disk of radius 2 about `rho = 6`.
 #[test]
 fn concave_fillet_on_a_negative_minor_torus_keeps_its_volume() {
     let moment = 143.0 + 60.0 + 20.0 - (6.0 * std::f64::consts::PI - 8.0 / 3.0);
     for angles in WEDGE_WINDOWS {
         let ir = fillet_wedge(angles);
-        let (text, decoded) = written_and_decoded(&ir);
+        let (text, _, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "TOROIDAL_SURFACE"), "{text}");
         for model in [&ir, &decoded] {
             let (volume, numeric) = volume_by_face_sense(model);
@@ -491,9 +388,6 @@ fn concave_fillet_on_a_negative_minor_torus_keeps_its_volume() {
     }
 }
 
-/// The wall's moment by Pappus less the groove's circular segment of minor
-/// radius 2. The complement reading adds the tube's whole volume, which is how
-/// a reader that takes the region off the other side of the loops reads it.
 #[test]
 fn groove_across_the_written_seams_keeps_its_volume_and_area() {
     let radius = 2.0_f64;
@@ -506,7 +400,7 @@ fn groove_across_the_written_seams_keeps_its_volume_and_area() {
     for angles in WEDGE_WINDOWS {
         let span = angles[1] - angles[0];
         let ir = groove_wedge(angles);
-        let (text, decoded) = written_and_decoded(&ir);
+        let (text, _, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "TOROIDAL_SURFACE"), "{text}");
         let (volume, numeric) = volume_by_face_sense(&decoded);
         assert_close(volume, (wall_moment - segment_moment) * span, numeric);
@@ -526,23 +420,19 @@ fn groove_across_the_written_seams_keeps_its_volume_and_area() {
     }
 }
 
-/// The plate's moment less the dish's, by integrating `rho * depth` from
-/// `rho = 1` to `rho = 12`, where the depth is `sqrt(169 - rho^2) - 5`.
 #[test]
 fn concave_dish_on_a_negative_radius_sphere_keeps_its_volume() {
     let plate = 10.0 * (196.0 - 1.0) / 2.0;
     let dish = (168.0_f64.powf(1.5) - 125.0) / 3.0 - 5.0 * (144.0 - 1.0) / 2.0;
     for angles in WEDGE_WINDOWS {
         let ir = dish_wedge(angles);
-        let (text, decoded) = written_and_decoded(&ir);
+        let (text, _, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "SPHERICAL_SURFACE"), "{text}");
         let (volume, numeric) = volume_by_face_sense(&decoded);
         assert_close(volume, (plate - dish) * (angles[1] - angles[0]), numeric);
     }
 }
 
-/// `ir` with each face on its negative-radius sphere carried by the
-/// procedural surface `wrap` builds on that sphere.
 fn with_wrapped_sphere(
     mut ir: CadIr,
     wrap: impl FnOnce(
@@ -592,9 +482,6 @@ fn with_wrapped_sphere(
     ir
 }
 
-/// A face carried by a replica of a negative-radius sphere takes the
-/// written sphere's reversed normal through the replica, as a face on the
-/// sphere itself does.
 #[test]
 fn a_replicated_negative_radius_sphere_reverses_its_face() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -605,14 +492,11 @@ fn a_replicated_negative_radius_sphere_reverses_its_face() {
                 transform: Transform::identity(),
             }
         });
-        let (text, _) = written_and_decoded(&ir);
+        let (text, _, _) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "SURFACE_REPLICA"), "{text}");
     }
 }
 
-/// An offset of a negative-radius sphere runs along the carrier's normal,
-/// which the written sphere reverses: the record negates the distance, and
-/// the face takes the reversed normal.
 #[test]
 fn an_offset_negative_radius_sphere_reverses_its_distance_and_face() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -624,7 +508,7 @@ fn an_offset_negative_radius_sphere_reverses_its_distance_and_face() {
                     .expect("offset"),
             )
         });
-        let (text, _) = written_and_decoded(&ir);
+        let (text, _, _) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "OFFSET_SURFACE"), "{text}");
         let offset = text
             .lines()
@@ -676,7 +560,6 @@ fn dome_patch(sense: &str) -> String {
     )
 }
 
-/// The measurement checks of `ir` under the default profile.
 fn measurement_checks(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     use cadmpeg_ir::report::check::Check;
 

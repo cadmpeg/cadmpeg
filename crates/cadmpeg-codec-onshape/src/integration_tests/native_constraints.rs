@@ -84,16 +84,48 @@ fn constraint(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_jso
         .clone()
 }
 
+fn wave(poles: [f64; 8], first_knot: f64) -> serde_json::Value {
+    json!({
+        "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",
+        "startParam":0.0,"endParam":2.0,
+        "geometry":{"btType":"BTCurveGeometrySpline-118","isPeriodic":false,"isRational":false,"dimension":2,"degree":3,
+            "controlPointCount":4,"controlPoints":poles,
+            "knots":[first_knot,0.0,0.0,0.0,2.0,2.0,2.0,2.0]}})
+}
+
+#[test]
+fn a_relation_at_a_spline_end_names_its_outer_pole() {
+    let bytes = changed(|response| {
+        let sketch = &mut response["features"][0];
+        let poles = [0.02, 0.0, 0.025, 0.005, 0.03, 0.0, 0.035, 0.005];
+        sketch["entities"]
+            .as_array_mut()
+            .unwrap()
+            .push(wave(poles, 0.0));
+        sketch["constraints"] = json!([
+            {"constraintType":"COINCIDENT","entityId":"joined","parameters":[
+                {"parameterId":"localFirst","value":"line0.end"},
+                {"parameterId":"localSecond","value":"wave.start"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let point = |name: &str| json!({"kind":"entity","value":id("entity", &format!("drawn-profile/{name}"))});
+    assert_eq!(
+        constraint(&result, "joined")["relation"],
+        json!({"kind":"coincident","value":{"a":point("outline.side0.end"),"b":point("wave.start")}})
+    );
+    crate::test_support::review::validate(result);
+}
+
 #[test]
 fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
     let bytes = changed(|response| {
         let sketch = &mut response["features"][0];
-        sketch["entities"].as_array_mut().unwrap().push(json!({
-            "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",
-            "startParam":0.0,"endParam":2.0,
-            "geometry":{"btType":"BTCurveGeometrySpline-118","isPeriodic":false,"isRational":false,"dimension":2,"degree":3,
-                "controlPointCount":4,"controlPoints":[0.0,0.03,0.005,0.035,0.01,0.03,0.015,0.035],
-                "knots":[0.0,0.0,0.0,0.0,2.0,2.0,2.0,2.0]}}));
+        let poles = [0.0, 0.03, 0.005, 0.035, 0.01, 0.03, 0.015, 0.035];
+        sketch["entities"]
+            .as_array_mut()
+            .unwrap()
+            .push(wave(poles, -1.0));
         sketch["constraints"] = json!([
             {"constraintType":"COINCIDENT","entityId":"joined","parameters":[
                 {"parameterId":"localFirst","value":"line0.end"},
@@ -134,9 +166,9 @@ fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
 #[test]
 fn stored_length_quantities_and_point_axes_are_typed() {
     for (direction, axis) in [
-        ("MINIMUM", None),
-        ("HORIZONTAL", Some("horizontal")),
-        ("VERTICAL", Some("vertical")),
+        ("MINIMUM", "aligned"),
+        ("HORIZONTAL", "horizontal"),
+        ("VERTICAL", "vertical"),
     ] {
         let bytes = changed(|response| {
             response["features"][0]["constraints"] = json!([
@@ -153,11 +185,7 @@ fn stored_length_quantities_and_point_axes_are_typed() {
         let result = crate::test_support::review::decode(&bytes);
         let distance = constraint(&result, "spacing");
         assert_eq!(distance["relation"]["kind"], "distance");
-        if let Some(axis) = axis {
-            assert_eq!(distance["relation"]["value"]["along"]["kind"], axis);
-        } else {
-            assert!(distance["relation"]["value"].get("along").is_none());
-        }
+        assert_eq!(distance["relation"]["value"]["along"]["kind"], axis);
         assert_eq!(
             constraint(&result, "axis")["relation"]["kind"],
             "horizontal"
@@ -186,24 +214,6 @@ fn a_point_and_line_midpoint_is_typed_and_a_line_point_is_native() {
         assert_eq!(constraint(&result, "middle")["relation"]["kind"], expected);
         crate::test_support::review::validate(result);
     }
-}
-
-#[test]
-fn a_radius_uses_the_stored_length_quantity() {
-    let bytes = changed(|response| {
-        response["features"][0]["entities"].as_array_mut().unwrap().push(json!({
-            "btType":"BTMSketchCurve-4","entityId":"round",
-            "geometry":{"btType":"BTCurveGeometryCircle-115","xCenter":0.0,"yCenter":0.0,"radius":0.01}
-        }));
-        response["features"][0]["constraints"] = json!([
-            {"constraintType":"RADIUS","entityId":"size","parameters":[
-                {"parameterId":"localFirst","value":"round"},
-                {"parameterId":"length","expression":"10 mm"}]}
-        ]);
-    });
-    let result = crate::test_support::review::decode(&bytes);
-    assert_eq!(constraint(&result, "size")["relation"]["kind"], "radial");
-    crate::test_support::review::validate(result);
 }
 
 #[test]

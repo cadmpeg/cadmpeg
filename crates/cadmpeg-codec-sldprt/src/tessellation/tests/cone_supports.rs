@@ -2,11 +2,12 @@
 //! Conical display support and trim bounds.
 
 use super::{add_face, model_with_body, set_shell_faces};
-use crate::tessellation::{analytic_surface_normal, ConicalTrim, MeshSamples};
+use crate::tessellation::{ConicalTrim, MeshSamples};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn cone_support_binds_display_list_face() {
@@ -36,22 +37,15 @@ fn cone_support_binds_display_list_face() {
         ],
     );
     set_shell_faces(&mut ir, std::slice::from_ref(&face));
-    ir.model.tessellations.push(
-        Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#cone-mesh")
-                .expect("valid identity"),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(local_radius, 0.0, v),
-                    Point3::new(0.0, local_radius * 0.5, v),
-                    Point3::new(-local_radius, 0.0, v),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .expect("valid tessellation"),
-    );
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#cone-mesh",
+        vec![
+            Point3::new(local_radius, 0.0, v),
+            Point3::new(0.0, local_radius * 0.5, v),
+            Point3::new(-local_radius, 0.0, v),
+        ],
+        vec![[0, 1, 2]],
+    ));
 
     assert_eq!(
         assign_unique_surface_owners!(&mut ir).unwrap(),
@@ -60,7 +54,7 @@ fn cone_support_binds_display_list_face() {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
 }
 
@@ -102,16 +96,16 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
         vertices
             .iter()
             .map(|point| {
-                analytic_surface_normal(cone.solved().expect("solved cone"), *point).unwrap()
+                let normal = cone.solved().expect("solved cone").normal_at(*point);
+                *normal.expect("normal").as_raw()
             })
             .collect(),
     );
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
+            mint::<cadmpeg_ir::tessellation::TessellationId>(
                 "synthetic:test:tessellation#cone-cache-mesh",
-            )
-            .expect("valid identity"),
+            ),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 vec![[0, 1, 2]],
@@ -130,11 +124,12 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert_eq!(
         ir.model.tessellations[0].of.body().cloned(),
-        Some(BodyId::mint("synthetic:test:body#body").expect("identity grammar"))
+        Some(mint::<BodyId>("synthetic:test:body#body"))
     );
+    let deflection = 0.1 * std::f64::consts::FRAC_1_SQRT_2;
     assert!(ir.model.tessellations[0]
         .chordal_deflection()
-        .is_some_and(|deflection| deflection.get() > 0.09 && deflection.get() < 0.11));
+        .is_some_and(|measured| (measured.get() - deflection).abs() <= 1e-9));
 }
 
 #[test]
@@ -154,17 +149,7 @@ fn conical_trim_uses_scaled_angular_coordinate() {
         angular_start: 0.0,
         angular_span: std::f64::consts::FRAC_PI_2,
     };
-    let mesh = |point: Point3, id: &str| {
-        Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![point],
-                triangles: Vec::new(),
-            },
-            Vec::new(),
-        )
-        .expect("valid tessellation")
-    };
+    let mesh = |point: Point3, id: &str| super::mesh_from(id, vec![point], Vec::new());
     let point_at = |angle: f64| {
         let local_radius = 4.0;
         Point3::new(

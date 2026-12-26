@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use super::records::DesignRecords;
 use crate::design::parameter::{DesignParameter, Deviations, ParameterValue, Tolerance};
 use crate::design::units::{Quantity, ValueKind};
-use crate::pmi::LimitsAndFits;
-use crate::products::{AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass};
+use crate::pmi::{LimitsAndFits, PmiQuantity};
+use crate::products::{AngularGeneral, GeneralTolerance, LinearGeneral};
 use crate::report::check::Finding;
 
 pub(super) fn check_tolerances(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
@@ -41,9 +41,6 @@ pub(super) fn check_definition_general_tolerances(
     }
 }
 
-/// A definition's general tolerance states `linear` or `angular`, a
-/// `ByDecimals` map is not empty, and each of its `Deviations` has `lower`
-/// below `upper`.
 fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut Vec<Finding>) {
     if general.linear.is_none() && general.angular.is_none() {
         super::error(
@@ -83,16 +80,16 @@ fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut V
             Some(Entries::Uniform(entry)) => vec![entry],
             None => Vec::new(),
         };
-        for Deviations { lower, upper } in deviations {
-            if lower.get() >= upper.get() {
+        for entry in deviations {
+            if !entry.is_ordered() {
                 super::error(
                     findings,
                     entity,
                     crate::rule!(
                         "design.general-tolerance-lower-deviation-not-below",
                         "general tolerance's {rule} lower deviation {} is not below its upper deviation {}",
-                        lower.get(),
-                        upper.get()
+                        entry.lower.get(),
+                        entry.upper.get()
                     ),
                 );
             }
@@ -100,25 +97,19 @@ fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut V
     }
 }
 
-/// The deviations a general rule states.
 enum Entries<'a> {
     ByDecimals(&'a BTreeMap<u8, Deviations>),
     Uniform(&'a Deviations),
 }
 
-/// A designation's `form_variance` holds capital letters only.
 fn check_designation(
     entity: &str,
     what: &str,
     designation: &LimitsAndFits,
     findings: &mut Vec<Finding>,
 ) {
-    let letters = &designation.form_variance;
-    if !letters
-        .as_str()
-        .chars()
-        .all(|letter| letter.is_ascii_uppercase())
-    {
+    if !designation.is_in_capitals() {
+        let letters = &designation.form_variance;
         super::error(
             findings,
             entity,
@@ -130,23 +121,6 @@ fn check_designation(
     }
 }
 
-/// ISO 2768-1 table 1's ranges with a value in each class: above 0.5 up to
-/// 2000 for `Fine`, to 4000 for `Medium` and `Coarse`, and above 3 up to 4000
-/// for `VeryCoarse`, whose first cell is empty (§8.1).
-pub(in crate::validate) const fn iso2768_holds(class: LinearGeneralClass, size: f64) -> bool {
-    let (above, up_to) = match class {
-        LinearGeneralClass::Fine => (0.5, 2000.0),
-        LinearGeneralClass::Medium | LinearGeneralClass::Coarse => (0.5, 4000.0),
-        LinearGeneralClass::VeryCoarse => (3.0, 4000.0),
-    };
-    size.abs() > above && size.abs() <= up_to
-}
-
-/// `Tolerance::General` occurs only where the parameter's definition states
-/// a general tolerance with the rule for its quantity, `linear` for a length
-/// and `angular` for an angle, and that rule states an entry for it: under
-/// `ByDecimals` one at its `decimals`, under `Iso2768` a class range that
-/// holds the absolute value of its `Number` value.
 fn check_general(
     index: &DesignRecords<'_>,
     parameter: &DesignParameter,
@@ -158,28 +132,18 @@ fn check_general(
         .definitions
         .get(scope)
         .and_then(|definition| definition.general_tolerance.as_ref());
-    let at_decimals = |map: &BTreeMap<u8, Deviations>| {
-        parameter.decimals.is_some_and(|key| map.contains_key(&key))
-    };
-    let entry = match (&parameter.kind, general) {
-        (Some(ValueKind::Quantity(Quantity::LENGTH)), Some(general)) => {
-            general.linear.as_ref().map(|linear| match linear {
-                LinearGeneral::Iso2768(class) => match &parameter.value {
-                    Some(ParameterValue::Number(size)) => iso2768_holds(*class, size.get()),
-                    _ => false,
-                },
-                LinearGeneral::ByDecimals(map) => at_decimals(map),
-                LinearGeneral::Uniform(_) => true,
-            })
-        }
-        (Some(ValueKind::Quantity(Quantity::ANGLE)), Some(general)) => {
-            general.angular.as_ref().map(|angular| match angular {
-                AngularGeneral::ByDecimals(map) => at_decimals(map),
-                AngularGeneral::Uniform(_) => true,
-            })
-        }
+    let quantity = match parameter.kind {
+        Some(ValueKind::Quantity(Quantity::LENGTH)) => Some(PmiQuantity::Length),
+        Some(ValueKind::Quantity(Quantity::ANGLE)) => Some(PmiQuantity::Angle),
         _ => None,
     };
+    let size = match &parameter.value {
+        Some(ParameterValue::Number(size)) => Some(size.get()),
+        _ => None,
+    };
+    let entry = quantity
+        .zip(general)
+        .and_then(|(quantity, general)| general.has_entry(quantity, parameter.decimals, size));
     match entry {
         Some(true) => {}
         Some(false) => super::error(

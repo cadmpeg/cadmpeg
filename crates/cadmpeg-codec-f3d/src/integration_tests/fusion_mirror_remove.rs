@@ -7,8 +7,6 @@ use crate::test_support::design_facts::{feature, history_graph, operation, picks
 
 #[test]
 fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
-    // Fusion: Extrude1, a cut, Mirror1 of the body across YZ as a new body,
-    // then RemoveBody of the original. The final model holds the copy.
     let bytes = include_bytes!("../../../../corpus/f3d/mirror_remove.f3d");
     let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -18,6 +16,7 @@ fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     let mirror_feature = feature(&wire, "Mirror1");
     let mirror = operation(mirror_feature, "pattern");
     assert_eq!(mirror["seeds"]["kind"], "bodies", "{mirror}");
+    assert_eq!(mirror["seeds"]["join"], false, "{mirror}");
     assert_eq!(picks(&mirror["seeds"]["bodies"]).len(), 1, "{mirror}");
     assert_eq!(mirror["layout"]["kind"], "mirror", "{mirror}");
     let [plane] = rows(&mirror["layout"]["value"]["plane"]["inputs"]) else {
@@ -47,7 +46,7 @@ fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     assert!(native
         .asm_histories
         .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
+        .flat_map(cadmpeg_f3d_native::history_records::AsmHistory::states)
         .all(|state| state.transition.is_none()));
     native.asm_histories = crate::test_support::design_facts::source_histories(bytes);
     let graph = history_graph(&native);

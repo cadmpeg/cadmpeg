@@ -27,28 +27,20 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalSt
 use crate::application::validators::validate_loaded_with_demand;
 use crate::loader;
 
-/// Input path and decode options for one conversion.
 pub(crate) struct SourceRequest<'a> {
-    /// Path to the CADIR or native CAD file.
     pub(crate) path: &'a Path,
-    /// Explicit input format selection.
     pub(crate) forced: Option<ForcedInput>,
-    /// Decode options.
     pub(crate) options: DecodeOptions,
-    /// The work profile of the check's measurement findings.
     pub(crate) work: cadmpeg_measure::WorkProfile,
-    /// The measurement findings the check adds.
     pub(crate) geometry: cadmpeg_registry::GeometryFindings,
 }
 
-/// Output format with an encoder already constructed at the CLI boundary.
 pub(crate) struct ExportTarget {
     encoder: Box<dyn Encoder>,
     selection: TargetSelection,
 }
 
 impl ExportTarget {
-    /// What the selected encoder plans from.
     #[must_use]
     pub(crate) fn demand(&self) -> DecodeDemand {
         let demand = self.encoder.demand();
@@ -60,9 +52,6 @@ impl ExportTarget {
         }
     }
 
-    /// Refuses a write of `edit` that the selected encoder cannot persist:
-    /// a parameter edit to a target that writes evaluated geometry only, and
-    /// any edit to a target whose cache-free edit reopen is unverified.
     pub(crate) fn admit_edit(&self, edit: &DocumentEdit) -> Result<(), ApplicationError> {
         let format = self.selection.format.name();
         match (self.encoder.edit_support(), edit) {
@@ -94,40 +83,24 @@ impl ExportTarget {
     }
 }
 
-/// Loss codes that refuse the write of an edited document: a dropped edit,
-/// a stale state written as current, and an edit whose persistence the
-/// writer cannot verify.
 const EDIT_WRITE_CODES: [&str; 3] = [
     "export:edit.dropped",
     "export:evaluation.stale",
     "export:edit.unverified",
 ];
 
-/// The output format and target token selected by the command line.
-///
-/// `--to` names a dialect outright. A `--to` that names only a format, or no
-/// `--to` at all, takes the dialect that the output extension names, such as
-/// `usdz` for a `.usdz` path; otherwise it leaves `request` unstated so the
-/// encoder inherits from the source. The encoder resolves explicit tokens, source-dependent
-/// preservation, and delivery during planning.
 #[derive(Debug, Clone)]
 pub(crate) struct TargetSelection {
-    /// Selected output format.
     format: Format,
-    /// Dialect token from `--to` or from the output extension, as a local id
-    /// or catalog alias.
     request: Option<String>,
 }
 
 impl TargetSelection {
-    /// Creates an owned output selection at the command-line boundary.
     #[must_use]
     fn new(format: Format, request: Option<String>) -> Self {
         Self { format, request }
     }
 
-    /// Resolves the format half of the `--to` grammar against the output path.
-    /// The encoder admits the dialect half during planning.
     pub(crate) fn resolve(to: Option<&str>, out: Option<&Path>) -> Result<Self, ApplicationError> {
         let inferred = format_from_path(out);
         let extension_dialect = inferred
@@ -189,13 +162,6 @@ impl TargetSelection {
         Ok(Self::new(format, Some(value.to_owned())))
     }
 
-    /// Builds the encoder request.
-    ///
-    /// Flag absence is [`TargetRequest::Unnamed`]. What that resolves to is
-    /// the encoder's answer, not the command line's:
-    /// [`Encoder::plan`](cadmpeg_ir::codec::write::Encoder::plan) preserves the source
-    /// dialect within one format and takes the catalog default, without a
-    /// loss, when the source is of another format or absent.
     fn request(&self) -> TargetRequest<'_> {
         match self.request.as_deref() {
             Some(id) => TargetRequest::Explicit(id),
@@ -209,8 +175,6 @@ fn extension(path: Option<&Path>) -> Option<&str> {
         .and_then(|extension| extension.to_str())
 }
 
-/// The refusal of an output path whose extension names no format this build
-/// writes.
 fn uninferred_format(out: Option<&Path>) -> anyhow::Error {
     let Some((extension, format)) = extension(out)
         .and_then(|extension| Some((extension, Format::read_only_extension(extension)?)))
@@ -282,22 +246,14 @@ impl From<LossyFloor> for Severity {
 /// the write's [`Strictness`] (CADIR v11 §3.5).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct StrictnessFlags {
-    /// `--reject-errors`: the write refuses `export:record.invalid`, and a
-    /// check that cannot run to its end refuses the conversion.
     pub(crate) reject_errors: bool,
-    /// `--reject-empty`: the write refuses `export:output.empty`.
     pub(crate) reject_empty: bool,
-    /// `--reject-lossy`: the reports whose floor `lossy_floor` sets.
     pub(crate) reject_lossy: Option<LossyScope>,
-    /// `--reject-lossy-floor`.
     pub(crate) lossy_floor: LossyFloor,
-    /// `--no-salvage`: the decode refuses an entry that reaches its strict
-    /// floor.
     pub(crate) no_salvage: bool,
 }
 
 impl StrictnessFlags {
-    /// The decode's strictness.
     #[must_use]
     pub(crate) fn decode(self) -> Strictness {
         Strictness {
@@ -311,7 +267,6 @@ impl StrictnessFlags {
         }
     }
 
-    /// The write's strictness.
     #[must_use]
     pub(crate) fn write(self) -> Strictness {
         let mut strictness = Strictness {
@@ -332,31 +287,21 @@ impl StrictnessFlags {
         strictness
     }
 
-    /// Loss and error policies need the findings of a full decode.
     #[must_use]
     pub(crate) const fn needs_full_decode(self) -> bool {
         self.reject_lossy.is_some() || self.reject_errors
     }
 }
 
-/// Destination and overwrite rules for a conversion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DestinationPolicy {
-    /// Write to standard output.
-    Stdout {
-        /// Permit a binary format on standard output.
-        allow_binary: bool,
-    },
-    /// Write to a file.
+    Stdout { allow_binary: bool },
     File(FileDestination),
 }
 
-/// Conversion output and report destinations admitted from command arguments.
 #[derive(Debug)]
 pub(crate) struct ConversionDestinations {
-    /// Primary output destination.
     pub(crate) destination: DestinationPolicy,
-    /// Optional command report destination.
     pub(crate) report: Option<ReportDestination>,
 }
 
@@ -397,7 +342,6 @@ impl clap::FromArgMatches for ConversionDestinations {
 }
 
 impl DestinationPolicy {
-    /// Returns the output path used for format inference, if any.
     #[must_use]
     pub(crate) fn path(&self) -> Option<&Path> {
         match self {
@@ -406,7 +350,6 @@ impl DestinationPolicy {
         }
     }
 
-    /// Applies format-only destination admission before input decode.
     fn admit_format(&self, format: Format) -> Result<(), ApplicationError> {
         match self {
             Self::Stdout {
@@ -424,9 +367,6 @@ impl DestinationPolicy {
         }
     }
 
-    /// Resolves filesystem-dependent destination rules. A missing source is
-    /// left for the loader; an existing destination still refuses before the
-    /// potentially expensive decode.
     pub(crate) fn resolve(&self, source: &Path) -> AnyResult<ResolvedDestination> {
         match self {
             Self::Stdout { .. } => Ok(ResolvedDestination::Stdout),
@@ -438,18 +378,11 @@ impl DestinationPolicy {
     }
 }
 
-/// Policy controlling the independent conversion phases.
 #[derive(Debug, Clone)]
 pub(crate) struct ConversionPolicy {
-    /// The decode's and the write's strictness.
     pub(crate) strictness: StrictnessFlags,
-    /// The form of features whose states the target needs and the document
-    /// lacks.
     pub(crate) missing_states: MissingStateForm,
-    /// Output destination rules.
     pub(crate) destination: DestinationPolicy,
-    /// Run every admission and the plan, and write nothing: no CAD file,
-    /// temporary file, or decode sidecar.
     pub(crate) dry_run: bool,
 }
 
@@ -468,38 +401,26 @@ impl ResolvedDestination {
     }
 }
 
-/// A loaded and validated conversion ready for export planning.
-/// The decode's strictness is applied. The write's applies after planning.
 pub(crate) struct PreparedConversion {
-    /// Loaded source document.
     pub(crate) document: LoadedDocument,
-    /// Validation report, or the resource limit that stopped the check
-    /// before its end.
     pub(crate) validation: Validation,
     encoder: Box<dyn Encoder>,
     selection: TargetSelection,
-    /// The files that external assets of the document name.
     assets: loader::companions::Directory,
     destination: ResolvedDestination,
-    /// The spool of a CADIR payload.
     spool: Option<PayloadSpool>,
     write_strictness: Strictness,
     missing_states: MissingStateForm,
-    /// The session ceilings, which the write takes as the decode does.
     limits: ResourceLimits,
 }
 
-/// The outcome of the conversion's check.
 #[derive(Debug, Clone)]
 pub(crate) enum Validation {
-    /// The check ran to its end.
     Complete(ValidationReport),
-    /// A ceiling of the caller stopped the check; the message names it.
     Incomplete(String),
 }
 
 impl Validation {
-    /// The validation report of a complete check.
     #[must_use]
     pub(crate) const fn report(&self) -> Option<&ValidationReport> {
         match self {
@@ -509,11 +430,8 @@ impl Validation {
     }
 }
 
-/// A loaded conversion before validation, so a caller can edit the document.
 pub(crate) struct OpenedConversion {
-    /// Loaded source document.
     pub(crate) document: LoadedDocument,
-    /// The spool of a CADIR payload.
     pub(crate) spool: Option<PayloadSpool>,
     destination: ResolvedDestination,
     assets: loader::companions::Directory,
@@ -534,11 +452,6 @@ fn format_uses_file_spool(format: Format) -> bool {
     false
 }
 
-/// Loads a conversion without validating, planning, or writing it.
-///
-/// Applies destination admission. The load applies the decode's strictness.
-/// Prints only the load's notices (see `loader::load_artifact`); does not
-/// print reports or write destination artifacts.
 pub(crate) fn open_conversion(
     inputs: &InputCatalog,
     source: &SourceRequest<'_>,
@@ -585,11 +498,6 @@ pub(crate) fn open_conversion(
     })
 }
 
-/// Admits the write of an opened document that differs from its decode, and
-/// validates it.
-///
-/// Plan refusals and the write's strictness apply in `plan`; the write of an
-/// edited document also refuses the edit loss codes.
 pub(crate) fn prepare_opened(
     opened: OpenedConversion,
     inputs: &InputCatalog,
@@ -653,15 +561,8 @@ fn is_resource_limit(error: &ApplicationError) -> bool {
 }
 
 impl PreparedConversion {
-    /// Plans the export with the check's report and the write's strictness:
-    /// the encoder charges `export:record.invalid` for each check Error in
-    /// what the output writes and refuses where the strictness refuses.
     pub(crate) fn plan(self) -> Result<PlannedConversion, ApplicationError> {
         let names = self.output_names()?;
-        // Resolution is the encoder's, and so is its refusal: the message
-        // already names the requested id and the whole catalog, and it
-        // reflects this build's feature set. Restating it here would be a
-        // second vocabulary to keep in step with the first.
         let mut input = self
             .document
             .encode_input()
@@ -700,10 +601,6 @@ impl PreparedConversion {
         })
     }
 
-    /// The names of an encode that writes more than one file: the
-    /// destination's file name for the root definition's output, and
-    /// `<stem>-<n>.<extension>` beside it for the n-th other output. `None`
-    /// where the encode writes one file, which the destination names.
     fn output_names(&self) -> Result<Option<OutputNames>, ApplicationError> {
         let definitions = self.encoder.output_definitions(&self.document.ir);
         if definitions.len() < 2 {
@@ -742,13 +639,11 @@ impl PreparedConversion {
         Ok(Some(names))
     }
 
-    /// Returns the selected output format.
     pub(crate) const fn format(&self) -> Format {
         self.selection.format
     }
 }
 
-/// One planned export and the source state from which it was produced.
 pub(crate) struct PlannedConversion {
     plan: ExportPlan,
     prepared: PreparedConversion,
@@ -756,33 +651,26 @@ pub(crate) struct PlannedConversion {
 }
 
 impl PlannedConversion {
-    /// Returns the number of error findings carried by the output.
     pub(crate) const fn carried_errors(&self) -> usize {
         self.carried_errors
     }
 
-    /// Returns the loaded source state retained for reporting.
     #[must_use]
     pub(crate) const fn prepared(&self) -> &PreparedConversion {
         &self.prepared
     }
 
-    /// The export report produced by planning, before any write.
     #[must_use]
     pub(crate) fn report(&self) -> &ExportReport {
         self.plan.report()
     }
 
-    /// The path of each planned output. Empty when the destination is
-    /// standard output or a dry-run that names no file.
     pub(crate) fn output_paths(&self) -> Vec<PathBuf> {
         self.prepared.destination.path().map_or(Vec::new(), |path| {
             artifact_store::output_paths(path, self.plan.outputs())
         })
     }
 
-    /// The decode sidecar that the write of a CADIR output from a decoded,
-    /// restored, or read document writes beside the output file.
     pub(crate) fn sidecar_path(&self) -> Option<PathBuf> {
         let ResolvedDestination::File(path) = &self.prepared.destination else {
             return None;
@@ -798,7 +686,6 @@ impl PlannedConversion {
         }
     }
 
-    /// Writes the destination artifact and optional CADIR sidecar.
     pub(crate) fn write(self) -> AnyResult<ExportEmission> {
         emit_export_plan(
             self.plan,
@@ -810,31 +697,20 @@ impl PlannedConversion {
     }
 }
 
-/// Artifact state produced by one completed export emission.
 pub(crate) struct ExportEmission {
     pub(crate) report: ExportReport,
     pub(crate) artifact: EmittedArtifact,
 }
 
-/// Destination-specific facts needed by the presentation layer.
 pub(crate) enum EmittedArtifact {
-    /// The files written, in the plan's output order, and the CADIR sidecar
-    /// disposition.
     File {
         written: Vec<artifact_store::WrittenFile>,
         sidecar: SidecarPersistOutcome,
     },
-    /// Standard output with no sidecar requirement.
     Stdout,
-    /// CADIR on standard output, where the required sidecar cannot travel.
     StdoutWithoutSidecar,
 }
 
-/// Restates an unsupported target, a strictness refusal, and a writer's
-/// failure as typed refusals.
-///
-/// Resource failures retain their typed evidence; other plan failures stay
-/// operational.
 fn plan_refusal(
     error: EncodeError,
     decode_report: Option<DecodeReport>,
@@ -866,8 +742,6 @@ fn plan_refusal(
 
 const STDOUT_BUFFER_BYTES: usize = 2 * 1024 * 1024;
 
-/// Streams a planned CADIR document directly to standard output without
-/// buffering the full payload in memory.
 pub(crate) fn emit_cadir_stdout(
     plan: cadmpeg_ir::codec::write::CadirStreamPlan<'_>,
     origin: &LoadOrigin,
@@ -890,12 +764,6 @@ pub(crate) fn emit_cadir_stdout(
     })
 }
 
-/// Emits one built plan to its destination and maintains CADIR sidecars.
-/// A plan that wrote its payload to `spool` ([`ExportPlan::spooled`]) emits
-/// the spool to its file; standard output takes no spool.
-///
-/// This operation performs artifact I/O only. The returned outcome carries
-/// every fact the command layer needs for presentation.
 pub(crate) fn emit_export_plan(
     mut plan: ExportPlan,
     format: Format,

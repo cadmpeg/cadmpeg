@@ -13,7 +13,7 @@ cargo add cadmpeg-container cadmpeg-core
 ## Key modules
 
 - **`ArchiveSnapshot` / `EntryRecord` / `PhysicalSpan`:** bounded ZIP snapshot reader exposing central-directory metadata, physical spans, CRC-32 validation, and budgeted entry inflation.
-- **`compound`:** lazy, budgeted Microsoft Compound File Binary (CFB v3/v4) reader for DIFAT, FAT, mini-FAT, directory trees, regular and mini streams, and prefix detection probes.
+- **`compound`:** lazy, budgeted Microsoft Compound File Binary (CFB v3/v4) reader for DIFAT, FAT, mini-FAT, directory trees, regular and mini streams, and prefix detection probes. Its `ledger` states what a decoder made of each stream.
 - **`compression`:** budgeted zlib, raw-DEFLATE, GZIP, and Unix-compress (`LZW`) inflation helpers (`inflate_zlib_member`, `inflate_zlib_member_owned`, and related wrappers).
 - **`scan`:** bounded byte-scanning utilities for container framing.
 

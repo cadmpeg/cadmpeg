@@ -111,10 +111,6 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
     }
 }
 
-/// A support-face snapshot whose face lies off the plane of the profile sketch
-/// keeps its native form. The face is either parallel to that plane at another
-/// offset or at an angle to it, so a comparison of the normals alone and one of
-/// the offsets alone each reject both sheets.
 #[test]
 fn support_face_sheet_off_the_sketch_planes_is_retained() {
     let description = ": TRANSMIT FILE created by modeller version 2400000";
@@ -261,8 +257,6 @@ fn drawn_sketch_on_face_binds_marker_entities_instead_of_support_face() {
     let result = decode(bytes);
     let design = &result.ir().design;
 
-    // Both Sketch1 and Sketch2 bind their drawn `sketch#markers:` geometry;
-    // the support-face sheet transmit in Sketch2 is not emitted as a sketch.
     assert_eq!(design.sketches.len(), 2);
     assert!(design
         .sketches

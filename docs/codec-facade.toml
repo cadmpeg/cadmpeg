@@ -10,15 +10,10 @@
 [[crate]]
 id = "catia"
 names = [
-    "CatiaBodyContainerKind",
-    "CatiaBodyMetadata",
     "CatiaCodec",
-    "CatiaPrtContBody",
     "V5DocumentKind",
     "V5OuterStreamView",
     "classify_v5_document",
-    "decode_v5_body_metadata",
-    "decode_v5_prtcont_bodies",
 ]
 fuzz = "required"
 
@@ -110,6 +105,8 @@ names = [
     "StepCodec",
     "StepWriteOptions",
     "StepSchema",
+    "RegionShells",
+    "ShellRoles",
 ]
 fuzz = "required"
 
@@ -140,3 +137,51 @@ id = "xt"
 names = ["XtCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls XtCodec directly"
+
+[[crate]]
+id = "shapr3d"
+names = ["Shapr3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls Shapr3dCodec directly"
+
+[[crate]]
+id = "vwx"
+names = ["VwxCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls VwxCodec directly"
+
+[[crate]]
+id = "3dxml"
+names = ["ThreeDxmlCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls ThreeDxmlCodec directly"
+
+[[crate]]
+id = "skp"
+names = ["SkpCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls SkpCodec directly"
+
+[[crate]]
+id = "prc"
+names = ["PrcCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls PrcCodec directly"
+
+[[crate]]
+id = "rvt"
+names = ["RvtCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls RvtCodec directly"
+
+[[crate]]
+id = "jt"
+names = ["JtCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls JtCodec directly"
+
+[[crate]]
+id = "dwg"
+names = ["DwgCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls DwgCodec directly"

@@ -3,7 +3,6 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PlacedPcurve,
@@ -25,19 +24,12 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::CadIr;
 
-use crate::UsdCodec;
+use crate::test_support::{has, losses};
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
     mint(format!("test:model:placed-trim#{key}")).unwrap()
 }
 
-/// A sheet on the unit cylinder about `z` under a uniform scale of 2, over
-/// the basis parameters `u ∈ [0, π/2]` and `v ∈ [0, 1]`. Each coedge has a
-/// placed line pcurve under the identity map that lies `0.25` above its side
-/// in `v`. The pcurves lie off their edges, and the placement is no proper
-/// rigid move, so the face does not mesh, and its trim curves can come only
-/// from the placed pcurves, each the edge curve's image on the angle branch
-/// of its pcurve.
 fn scaled_patch() -> CadIr {
     let offset = 0.25;
     let mut ir = CadIr::empty();
@@ -99,7 +91,6 @@ fn scaled_patch() -> CadIr {
             LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )
     };
-    // (side, curve, edge range, ends, coedge sense, pcurve origin, pcurve direction)
     let sides = [
         (
             "bottom",
@@ -229,22 +220,6 @@ fn scaled_patch() -> CadIr {
     });
     ir.finalize();
     ir
-}
-
-/// The export loss codes and messages of the USD write of `ir`.
-fn losses(ir: &CadIr) -> Vec<(String, String)> {
-    UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
-        .unwrap()
-        .report()
-        .losses
-        .iter()
-        .map(|loss| (loss.code.to_string(), loss.message.clone()))
-        .collect()
-}
-
-fn has(losses: &[(String, String)], code: &str) -> bool {
-    losses.iter().any(|(found, _)| found.ends_with(code))
 }
 
 /// The face does not mesh, so the body has no trim curves unless the codec

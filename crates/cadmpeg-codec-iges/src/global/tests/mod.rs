@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::strict_rejection;
 use cadmpeg_ir::codec::DecodeOptions;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 
-mod declaration_text;
 mod dialect;
 mod inspection;
 mod parsing;
@@ -104,19 +104,12 @@ fn strict_options(depth: cadmpeg_core::decode::DecodeDepth) -> DecodeOptions {
     options
 }
 
-/// The loss code that makes a pinned decode refuse `bytes`.
 fn pinned_refusal(bytes: Vec<u8>) -> String {
-    use cadmpeg_ir::codec::Codec;
-    let error = crate::IgesCodec
-        .decode(
-            &mut std::io::Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            rejection.loss().code.to_string()
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    strict_rejection(
+        bytes,
+        &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
+    )
+    .loss()
+    .code
+    .to_string()
 }

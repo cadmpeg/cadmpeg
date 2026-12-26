@@ -5,33 +5,37 @@
 ## 1. Container
 
 An IronCAD `.ics` scene file uses Microsoft Compound File Binary. All scene
-streams are entries of the root storage. Entry names compare without regard to
+streams are entries of the root storage, except the streams of the VBA project
+(§1.8). Entry names compare without regard to
 ASCII case.
 
 ### 1.1 Document identity
 
 The root storage CLSID is `0002c52b-0000-0000-c000-000000000046`. The CLSID is
 written in the canonical GUID form; the directory stores its first three fields
-little-endian. The root storage contains the streams `Brep Data`,
-`Shape Data`, and `Document Data`. A compound file with this CLSID and these
-three streams is an IronCAD scene.
+little-endian. The root storage contains the streams `Shape Data` and
+`Document Data`, together with `Brep Data` or `Shape Contents`. A compound file
+with this CLSID and these streams is an IronCAD scene. Legacy scenes without
+`Brep Data` store their ACIS bodies inside `Shape Data`.
 
 ### 1.2 Stream map
 
 | Stream | Encoding | Content |
 |---|---|---|
 | `Brep Data` | frame (§2) | Kernel record tree (§3). |
-| `Shape Data` | frame | Scene object graph. |
+| `Shape Data` | frame | Item data of the scene objects: parameter tables and curves (§6.2). |
 | `Shape Contents` | frame | Scene objects (§6). |
-| `Shared Objects` | frame | Style, layer, and line-type names as UTF-16LE strings. |
-| `Public Access` | frame | Part property names and values. |
-| `Public Access Data` | frame | |
-| `Image Data` | frame | |
+| `Shared Objects` | frame or raw | Drafting styles and presentation layers (§1.7). |
+| `Public Access` | frame | Scene-node tree and part property records (§5). |
+| `Public Access Data` | frame | Display facet caches and SmartPaint appearances (§3.4). |
+| `Image Data` | frame or raw | Embedded scene and texture images (§1.6). |
 | `Document Data` | raw | Scene path and unit names (§4). |
 | `Preview` | raw | Windows bitmap file, starting with `BM`. |
 | `HSF` | raw | HOOPS Stream File. |
-| `View`, `Animation`, `MetaInfo`, `PMIDraftDb` | raw | |
+| `View`, `Animation`, `MetaInfo` | raw | |
+| `PMIDraftDb` | raw | PMI draft database header and records (§1.5). |
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
+| `Vba`, `apc/The VBA Project/...` | raw | VBA project (§1.8). |
 | `\x05SummaryInformation`, `\x05DocumentSummaryInformation` | raw | OLE property sets (§1.4). |
 
 ### 1.3 Preview bitmap
@@ -75,39 +79,8 @@ not charged.
 ### 1.4 Document properties
 
 The streams `\x05SummaryInformation` and `\x05DocumentSummaryInformation` each
-hold one OLE property-set stream. The fields are little-endian. The stream
-starts with a 28-byte header:
-
-| Offset | Size | Field | Meaning |
-|---|---|---|---|
-| 0 | 2 | `byte_order` | `FFFE`. |
-| 2 | 2 | `version` | |
-| 4 | 4 | `system_identifier` | |
-| 8 | 16 | `clsid` | |
-| 24 | 4 | `section_count` | The number of section entries after the header. |
-
-Each section entry is 20 bytes: the 16-byte format identifier (FMTID) of the
-section, then the `u32` offset of the section from the start of the stream. A
-section starts with an 8-byte header: its `u32` byte size and its `u32`
-property count. One 8-byte property entry follows for each property: the `u32`
-property identifier, then the `u32` offset of the value from the start of the
-section. A value starts with a 4-byte header: its `u16` type and two padding
-bytes. The value follows the header:
-
-| Type | Name | Value |
-|---|---|---|
-| `0x0002` | `VT_I2` | `i16`. |
-| `0x0013` | `VT_UI4` | `u32`. |
-| `0x001f` | `VT_LPWSTR` | A `u32` count of UTF-16LE code units, the terminating NUL included, then the code units. |
-| `0x0040` | `VT_FILETIME` | `u64`, stored as two `u32` words, low word first. |
-
-Property `1` is the code page of the section, a `VT_I2`. Under code page
-`1200`, the dictionary names are UTF-16LE. Property `0` is the dictionary of
-the section: a `u32` entry count, then one entry for each
-named property. A dictionary entry starts with an 8-byte prefix: the `u32`
-property identifier and the `u32` name length in code units, the terminating
-NUL included. The UTF-16LE name follows, padded with zero bytes to a multiple
-of four bytes.
+hold one property-set stream (see [OLE property sets](property_set.md)).
+`FMTID` is the format identifier of a section.
 
 The decoder states these properties as source attributes:
 
@@ -170,6 +143,135 @@ states no attribute of that stream. The decoder compares the stored byte length
 of each dictionary name and listed string with that budget before it allocates
 the string. An empty stream holds no property set and is not charged.
 
+### 1.5 PMI draft database (`PMIDraftDb`)
+
+The `PMIDraftDb` stream starts with two little-endian `u32` words: `version`
+and `record_count`. An 8-byte stream with `version = 1` and `record_count = 0`
+holds no PMI records and is admitted without loss. Any shorter stream, other
+version, nonzero record count, or trailing data stays undecoded with
+`ironcad/scene.decode-pending`.
+
+### 1.6 Embedded images (`Image Data`)
+
+The `Image Data` stream is either framed (§2) or raw. Its payload opens with a
+little-endian `u16` version word (`2`, `3`, or `5`). A 2-byte payload holds an
+empty image table and is admitted without loss.
+
+In versions `2` and `3`, a populated payload holds consecutive image entries to
+the end of the stream:
+
+- a `u8` byte length followed by that many printable ASCII path bytes;
+- three little-endian `u32` fields: `width`, `height`, and `channels` (`3` for
+  8-bit top-down RGB);
+- three average RGB bytes and a little-endian `u32` `flags` word (`0`);
+- `width × height × 3` raw RGB pixel bytes.
+
+The decoder converts each image losslessly to an uncompressed 24-bit Windows
+bitmap and states it as a model asset of media type `image/bmp` named after the
+last path segment, under the remaining optional retained-byte and entity
+budgets. Populated version `5` tables, unsupported channel counts, nonzero
+flags, truncated entries, or streams exceeding the remaining budget stay
+undecoded with `ironcad/scene.decode-pending`.
+
+### 1.7 Presentation layers (`Shared Objects`)
+
+The `Shared Objects` stream is framed (§2) or raw. Alongside line-type, hatch,
+dimension, text, and table style objects, it stores presentation layer objects
+tagged with class GUID `{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
+
+- **Modern form:** a 12-byte header `(u32, 0, 0)` followed by the layer name
+  and description in the UTF-16LE record-name form (§5), then `u32 4`,
+  `u32 visible` (`0` or `1`), `u32 0`, and four colour bytes.
+- **Legacy form:** an 8-byte header `(1, 0)` followed by the layer name and
+  description as `<u8 length><ASCII>` strings, then `u32 4`, `u32 visible`
+  (`0` or `1`), `u32 0`, and four colour bytes.
+
+The decoder projects each layer as a neutral presentation layer with its name,
+optional non-empty description, and visibility flag under the remaining optional
+budget. Because other drafting styles in `Shared Objects` are not decoded, the
+stream remains charged with `ironcad/scene.decode-pending`.
+
+### 1.8 VBA project (`Vba`, `apc`)
+
+A legacy scene can store a VBA project. The `Vba` stream then holds the
+little-endian `u32` `1`, and the storage `apc/The VBA Project` holds the
+project. IronCAD writes this project also when the user has added no macro. The
+storage `_VBA_Project` in it is a VBA project as MS-OVBA defines it, and the
+other streams hold records of the host application.
+
+The decoder reads each stream on its own. It admits only the form that this
+section gives, which is a project whose one module is the document module
+`ThisDocument` without macro source. A stream of another form stays undecoded
+with `ironcad/scene.decode-pending`, whose message names the first check that
+the stream fails. The decoder states these source attributes, after the document
+properties (§1.4) and under the remaining optional retained-byte budget:
+
+| Attribute | Stored in |
+|---|---|
+| `vba_project_name` | `dir`, record `0x0004`. |
+| `vba_project_version` | `dir`, record `0x0009`: the major and the minor version, joined by `.`. |
+| `vba_reference` | `dir`, record `0x000D`: the type library identifier. |
+| `vba_project_id` | `PROJECT`, the `ID` line. |
+| `vba_document_path` | `VBA Project Data`, record `0x01C2`. |
+
+#### 1.8.1 MS-OVBA streams
+
+- `_VBA_Project/VBA/dir` holds one compressed container (MS-OVBA §2.4.1) of one
+  chunk. The records follow the order of MS-OVBA §2.3.4.2 and state system kind
+  `1`, locale `0x0409`, code page `1252`, no description, no help file, no
+  compilation constants, one registered reference named `stdole`, and one
+  document module `ThisDocument`. The two forms of each name agree. MS-OVBA has
+  readers ignore the two cookie records.
+- `_VBA_Project/VBA/ThisDocument` holds a compiler cache up to the source offset
+  that `dir` states in record `0x0031`, and then one compressed container of one
+  chunk. The source is the eight `Attribute` lines of a document module and
+  nothing else: `VB_Name` `"ThisDocument"`, `VB_Base`
+  `"0{3DE05005-922D-11CF-AC2E-00A024581E5C}"`, `VB_GlobalNameSpace` `False`,
+  `VB_Creatable` `False`, `VB_PredeclaredId` `True`, `VB_Exposed` `True`,
+  `VB_TemplateDerived` `False`, and `VB_Customizable` `True`.
+- `_VBA_Project/VBA/_VBA_PROJECT` starts with the `u16` `0x61CC`, a `u16`
+  version, and a zero byte. MS-OVBA has readers ignore the rest.
+- `_VBA_Project/PROJECT` holds the text lines of MS-OVBA §2.3.1: the project
+  identifier, the document module, the name that `dir` states, help context `0`,
+  the three protection settings, and the `[Host Extender Info]` section. The
+  settings `CMG`, `DPB`, and `GC` decrypt (MS-OVBA §2.4.3.3) to protection state
+  `0`, no password, and visibility `0xFF`. The key byte of each setting is the
+  byte sum of the project identifier.
+- `_VBA_Project/PROJECTwm` maps the one name `ThisDocument` to its UTF-16LE
+  form.
+
+#### 1.8.2 Host streams
+
+Each host stream is a sequence of records: a little-endian `u16` identifier, a
+`u32` byte length, and that many bytes. The streams in this table hold one `u32`
+in each record, and the decoder admits only these values:
+
+| Stream in `apc/The VBA Project` | Records |
+|---|---|
+| `VBA Project Signature` | `0x01CD` = `0`. |
+| `Host Project Item Names/Host Project Item List Data` | `0x0136` = `0`, `0x0140` = `2`. |
+| `Host Project Item Names/Project_Data_CurVer` | `0x012C` = `1`. |
+| `Host Project Item Names/ThisDocument/Project Item Data` | `0x014A` = `1`. |
+| `Host Project Item Names/ThisDocument/Control List Data/Control List Data` | `0x00D2` = `0`, `0x00DC` = `0`, `0x00E6` = `0`, `0x00F0` = `1`. |
+| `Host Project Item Names/ThisDocument/Control List Data/Control_Data_CurVer` | `0x00C8` = `1`. |
+| `Host Project Item Names/ThisDocument/ReqControl List Data/ReqControl List Data` | `0x0262` = `0`. |
+
+`VBA Project Data` holds these records in this order:
+
+| Record | Type | Meaning |
+|---|---|---|
+| `0x0190` | `u32` | `1`. |
+| `0x019A` | `u32` | `1`. |
+| `0x01A4` | `u32` | UTF-16 code units in `0x01AE`. |
+| `0x01AE` | UTF-16LE | Class of the host document, `{3DE03008-922D-11CF-AC2E-00A024581E5C}`. |
+| `0x01B8` | `u32` | UTF-16 code units in `0x01C2`. |
+| `0x01C2` | UTF-16LE | Path of the scene file when the project was saved. |
+| `0x01CC` | `u32` | Unknown (DR-4065C). |
+
+The decoder charges `ironcad/property.unread` for the value of `0x01CC`. The
+stream `Host Project Items` holds values without a known meaning (DR-4065C) and
+stays undecoded with `ironcad/scene.decode-pending`.
+
 ## 2. Compressed stream frame
 
 A framed stream holds a 20-byte little-endian header and one or more zlib
@@ -178,17 +280,21 @@ blocks.
 | Offset | Size | Field | Meaning |
 |---|---|---|---|
 | 0 | 4 | `magic` | `0x3de3de00`. |
-| 4 | 4 | `block_size` | `0x40000`. The inflated size of each block. |
+| 4 | 4 | `block_size` | `0x40000` or `0x10000`. The inflated size of each block. |
 | 8 | 8 | `payload_length` | Number of payload bytes at the start of the inflated blocks. |
 | 16 | 4 | `compressed_length` | Number of zlib bytes of the first block. |
 
 The frame holds `⌈payload_length / block_size⌉` blocks, and at least one. The
 first block is the `compressed_length` zlib bytes at offset 20. Each later
 block is a little-endian `u32` compressed length followed by that many zlib
-bytes. The blocks fill the stream exactly, and each block inflates to exactly
-`block_size` bytes. The inflated blocks, in stored order, form one buffer. Its
-first `payload_length` bytes are the payload, and the remaining bytes are
-zero.
+bytes. Each block inflates to exactly `block_size` bytes. The inflated blocks,
+in stored order, form one buffer. Its first `payload_length` bytes are the
+payload, and the remaining bytes are zero.
+
+In a legacy `0x10000`-block frame, the stream may end cleanly at a block
+boundary after at least one block with fewer inflated bytes than
+`payload_length`. The decoder inflates every present block and returns the
+available prefix up to `payload_length`.
 
 ## 3. Kernel record tree
 
@@ -233,7 +339,14 @@ version, for example `: TRANSMIT FILE created by modeller version 3401176`. The
 schema token has the form `SCH_<modeller>_<schema>_<base>`, for example
 `SCH_3401176_34101_13006`. Lengths are metres.
 
-The bodies of the transmit transfer by the rules of [`parasolid.md`](parasolid.md). Their neutral boundary is then completed as that of a SolidWorks partition ([`sldprt.md`](sldprt.md) §6, §7): a complete cylindrical or spherical face receives its derived seam, a coedge whose face and edge carriers determine a parameter-space curve receives it, and a coedge that holds the pcurve of its FIN keeps only that pcurve. A vertexless ring EDGE also follows the partner rule of [`sldprt.md`](sldprt.md) §6.
+The bodies of the transmit transfer by the rules of [`parasolid.md`](parasolid.md). Their neutral boundary is then completed as that of a SolidWorks partition ([`sldprt.md`](sldprt.md) §6, §7): a complete cylindrical, conical or spherical face receives its derived seam, a coedge whose face and edge carriers determine a parameter-space curve receives it, and a coedge that holds the pcurve of its FIN keeps only that pcurve. A vertexless ring EDGE also follows the partner rule of [`sldprt.md`](sldprt.md) §6.
+
+The attributes of the bodies, faces, loops, edges, and vertices of the transmit
+transfer as source attributes. The system colour attribute
+([`parasolid.md`](parasolid.md) §10) states the colour of its FACE, and the
+attribute `SDL/TYSA_NAME` states the name of its BODY or FACE. An attribute record
+or field that does not resolve reports
+`ironcad/metadata.attribute-unresolved`.
 
 ### 3.2 ACIS kernel bytes
 
@@ -244,6 +357,53 @@ header product string names `IronCAD`. Lengths are centimetres (`asm.md` §4). F
 `helix_int_cur` record that stores the zero vector as its axis, the decoder
 states the axis of [`asm-open-items.md`](asm-open-items.md) GC-49 and reports
 `ironcad/geometry.helix-axis-assumed` with the count.
+
+### 3.3 Legacy ACIS SAT records
+
+In a legacy scene whose `Brep Data` stream uses `0x10000`-block framing, the
+payload is a flat sequence of little-endian `u32`-length-prefixed records rather
+than a `u64`-length node tree. A 4-byte record holds an empty placeholder word.
+Each kernel record opens with three little-endian `u32` words `(1, 1, count)`
+followed by `count` consecutive ACIS SAT text streams, each prefixed by its
+little-endian `u32` byte length. Active part result offsets come from
+`Shape Data` items referenced by `Shape Contents` (§6.1). A record before the
+last active part result that is not an active part result is the record of a
+shape, whose sweep item holds its offset (§6.2). Stale bytes written past the
+active scene records are ignored.
+
+In a legacy scene without `Brep Data` (`Shape Contents` version `0x88`), each
+part's `kind = 0x0c` item in `Shape Data` embeds one `[u32(1), u32(1), u32
+length]`-prefixed ACIS SAT text stream directly inside the item span.
+
+### 3.4 SmartPaint appearances (`Public Access Data`)
+
+The `Public Access Data` stream is framed (§2). Its payload mirrors the
+`u64`-length node tree of `Brep Data` (§3), followed by one 297-byte scene
+highlight record. Inside a node, feature and part data records start with
+`i32 -4` (`fc ff ff ff`) and end with a 297-byte SmartPaint material record
+opening with class GUID `{00028F53-0000-0000-C000-000000000046}`:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 16 | `class_guid` | `{00028F53-0000-0000-C000-000000000046}`. |
+| 16 | 4 | `flags` | Material flags. |
+| 20 | 24 | `diffuse_rgb` | Three little-endian `f64` diffuse RGB channels in `[0, 1]`. |
+| 44 | 24 | `specular_rgb` | Three little-endian `f64` specular RGB channels. |
+| 68 | 24 | `ambient_rgb` | Three little-endian `f64` ambient RGB channels. |
+| 92 | 8 | `shininess` | Little-endian `f64` specular exponent. |
+| 100 | 8 | `diffuse_intensity` | Little-endian `f64` diffuse weight. |
+| 108 | 8 | `specular_intensity` | Little-endian `f64` specular weight. |
+| 116 | 8 | `transparency` | Little-endian `f64` transparency in `[0, 1]` (`opacity = 1 - transparency`). |
+| 140 | 8 | `ior` | Little-endian `f64` index of refraction. |
+
+As in `Brep Data` (§3), a data record directly following a non-empty child node
+corresponds to a part result record. When the extracted part-result count
+matches the decoded part results, the decoder projects deduplicated
+`IronCAD SmartPaint` appearances with base colour and shader scalars and binds
+each part's decoded bodies to its appearance under the remaining optional
+budget. Display facet caches stored ahead of each SmartPaint record remain
+undecoded, so `Public Access Data` remains charged with
+`ironcad/scene.decode-pending`.
 
 ## 4. Units
 
@@ -258,16 +418,46 @@ unit. A scene in millimetres stores `0.001`, `Millimeters`, and `mm`, then
 `Kilograms`. A scene in inches stores `0.0254` and `Inches` in the first length
 entry. Parasolid kernel lengths are in metres.
 
+Legacy `Document Data` streams open with a little-endian `u32` version word
+`0x11` or `0x14` followed by a 44-byte header, then four consecutive unit
+entries starting at offset 48. Each entry stores an `f64` scale followed by
+three `<u8 length><ASCII bytes>` strings (name, abbreviation, and optional
+precision string, which may have length `0`). Version `0x14` stores length
+scales in SI metres per unit (`0.001` for `Millimeters`, `0.0254` for
+`Inches`), and may store 7-significant-digit conversion constants such as
+`0.453592432` for `Pounds`; the decoder compares stored scales to SI factors
+within a relative tolerance of `1e-6`. Version `0x11` stores length scales in
+centimetres per unit (`0.1` for `Millimeters`), matching the centimetre
+internal unit of its SAT body transforms and `Shape Data` placements.
+
 ## 5. Scene records
 
-The `Public Access` stream is framed (§2). Its payload holds a sequence of
-named records. A record name is the bytes `ff ff fe`, a `u8` count of UTF-16
-code units, and that many little-endian UTF-16 code units. A marker with count
-`0` opens a record with an empty name when the header of a version `1` or `2`
-part copy record follows it, and no record otherwise.
+The `Public Access` stream is framed (§2). Its payload is a recursive scene
+node tree whose nodes open with the little-endian `u16` tag `0xffe1` followed
+by the `u32` scene object identifier (§6). The root node (`id = 0`) carries a
+122-byte header before its `u32 kind` word; each descendant node carries a
+114-byte header (containing the 12-byte sentinel `04 00 00 00 ff ff ff ff ff ff
+ff ff` at offset 38) before its `u32 kind` word. A leaf node (`kind = 4`)
+continues with `u32 0xffffffff` and has no child nodes; a branch node
+(`kind = 1` for scene containers, `kind = 5` for feature containers) continues
+with a `u64` child span, a `u32` part flag (`1` for a part, `0` for an assembly
+or feature), and a `u32` child count followed by that many recursive child
+nodes. After its children close, each container node writes its own named scene
+object record in post-order. When this tree closes cleanly and agrees 1-to-1
+with the scene object records, every part and assembly record carries its exact
+root-to-node identifier path and binds structurally to its unique matching
+`Shape Contents` object (§6) and `Brep Data` span (§3) without charging
+`ironcad/placement.bound-by-identity`.
+
+When no complete `0xffe1` tree is present or records include copies, the
+decoder falls back to linear record scanning. A record name is the bytes
+`ff ff fe`, a `u8` count of UTF-16 code units, and that many little-endian
+UTF-16 code units. A marker with count `0` opens a record with an empty name
+when the header of a version `1` or `2` part copy record follows it, and no
+record otherwise.
 
 The bytes `ff ff ff ff e1 ff` and a `u32` scene object identifier (§6) come
-before the records of a scene object.
+before sibling records whose preceding node ended with `0xffffffff`.
 
 A **feature record** continues after the name with `00 00 00 00 01 00`.
 
@@ -303,6 +493,10 @@ scene object whose body the copy places and of its ancestors, from the root
 down, each greater than `1`, then a `u32` `0` or `1`. The copy lies in the
 assembly that holds that scene object.
 
+Without a readable scene object, the decoder binds by rank: the part records,
+without the copy records, bind to the part result records in stored order. A
+part result record whose body does not decode keeps its rank.
+
 The property set holds named properties. A property is the bytes `f4 ff`, a
 `u32` name length in bytes, the NUL-terminated little-endian UTF-16 name, a
 `u16` value type, and the value. Type `8` is a string: a `u32` byte length and
@@ -312,6 +506,14 @@ unset property. Type `3` is an i32. Type `0` holds no value. The properties incl
 `SizeboxHeight`, `SizeboxLength`, `SizeboxWidth`, `StartTaper`, `EndTaper`,
 and `ModelGUID`. Values are SI: lengths are metres, masses are kilograms, and
 `MassDensity` is kilograms per cubic metre.
+
+The decoder states the texts `PartName`, `Part Number`, `Description`, and
+`Title` as the label, the part number, the description, and the title of the
+product definition, and a positive `PartMass` and a positive `MassDensity` in its
+mass record. Every other set property is a source attribute of the definition
+with the stored number or text. When a property set repeats a name, the first
+value is that of the field or the mass record, and each other value is an
+attribute.
 
 The `ModelGUID` value is a brace-enclosed GUID string. The record matrix
 follows the end of that string and a flag byte `1`. In a class `0x3de1004a`
@@ -350,8 +552,9 @@ the scene origin stores the identity matrix. A part turned by 30° about the
 scene Z axis stores the rows `(cos 30°, sin 30°, 0)` and `(-sin 30°, cos 30°, 0)`
 in the first two rows of `R`.
 
-`Shape Data` holds one matrix of the same form for each feature. It maps a
-point of the feature body to the part frame as `p · R + t`.
+`Shape Data` holds one matrix of the same form for each shape of a part. It
+maps a point of the kernel body of the shape to the part frame as `p · R + t`
+(§6.2).
 
 ## 6. Scene objects
 
@@ -378,8 +581,8 @@ An item has this form:
 | 12 | 2 | `kind` | Item kind. |
 | 14 | 2 | `count` | `1`. |
 | 16 | 8 | `reserved` | `0`. |
-| 24 | 8 | `data_offset` | Offset of the item data in the `Shape Data` payload. |
-| 32 | 4 | `size_tag` | `16`. |
+| 24 | 8 | `data_offset` | Offset of the item data in the payload that `size_tag` names. |
+| 32 | 4 | `size_tag` | `16` where the item data lie in `Shape Data`, `17` where they lie in `Public Access Data`. |
 | 36 | 4 | `data_size` | Byte count of the item data. |
 | 40 | 4 | `object_version` | The header `version`. |
 | 44 | 8 | `object_end` | The header `end`. |
@@ -398,6 +601,199 @@ The `end` of an assembly is the end of its assembly node, which is also the
 end of its last member. The `end` of a feature lies inside the child node of
 the pair of its part, or is the end of that child node.
 
+A shape and a part store two names. The first name and an item sequence, which
+directly follows it, come before the entry. The first name of an edge treatment
+is empty. The entry header starts at the byte 40 of the terminating item of that
+first sequence, so the last 16 bytes of the item are the first 16 bytes of the
+header, and only the `id` lies between the item and the entry name. The profile
+of a sweep comes before the sweep. It stores the name `2D Profile1` and one item
+sequence, and has no entry of its own.
+
+### 6.1 Legacy scene objects and placements
+
+Legacy scenes store an unframed `Public Access` tree opening with a `u16` tag
+`0xfffb` (version `0x14`) or `0xfffd` (version `0x11`). Each node stores its
+`u32` object identifier, a zero-terminated list of `u32` copy-path identifiers,
+a `has_children` word, and a `has_props` word; a branch node lists its `u32`
+child count, its recursive children, a counted list of class property blocks
+(`[16-byte GUID][u8 flag][u32 length][bytes]`), and a 17-byte (`0xfffb`) or
+16-byte (`0xfffd`) trailer. The children of the root node (`id = 0`) identify
+the active top-level parts of the scene; trailing bytes after the root node are
+stale records from an earlier save.
+
+Legacy `Shape Contents` streams open with a `u32` version word `0x88` (unframed,
+version `0x11`) or `0x9c` / `0x9d` (`0x10000`-framed, version `0x14`). Each
+object carries a first list of 24-byte items ending in `kind = 0`, followed by
+its `u32` identifier, a `<u8 length><ASCII>` name, a `u32` `0`, and a second
+list of 24-byte items ending in `kind = 0`. Each 24-byte item stores `u16 kind`,
+`u16 flags`, `u32` `1`, two `u32` header words, and a `u64` byte offset into
+`Shape Data`. For a part object, first-list item `kind = 0x0c` locates the part
+B-rep descriptor in `Shape Data` (a `(1, 1, offset)` triple pointing into
+`Brep Data` in version `0x14`, or an embedded `(1, 1, length)` SAT stream in
+version `0x11`), and second-list item `kind = 0x04` locates the placement
+parameter block in `Shape Data`.
+
+An item ends where the next item of its list starts. The offset of the
+terminating item is the end of the last item.
+
+The placement parameter block is a placement table (§6.2). Its lengths are
+metres in version `0x14` and centimetres in version `0x11`.
+
+A part object holds an item of kind `12`. Its shapes are the objects that come
+before it, after the preceding part, assembly, light, or camera. A light holds
+an item of kind `8`, a camera an item of kind `49`. The profile of a sweep comes
+before the sweep; it has an empty name and the identifier `0`. Zero bytes can
+stand between the last shape and the part. A shape whose first list is absent
+starts with its identifier directly after the second list of the object before
+it. It links the shape of another object and has no kernel record.
+
+### 6.2 Shapes of a part
+
+The item kinds of a shape, a profile, and a part are:
+
+| Kind | Object | Item data |
+|---|---|---|
+| 1 | Profile, edge treatment | Table 3: size box. |
+| 3 | Profile | Two `u32` words, then a profile curve. The second word is the ordinal of the curve. One item for each curve. |
+| 4 | All | A `u32`, then table 6: placement. |
+| 5 | All | A `u32`, then table 5: anchor. |
+| 12 | Part | Kernel record reference. |
+| 13 | Edge treatment | Table 17: edge treatment. |
+| 14 | Sweep | A topology block, then table 13: sweep definition. |
+| 20 | Shape, part | Table 19, then the placement matrix in a modern scene. |
+
+A **parameter table** holds the parameters of an item. All words are
+little-endian. A modern table has this header:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 4 | `marker` | `i32` `-4`. |
+| 4 | 4 | `length` | Byte count of the table after this field. |
+| 8 | 4 | `version` | Table version. |
+| 12 | 4 | `table` | Table number. |
+| 16 | 4 | `reserved` | `0`. |
+| 20 | 4 | `slot_count` | Count of the slots that follow. |
+
+A legacy table has the marker `-3`, or `-2` in version `0x11`, and no `length`
+field. A slot has this form:
+
+| Size | Field | Meaning |
+|---|---|---|
+| 4 | `lead` | A word that varies. |
+| 4 | `index` | Slot number. |
+| 4 | `elements` | Element count. |
+| 4 | `formula_count` | Count of the formulas that follow. |
+| variable | `formulas` | For each: the `u32` element, a `u32` that is not `0` where a text follows, and that text. |
+| 2 | `type` | `1` length, `2` angle, `4` number, each an f64; `0x100` and `0x200` an `i32`. The bit `0x8000` marks an array. |
+| 2 | `count` | Value count. |
+| 2 | `flags` | `0` where the values follow. `0x1000` where the slot has no value and no more bytes. |
+| variable | `values` | `count` values. |
+
+A formula text is a record name (§5) in a modern table, and a `u8` count with
+that many ASCII bytes in a legacy table. The stored value is the result of the
+formula. Lengths are metres and angles are radians. A placement or anchor slot
+without a value is `0`.
+
+**Anchor and placement.** In tables 5 and 6, slots `1` to `3` hold a
+translation, slots `4` to `6` an axis, and slot `7` a right-handed angle about
+that axis. A table is the map that turns by the angle about the axis through the
+origin and then moves by the translation. With `A` the anchor of a shape and `P`
+its placement, `P · A⁻¹` maps the frame of the shape to the frame of its part.
+Item 20 of a modern shape holds the same map: table 19 without a slot, four
+`u32` words, and sixteen f64 values in the form of the record matrix of §5. The
+placement of a profile maps the profile plane, `z = 0`, to the frame of its
+sweep.
+
+**Profile curve.** Table 4 holds arrays with one element for each point:
+
+| Slot | Meaning |
+|---|---|
+| 1, 2 | `x` and `y` of the point. |
+| 3 | Radius of a rounded corner. For a circle, `x` of a vector from the centre to a point of the circle. |
+| 4 | Not `0` for an arc. For a circle, `y` of that vector. |
+| 9 | Bulge of the edge that ends at the point: the height of the arc over the length of its chord. It is positive where the arc lies to the left of the chord, so the arc turns clockwise. |
+| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. |
+
+After the table come a `u32` edge count `n` and the edges. The curve has the
+points `0` to `n`; the arrays can hold more elements, which have no meaning. The
+second `u32` after the table is the kind of the first edge: `0` a line, `1` an
+arc, `3` a circle, `7` a rounded corner. In a legacy scene, each edge is the
+`u32` kind and a `u32` identifier.
+
+A circle has one edge. Its first point is the centre, and its radius is the
+length of the vector in slots `3` and `4`. The second point is the centre or the
+point of the circle at the end of the vector. A construction line has one edge
+and two points, and has no ends. An edge that ends where it starts is no curve.
+Where such an edge has a radius in slot `3`, an arc of that radius replaces the
+corner at the point, tangent to the lines on both sides. A chain of edges that
+does not close is a reference line and bounds no region.
+
+**Sweep definition.** The slots of table 13 that define a sweep are:
+
+| Slot | Meaning |
+|---|---|
+| 1 | `1` where the shape removes material. No value where it adds material. |
+| 37 | Angle of a revolved shape. The axis is the `y` axis of the profile plane. |
+| 55 | Length ahead of the profile plane, along its normal. |
+| 56 | Length behind the profile plane. |
+
+A shape with a value in slot `55` and none in slot `37` is an extrusion. A shape
+with a value in slot `37` and none in slot `55` is a revolution. Modern tables
+also hold `3` in slot `62`, `1` in slot `75`, and `2` in slot `78`.
+
+In a legacy scene, the topology block of item 14 starts with the `u32` words `1`
+and `1` and the `u32` offset of the kernel record of the shape in `Brep Data`.
+In a modern scene, the `end` of a shape is the end of its kernel record. The
+kernel record holds the solid of the sweep in the frame of the shape. A kernel
+body has one edge where consecutive profile edges lie on the same line or
+circle. An edge treatment has no kernel record; its `end` in a modern scene is
+the end of an empty node.
+
+**Edge treatment.** Table 17 holds `3` for a blend and `4` for a chamfer in slot
+`1`, and two sizes in slots `3` and `4`. The slot `1` can have no value.
+
+### 6.3 Feature history
+
+The decoder states an ordered body container for each part whose shapes read and
+have different identifiers, with one feature for each shape in stored order. It types a shape as an extruded
+or revolved profile only where all of these conditions hold:
+
+- Each slot of table 13 that has a value is in the table of §6.2 or is one of
+  the three constant slots with its constant.
+- The profile has at most 4096 edges.
+- A revolution is a full turn, its profile lies on one side of the axis, and no
+  arc of it is a half circle or more.
+- The kernel record holds one solid body. Each face of the body lies on a face
+  of the sweep with the same outward normal, and each face of the sweep holds a
+  face of the body. The vertices and the arcs of the two are the same.
+- The placement of the shape puts faces of the sweep on faces of the part
+  result, with opposite normals where the shape removes material. The planes
+  must have two directions, or one face must be curved.
+- The first shape of a part adds material. The one shape of a part has all of
+  the faces of the part result and no others.
+
+A closed curve inside an odd number of other closed curves bounds a hole. The
+first typed shape makes a new body. Each later typed shape joins its solid to
+the body or cuts it from the body. The decoder states the profile as a sketch
+that a sketch feature holds. A construction line and an open chain are
+construction curves of the sketch.
+
+The solid of a typed shape is a stored state of the design: the state after the
+first shape, or the tool body of a later shape. The current model is the state of
+a part of one shape, so the decoder states no other. It then retains the kernel
+record as a record that can hold other model content. It also retains the record
+where an attribute of the solid has an owner that a stored state cannot name, for
+example a loop or a surface, and charges
+`ironcad/metadata.attribute-unresolved`.
+
+Every other sweep is an extrusion or a revolution without operands. An edge
+treatment is a fillet or a chamfer without operands, or a native operation where
+slot `1` has no value, and states its sizes. A linked shape is a native
+operation. A kernel record without a typed shape is retained with
+`ironcad/body.feature-shape-retained`. The decoder does not read the shapes of a
+version `0x11` scene. A decode at geometry depth reads no shapes and does not
+charge the retained kernel records.
+
 ## 7. Given-up parts and strict floors
 
 The decoder gives up a part (CADIR §3.3) in these cases:
@@ -414,7 +810,7 @@ The decoder gives up a part (CADIR §3.3) in these cases:
 | `kernel-record` | The kernel bytes of an ACIS result record whose save stream does not frame. | `record.unreadable` |
 | `kernel-record` | The kernel bytes of an ACIS record whose header does not read, of a result record whose framed ACIS records or Parasolid transmit the decode does not read, or of a result record whose identities do not move into its record namespace. | `record.undecoded` |
 
-Container depth and inspect check stream extents and hash the accessible bytes directly. A joined copy is made for a fragmented stream whose contents the scene reader uses.
+Container depth and inspect check stream extents and hash the accessible bytes of a stream that they give up. A joined copy is made for a fragmented stream whose contents the scene reader uses.
 
 The digest is bounded by the declared stream length. A chain that reaches
 no available sector gives the empty digest. A session-wide resource refusal

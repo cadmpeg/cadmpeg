@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 
-use crate::StepCodec;
+use crate::test_support::exchange::decode_source;
 
 #[test]
 fn ap203_edition_one_generic_operator_restores_a_two_dimensional_replica() {
@@ -20,9 +18,7 @@ fn ap203_edition_one_generic_operator_restores_a_two_dimensional_replica() {
              #72=CARTESIAN_TRANSFORMATION_OPERATOR('','','',#71,#74,#75,1.);\n\
              #73=CURVE_REPLICA('',#54,#72);",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode AP203 edition 1 generic pcurve operator");
+    let decoded = decode_source(source);
     let pcurve = decoded
         .ir()
         .geometry

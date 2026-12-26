@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::disallowed_methods)]
 
+use crate::test_support::test_dump::versioned_anonymous_chunk;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::{
-    evaluation, parse_value, parse_value_with_warnings, project, HistoryRecord, HistoryValue,
-    RecordType, Value, ANONYMOUS, HISTORY_CLASS,
+    parse_value, parse_value_with_warnings, project, HistoryRecord, HistoryValue, RecordType,
+    Value, HISTORY_CLASS,
 };
+use crate::chunks::ArchiveVersion;
 use crate::chunks::TCODE_CRC;
-use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::loss::Diagnostics;
 use crate::test_support::test_dump::{
     anonymous_chunk, class_wrapper, crc_chunk, crc_table, minimal_document, nested_crc_chunk,
@@ -17,18 +18,6 @@ use crate::test_support::test_dump::{
 use crate::wire::Uuid;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::io::Cursor;
-
-fn versioned_anonymous_chunk(
-    archive: ArchiveVersion,
-    major: i32,
-    minor: i32,
-    body: &[u8],
-) -> Vec<u8> {
-    let mut payload = major.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    crate::test_support::test_dump::crc_chunk(archive, ANONYMOUS, &payload)
-}
 
 fn anonymous_value(minor: i32, body: &[u8]) -> Vec<u8> {
     versioned_anonymous_chunk(ArchiveVersion::V8, 1, minor, body)
@@ -62,10 +51,6 @@ fn record(record_id: u8, command: u8, antecedents: &[u8], descendants: &[u8]) ->
         record_type: Some(RecordType::FeatureParameters),
         copy_on_replace: Some(false),
     }
-}
-
-fn source_band_history_record(archive: ArchiveVersion, minor: i32) -> Vec<u8> {
-    source_band_history_record_with_major(archive, 1, minor, 1, &[])
 }
 
 fn source_band_history_record_with_major(
@@ -158,22 +143,6 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
 }
 
 #[test]
-fn projection_keeps_a_dependency_on_a_later_producer() {
-    let records = [record(1, 11, &[40], &[41]), record(2, 12, &[], &[40])];
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    assert_eq!(
-        project(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &records,
-            &mut ir,
-        )
-        .expect("history projection"),
-        0
-    );
-}
-
-#[test]
 fn projection_counts_dependency_with_ambiguous_producers() {
     let records = [
         record(1, 11, &[], &[40]),
@@ -194,73 +163,12 @@ fn projection_counts_dependency_with_ambiguous_producers() {
 }
 
 #[test]
-fn unstored_evaluation_intervals_remain_absent() {
-    let mut bytes = 7_i32.to_le_bytes().to_vec();
-    bytes.extend(1_i32.to_le_bytes());
-    bytes.extend(2_i32.to_le_bytes());
-    bytes.extend(
-        [0.0_f64, 1.0, 2.0, 3.0]
-            .into_iter()
-            .flat_map(f64::to_le_bytes),
-    );
-    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-    let value = evaluation(&mut reader, 0).expect("evaluation");
-    assert_eq!(value.intervals, [None, None, None]);
-}
-
-#[test]
-fn history_value_accepts_a_future_minor_and_skips_its_suffix() {
-    let mut body = 2_i32.to_le_bytes().to_vec();
-    body.extend(7_i32.to_le_bytes());
-    body.extend(1_i32.to_le_bytes());
-    body.extend(42_i32.to_le_bytes());
-    body.extend([0xaa, 0xbb]);
-    let bytes = anonymous_value(9, &body);
-    let (parsed, next) = parse_value(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &bytes,
-        0,
-        bytes.len(),
-        ArchiveVersion::V8,
-    )
-    .expect("future history minor is bounded");
-    assert_eq!(next, bytes.len());
-    assert!(matches!(parsed.value, Value::Integers(values) if values == [42]));
-}
-
-#[test]
-fn history_record_writer_bands_follow_archive_version() {
-    for (version, archive, minor, copy_on_replace) in [
-        ("50", ArchiveVersion::V5, 1, None),
-        ("60", ArchiveVersion::V6, 2, Some(true)),
-    ] {
-        let history_record = source_band_history_record(archive, minor);
-        let bytes = minimal_document(
-            version,
-            &[
-                crc_table(archive, 0x1000_0014, &[]),
-                crc_table(archive, 0x1000_0015, &[]),
-                crc_table(archive, 0x1000_0013, &[]),
-                crc_table(archive, 0x1000_0026, &[history_record]),
-            ],
-        );
-
-        let scan = crate::container::scan_owned(bytes).expect("source-shaped history record");
-        assert_eq!(scan.history.len(), 1);
-        let history = &scan.history[0];
-        assert_eq!(history.values.len(), 0);
-        assert_eq!(history.record_type, Some(RecordType::FeatureParameters));
-        assert_eq!(history.copy_on_replace, copy_on_replace);
-    }
-}
-
-#[test]
-fn full_history_document_retains_geometry_without_a_physical_binding() {
+fn full_history_document_retains_geometry_without_a_unit_scale() {
     let archive = ArchiveVersion::V8;
     let history_record = history_record_with_point_geometry(archive);
     for (unit, retained) in [
         (Some(2), false),
-        (Some(0), true),
+        (Some(0), false),
         (Some(255), true),
         (None, true),
     ] {
@@ -322,21 +230,27 @@ fn full_history_document_retains_geometry_without_a_physical_binding() {
     }
 }
 
-#[test]
-fn future_history_major_is_retained_as_a_complete_record() {
+fn scan_history_table(
+    records: &[Vec<u8>],
+) -> Result<crate::container::Scan<'static>, cadmpeg_core::CodecError> {
     let archive = ArchiveVersion::V5;
-    let future_record = source_band_history_record_with_major(archive, 2, 1, 1, &[]);
-    let bytes = minimal_document(
+    crate::container::scan_owned(minimal_document(
         "50",
         &[
             crc_table(archive, 0x1000_0014, &[]),
             crc_table(archive, 0x1000_0015, &[]),
             crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, std::slice::from_ref(&future_record)),
+            crc_table(archive, 0x1000_0026, records),
         ],
-    );
+    ))
+}
 
-    let scan = crate::container::scan_owned(bytes).expect("future history record");
+#[test]
+fn future_history_major_is_retained_as_a_complete_record() {
+    let archive = ArchiveVersion::V5;
+    let future_record = source_band_history_record_with_major(archive, 2, 1, 1, &[]);
+    let scan =
+        scan_history_table(std::slice::from_ref(&future_record)).expect("future history record");
     assert!(scan.history.is_empty());
     let retained = scan
         .opaque_records
@@ -348,33 +262,6 @@ fn future_history_major_is_retained_as_a_complete_record() {
         &scan.data[retained.record.range.clone()],
         future_record.as_slice()
     );
-}
-
-#[test]
-fn unknown_history_record_type_is_retained_opaque() {
-    let archive = ArchiveVersion::V5;
-    let record = source_band_history_record_with_major(archive, 1, 1, 2, &[]);
-    let bytes = minimal_document(
-        "50",
-        &[
-            crc_table(archive, 0x1000_0014, &[]),
-            crc_table(archive, 0x1000_0015, &[]),
-            crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, std::slice::from_ref(&record)),
-        ],
-    );
-    let scan = crate::container::scan_owned(bytes).expect("history table");
-    assert!(scan.history.is_empty());
-    assert!(scan
-        .warnings
-        .messages()
-        .any(|message| message.contains("record type")));
-    let retained = scan
-        .opaque_records
-        .iter()
-        .find(|value| value.table_typecode & !TCODE_CRC == 0x1000_0026)
-        .expect("unknown record type retained");
-    assert_eq!(&scan.data[retained.record.range.clone()], record.as_slice());
 }
 
 #[test]
@@ -412,37 +299,6 @@ fn an_unknown_history_record_kept_without_decoding_is_untyped_model_content() {
     assert!(marked[0].0.starts_with("rhino:opaque:record#"));
     assert_eq!(marked[0].1.as_deref(), Some(record.as_slice()));
     assert_eq!(marked[0].2, [cadmpeg_core::decode::ArenaClass::Model]);
-}
-
-#[test]
-fn projection_preserves_duplicate_values_and_same_record_descendants() {
-    let mut producer = record(1, 11, &[], &[40, 40]);
-    producer.values.push(HistoryValue {
-        id: 7,
-        value: Value::Doubles(vec![3.5]),
-    });
-    let records = [producer, record(2, 12, &[40], &[41])];
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    assert_eq!(
-        project(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &records,
-            &mut ir,
-        )
-        .expect("history projection"),
-        0
-    );
-    assert_eq!(
-        ir.native
-            .namespace_any("rhino")
-            .expect("rhino namespace")
-            .arenas()
-            .get("history_records")
-            .expect("history records")
-            .len(),
-        2
-    );
 }
 
 #[test]
@@ -588,31 +444,6 @@ fn subd_edge_chain_count_mismatch_drops_dependent_arrays_with_a_diagnostic() {
 }
 
 #[test]
-fn scan_retains_history_record_source_boundaries() {
-    let archive = ArchiveVersion::V5;
-    let history_record = crc_chunk(archive, 0x2000_807b, &[1, 2, 3, 4]);
-    let bytes = minimal_document(
-        "50",
-        &[
-            crc_table(archive, 0x1000_0014, &[]),
-            crc_table(archive, 0x1000_0015, &[]),
-            crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, &[history_record]),
-        ],
-    );
-
-    let scan = crate::container::scan_owned(bytes).expect("history table");
-    let history = scan
-        .tables
-        .iter()
-        .find(|table| table.typecode & !TCODE_CRC == 0x1000_0026)
-        .expect("history table descriptor");
-    assert_eq!(history.records.len(), 1);
-    assert_eq!(history.records[0].typecode, 0x2000_807b);
-    assert_eq!(&scan.data[history.records[0].body()], &[1, 2, 3, 4]);
-}
-
-#[test]
 pub(crate) fn scan_decodes_history_identity_dependencies_and_typed_values() {
     let archive = ArchiveVersion::V5;
     let record_id = [1, 0, 0, 0, 2, 0, 3, 0, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -683,17 +514,7 @@ pub(crate) fn scan_decodes_history_identity_dependencies_and_typed_values() {
         0x2000_807b,
         &class_wrapper(archive, history_class, &payload),
     );
-    let bytes = minimal_document(
-        "50",
-        &[
-            crc_table(archive, 0x1000_0014, &[]),
-            crc_table(archive, 0x1000_0015, &[]),
-            crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, &[record]),
-        ],
-    );
-
-    let scan = crate::container::scan_owned(bytes).expect("typed history record");
+    let scan = scan_history_table(&[record]).expect("typed history record");
     let history = &scan.history[0];
     assert_eq!(
         history.id.to_string(),

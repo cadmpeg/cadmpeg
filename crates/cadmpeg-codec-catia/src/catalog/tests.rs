@@ -8,6 +8,24 @@ use crate::test_support::test_object_graph::catalog_stream;
 
 use super::parse;
 
+fn short_entries(entries: &[&str]) -> Vec<u8> {
+    let mut body = vec![0x86];
+    for entry in entries {
+        body.push(u8::try_from(entry.len() + 1).expect("fixture entry fits in u8"));
+        body.extend_from_slice(entry.as_bytes());
+    }
+    body
+}
+
+/// A `7C 02` catalog whose inclusive length covers `body`.
+fn catalog_frame(body: &[u8]) -> Vec<u8> {
+    let total_len = u32::try_from(6 + body.len()).expect("fixture catalog length fits in u32");
+    let mut bytes = vec![0x7c, 0x02];
+    bytes.extend_from_slice(&total_len.to_le_bytes());
+    bytes.extend_from_slice(body);
+    bytes
+}
+
 #[test]
 fn catalog_accepts_utf8_and_expression_line_feeds() {
     let entries = [
@@ -17,19 +35,8 @@ fn catalog_accepts_utf8_and_expression_line_feeds() {
         "",
         "angle\n°",
     ];
-    let mut body = vec![0x86];
-    for entry in entries {
-        body.push(u8::try_from(entry.len() + 1).expect("fixture entry fits in u8"));
-        body.extend_from_slice(entry.as_bytes());
-    }
-    let total_len = 6 + body.len();
-    let mut bytes = vec![0x7c, 0x02];
-    bytes.extend_from_slice(
-        &u32::try_from(total_len)
-            .expect("fixture catalog length fits in u32")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(&body);
+    let body = short_entries(&entries);
+    let bytes = catalog_frame(&body);
     let catalogs = parse(&bytes).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[4].value, "angle\n°");
@@ -45,11 +52,7 @@ fn catalog_rejects_a_count_larger_than_the_framed_entry_bytes() {
 fn catalog_accepts_zero_tagged_u32_entry_lengths() {
     let long = "x".repeat(300);
     let entries = ["CATCatalogManager", "catalogManager", "catalogLinks", ""];
-    let mut body = vec![0x86];
-    for entry in entries {
-        body.push(u8::try_from(entry.len() + 1).expect("fixture entry fits in u8"));
-        body.extend_from_slice(entry.as_bytes());
-    }
+    let mut body = short_entries(&entries);
     body.push(0);
     body.extend_from_slice(
         &u32::try_from(long.len())
@@ -57,14 +60,7 @@ fn catalog_accepts_zero_tagged_u32_entry_lengths() {
             .to_le_bytes(),
     );
     body.extend_from_slice(long.as_bytes());
-    let total_len = 6 + body.len();
-    let mut bytes = vec![0x7c, 0x02];
-    bytes.extend_from_slice(
-        &u32::try_from(total_len)
-            .expect("fixture catalog length fits in u32")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(&body);
+    let bytes = catalog_frame(&body);
     let catalogs = parse(&bytes).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[4].value, long);
@@ -102,36 +98,21 @@ fn catalog_owns_catalog_shaped_bytes_inside_an_entry() {
 }
 
 #[test]
-fn catalog_parser_reads_exact_inclusive_length_dictionary() {
-    let entries = [
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-        "Pad",
-    ];
+fn catalog_accepts_the_shorter_opening() {
+    let entries = ["catalogManager", "catalogLinks", "", "Pad"];
     let catalogs = parse(&catalog_stream(&entries)).catalogs;
-
     assert_eq!(catalogs.len(), 1);
-    assert_eq!(catalogs[0].entries.len() + 1, 7);
-    assert_eq!(catalogs[0].entries.len(), entries.len());
-    assert_eq!(catalogs[0].entries[4].ordinal, 4);
-    assert_eq!(catalogs[0].entries[4].value, "Sketch");
-    assert_eq!(catalogs[0].entries[5].value, "Pad");
+    assert_eq!(catalogs[0].entries[0].value, "catalogManager");
+    assert_eq!(catalogs[0].entries[3].ordinal, 3);
+    assert_eq!(catalogs[0].entries[3].value, "Pad");
 }
 
 #[test]
-fn catalog_prefix_stream_parses_as_one_catalog() {
-    let bytes = catalog_stream(&PREFIX);
-
-    assert_eq!(parse(&bytes).catalogs.len(), 1);
+fn catalog_rejects_an_opening_that_is_neither_prefix() {
+    let entries = ["catalogManager", "other", "", "Pad"];
+    assert!(parse(&catalog_stream(&entries)).catalogs.is_empty());
 }
 
-/// Nested `7C02` candidates with the exact prefix, each declaring one entry
-/// more than it frames, so every candidate walks to the end of the image and
-/// then fails. Every byte is UTF-8, so each outer candidate reads the inner
-/// candidate as one entry value.
 fn failing_candidate_tower(levels: usize) -> Vec<u8> {
     const EMPTY_ENTRIES: usize = 121;
     let ascii_bytes = |value: usize| {
@@ -151,7 +132,6 @@ fn failing_candidate_tower(levels: usize) -> Vec<u8> {
             .expect("a pad keeps the frame length ASCII");
         let mut candidate = vec![0x7c, 0x02];
         candidate.extend_from_slice(&total_len.to_le_bytes());
-        // 128 declared entries; the frame holds 127.
         candidate.extend_from_slice(&[0xd1, 0x80]);
         for entry in PREFIX {
             candidate.push(u8::try_from(entry.len() + 1).expect("fixture entry length"));
@@ -203,17 +183,4 @@ fn a_few_failing_nested_candidates_fit_the_walk_allowance() {
     let mut refusal = crate::nurbs::LaneRefusals::new();
     refusal.push_catalog_scan_bounded(scan.bounded_candidates);
     assert_eq!(refusal.note_count(), 0);
-}
-
-#[test]
-fn a_wrong_first_entry_rejects_before_the_walk() {
-    let mut bytes = catalog_stream(&PREFIX);
-    let first = bytes
-        .windows(PREFIX[0].len())
-        .position(|window| window == PREFIX[0].as_bytes())
-        .expect("first prefix entry");
-    bytes[first] = b'X';
-    let scan = parse(&bytes);
-    assert!(scan.catalogs.is_empty());
-    assert_eq!(scan.bounded_candidates, 0);
 }

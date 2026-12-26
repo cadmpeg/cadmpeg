@@ -20,26 +20,20 @@ use crate::layout::{
     pm_dc_box_group_body as group_body_layout,
 };
 use crate::loss::InventorLossCode;
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
-/// The record type of a box frame.
 const FRAME_TYPE: [u8; 16] = [
     0x08, 0xdb, 0x93, 0xdc, 0xc1, 0x49, 0xf2, 0x6f, 0xf2, 0x29, 0xec, 0xb1, 0x80, 0x4d, 0x97, 0x84,
 ];
-/// The record type of the group of a box frame and its box entities.
 const GROUP_TYPE: [u8; 16] = [
     0x5f, 0x33, 0xec, 0x8f, 0x6c, 0x4f, 0xb6, 0xbe, 0x9f, 0xcc, 0x71, 0x96, 0x3a, 0xd1, 0xb9, 0xdf,
 ];
-/// The segment major version whose box member bodies are admitted.
 const VERSION: u8 = 19;
-/// The size of one stored reference.
 const REFERENCE_SIZE: usize = 4;
-/// The count of references that a box group stores.
 const GROUP_REFERENCES: usize =
     (group_body_layout::LEN - group_body_layout::REFERENCES) / REFERENCE_SIZE;
 
-/// A fixed-layout part of a record body. It checks that each field is read at
-/// the layout offset.
 struct Part {
     remaining: usize,
     name: &'static str,
@@ -53,7 +47,6 @@ impl Part {
         }
     }
 
-    /// Requires the cursor to sit at `offset` of the part.
     fn at(&self, cursor: &Cursor<'_>, offset: usize) -> Result<(), CodecError> {
         if self.remaining.checked_sub(cursor.remaining()) == Some(offset) {
             Ok(())
@@ -65,41 +58,32 @@ impl Part {
         }
     }
 
-    /// Requires the part to span `len` bytes.
     fn end(&self, cursor: &Cursor<'_>, len: usize) -> Result<(), CodecError> {
         self.at(cursor, len)
     }
 }
 
-/// Entity-flag bit that a box line carries.
 const BOX_LINE_FLAG: u32 = 0x8_0000;
 
-/// The references of an admitted box member record that carry a role.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BoxMember {
-    /// A box frame and its sketch reference.
-    Frame { sketch: PmDcReference },
-    /// A box group and its seven references.
+    Frame {
+        sketch: PmDcReference,
+    },
     Group {
         references: [PmDcReference; GROUP_REFERENCES],
     },
 }
 
-/// A role of a box member reference that the records do not satisfy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum BoxRole {
-    /// The frame sketch reference names the sketch that lists the frame.
     FrameSketch,
-    /// Group references 1 and 7 name one point of the sketch.
     GroupCorner,
-    /// Group reference 6 names an admitted box frame of the segment.
     GroupFrame,
-    /// Group references 2 to 5 name lines of the sketch with the box-line bit.
     GroupLines,
 }
 
 impl BoxRole {
-    /// The role assumption, as the loss text states it.
     fn assumption(self) -> &'static str {
         match self {
             Self::FrameSketch => {
@@ -116,19 +100,17 @@ impl BoxRole {
     }
 }
 
-/// Whether `type_id` names a box member record.
 pub(crate) fn is_box_member_type(type_id: [u8; 16]) -> bool {
     matches!(type_id, FRAME_TYPE | GROUP_TYPE)
 }
 
-/// Admits a box member record whose body matches its grammar to the last byte.
 pub(super) fn admit(
     type_id: [u8; 16],
     payload: View<'_>,
     version: u8,
 ) -> Result<BoxMember, CodecError> {
     if version != VERSION {
-        return Err(CodecError::malformed(format_args!(
+        return Err(CodecError::NotImplemented(format!(
             "Inventor PmDc box member has unsupported segment version {version}"
         )));
     }
@@ -145,8 +127,6 @@ pub(super) fn admit(
     Ok(member)
 }
 
-/// The body of a box frame: the owning sketch reference, width, height, corner
-/// position, a u32 value, a compact placement matrix, and a fixed tail.
 fn frame_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
     let fixed = Part::begin(cursor, "box frame");
     fixed.at(cursor, frame_fixed::SKETCH_REFERENCE)?;
@@ -192,7 +172,6 @@ fn frame_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
     Ok(BoxMember::Frame { sketch })
 }
 
-/// The body of a box group: a u32 value and seven references.
 fn group_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
     let body = Part::begin(cursor, "box group");
     body.at(cursor, group_body_layout::VALUE)?;
@@ -209,9 +188,6 @@ fn group_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
     Ok(BoxMember::Group { references })
 }
 
-/// Checks the role of every reference of the admitted box members against the
-/// sketches and entities of the inventory and records each mismatch on the
-/// member. A mismatch does not change admission.
 pub(super) fn check_roles(inventory: &mut SketchInventory) {
     let failures = {
         let entities = inventory
@@ -310,8 +286,6 @@ pub(super) fn check_roles(inventory: &mut SketchInventory) {
     }
 }
 
-/// The losses for box member records whose reference roles do not hold. One
-/// loss names each failed role assumption.
 pub(crate) fn role_losses(members: &[TextMember]) -> Vec<LossNote> {
     let mut counts = BTreeMap::new();
     for role in members.iter().flat_map(|member| &member.role_failures) {
@@ -328,7 +302,6 @@ pub(crate) fn role_losses(members: &[TextMember]) -> Vec<LossNote> {
         .collect()
 }
 
-/// The loss for box member records that stay native.
 pub(crate) fn member_loss(count: usize) -> LossNote {
     InventorLossCode::SketchBoxMemberNative.note(format!(
         "Retained {count} Inventor sketch box member record(s): the record stores no curve, the box points and lines that it names remain ordinary sketch entities, and no box outline enters a sketch profile.",

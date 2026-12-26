@@ -3,18 +3,16 @@
 //! item names and read back: the NIST MBE PMI STEP specimens in
 //! `corpus/nist-pmi/step`, and a synthetic geometric set.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::decode_source;
+use crate::test_support::exchange::written_with_losses;
+use crate::StepSchema;
 
 const SPECIMENS: [&str; 8] = [
     "nist_ctc_01_asme1_ap242-e1.stp",
@@ -27,28 +25,10 @@ const SPECIMENS: [&str; 8] = [
     "nist_ftc_10_asme1_ap242-e2.stp",
 ];
 
-fn read(bytes: Vec<u8>) -> CadIr {
-    StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode")
-        .ir()
-        .clone()
+fn read(bytes: impl AsRef<[u8]>) -> CadIr {
+    decode_source(bytes).ir().clone()
 }
 
-fn write(ir: &CadIr) -> (Vec<u8>, Vec<LossNote>) {
-    let mut output = Vec::new();
-    let report = write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
-    (output, report.losses)
-}
-
-/// The kind and value of each `name` attribute of a curve, surface or
-/// point, sorted.
 fn names(ir: &CadIr) -> Vec<(&'static str, &str)> {
     let mut names: Vec<(&'static str, &str)> = ir
         .model
@@ -72,8 +52,6 @@ fn names(ir: &CadIr) -> Vec<(&'static str, &str)> {
     names
 }
 
-/// The number of attributes that the one
-/// `attribute.source-record-not-written` loss of `losses` counts, or zero.
 fn unwritten(losses: &[LossNote]) -> usize {
     let counts: Vec<usize> = losses
         .iter()
@@ -89,7 +67,6 @@ fn unwritten(losses: &[LossNote]) -> usize {
     counts.first().copied().unwrap_or(0)
 }
 
-/// Whether `part` is a sub-multiset of the sorted `whole`.
 fn contained(part: &[(&str, &str)], whole: &[(&str, &str)]) -> bool {
     let mut rest = whole.to_vec();
     part.iter().all(
@@ -103,15 +80,12 @@ fn contained(part: &[(&str, &str)], whole: &[(&str, &str)]) -> bool {
     )
 }
 
-/// Each name a specimen states is either read back on a carrier of the same
-/// kind, or counted as not written; no name is read back that the source does
-/// not state.
 #[test]
 fn the_item_names_of_each_specimen_read_back() {
     let mut written = 0;
     for name in SPECIMENS {
         let source = super::nist_pmi_conformance::decode_specimen(name).ir();
-        let (bytes, losses) = write(source);
+        let (bytes, losses) = written_with_losses(source, StepSchema::Ap242Edition3);
         let reread = read(bytes);
         let stated = names(source);
         let read_back = names(&reread);
@@ -129,8 +103,6 @@ fn the_item_names_of_each_specimen_read_back() {
     assert!(written > 0);
 }
 
-/// A geometric set of a named point, line, plane and trimmed line, and an
-/// unnamed point.
 fn geometric_set() -> CadIr {
     decode_inline(
         "#1=APPLICATION_CONTEXT('names');\n\
@@ -164,9 +136,6 @@ fn geometric_set() -> CadIr {
     .clone()
 }
 
-/// A named point, curve, trimmed curve and surface of a geometric set are
-/// written with their names and read back, and an unnamed one stays
-/// unnamed. A named point leaves no unnamed copy in the file.
 #[test]
 fn the_names_of_a_geometric_set_read_back() {
     let source = geometric_set();
@@ -180,15 +149,13 @@ fn the_names_of_a_geometric_set_read_back() {
             ("surface", "reference plane"),
         ]
     );
-    let (bytes, losses) = write(&source);
+    let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
     assert_eq!(unwritten(&losses), 0, "{losses:?}");
-    let text = String::from_utf8(bytes.clone()).expect("UTF-8");
+    let text = bytes.clone();
     assert_eq!(text.matches("(1.,2.,3.)").count(), 1, "{text}");
     assert_eq!(names(&read(bytes)), stated);
 }
 
-/// Two `name` attributes of one carrier name no member and are both counted
-/// as not written.
 #[test]
 fn two_names_of_one_carrier_are_not_written() {
     let mut source = geometric_set();
@@ -202,7 +169,7 @@ fn two_names_of_one_carrier_are_not_written() {
     second.id = AttributeId::mint("synthetic:test:attribute#second").expect("identity");
     second.values = vec![Some(AttributeValue::String("other".to_owned()))];
     source.model.attributes.push(second);
-    let (bytes, losses) = write(&source);
+    let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
     assert_eq!(unwritten(&losses), 2, "{losses:?}");
     let reread = read(bytes);
     let stated = names(&source);
@@ -212,4 +179,39 @@ fn two_names_of_one_carrier_are_not_written() {
         !read_back.iter().any(|(_, name)| *name == "other"),
         "{read_back:?}"
     );
+}
+
+#[test]
+fn a_set_member_whose_curve_an_edge_owns_still_names_its_point() {
+    let ir = decode_inline(
+        "#10=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #15=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#10)) REPRESENTATION_CONTEXT('model','3D'));\n\
+         #20=SHAPE_REPRESENTATION('',(#30,#45),#15);\n\
+         #30=GEOMETRIC_SET('',(#31));\n\
+         #31=CARTESIAN_POINT('datum mark',(1.,2.,3.));\n\
+         #32=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #33=CARTESIAN_POINT('',(1.,0.,0.));\n\
+         #41=VERTEX_POINT('',#32);\n\
+         #42=VERTEX_POINT('',#33);\n\
+         #43=EDGE_CURVE('',#41,#42,#31,.T.);\n\
+         #44=CONNECTED_EDGE_SET('',(#43));\n\
+         #45=EDGE_BASED_WIREFRAME_MODEL('',(#44));\n",
+    )
+    .ir()
+    .clone();
+    assert!(
+        ir.geometry.edges.iter().any(|edge| edge
+            .curve()
+            .is_some_and(|curve| curve.as_str().ends_with("#31"))),
+        "{:?}",
+        ir.geometry.edges
+    );
+    let point = ir
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.id.as_str().ends_with("#31"))
+        .expect("the point of the set");
+    assert!(point.source_object.is_some());
+    assert_eq!(names(&ir), [("point", "datum mark")]);
 }

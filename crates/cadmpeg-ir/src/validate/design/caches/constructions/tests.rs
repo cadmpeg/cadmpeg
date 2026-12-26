@@ -23,10 +23,7 @@ use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{design_findings, document, id, parameter};
 
-/// The linear tolerance in force in these tests, exact in binary64.
 const LINEAR: f64 = 1.0 / 1024.0;
-
-const MISSES: &str = "misses its";
 
 fn construction<K: ConstructionKind>(
     inputs: Vec<ConstructionInput>,
@@ -113,7 +110,10 @@ fn offset_plane(distance: Dimension<Length>, resolved: PlaneValue) -> Constructi
 fn warnings(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.severity == Severity::Warning && finding.message.contains(MISSES))
+        .filter(|finding| {
+            finding.severity == Severity::Warning
+                && finding.rule.as_str() == "design.construction-misses-input"
+        })
         .map(|finding| finding.message)
         .collect()
 }
@@ -135,6 +135,37 @@ fn an_offset_plane_lies_at_its_distance_from_its_reference() {
     );
     let tilted = [0.0, 0.6, 0.8];
     assert_eq!(warnings(&offset(5.0, tilted)).len(), 1);
+}
+
+#[test]
+fn a_plane_perpendicular_to_a_line_has_its_normal_along_the_line() {
+    let perpendicular = |entity: PrincipalEntity, normal: [f64; 3]| {
+        datum(DatumElement::Plane(construction(
+            vec![input(
+                Subject::Whole,
+                Relation::Perpendicular,
+                Some(principal(entity)),
+                None,
+            )],
+            Some(plane_at(5.0, normal)),
+        )))
+    };
+    let (along, against) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]);
+    let (tilted, across) = ([0.0, 0.6, 0.8], [0.0, 1.0, 0.0]);
+    for normal in [along, against] {
+        assert!(warnings(&perpendicular(PrincipalEntity::ZAxis, normal)).is_empty());
+    }
+    for normal in [tilted, across] {
+        assert_eq!(
+            warnings(&perpendicular(PrincipalEntity::ZAxis, normal)).len(),
+            1
+        );
+    }
+    assert!(warnings(&perpendicular(PrincipalEntity::XyPlane, across)).is_empty());
+    assert_eq!(
+        warnings(&perpendicular(PrincipalEntity::XyPlane, along)).len(),
+        1
+    );
 }
 
 #[test]

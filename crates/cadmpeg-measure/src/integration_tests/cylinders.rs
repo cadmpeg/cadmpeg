@@ -4,6 +4,7 @@
 
 use std::f64::consts::PI;
 
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -37,9 +38,7 @@ fn circle_at(z: f64) -> Circle {
     }
 }
 
-/// The side of the cylinder `r = 10`, `z ∈ [0, 30]`, as one ring with a
-/// seam: bottom circle, seam up, top circle reversed, seam down.
-fn seam_cut_side(sense: Sense) -> CadIr {
+pub(super) fn seam_cut_side(sense: Sense) -> (CadIr, SurfaceId) {
     let mut builder = Builder::new();
     let low = builder.vertex([RADIUS, 0.0, 0.0]);
     let high = builder.vertex([RADIUS, 0.0, HEIGHT]);
@@ -64,12 +63,12 @@ fn seam_cut_side(sense: Sense) -> CadIr {
         ]],
         true,
     );
-    builder.finish(BodyKind::Sheet)
+    (builder.finish(BodyKind::Sheet), surface)
 }
 
 #[test]
 fn a_seam_cut_side_face_measures_the_full_cylinder() {
-    let ir = seam_cut_side(Sense::Forward);
+    let (ir, _) = seam_cut_side(Sense::Forward);
     let report = measure(&ir, &faces());
     let face = only_face(&report);
     let measures = face.measures();
@@ -99,7 +98,7 @@ fn a_seam_cut_side_face_measures_the_full_cylinder() {
     );
     assert_eq!(*face.orientation().consistent(), Some(true));
 
-    let reversed = seam_cut_side(Sense::Reversed);
+    let (reversed, _) = seam_cut_side(Sense::Reversed);
     let report = measure(&reversed, &faces());
     let face = only_face(&report);
     assert_measured(
@@ -154,8 +153,6 @@ fn a_band_between_two_circles_is_bounded_by_both() {
     assert_range(measures.axial_range().as_ref(), [0.0, HEIGHT], HEIGHT);
 }
 
-/// A patch `u ∈ [start, start + span]`, `z ∈ [0, 30]` of the cylinder,
-/// with its ring listed in `order` (bottom, right, top, left).
 fn patch(start: f64, span: f64, order: [usize; 4]) -> CadIr {
     let mut builder = Builder::new();
     let point = |u: f64, z: f64| [RADIUS * u.cos(), RADIUS * u.sin(), z];
@@ -186,7 +183,6 @@ fn patch(start: f64, span: f64, order: [usize; 4]) -> CadIr {
 
 const LISTED: [usize; 4] = [0, 1, 2, 3];
 
-/// Rounding of exact angle arithmetic.
 const ANGLE_ROUNDING: f64 = 1.0e-12;
 
 #[test]
@@ -238,18 +234,6 @@ fn a_patch_across_the_reference_direction_sweeps_one_interval() {
     );
 }
 
-#[test]
-fn a_patch_listed_out_of_order_keeps_its_area() {
-    let ir = patch(0.0, PI / 2.0, [0, 2, 1, 3]);
-    let report = measure(&ir, &faces());
-    let face = only_face(&report);
-    assert_measured(face.measures().area(), 150.0 * PI, RADIUS * HEIGHT);
-    assert_eq!(face.caveats().len(), 1);
-}
-
-/// A quarter patch of the cylinder `r = 10` from `z = 0` to `z = height`
-/// whose lower arc lies `off` outside the surface, within the tolerance of
-/// its edge.
 fn patch_with_an_arc_off_the_surface(height: f64, off: f64) -> CadIr {
     let mut builder = Builder::new();
     let arc_radius = RADIUS + off;

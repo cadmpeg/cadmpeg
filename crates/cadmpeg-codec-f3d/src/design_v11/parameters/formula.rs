@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::ops::Range;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::parameter_expression_matches;
@@ -18,7 +19,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 
 use crate::design::parameters::lex::{function, lex, Kind};
 use crate::design::parameters::{design_angle_unit, design_length_unit};
-use crate::ids::native_stream;
+use cadmpeg_f3d_native::ids::native_stream;
 
 // resource-cap: MAX_LEXEMES = N
 const MAX_LEXEMES: usize = 4096;
@@ -87,51 +88,44 @@ impl<'a> Vocabulary<'a> {
         parameter: &DesignParameter,
         dependencies: &[ParameterId],
     ) -> Expression {
-        let mut placed = HashSet::new();
-        let tokens = tokens(text, |word| {
-            let id = self.resolve(parameter, word)?;
-            placed.insert(id);
-            Some(id)
-        });
-        let mut unplaced = dependencies
+        let mut named = HashSet::new();
+        let placed = lex(text)
+            .filter(|(_, _, kind)| *kind == Kind::Name)
+            .filter_map(|(at, word, _)| {
+                let id = self.resolve(parameter, word)?;
+                named.insert(id);
+                Some((at..at + word.len(), reference(id)))
+            })
+            .collect::<Vec<_>>();
+        let unplaced = dependencies
             .iter()
-            .filter(|id| self.records.contains_key(*id) && placed.insert(*id))
+            .filter(|id| self.records.contains_key(*id) && !named.contains(*id))
             .map(reference)
             .collect::<Vec<_>>();
         if unplaced.is_empty() {
-            if let Some(node) = self.neutral(text, parameter, &tokens) {
+            if let Some(node) = self.neutral(text, parameter, &placed) {
                 return Expression::Neutral(Neutral(node));
             }
         }
-        let tokens = if let [ExpressionToken::Reference(target)] = tokens.as_slice() {
-            unplaced.push(target.clone());
-            vec![ExpressionToken::Text(text.to_owned())]
-        } else {
-            tokens
-        };
-        Expression::Source {
-            dialect: ExpressionDialect::Fusion,
-            tokens,
-            unplaced,
-        }
+        Expression::source(ExpressionDialect::Fusion, text, placed, unplaced)
     }
 
     fn neutral(
         &self,
         text: &str,
         parameter: &DesignParameter,
-        tokens: &[ExpressionToken<ParameterRef>],
+        placed: &[(Range<usize>, ParameterRef)],
     ) -> Option<Node<ParameterRef>> {
         let kind = parameter.kind.as_ref()?;
-        if tokens.len() > MAX_LEXEMES || lex(text).take(MAX_LEXEMES + 1).count() > MAX_LEXEMES {
+        if lex(text).take(MAX_LEXEMES + 1).count() > MAX_LEXEMES {
             return None;
         }
-        if let [ExpressionToken::Text(_)] = tokens {
+        if placed.is_empty() {
             if let Some(node) = super::literal(text, Some(kind)) {
                 return Some(node);
             }
         }
-        let node = arithmetic(tokens)?;
+        let node = arithmetic(text, placed)?;
         parameter_expression_matches(&node, kind, &|reference| {
             let RefTarget::Parameter(id) = &reference.target else {
                 return None;
@@ -140,30 +134,6 @@ impl<'a> Vocabulary<'a> {
         })
         .then_some(node)
     }
-}
-
-fn tokens<'a>(
-    text: &str,
-    mut resolve: impl FnMut(&str) -> Option<&'a ParameterId>,
-) -> Vec<ExpressionToken<ParameterRef>> {
-    let mut tokens = Vec::new();
-    let mut start = 0;
-    for (at, word, kind) in lex(text) {
-        if kind != Kind::Name {
-            continue;
-        }
-        if let Some(id) = resolve(word) {
-            if at > start {
-                tokens.push(ExpressionToken::Text(text[start..at].to_owned()));
-            }
-            tokens.push(ExpressionToken::Reference(reference(id)));
-            start = at + word.len();
-        }
-    }
-    if start < text.len() {
-        tokens.push(ExpressionToken::Text(text[start..].to_owned()));
-    }
-    tokens
 }
 
 enum Paren {
@@ -175,105 +145,98 @@ enum Paren {
     },
 }
 
-fn arithmetic(tokens: &[ExpressionToken<ParameterRef>]) -> Option<Node<ParameterRef>> {
+fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<Node<ParameterRef>> {
     let mut text = String::new();
-    let mut refs = Vec::new();
+    let mut names = placed.iter().enumerate().peekable();
     let mut stack = Vec::new();
     let mut operand = false;
-    for token in tokens {
-        let part = match token {
-            ExpressionToken::Reference(reference) => {
-                if operand {
-                    text.push('*');
-                }
-                write!(text, "${}", refs.len()).ok()?;
-                refs.push(reference.clone());
+    let mut input = lex(source).peekable();
+    while let Some((at, word, kind)) = input.next() {
+        if operand && (matches!(kind, Kind::Number | Kind::Word | Kind::Name) || word == "(") {
+            text.push('*');
+        }
+        match (kind, word) {
+            (Kind::Name, _) => {
+                let (index, _) = names.next_if(|(_, (range, _))| range.start == at)?;
+                write!(text, "${index}").ok()?;
                 operand = true;
-                continue;
             }
-            ExpressionToken::Text(part) => part,
-        };
-        let mut input = lex(part).peekable();
-        while let Some((_, word, kind)) = input.next() {
-            if operand && (matches!(kind, Kind::Number | Kind::Word) || word == "(") {
-                text.push('*');
+            (Kind::Number, _) => {
+                if word.contains(',') && matches!(stack.last(), Some(Paren::Call { .. })) {
+                    return None;
+                }
+                let number = word.replace(',', ".").parse::<f64>().ok()?;
+                text.push_str(&format_number(number).ok()?);
+                if let Some((_, unit, Kind::Word)) = input.peek().copied() {
+                    if design_length_unit(unit) || design_angle_unit(unit) {
+                        write!(text, "[{unit}]").ok()?;
+                        input.next();
+                    }
+                }
+                operand = true;
             }
-            match (kind, word) {
-                (Kind::Number, _) => {
-                    if word.contains(',') && matches!(stack.last(), Some(Paren::Call { .. })) {
-                        return None;
-                    }
-                    let number = word.replace(',', ".").parse::<f64>().ok()?;
-                    text.push_str(&format_number(number).ok()?);
-                    if let Some((_, unit, Kind::Word)) = input.peek().copied() {
-                        if design_length_unit(unit) || design_angle_unit(unit) {
-                            write!(text, "[{unit}]").ok()?;
-                            input.next();
-                        }
-                    }
-                    operand = true;
-                }
-                (Kind::Word, "PI" | "pi") => {
-                    text.push_str("pi");
-                    operand = true;
-                }
-                (Kind::Word, _) => {
-                    let function = function(word)?;
-                    if input.next()?.1 != "(" {
-                        return None;
-                    }
-                    stack.push(Paren::Call {
-                        function,
-                        offset: text.len(),
-                        multiple: false,
-                    });
-                    text.push_str(word);
-                    text.push('(');
-                    operand = false;
-                }
-                (Kind::Mark, "(") => {
-                    stack.push(Paren::Group);
-                    text.push('(');
-                    operand = false;
-                }
-                (Kind::Mark, ")") if operand => {
-                    if let Paren::Call {
-                        function: Function::Min | Function::Max,
-                        offset,
-                        multiple: false,
-                    } = stack.pop()?
-                    {
-                        // Fusion's one-argument min and max are identities.
-                        text.replace_range(offset..offset + 3, "   ");
-                    }
-                    text.push(')');
-                }
-                (Kind::Mark, ",") if operand => {
-                    let Paren::Call {
-                        function: Function::Min | Function::Max,
-                        multiple,
-                        ..
-                    } = stack.last_mut()?
-                    else {
-                        return None;
-                    };
-                    *multiple = true;
-                    text.push(',');
-                    operand = false;
-                }
-                (Kind::Mark, "+") if !operand => {}
-                (Kind::Mark, "+" | "-" | "/" | "*" | "^") => {
-                    text.push_str(word);
-                    operand = false;
-                }
-                _ => return None,
+            (Kind::Word, "PI" | "pi") => {
+                text.push_str("pi");
+                operand = true;
             }
+            (Kind::Word, _) => {
+                let function = function(word)?;
+                if input.next()?.1 != "(" {
+                    return None;
+                }
+                stack.push(Paren::Call {
+                    function,
+                    offset: text.len(),
+                    multiple: false,
+                });
+                text.push_str(word);
+                text.push('(');
+                operand = false;
+            }
+            (Kind::Mark, "(") => {
+                stack.push(Paren::Group);
+                text.push('(');
+                operand = false;
+            }
+            (Kind::Mark, ")") if operand => {
+                if let Paren::Call {
+                    function: Function::Min | Function::Max,
+                    offset,
+                    multiple: false,
+                } = stack.pop()?
+                {
+                    text.replace_range(offset..offset + 3, "   ");
+                }
+                text.push(')');
+            }
+            (Kind::Mark, ",") if operand => {
+                let Paren::Call {
+                    function: Function::Min | Function::Max,
+                    multiple,
+                    ..
+                } = stack.last_mut()?
+                else {
+                    return None;
+                };
+                *multiple = true;
+                text.push(',');
+                operand = false;
+            }
+            (Kind::Mark, "+") if !operand => {}
+            (Kind::Mark, "+" | "-" | "/" | "*" | "^") => {
+                text.push_str(word);
+                operand = false;
+            }
+            _ => return None,
         }
     }
-    parse(&text, &refs, &[]).ok()
+    let references = placed
+        .iter()
+        .map(|(_, reference)| reference.clone())
+        .collect::<Vec<_>>();
+    parse(&text, &references, &[]).ok()
 }
 
-/// Parameter records and configuration cells use the same Fusion grammar.
 pub(crate) fn print<'a>(
     expression: &Expression,
     name: &impl Fn(&ParameterId) -> Option<&'a str>,

@@ -24,12 +24,6 @@
     "geometry": {
       "bodies": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.0,
-            "g": 0.0,
-            "r": 1.0
-          },
           "id": "iges:model:body#D11",
           "kind": "sheet",
           "visible": true
@@ -40,12 +34,6 @@
       "edges": [],
       "faces": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.6,
-            "g": 0.4,
-            "r": 0.2
-          },
           "id": "iges:model:face#D11:D9",
           "loops": {
             "inner": [],

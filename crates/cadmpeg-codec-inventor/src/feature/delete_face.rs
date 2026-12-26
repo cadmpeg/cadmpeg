@@ -18,9 +18,7 @@ pub(super) const CLASS_BYTES: [u8; 16] = [
 pub(crate) const CLASS_ID: ClassId =
     ClassId(cadmpeg_ir::native::bytes::NativeBytes::new(CLASS_BYTES));
 
-/// Record type of a surface-body wrapper.
 const WRAPPER_TYPE_ID: &str = "474d8790d011f8d10008cabc0663dc09";
-/// Record type of a face-selection item, the member type of a face collection.
 const FACE_ITEM_TYPE_ID: &str = "ccb59f50d1114f6b0008a1ba32a3dc09";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,8 +63,6 @@ pub(crate) fn admission(source: &PmDcFeature) -> Result<(), NativeReason> {
     Err(NativeReason::Controls)
 }
 
-/// The reason that a four-slot `DeleteFace` record stays native. The first
-/// slot that differs from its stored form is named.
 pub(crate) fn refusal<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -125,8 +121,6 @@ pub(crate) fn refusal<'a>(
     }
 }
 
-/// One loss for each `DeleteFace` record that the projected history retains
-/// as a native feature. A record that no model feature places has no loss.
 pub(crate) fn native_losses(
     inventory: &FeatureInventory,
     nodes: super::node::Nodes<'_>,

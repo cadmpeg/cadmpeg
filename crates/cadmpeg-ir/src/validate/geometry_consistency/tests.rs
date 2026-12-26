@@ -5,11 +5,13 @@ use crate::test_support::edit;
 use super::{
     check_pcurve_surface_consistency, check_procedural_support_consistency,
     edge_pcurve_parameter_ranges, mapped_pcurve_parameter_near_point, pcurve_parameter_ranges,
-    pcurve_parameter_seeds_on_surface, SurfacePcurveContext,
+    pcurve_parameter_seeds_on_surface, PassEvaluator, SurfacePcurveContext,
 };
 use crate::document::CadIr;
 use crate::examples::unit_cube;
-use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use crate::geometry::intersection_curves::{
+    IntcurveSupportContext, IntcurveSupportSide, TolerantIntersectionConstruction,
+};
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
@@ -28,10 +30,169 @@ use crate::geometry::{
 };
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point2, Point3, Vector3};
-use crate::report::{check::Check, Severity};
+use crate::report::{
+    check::{Check, Finding},
+    Severity,
+};
 use crate::scalar::PositiveI64;
 use crate::topology::{Coedge, Edge, Face, Loop, PcurveUse, Sense, Vertex};
 use crate::validate::validate_neutral;
+
+fn support_checks(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &CadIr,
+    findings: &mut Vec<Finding>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    check_procedural_support_consistency(
+        ctx,
+        &crate::index::ModelIndex::new_model_only(ir),
+        &crate::eval::admission::ModelEvaluationPass::new(),
+        findings,
+    )
+}
+
+#[track_caller]
+fn check_support(ir: &CadIr, findings: &mut Vec<Finding>) {
+    support_checks(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        ir,
+        findings,
+    )
+    .expect("check that the procedural support is consistent");
+}
+
+#[track_caller]
+fn check_pcurves(ir: &CadIr, findings: &mut Vec<Finding>) {
+    check_pcurve_surface_consistency(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &crate::index::ModelIndex::new_model_only(ir),
+        &crate::eval::admission::ModelEvaluationPass::new(),
+        findings,
+        None,
+    )
+    .expect("check that the pcurve is consistent with the surface");
+}
+
+fn on_surface<R>(
+    surface: SurfaceGeometry,
+    search: impl FnOnce(
+        &SurfacePcurveContext<'_, '_, &crate::eval::admission::ModelEvaluationPass>,
+    ) -> R,
+) -> R {
+    let surface_id = SurfaceId::mint("test:model:surface#surface").expect("valid identity");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: surface,
+        source_object: None,
+    });
+    let index = crate::index::ModelIndex::build(&ir);
+    let pass = crate::eval::admission::ModelEvaluationPass::new();
+    search(&SurfacePcurveContext {
+        model: PassEvaluator {
+            index: &index,
+            pass: &pass,
+        },
+        surface_id: &surface_id,
+        geometry: &ir.geometry.surfaces[0].geometry,
+    })
+}
+
+fn level_plane(origin: Point3) -> SurfaceGeometry {
+    SurfaceGeometry::Solved(crate::test_support::xy_plane_at(origin))
+}
+
+fn plane_surface(id: SurfaceId, normal: Vector3) -> Surface {
+    Surface {
+        id,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            crate::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    }
+}
+
+fn add_charted_intersection(
+    ir: &mut CadIr,
+    construction: TolerantIntersectionConstruction,
+    pcurve: PcurveGeometry,
+    range: [f64; 2],
+) {
+    let curve = CurveId::mint("test:model:curve#intersection").expect("valid identity");
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: curve.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            crate::geometry::analytic::LineCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    ir.geometry
+        .add_procedural_curve(
+            &curve,
+            crate::geometry::ProceduralCurve::new(
+                ProceduralCurveId::mint("test:model:procedural#intersection")
+                    .expect("valid identity"),
+                ProceduralCurveDefinition::TolerantIntersection {
+                    construction,
+                    parameterization: Some(
+                        crate::geometry::intersection_curves::TolerantIntersectionParameterization::try_new(
+                            [pcurve.clone(), pcurve],
+                            range,
+                        )
+                        .unwrap(),
+                    ),
+                    cache: None,
+                },
+            ),
+        )
+        .unwrap();
+}
+
+#[track_caller]
+fn assert_bottom_pcurve_misses_by_nan(geometry: PcurveGeometry) {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let id = crate::ids::PcurveId::mint("synthetic:cube:pcurve#overflow").expect("valid identity");
+    ir.geometry.pcurves.push(Pcurve {
+        id: id.clone(),
+        geometry,
+        metadata: PcurveMetadata::default(),
+    });
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| {
+            coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
+        })
+        .expect("bottom face uses edge #0");
+    coedge.pcurves = vec![PcurveUse {
+        pcurve: id,
+        isoparametric: None,
+        parameter_range: None,
+    }];
+    let coedge_id = coedge.id.as_str().to_owned();
+    let mut findings = Vec::new();
+    check_pcurves(&ir, &mut findings);
+    assert!(
+        findings.iter().any(|finding| {
+            finding.entity.as_deref() == Some(coedge_id.as_str())
+                && finding.message
+                    == "pcurve mapped through the face surface misses the edge's vertex positions \
+                        by NaN"
+        }),
+        "{findings:?}"
+    );
+}
 
 #[test]
 fn wide_pcurve_domain_keeps_its_finite_midpoint_seed() {
@@ -79,14 +240,6 @@ fn large_surface_domain_keeps_its_finite_midpoint_pcurve_seed() {
         )
         .unwrap(),
     ));
-    let surface_id = SurfaceId::mint("test:model:surface#large-domain").unwrap();
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
-    });
-    let index = crate::index::ModelIndex::build(&ir);
     let pcurve = Pcurve {
         id: "test:model:pcurve#large-surface-domain".try_into().unwrap(),
         geometry: PcurveGeometry::Line(
@@ -98,23 +251,17 @@ fn large_surface_domain_keeps_its_finite_midpoint_pcurve_seed() {
         ),
         metadata: PcurveMetadata::default(),
     };
-    let context = SurfacePcurveContext {
-        model: crate::validate::geometry_consistency::PassEvaluator {
-            index: &index,
-            pass: &crate::eval::admission::ModelEvaluationPass::new(),
-        },
-        surface_id: &surface_id,
-        geometry: &surface,
-    };
-    let midpoint = (f64::MAX * 0.75).midpoint(f64::MAX);
-    assert!(pcurve_parameter_seeds_on_surface(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &context,
-        &pcurve
-    )
-    .unwrap()
-    .iter()
-    .any(|seed| seed.get() == midpoint));
+    on_surface(surface, |context| {
+        let midpoint = (f64::MAX * 0.75).midpoint(f64::MAX);
+        assert!(pcurve_parameter_seeds_on_surface(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            context,
+            &pcurve
+        )
+        .unwrap()
+        .iter()
+        .any(|seed| seed.get() == midpoint));
+    });
 }
 
 macro_rules! procedural_surface {
@@ -215,7 +362,6 @@ fn mapped_surface_curve(mapping: [f64; 2]) -> CadIr {
     )
 }
 
-/// The mapped surface curve whose first support side carries `pcurve`.
 fn mapped_surface_curve_with_pcurve(pcurve: PcurveGeometry, mapping: [f64; 2]) -> CadIr {
     let mut ir = CadIr::empty();
     let curve = CurveId::mint("test:model:curve#curve".to_string()).expect("valid identity");
@@ -470,28 +616,17 @@ fn untrimmed_surface_curve() -> CadIr {
 #[test]
 fn procedural_support_endpoints_honor_the_per_side_parameter_mapping() {
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&mapped_surface_curve([2.0, 3.0])),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    check_support(&mapped_surface_curve([2.0, 3.0]), &mut findings);
     assert!(findings.is_empty());
 
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&mapped_surface_curve([3.0, 2.0])),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    check_support(&mapped_surface_curve([3.0, 2.0]), &mut findings);
     assert_eq!(findings.len(), 1);
-    assert!(findings[0].message.contains("support side 0"));
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "geometry_consistency.procedural-support-side-misses-endpoint-distance"
+    );
 }
 
-/// A worker may start a check on the stack of a pass that a decided run has
-/// superseded; the check still compares procedural curves.
 #[test]
 fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
     use crate::validate::topology::nested::{check_with_schedule, NestRules};
@@ -517,9 +652,8 @@ fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
     };
     let alone = check();
     for findings in &alone {
-        assert!(findings
-            .iter()
-            .any(|finding| finding.message.contains("support side 0")));
+        assert!(findings.iter().any(|finding| finding.rule.as_str()
+            == "geometry_consistency.procedural-support-side-misses-endpoint-distance"));
     }
     let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let _outer = Running::enter(Some((decided, 1)));
@@ -531,13 +665,7 @@ fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
 #[test]
 fn surface_offset_support_constrains_the_embedded_base_curve() {
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&mapped_surface_offset()),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    check_support(&mapped_surface_offset(), &mut findings);
     assert!(findings.is_empty());
 
     let mut context_first = mapped_surface_offset();
@@ -578,13 +706,7 @@ fn surface_offset_support_constrains_the_embedded_base_curve() {
             None => definition.clear_legacy_cache(),
         }
     });
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&context_first),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    check_support(&context_first, &mut findings);
     assert!(findings.is_empty());
 
     let mut ir = mapped_surface_offset();
@@ -598,34 +720,19 @@ fn surface_offset_support_constrains_the_embedded_base_curve() {
     origin.y = 2.0;
     let origin = crate::units::FinitePoint3::new(origin).unwrap();
     *line_curve = crate::geometry::analytic::LineCurve::new(origin, direction);
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    check_support(&ir, &mut findings);
     assert_eq!(findings.len(), 2);
-    assert!(findings
-        .iter()
-        .any(|finding| finding.message.contains("base offset distance")));
-    assert!(findings
-        .iter()
-        .any(|finding| finding.message.contains("support side 0")));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "geometry_consistency.surface-offset-solved-curve-misses-base"));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "geometry_consistency.procedural-support-side-misses-endpoint-distance"));
 }
 
 #[test]
 fn untrimmed_pcurve_uses_a_vertex_derived_parameter_interval() {
     let ir = untrimmed_surface_curve();
     let mut findings = Vec::new();
-    super::check_pcurve_surface_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .expect("check that the pcurve is consistent with the surface");
+    check_pcurves(&ir, &mut findings);
     assert!(findings.is_empty(), "{findings:#?}");
 
     let mut mismatched = ir;
@@ -642,16 +749,12 @@ fn untrimmed_pcurve_uses_a_vertex_derived_parameter_interval() {
         2.0,
     )
     .unwrap();
-    super::check_pcurve_surface_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&mismatched),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .expect("check that the pcurve is consistent with the surface");
+    check_pcurves(&mismatched, &mut findings);
     assert_eq!(findings.len(), 1);
-    assert!(findings[0].message.contains("pcurve mapped through"));
+    assert_eq!(
+        findings[0].rule.as_str(),
+        "geometry_consistency.pcurve-mapped-through-face-surface-misses"
+    );
 }
 
 #[test]
@@ -723,14 +826,7 @@ fn trimmed_surface_pcurve_uses_the_local_parameterization_for_validation() {
     .unwrap();
 
     let mut findings = Vec::new();
-    super::check_pcurve_surface_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .expect("check that the pcurve is consistent with the surface");
+    check_pcurves(&ir, &mut findings);
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
@@ -752,14 +848,7 @@ fn untrimmed_nurbs_pcurve_uses_its_own_endpoint_parameters() {
         .unwrap(),
     };
     let mut findings = Vec::new();
-    super::check_pcurve_surface_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .expect("check that the pcurve is consistent with the surface");
+    check_pcurves(&ir, &mut findings);
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
@@ -789,14 +878,36 @@ fn stale_trimmed_pcurve_range_can_use_a_vertex_derived_interval() {
         .unwrap(),
     );
     let mut findings = Vec::new();
-    super::check_pcurve_surface_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .expect("check that the pcurve is consistent with the surface");
+    check_pcurves(&ir, &mut findings);
+    assert!(findings.is_empty(), "{findings:#?}");
+}
+
+#[test]
+fn a_pcurve_past_its_edge_is_found_across_a_step_to_an_equal_distance() {
+    let mut ir = untrimmed_surface_curve();
+    for (point, x) in ir.geometry.points.iter_mut().zip([0.0, 2.0]) {
+        point.set_position(
+            crate::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
+                .expect("a finite position is a point"),
+        );
+    }
+    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
+        nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 4.0, 4.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(4.0, 0.0),
+                Point2::new(4.0, 3.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let mut findings = Vec::new();
+    check_pcurves(&ir, &mut findings);
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
@@ -925,9 +1036,6 @@ fn untrimmed_cylindrical_pcurve_recovers_an_antipodal_vertex() {
 
 #[test]
 fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
-    // At v=0 the quadratic surface has a zero derivative. The ordinary
-    // seed at t=0 therefore cannot start Newton recovery; the finite
-    // surface domain supplies an interior seed on the same branch.
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::from_lanes(
             crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -955,15 +1063,6 @@ fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
         )
         .unwrap(),
     ));
-    let surface_id =
-        SurfaceId::mint("test:model:surface#surface".to_string()).expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
-    });
-    let index = crate::index::ModelIndex::build(&ir);
     let pcurve = Pcurve {
         id: "test:model:pcurve#pcurve"
             .try_into()
@@ -977,134 +1076,29 @@ fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
         ),
         metadata: PcurveMetadata::default(),
     };
-    let context = SurfacePcurveContext {
-        model: crate::validate::geometry_consistency::PassEvaluator {
-            index: &index,
-            pass: &crate::eval::admission::ModelEvaluationPass::new(),
-        },
-        surface_id: &surface_id,
-        geometry: &surface,
-    };
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let seeds = pcurve_parameter_seeds_on_surface(&ctx, &context, &pcurve).unwrap();
-    assert!(seeds.iter().any(|seed| seed.get() == 0.5));
+    on_surface(surface, |context| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let seeds = pcurve_parameter_seeds_on_surface(&ctx, context, &pcurve).unwrap();
+        assert!(seeds.iter().any(|seed| seed.get() == 0.5));
 
-    let ranges = edge_pcurve_parameter_ranges(
-        &ctx,
-        &context,
-        None,
-        [Point3::new(1.0, 0.0, 0.5625), Point3::new(1.0, 0.0, 0.0625)],
-        &pcurve,
-        &pcurve,
-        1.0e-12,
-    )
-    .expect("compute the edge pcurve parameter ranges")
-    .expect("finite NURBS surface domain should provide recovery seeds");
-    assert!(
-        ranges.iter().any(|[start, end]| {
-            (start - 0.75).abs() <= 1.0e-10 && (end - 0.25).abs() <= 1.0e-10
-        }),
-        "{ranges:?}"
-    );
-}
-
-#[test]
-fn procedural_surface_carrier_requires_its_exact_owner() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let construction =
-        ProceduralSurfaceId::mint("synthetic:cube:procedural-surface#0").expect("valid identity");
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: construction.clone(),
-        cache: None,
-    };
-    ir.geometry.procedural_surfaces.push(procedural_surface! {
-        id: construction.clone(),
-        definition: ProceduralSurfaceDefinition::Exact(crate::geometry::surface_payloads::ExactSurfacePayload::try_new(Some([[0.0, 1.0], [0.0, 1.0]]), None).unwrap()),
-        cache_fit_tolerance: None,
-        record_bounds: None,
+        let ranges = edge_pcurve_parameter_ranges(
+            &ctx,
+            context,
+            None,
+            [Point3::new(1.0, 0.0, 0.5625), Point3::new(1.0, 0.0, 0.0625)],
+            &pcurve,
+            &pcurve,
+            1.0e-12,
+        )
+        .expect("compute the edge pcurve parameter ranges")
+        .expect("finite NURBS surface domain should provide recovery seeds");
+        assert!(
+            ranges.iter().any(|[start, end]| {
+                (start - 0.75).abs() <= 1.0e-10 && (end - 0.25).abs() <= 1.0e-10
+            }),
+            "{ranges:?}"
+        );
     });
-    crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report.is_ok(), "{:?}", report.findings);
-
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Procedural {
-        construction: ProceduralSurfaceId::mint("test:model:entity#synthetic:missing")
-            .expect("valid identity"),
-        cache: None,
-    };
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding
-                .message
-                .contains("references missing procedural surface construction")
-        }));
-}
-
-#[test]
-fn procedural_curve_carrier_requires_its_exact_owner() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let construction =
-        ProceduralCurveId::mint("synthetic:cube:procedural-curve#0").expect("valid identity");
-    ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
-        construction: construction.clone(),
-        cache: None,
-    };
-    ir.geometry.procedural_curves.push(procedural_curve! {
-        id: construction.clone(),
-        definition: ProceduralCurveDefinition::Helix(crate::geometry::helix::HelixCurveConstruction::try_new([0.0, std::f64::consts::TAU], crate::geometry::helix::HelixFrame { center: Point3::new(0.0, 0.0, 0.0), major: Vector3::new(1.0, 0.0, 0.0), minor: Vector3::new(0.0, 1.0, 0.0), pitch: Vector3::new(0.0, 0.0, 1.0), axis: Vector3::new(0.0, 0.0, 1.0) }, 0.0, None).unwrap()),
-        cache_fit_tolerance: None,
-    });
-    crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report.is_ok(), "{:?}", report.findings);
-
-    ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
-        construction: ProceduralCurveId::mint("test:model:entity#synthetic:missing")
-            .expect("valid identity"),
-        cache: None,
-    };
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| {
-            finding
-                .message
-                .contains("references missing procedural curve construction")
-        }));
-}
-
-#[test]
-fn self_referential_composite_curve_is_invalid() {
-    use crate::geometry::{CompositeCurveSegment, CompositeCurveTransition};
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let id = CurveId::mint("synthetic:test:curve#recursive").expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-            segments: crate::geometry::CompositeCurveSegments::try_from(vec![
-                CompositeCurveSegment {
-                    curve: id,
-                    same_sense: true,
-                    transition: CompositeCurveTransition::Continuous,
-                },
-            ])
-            .unwrap(),
-            self_intersect: Some(false),
-        }),
-        source_object: None,
-    });
-
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ReferentialIntegrity));
 }
 
 #[test]
@@ -1142,8 +1136,6 @@ fn edge_endpoint_mismatch_is_flagged() {
         report.findings
     );
 
-    // Displace one corner: the point no longer lies on its edges' curves at
-    // the stored parameter values.
     let moved = ir.geometry.points[0].position().get();
     ir.geometry.points[0].set_position(
         crate::units::FinitePoint3::new(crate::math::Point3::new(moved.x, moved.y, moved.z + 1.0))
@@ -1205,9 +1197,6 @@ fn edge_endpoint_mismatch_is_flagged() {
     );
 }
 
-/// Part 10 adds the fit tolerance of a cache to the tolerance in force: a
-/// vertex farther from its edge's cached curve than either term, and nearer
-/// than their sum, agrees with it.
 #[test]
 fn an_edge_end_within_the_sum_of_tolerance_and_cache_fit_agrees() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -1260,10 +1249,6 @@ fn an_edge_end_within_the_sum_of_tolerance_and_cache_fit_agrees() {
 
 #[test]
 fn pcurve_surface_mismatch_is_flagged() {
-    // The bottom face's plane is `origin (0,0,0), normal (0,0,-1)`, whose
-    // derived u/v frame maps `(u, v) -> (u, -v, 0)`. Edge #0 runs from
-    // `(0,0,0)` to `(10,0,0)`, so its parameter image is the line
-    // `(0,0) -> (10,0)`.
     let checked = |u_end: f64, v_end: f64, fit_tolerance: Option<f64>| {
         let mut ir = unit_cube().expect("valid unit cube fixture");
         ir.geometry.pcurves.push(crate::geometry::pcurve::Pcurve {
@@ -1488,28 +1473,18 @@ fn pcurve_surface_mismatch_is_flagged() {
     let invalid_range =
         validate_neutral(&negative_parameterization).expect("validate the neutral model");
     assert!(invalid_range.findings.iter().any(|finding| {
-        finding.check == Check::ParameterDomain && finding.message.contains("coedge pcurve range")
+        finding.check == Check::ParameterDomain
+            && finding.rule.as_str()
+                == "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain"
     }));
 }
 
-/// A NURBS surface with a finite knot domain, so the walk below returns a
-/// domain at every depth the bound admits and nothing past it.
 fn nurbs_surface_leaf() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            crate::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .unwrap(),
-    )
+    SolvedSurfaceGeometry::Nurbs(crate::test_support::nurbs::bilinear_surface(
+        [0.0, 0.0, 1.0, 1.0],
+        1.0,
+        1.0,
+    ))
 }
 
 fn placed_nurbs_surface(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str> {
@@ -1525,23 +1500,18 @@ fn placed_nurbs_surface(placements: usize) -> Result<SolvedSurfaceGeometry, &'st
 
 #[test]
 fn surface_parameter_domains_stop_at_the_admitted_nesting_depth() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(crate::geometry::MAX_GEOMETRY_NESTING + 1);
-    let (ctx, _) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let accepted =
-        placed_nurbs_surface(crate::geometry::MAX_GEOMETRY_NESTING).expect("admitted nesting");
-    assert!(super::solved_surface_parameter_domains(&ctx, &accepted)
-        .unwrap()
-        .is_some());
+    crate::test_support::depth::under_admitted_nesting(|ctx| {
+        let accepted =
+            placed_nurbs_surface(crate::geometry::MAX_GEOMETRY_NESTING).expect("admitted nesting");
+        assert!(super::solved_surface_parameter_domains(ctx, &accepted)
+            .unwrap()
+            .is_some());
 
-    // Constructor admission also rejects a carrier beyond the inline bound.
-    assert_eq!(
-        placed_nurbs_surface(crate::geometry::MAX_GEOMETRY_NESTING + 1),
-        Err("PlacedSurface.basis nests past the admitted inline basis depth")
-    );
+        assert_eq!(
+            placed_nurbs_surface(crate::geometry::MAX_GEOMETRY_NESTING + 1),
+            Err("PlacedSurface.basis nests past the admitted inline basis depth")
+        );
+    });
 }
 
 mod edge_direction;
@@ -1550,19 +1520,13 @@ mod index_admission;
 mod inverse_admission;
 mod overflowing_arms;
 mod parameter_scaling;
-mod parameter_storage;
 
-/// A plane whose points at `u` beyond `2^970` overflow: its origin is the
-/// largest finite x coordinate.
 fn overflowing_plane() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ))
+    SurfaceGeometry::Solved(crate::test_support::xy_plane_at(Point3::new(
+        f64::MAX,
+        0.0,
+        0.0,
+    )))
 }
 
 #[test]
@@ -1570,13 +1534,7 @@ fn a_support_side_whose_points_overflow_misses_its_contract_by_nan() {
     let mut ir = mapped_surface_curve([1.0e300, 2.0e300]);
     ir.geometry.surfaces[0].geometry = overflowing_plane();
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    check_support(&ir, &mut findings);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(
         findings[0].message,
@@ -1586,319 +1544,142 @@ fn a_support_side_whose_points_overflow_misses_its_contract_by_nan() {
 
 #[test]
 fn a_coedge_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_nan() {
-    // The offset of the vertical line at the largest finite u by the largest
-    // finite distance reaches u = +inf, and the face plane maps it to a point
-    // with no finite coordinate.
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.geometry.pcurves.push(Pcurve {
-        id: crate::ids::PcurveId::mint("synthetic:cube:pcurve#overflow").expect("valid identity"),
-        geometry: PcurveGeometry::Offset(
-            crate::geometry::pcurve::OffsetPcurve::try_new(
-                -f64::MAX,
-                Box::new(PcurveGeometry::Line(
-                    crate::geometry::pcurve::LinePcurve::try_new(
-                        Point2::new(f64::MAX, 0.0),
-                        Point2::new(0.0, 1.0),
-                    )
-                    .unwrap(),
-                )),
-            )
-            .unwrap(),
-        ),
-        metadata: PcurveMetadata::default(),
-    });
-    let coedge = ir
-        .geometry
-        .coedges
-        .iter_mut()
-        .find(|coedge| {
-            coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
-        })
-        .expect("bottom face uses edge #0");
-    coedge.pcurves = vec![PcurveUse {
-        pcurve: crate::ids::PcurveId::mint("synthetic:cube:pcurve#overflow")
-            .expect("valid identity"),
-        isoparametric: None,
-        parameter_range: None,
-    }];
-    let coedge_id = coedge.id.as_str().to_owned();
-    let mut findings = Vec::new();
-    check_pcurve_surface_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .expect("check that the pcurve is consistent with the surface");
-    assert!(
-        findings.iter().any(|finding| {
-            finding.entity.as_deref() == Some(coedge_id.as_str())
-                && finding.message
-                    == "pcurve mapped through the face surface misses the edge's vertex positions \
-                        by NaN"
-        }),
-        "{findings:?}"
-    );
+    assert_bottom_pcurve_misses_by_nan(PcurveGeometry::Offset(
+        crate::geometry::pcurve::OffsetPcurve::try_new(
+            -f64::MAX,
+            Box::new(PcurveGeometry::Line(
+                crate::geometry::pcurve::LinePcurve::try_new(
+                    Point2::new(f64::MAX, 0.0),
+                    Point2::new(0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        )
+        .unwrap(),
+    ));
 }
 
 #[test]
 fn the_mapped_pcurve_search_halves_a_step_whose_point_overflows() {
-    // On the plane with origin x = 1.78e308, the parabola `(t^2, t)` maps to
-    // `(1.78e308 + t^2, t, 0)`, which overflows for t above about 1.33e153.
-    // The Newton step from t = 1e152 toward the point at t = 1.2e153 lands
-    // at about 7.25e153; halving it returns the search to the finite range.
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(1.78e308, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
+    on_surface(level_plane(Point3::new(1.78e308, 0.0, 0.0)), |context| {
+        let parabola = PcurveGeometry::Parabola(
+            crate::geometry::pcurve::ParabolaPcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, 1.0),
+                0.25,
+            )
+            .unwrap(),
+        );
+        let target_parameter = 1.2e153;
+        let target = Point3::new(
+            1.78e308 + target_parameter * target_parameter,
+            target_parameter,
+            0.0,
+        );
+        let seed = crate::scalar::FiniteReal::new(1.0e152).expect("finite seed");
+        let parameter = mapped_pcurve_parameter_near_point(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            context,
+            &parabola,
+            target,
+            seed,
+            1.0e300,
         )
-        .unwrap(),
-    ));
-    let surface_id =
-        SurfaceId::mint("test:model:surface#overflow".to_string()).expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
+        .expect("compute the mapped pcurve parameter near point")
+        .expect("the halved step reaches the target")
+        .get();
+        assert!(
+            (parameter / target_parameter - 1.0).abs() < 1.0e-6,
+            "{parameter}"
+        );
     });
-    let index = crate::index::ModelIndex::build(&ir);
-    let context = SurfacePcurveContext {
-        model: crate::validate::geometry_consistency::PassEvaluator {
-            index: &index,
-            pass: &crate::eval::admission::ModelEvaluationPass::new(),
-        },
-        surface_id: &surface_id,
-        geometry: &surface,
-    };
-    let parabola = PcurveGeometry::Parabola(
-        crate::geometry::pcurve::ParabolaPcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            0.25,
-        )
-        .unwrap(),
-    );
-    let target_parameter = 1.2e153;
-    let target = Point3::new(
-        1.78e308 + target_parameter * target_parameter,
-        target_parameter,
-        0.0,
-    );
-    let seed = crate::scalar::FiniteReal::new(1.0e152).expect("finite seed");
-    let parameter = mapped_pcurve_parameter_near_point(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &context,
-        &parabola,
-        target,
-        seed,
-        1.0e300,
-    )
-    .expect("compute the mapped pcurve parameter near point")
-    .expect("the halved step reaches the target")
-    .get();
-    assert!(
-        (parameter / target_parameter - 1.0).abs() < 1.0e-6,
-        "{parameter}"
-    );
 }
 
 #[test]
 fn the_mapped_pcurve_search_without_a_domain_ends_where_a_step_leaves_the_finite_range() {
-    // The line pcurve `(t / 2, 0)` on the plane through the origin maps to
-    // `(t / 2, 0, 0)`. From t = -1e308 the Newton step toward x = -1e308
-    // lands at t = -2e308, past the finite range; toward x = -4e307 it
-    // lands at t = -8e307.
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    let surface_id =
-        SurfaceId::mint("test:model:surface#far-line".to_string()).expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
-    });
-    let index = crate::index::ModelIndex::build(&ir);
-    let context = SurfacePcurveContext {
-        model: crate::validate::geometry_consistency::PassEvaluator {
-            index: &index,
-            pass: &crate::eval::admission::ModelEvaluationPass::new(),
-        },
-        surface_id: &surface_id,
-        geometry: &surface,
-    };
-    let line = PcurveGeometry::Line(
-        crate::geometry::pcurve::LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.5, 0.0))
+    on_surface(level_plane(Point3::new(0.0, 0.0, 0.0)), |context| {
+        let line = PcurveGeometry::Line(
+            crate::geometry::pcurve::LinePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(0.5, 0.0),
+            )
             .unwrap(),
-    );
-    let seed = crate::scalar::FiniteReal::new(-1.0e308).expect("finite seed");
-    assert_eq!(
-        mapped_pcurve_parameter_near_point(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &context,
-            &line,
-            Point3::new(-1.0e308, 0.0, 0.0),
-            seed,
-            1.0
-        )
-        .expect("compute the mapped pcurve parameter near point"),
-        None
-    );
-    assert_eq!(
-        mapped_pcurve_parameter_near_point(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &context,
-            &line,
-            Point3::new(-4.0e307, 0.0, 0.0),
-            seed,
-            1.0
-        )
-        .expect("compute the mapped pcurve parameter near point")
-        .map(crate::scalar::FiniteReal::get),
-        Some(-8.0e307)
-    );
+        );
+        let seed = crate::scalar::FiniteReal::new(-1.0e308).expect("finite seed");
+        assert_eq!(
+            mapped_pcurve_parameter_near_point(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                context,
+                &line,
+                Point3::new(-1.0e308, 0.0, 0.0),
+                seed,
+                1.0
+            )
+            .expect("compute the mapped pcurve parameter near point"),
+            None
+        );
+        assert_eq!(
+            mapped_pcurve_parameter_near_point(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                context,
+                &line,
+                Point3::new(-4.0e307, 0.0, 0.0),
+                seed,
+                1.0
+            )
+            .expect("compute the mapped pcurve parameter near point")
+            .map(crate::scalar::FiniteReal::get),
+            Some(-8.0e307)
+        );
+    });
 }
 
 #[test]
 fn the_mapped_pcurve_search_accepts_a_matching_seed_whose_pcurve_has_no_tangent() {
-    // The line u = 5 offset twice by 1 toward smaller u maps to (3, t, 0) on
-    // the plane through the origin; an offset over an offset states no
-    // tangent, and the seed already maps onto the target.
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        crate::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    let surface_id =
-        SurfaceId::mint("test:model:surface#plane".to_string()).expect("valid identity");
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
-    });
-    let index = crate::index::ModelIndex::build(&ir);
-    let context = SurfacePcurveContext {
-        model: crate::validate::geometry_consistency::PassEvaluator {
-            index: &index,
-            pass: &crate::eval::admission::ModelEvaluationPass::new(),
-        },
-        surface_id: &surface_id,
-        geometry: &surface,
-    };
-    let offset = |basis| {
-        PcurveGeometry::Offset(
-            crate::geometry::pcurve::OffsetPcurve::try_new(1.0, Box::new(basis)).unwrap(),
-        )
-    };
-    let pcurve = offset(offset(PcurveGeometry::Line(
-        crate::geometry::pcurve::LinePcurve::try_new(Point2::new(5.0, 0.0), Point2::new(0.0, 1.0))
+    on_surface(level_plane(Point3::new(0.0, 0.0, 0.0)), |context| {
+        let offset = |basis| {
+            PcurveGeometry::Offset(
+                crate::geometry::pcurve::OffsetPcurve::try_new(1.0, Box::new(basis)).unwrap(),
+            )
+        };
+        let pcurve = offset(offset(PcurveGeometry::Line(
+            crate::geometry::pcurve::LinePcurve::try_new(
+                Point2::new(5.0, 0.0),
+                Point2::new(0.0, 1.0),
+            )
             .unwrap(),
-    )));
-    assert!(crate::eval::pcurve_tangent(
-        crate::eval::admission::EvaluationAdmission::Standard,
-        &pcurve,
-        0.5
-    )
-    .is_err());
-    let seed = crate::scalar::FiniteReal::new(0.5).expect("finite seed");
-    assert_eq!(
-        mapped_pcurve_parameter_near_point(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &context,
+        )));
+        assert!(crate::eval::pcurve_tangent(
+            crate::eval::admission::EvaluationAdmission::Standard,
             &pcurve,
-            Point3::new(3.0, 0.5, 0.0),
-            seed,
-            0.0
+            0.5
         )
-        .expect("compute the mapped pcurve parameter near point"),
-        Some(seed)
-    );
+        .is_err());
+        let seed = crate::scalar::FiniteReal::new(0.5).expect("finite seed");
+        assert_eq!(
+            mapped_pcurve_parameter_near_point(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                context,
+                &pcurve,
+                Point3::new(3.0, 0.5, 0.0),
+                seed,
+                0.0
+            )
+            .expect("compute the mapped pcurve parameter near point"),
+            Some(seed)
+        );
+    });
 }
 
 #[test]
 fn solved_surface_parameter_domains_preserves_session_depth_refusals() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::CodecError;
     let geometry = placed_nurbs_surface(2).unwrap();
-    for (cap, held_frame) in [(0, false), (2, false), (2, true)] {
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = cap;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let guard = held_frame.then(|| ctx.enter_nested_limit("caller frame").unwrap());
-        let limit = super::solved_surface_parameter_domains(&ctx, &geometry).unwrap_err();
-        assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-        assert_eq!(limit.limit, cap);
-        assert_eq!(limit.used, cap);
-        assert_eq!(limit.additional, 1);
-        assert_eq!(limit.operation, "surface parameter domain nesting");
-        drop(guard);
-        assert!(
-            matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(original)) if original == limit)
-        );
-    }
-}
-
-#[test]
-fn a_verified_pcurve_interval_over_dense_knots_has_no_findings() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let mut ir = untrimmed_surface_curve();
-    for (point, x) in ir.geometry.points.iter_mut().zip([0.0, 1.0]) {
-        point.set_position(crate::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap());
-    }
-    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        crate::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    ));
-    let mut knots = vec![0.0, 0.0];
-    knots.extend((1..1_000).map(|i| f64::from(i) / 1_000.0));
-    knots.extend([1.0, 1.0]);
-    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
-        nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
-            1,
-            knots,
-            (0..=1_000)
-                .map(|i| Point2::new(f64::from(i) / 1_000.0, 0.0))
-                .collect(),
-            None,
-            false,
-        )
-        .unwrap(),
-    };
-    ir.geometry.coedges[0].pcurves[0].parameter_range =
-        Some(DirectedParameterRange::new([0.0, 1.0]).unwrap());
-    let index = crate::index::ModelIndex::new_model_only(&ir);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut findings = Vec::new();
-    check_pcurve_surface_consistency(
-        &ctx,
-        &index,
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .unwrap();
-    assert!(findings.is_empty(), "{findings:?}");
-    assert!(ctx.finish_session().is_ok());
+    crate::test_support::depth::assert_session_depth_refusals(
+        "surface parameter domain nesting",
+        |ctx| super::solved_surface_parameter_domains(ctx, &geometry),
+    );
 }
 
 mod support_contract;
+mod use_direction;

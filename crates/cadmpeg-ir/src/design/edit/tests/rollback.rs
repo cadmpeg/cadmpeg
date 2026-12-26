@@ -11,8 +11,6 @@ use crate::design::evaluation::{CurrentState, EvaluationStatus};
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::CadIr;
 
-/// Leaves the timeline's rollback unstated, with its current state at
-/// `After(Container(1))`, and every evaluation current with content.
 fn unstated(document: &mut CadIr) {
     let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
         panic!("ordered");

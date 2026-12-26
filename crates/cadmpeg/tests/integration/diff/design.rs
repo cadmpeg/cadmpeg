@@ -3,19 +3,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use assert_cmd::Command;
 use cadmpeg_core::decode::ContentScope;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -23,11 +22,10 @@ use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
 use serde_json::Value;
 use tempfile::tempdir;
 
-use crate::support::fixture;
-
-fn cadmpeg() -> Command {
-    Command::cargo_bin("cadmpeg").unwrap()
-}
+use crate::binary_support::cadmpeg;
+#[cfg(any(feature = "fcstd", feature = "alibre", feature = "sldprt"))]
+use crate::binary_support::success_json;
+use crate::support::{bare_feature, fixture};
 
 fn run(args: &[&str]) -> (Option<i32>, Value, Vec<u8>) {
     let output = cadmpeg().args(args).output().unwrap();
@@ -300,10 +298,7 @@ fn width_parameter(side: &str, scope: &ProductDefinitionId, width: f64) -> Desig
         position: None,
         name: Some(NonBlankString::new("w").unwrap()),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: Some(Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }])),
+        unit: Some(Unit::from(UnitSymbol::Mm)),
         definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(
             parse(&text, &[], &[]).unwrap(),
         ))),
@@ -319,21 +314,10 @@ fn width_parameter(side: &str, scope: &ProductDefinitionId, width: f64) -> Desig
 }
 
 fn extrude(id: FeatureId, name: &str) -> Feature {
+    let operation = FeatureOperation::unresolved(OperationFamily::Extrude);
     Feature {
-        id,
-        name: Some(name.to_owned()),
         suppressed: Some(Dimension::Literal(false)),
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..bare_feature(id, name, operation)
     }
 }
 
@@ -376,12 +360,7 @@ fn corpus_file(relative: &str) -> String {
 
 #[cfg(any(feature = "fcstd", feature = "alibre", feature = "sldprt"))]
 fn params_rows(file: &str) -> usize {
-    let output = cadmpeg()
-        .args(["query", "params", file, "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0));
-    let report: Value = cadmpeg_core::serde_erase::json::from_slice(&output.stdout).unwrap();
+    let report = success_json(cadmpeg().args(["query", "params", file, "--json"]));
     report["payload"].as_array().unwrap().len()
 }
 

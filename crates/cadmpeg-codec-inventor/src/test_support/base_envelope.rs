@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Base-envelope design records for crate tests.
 
+use crate::test_support::reference_list::push_reference_list;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::layout::{kernel_entity_link as link_layout, pm_dc_content_header as header};
 use crate::test_support::test_fixtures::{
@@ -11,32 +13,9 @@ use crate::test_support::test_fixtures::{
 };
 use crate::InventorCodec;
 
-/// Source index of both Base features of the fixture.
 pub(crate) const SOURCE_INDEX: u32 = 100;
-/// Entity key of the result body of the fixture.
 pub(crate) const RESULT_KEY: i64 = 7;
-/// Entity key of the result link of the derived fixture. The kernel stream of
-/// `decoded` keys its body 7, so the final model holds no body of this key.
 pub(crate) const DERIVED_RESULT_KEY: i64 = 9;
-
-pub(crate) fn list(bytes: &mut Vec<u8>, references: &[u32]) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
-    push_u32(
-        bytes,
-        u32::try_from(references.len()).expect("synthetic count"),
-    );
-    if !references.is_empty() {
-        push_u32(
-            bytes,
-            u32::try_from(references.len()).expect("synthetic count"),
-        );
-        push_u32(bytes, 0);
-        for &reference in references {
-            push_u32(bytes, reference);
-        }
-    }
-}
 
 pub(crate) fn label(owner: u32, members: &[u32], base: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -46,7 +25,7 @@ pub(crate) fn label(owner: u32, members: &[u32], base: bool) -> Vec<u8> {
         push_u32(&mut bytes, value);
     }
     push_u32(&mut bytes, owner);
-    list(&mut bytes, members);
+    push_reference_list(&mut bytes, members);
     push_utf16(&mut bytes, "");
     let class = if base {
         "2d11a90cd0118b83000819b00524dc09"
@@ -64,13 +43,9 @@ pub(crate) type SyntheticRecords = Vec<([u8; 16], Vec<u8>)>;
 
 pub(crate) fn fixtures() -> (SyntheticRecords, BaseEnvelopeRecords) {
     let mut root = Vec::new();
-    push_u32(&mut root, 0);
-    push_u16(&mut root, 1);
-    push_u32(&mut root, 0);
-    push_u32(&mut root, 0x40);
-    root.extend_from_slice(&[0x31; 16]);
+    push_fields(&mut root, "u32:0 u16:1 u32:0 u32:0x40 31*16");
     push_utf16(&mut root, "");
-    list(&mut root, &[]);
+    push_reference_list(&mut root, &[]);
     for index in 0..15 {
         push_u32(&mut root, u32::from(index == 12));
     }
@@ -80,7 +55,7 @@ pub(crate) fn fixtures() -> (SyntheticRecords, BaseEnvelopeRecords) {
     let mut base = content(100);
     push_u32(&mut base, 0);
     push_u32(&mut base, 0);
-    list(&mut base, &[0x8000_0003, 0x8000_0004, 0]);
+    push_reference_list(&mut base, &[0x8000_0003, 0x8000_0004, 0]);
     push_u32(&mut base, 0);
     let mut input = content(101);
     push_u32(&mut input, 0);
@@ -117,22 +92,16 @@ pub(crate) fn fixtures() -> (SyntheticRecords, BaseEnvelopeRecords) {
         ),
     ];
     let mut link = Vec::new();
-    push_u32(&mut link, 0);
-    push_u16(&mut link, 77);
-    push_u32(&mut link, 102);
+    push_fields(&mut link, "u32:0 u16:77 u32:102");
     link.push(0);
-    push_u32(&mut link, 0x8000_0001);
-    push_u32(&mut link, 7);
-    push_u32(&mut link, 42);
+    push_fields(&mut link, "u32:0x80000001 u32:7 u32:42");
     let mut pairs = vec![0x5a; 16];
     pairs.extend_from_slice(&[0x41; 16]);
     let mut revisions = vec![0x42; 16];
     push_u16(&mut revisions, 0);
     push_u16(&mut revisions, 1);
     let mut references = Vec::new();
-    push_u32(&mut references, 0);
-    push_u16(&mut references, 0);
-    push_u16(&mut references, 77);
+    push_fields(&mut references, "u32:0 u16:0 u16:77");
     (
         design,
         BaseEnvelopeRecords {
@@ -186,7 +155,7 @@ pub(crate) fn derived(mirror: bool) -> (SyntheticRecords, BaseEnvelopeRecords) {
     let mut feature = content(100);
     push_u32(&mut feature, 0);
     push_u32(&mut feature, 0);
-    list(&mut feature, &[0x8000_0003, 0x8000_0004, 0x8000_0009]);
+    push_reference_list(&mut feature, &[0x8000_0003, 0x8000_0004, 0x8000_0009]);
     push_u32(&mut feature, 0);
     design[1].1 = feature;
     let label = &mut design[5].1;
@@ -240,14 +209,14 @@ pub(crate) fn derived(mirror: bool) -> (SyntheticRecords, BaseEnvelopeRecords) {
     let mut tagging = content(120);
     push_u32(&mut tagging, 0);
     push_u32(&mut tagging, 0);
-    list(&mut tagging, &[0x8000_0012]);
+    push_reference_list(&mut tagging, &[0x8000_0012]);
     push_u32(&mut tagging, 0);
     design[6].1 = tagging;
     let label = &mut design[7].1;
     let len = label.len();
     label[len - 16..].copy_from_slice(&kind("e899dbdfd31165afc0000185e89c6b4f"));
     let mut collection = content(121);
-    list(&mut collection, &[0x8000_0004]);
+    push_reference_list(&mut collection, &[0x8000_0004]);
     design.push((kind("ae70680ed14a1e86d76248b03c2a96e1"), collection));
     (design, base)
 }
@@ -299,8 +268,6 @@ pub(crate) fn base_records() -> BaseEnvelopeRecords {
     fixtures().1
 }
 
-/// The model of the state that introduces the result body: the decode of the
-/// fixture holds one body with the result key.
 pub(crate) fn state_model() -> CadIr {
     decode(&design_records(), &base_records())
 }

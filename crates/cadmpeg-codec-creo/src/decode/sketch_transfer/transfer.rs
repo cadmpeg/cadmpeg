@@ -93,11 +93,6 @@ pub(in crate::decode) fn expected_segment_rows(
         )
 }
 
-/// Transfer every sketch-design feature definition into model sketches.
-///
-/// A saved section entity whose lanes the IR carrier refuses is omitted from
-/// the sketch, which the model carries, so the refusal is a loss note naming
-/// the feature definition and the entity offset.
 pub(in super::super) fn transfer_sketches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -403,7 +398,7 @@ pub(in super::super) fn transfer_sketches(
             .count();
         coverage.record_resolved_geometry(resolved_opaque);
         coverage.record_family_resolution(SketchSegmentFamily::Opaque, resolved_opaque);
-        let mut profiles = resolved_profile_chains(ctx, definition, &sketch_id, &emitted)?;
+        let mut profiles = resolved_profile_chains(definition, &sketch_id, &emitted);
         let mut generated_profile_geometries = Vec::new();
         for segment in &segments {
             if !unique_segment_ids.contains(&segment.external_id)
@@ -469,7 +464,7 @@ pub(in super::super) fn transfer_sketches(
                 profile_entities.insert(entity_use.entity.clone());
             }
         }
-        for profile in saved_profile_chains(ctx, &sketch_id, &generated_profile_geometries)? {
+        for profile in saved_profile_chains(&sketch_id, &generated_profile_geometries) {
             if profile
                 .iter()
                 .all(|entity_use| !profile_entities.contains(&entity_use.entity))

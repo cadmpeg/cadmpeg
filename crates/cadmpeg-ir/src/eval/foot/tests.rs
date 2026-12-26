@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::convert::Infallible;
+
+use super::*;
+use crate::geometry::pcurve::PcurveNurbs;
+use crate::math::Point2;
+use cadmpeg_core::decode::test_support::service_decode_context;
+
+fn real(value: f64) -> FiniteReal {
+    FiniteReal::new(value).unwrap()
+}
+
+fn search<const N: usize>(axes: [FootAxis; N]) -> FootSearch<N> {
+    FootSearch {
+        axes,
+        steps: 32,
+        trials: 13,
+        reach: 0.0,
+    }
+}
+
+fn jet(at: [f64; 3], along: [f64; 3]) -> FootJet<1> {
+    let [x, y, z] = at;
+    let [dx, dy, dz] = along;
+    FootJet {
+        point: FinitePoint3::new(Point3::new(x, y, z)).unwrap(),
+        partials: Some([FiniteVector3::new(Vector3::new(dx, dy, dz)).unwrap()]),
+    }
+}
+
+fn on_parabola(t: f64) -> FootJet<1> {
+    jet([t, t * t, 0.0], [1.0, 2.0 * t, 0.0])
+}
+
+fn foot_on(
+    curve: impl Fn(f64) -> FootJet<1>,
+    search: &FootSearch<1>,
+    target: Point3,
+    seed: f64,
+) -> Foot<1> {
+    curve_foot(search, target, real(seed), |t| {
+        Ok::<_, Infallible>(Some(curve(t.get())))
+    })
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn a_curve_foot_is_perpendicular_to_the_tangent() {
+    let target = Point3::new(2.0, 1.0, 0.5);
+    let foot = foot_on(on_parabola, &search([FootAxis::Free]), target, 0.0);
+    assert!(foot.settled);
+    let t = foot.parameters[0].get();
+    let gap = foot.point.get().vector_from(target);
+    let along = gap.dot(Vector3::new(1.0, 2.0 * t, 0.0));
+    assert!(along.abs() < 1.0e-12, "{t} {along}");
+    assert_eq!(foot.distance, foot.point.get().distance(target));
+}
+
+#[test]
+fn a_bounded_search_stops_at_the_end_of_its_interval() {
+    let domain = ParameterInterval::new([0.0, 0.5]).unwrap();
+    let foot = foot_on(
+        on_parabola,
+        &search([FootAxis::Within(domain)]),
+        Point3::new(2.0, 4.0, 0.0),
+        0.0,
+    );
+    assert!(foot.settled);
+    assert_eq!(foot.parameters, [real(0.5)]);
+}
+
+#[test]
+fn a_search_around_a_period_crosses_its_seam() {
+    use crate::math::portable::Portable;
+    let turn = ParameterInterval::new([0.0, std::f64::consts::TAU]).unwrap();
+    let angle = std::f64::consts::TAU - 0.1;
+    let foot = foot_on(
+        |t| {
+            let (sine, cosine) = (t.portable_sin(), t.portable_cos());
+            jet([cosine, sine, 0.0], [-sine, cosine, 0.0])
+        },
+        &search([FootAxis::Around(turn)]),
+        Point3::new(angle.portable_cos(), angle.portable_sin(), 0.0),
+        0.2,
+    );
+    assert!((foot.parameters[0].get() - angle).abs() < 1.0e-9);
+}
+
+#[test]
+fn a_search_that_runs_out_of_steps_is_not_settled() {
+    let short = FootSearch {
+        steps: 1,
+        ..search([FootAxis::Free])
+    };
+    let target = Point3::new(2.0, 1.0, 0.0);
+    let foot = foot_on(on_parabola, &short, target, 0.0);
+    assert!(!foot.settled);
+    assert!(foot.distance < Point3::new(0.0, 0.0, 0.0).distance(target));
+}
+
+#[test]
+fn a_surface_without_two_independent_partials_keeps_its_seed_unsettled() {
+    let foot = surface_foot(
+        &search([FootAxis::Free, FootAxis::Free]),
+        Point3::new(1.0, 0.0, 0.0),
+        [FiniteReal::ZERO; 2],
+        |_| {
+            let along = FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+            Ok::<_, Infallible>(Some(FootJet {
+                point: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                partials: Some([along, along]),
+            }))
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!foot.settled);
+    assert_eq!(foot.parameters, [FiniteReal::ZERO; 2]);
+}
+
+#[test]
+fn a_step_to_an_equal_distance_does_not_end_the_search() {
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(4.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let on_plane = |uv: FinitePoint2| Point3::new(uv.u, uv.v, 0.0);
+    let unit = |x, y| FiniteVector3::new(Vector3::new(x, y, 0.0)).unwrap();
+    let foot = pcurve_foot(
+        &service_decode_context(),
+        &pcurve,
+        Point3::new(2.0, 0.0, 0.0),
+        FiniteReal::ZERO,
+        1.0e-9,
+        |uv| Ok(FinitePoint3::new(on_plane(uv))),
+        |uv| {
+            Ok(
+                FinitePoint3::new(on_plane(uv)).map(|point| SurfacePartials {
+                    point,
+                    du: unit(1.0, 0.0),
+                    dv: unit(0.0, 1.0),
+                }),
+            )
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(foot.settled);
+    assert!((foot.parameters[0].get() - 4.0 / 3.0).abs() < 1.0e-9);
+}
+
+#[test]
+fn a_search_past_an_edge_finds_the_foot_on_that_edge() {
+    let unit = ParameterInterval::new([0.0, 1.0]).unwrap();
+    let along = |x, y| FiniteVector3::new(Vector3::new(x, y, 0.0)).unwrap();
+    for flipped in [false, true] {
+        let ordered = |pair: [f64; 2]| if flipped { [pair[1], pair[0]] } else { pair };
+        let foot = surface_foot(
+            &search([FootAxis::Within(unit), FootAxis::Within(unit)]),
+            Point3::new(1.9, 0.3, 0.0),
+            [real(0.5); 2],
+            |parameters| {
+                let [u, v] = ordered(parameters.map(FiniteReal::get));
+                let (du, dv) = (along(1.0, 0.0), along(0.8, 0.6));
+                Ok::<_, Infallible>(Some(FootJet {
+                    point: FinitePoint3::new(Point3::new(u + 0.8 * v, 0.6 * v, 0.0)).unwrap(),
+                    partials: Some(if flipped { [dv, du] } else { [du, dv] }),
+                }))
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(foot.settled);
+        let [u, v] = ordered(foot.parameters.map(FiniteReal::get));
+        assert_eq!(u, 1.0);
+        assert!((v - 0.9).abs() < 1.0e-12, "{v}");
+    }
+}
+
+#[test]
+fn a_search_on_a_skew_patch_finds_the_nearest_place_from_everywhere() {
+    const ENDS: [f64; 2] = [0.1, 3.0];
+    let (du, dv) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.8, 0.6, 0.0));
+    let at = |[u, v]: [f64; 2]| Point3::new(u + 0.8 * v, 0.6 * v, 0.0);
+    let nearest = |target: Point3| {
+        let v = target.y / 0.6;
+        let inside = [target.x - 0.8 * v, v];
+        if inside.iter().all(|value| (0.1..=3.0).contains(value)) {
+            return 0.0;
+        }
+        let edges = ENDS.into_iter().flat_map(|end| {
+            let along = |fixed: [f64; 2], way: Vector3| {
+                target.vector_from(at(fixed)).dot(way).clamp(0.1, 3.0)
+            };
+            [[end, along([end, 0.0], dv)], [along([0.0, end], du), end]]
+        });
+        edges
+            .map(|place| at(place).distance(target))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let search = search([FootAxis::between(ENDS); 2]);
+    let starts = [0.1, 0.1_f64.next_up(), 0.7, 2.9, 3.0_f64.next_down(), 3.0];
+    for u in starts {
+        for v in starts {
+            for step in 0..64 {
+                let angle = f64::from(step) * std::f64::consts::TAU / 64.0;
+                for reach in [0.3, 2.0, 5.0, 40.0] {
+                    let middle = at([1.55, 1.55]);
+                    let target = middle
+                        .translated(du, reach * angle.cos())
+                        .translated(Vector3::new(0.0, 1.0, 0.0), reach * angle.sin());
+                    let foot = surface_foot(&search, target, [real(u), real(v)], |parameters| {
+                        Ok::<_, Infallible>(Some(FootJet {
+                            point: FinitePoint3::new(at(parameters.map(FiniteReal::get))).unwrap(),
+                            partials: Some([du, dv].map(|way| FiniteVector3::new(way).unwrap())),
+                        }))
+                    })
+                    .unwrap()
+                    .unwrap();
+                    assert!(foot.settled);
+                    let miss = foot.distance - nearest(target);
+                    assert!(
+                        miss < 1.0e-12,
+                        "from {u}, {v} to {target:?}: {miss} too far"
+                    );
+                }
+            }
+        }
+    }
+}

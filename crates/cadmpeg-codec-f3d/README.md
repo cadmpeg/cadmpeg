@@ -36,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Inspect `result.report().losses` before consuming geometry. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for archive metadata without B-rep decoding, or `DecodeDemand::at(DecodeDepth::Geometry)` for geometry and products without design intent. `F3dCodec::inspect` returns classified ZIP entries and B-rep header facts.
+Inspect `result.report().losses` before consuming geometry. A loss that names the design records it counts states the count and then the first eight records after `Records:`, in the order in which the reader meets them; the text states how many more there are. Losses about geometry carriers state the count alone. The ids are those of the native and neutral arenas where the record has one, and otherwise the stream or entry with the stored record number. Set `DecodeOptions::demand` to `DecodeDemand::at(DecodeDepth::Container)` for archive metadata without B-rep decoding, or `DecodeDemand::at(DecodeDepth::Geometry)` for geometry and products without design intent. `F3dCodec::inspect` returns classified ZIP entries and B-rep header facts.
 
 ### Parallel `.f3z` decoding
 

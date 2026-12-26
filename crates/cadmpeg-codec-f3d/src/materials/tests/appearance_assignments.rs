@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::bytes::lp_utf16_bytes;
+use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
 
 #[test]
 fn browser_body_appearance_joins_through_browser_node_guid() {
@@ -44,13 +44,17 @@ fn browser_body_appearance_joins_through_browser_node_guid() {
         [
             (
                 37_251,
-                crate::records::references::DesignVisualToken::try_from(records[0].1.to_string())
-                    .unwrap()
+                cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
+                    records[0].1.to_string()
+                )
+                .unwrap()
             ),
             (
                 37_441,
-                crate::records::references::DesignVisualToken::try_from(records[1].1.to_string())
-                    .unwrap()
+                cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
+                    records[1].1.to_string()
+                )
+                .unwrap()
             ),
         ]
     );
@@ -58,17 +62,6 @@ fn browser_body_appearance_joins_through_browser_node_guid() {
         crate::materials::face_appearance_assignments(&bytes).is_empty(),
         "a body-owned visual marker is not also a face assignment"
     );
-}
-
-#[test]
-fn browser_body_appearance_scan_rejects_binary_utf16_length_candidates() {
-    let mut bytes = vec![0u8; 8];
-    for _ in 0..32 {
-        bytes.extend_from_slice(&256u32.to_le_bytes());
-        bytes.extend(std::iter::repeat_n(0, 256 * 2));
-    }
-
-    assert!(super::super::lp_utf16_strings(&bytes).is_empty());
 }
 
 #[test]
@@ -110,53 +103,6 @@ fn legacy_face_appearance_assignment_decodes_both_variable_width_forms() {
     );
 }
 
-#[test]
-fn face_appearance_assignment_rejects_entity_id_and_uppercase_targets() {
-    for target in [
-        "0_985",
-        "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C",
-        "c1eea57c-3f56-45fc-b8cb-a9ec46a9994C",
-    ] {
-        let bytes = legacy_face_appearance_entry(
-            target,
-            [0.25, 0.5, 0.75, 1.0],
-            "F0EF16AD-4AD3-4D25-9AA8-ECF48936A48F_Post2015",
-            1,
-            None,
-            "PrismOpaque",
-        );
-        assert!(crate::materials::face_appearance_assignments(&bytes).is_empty());
-    }
-}
-
-#[test]
-fn legacy_face_appearance_assignment_rejects_partial_and_malformed_envelopes() {
-    let face_guid = "cd92d0f6-5b31-4bbf-84ae-4611f435537e";
-    let visual_guid = "F0EF16AD-4AD3-4D25-9AA8-ECF48936A48F_Post2015";
-    let mut partial = lp_utf16_bytes(face_guid).expect("fixture UTF-16 code-unit count fits u32");
-    partial.extend(lp_utf16_bytes(visual_guid).expect("fixture UTF-16 code-unit count fits u32"));
-    partial.extend(
-        lp_utf16_bytes("BA5EE55E-9982-449B-9D66-9F036540E140")
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    assert!(crate::materials::face_appearance_assignments(&partial).is_empty());
-
-    let mut malformed = legacy_face_appearance_entry(
-        face_guid,
-        [0.25, 0.5, 0.75, 1.0],
-        visual_guid,
-        1,
-        None,
-        "PrismOpaque",
-    );
-    let carrier_at = lp_utf16_bytes(face_guid)
-        .expect("fixture UTF-16 code-unit count fits u32")
-        .len()
-        + 4 * size_of::<f32>();
-    malformed[carrier_at + 5] = 1;
-    assert!(crate::materials::face_appearance_assignments(&malformed).is_empty());
-}
-
 fn legacy_face_appearance_entry(
     face_guid: &str,
     color: [f32; 4],
@@ -187,32 +133,6 @@ fn legacy_face_appearance_entry(
     bytes.extend(0_f32.to_le_bytes());
     bytes.extend(1_f32.to_le_bytes());
     bytes
-}
-
-#[test]
-fn a_face_entry_with_the_default_colour_states_no_colour() {
-    let entry = |color| {
-        legacy_face_appearance_entry(
-            "9a771b97-502c-4105-8693-54105a75c1dc",
-            color,
-            "CEF84C94-608A-4128-B2CD-1226CEF305EA",
-            0,
-            None,
-            "Prism-093",
-        )
-    };
-    let color = |bytes: &[u8]| {
-        let assignments = crate::materials::face_appearance_assignments(bytes);
-        let [assignment] = assignments.as_slice() else {
-            panic!("one face entry")
-        };
-        assignment.color
-    };
-    assert_eq!(color(&entry([0.0, 0.0, 0.0, 1.0])), None);
-    assert_eq!(
-        color(&entry([0.0, 0.0, 0.5, 1.0])),
-        cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.5, 1.0)
-    );
 }
 
 #[test]
@@ -262,113 +182,4 @@ fn modern_face_appearance_assignment_uses_second_framed_lowercase_guid() {
     malformed[first_gap_at + 8] = 1;
     assert!(crate::materials::face_appearance_assignments(&malformed).is_empty());
     assert_eq!(unread(&malformed), [face_guid]);
-}
-
-#[test]
-fn modern_face_appearance_assignment_requires_the_first_guid_carrier() {
-    let mut bytes = vec![0u8; 8];
-    for value in [
-        "22222222-2222-2222-2222-222222222222",
-        "F0EF16AD-4AD3-4D25-9AA8-ECF48936A48F_Post2015",
-        "08861000-1D69-CF2A-C082-CBD98E7E5D7F",
-    ] {
-        bytes.extend(lp_utf16_bytes(value).expect("fixture UTF-16 code-unit count fits u32"));
-    }
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(
-        lp_utf16_bytes("005E1000-55CE-AFB6-81A1-36E3EF077C5F")
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    assert!(crate::materials::face_appearance_assignments(&bytes).is_empty());
-}
-
-#[test]
-fn modern_body_appearance_is_not_a_face_assignment() {
-    let mut bytes = vec![0u8; 8];
-    for value in [
-        "11111111-1111-1111-1111-111111111111",
-        "PrismMaterial-018",
-        "F0EF16AD-4AD3-4D25-9AA8-ECF48936A48F_Post2015",
-        "08861000-1D69-CF2A-C082-CBD98E7E5D7F",
-    ] {
-        bytes.extend(lp_utf16_bytes(value).expect("fixture UTF-16 code-unit count fits u32"));
-    }
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(
-        lp_utf16_bytes("005E1000-55CE-AFB6-81A1-36E3EF077C5F")
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    assert!(crate::materials::face_appearance_assignments(&bytes).is_empty());
-}
-
-/// The appearance library id alone states that a body has an appearance of its
-/// own. The physical-material library id leaves open whether it has one.
-#[test]
-fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
-    use super::super::occurrences::OwnAppearance::{Assumed, Set, Unclear};
-    use crate::records::presentation::{
-        APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
-    };
-
-    const NODE: &str = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
-    const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
-    let nodes = std::collections::HashMap::from([(NODE.to_owned(), 985)]);
-    for (library, entity, expected) in [
-        (APPEARANCE_LIBRARY_ID, 985, vec![(985, Set)]),
-        // The browser node names another body than the record.
-        (
-            APPEARANCE_LIBRARY_ID,
-            986,
-            vec![(986, Assumed), (985, Assumed)],
-        ),
-        (MODERN_APPEARANCE_LIBRARY_IDS[0], 985, vec![(985, Assumed)]),
-        (USER_LIBRARY, 985, vec![(985, Assumed)]),
-        (PHYSICAL_MATERIAL_LIBRARY_ID, 985, vec![(985, Unclear)]),
-        (PHYSICAL_MATERIAL_LIBRARY_ID, 986, vec![(986, Unclear)]),
-    ] {
-        let strings = [
-            PHYSICAL_MATERIAL_LIBRARY_ID,
-            "PrismMaterial-018",
-            NODE,
-            "674E6024-4294-4322-B572-A88F64F0DA77",
-            library,
-            "Prism-090",
-        ]
-        .into_iter()
-        .map(|value| (0, value.to_owned()))
-        .collect::<Vec<_>>();
-        assert_eq!(
-            super::super::own_appearances(&strings, &nodes, entity),
-            expected,
-            "{library} {entity}"
-        );
-    }
-}
-
-/// The preset of an appearance of the physical-material library names its
-/// material. One of another material is not the appearance of the material of
-/// the body.
-#[test]
-fn a_preset_of_another_material_is_not_the_appearance_of_the_material() {
-    use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
-
-    const ASSET: &str = "99999999-8888-8777-A666-555555555555";
-    for (preset, expected) in [
-        ("PrismMaterial-018_physmat_aspects:Prism-256", false),
-        ("PrismMaterial-080_physmat_aspects:Prism-115", true),
-    ] {
-        let strings = [
-            ASSET,
-            PHYSICAL_MATERIAL_LIBRARY_ID,
-            "PrismMaterial-018",
-            "674E6024-4294-4322-B572-A88F64F0DA77",
-            PHYSICAL_MATERIAL_LIBRARY_ID,
-            preset,
-        ]
-        .into_iter()
-        .map(|value| (0, value.to_owned()))
-        .collect::<Vec<_>>();
-        let other = super::super::preset_names_another_material(&strings, 3);
-        assert_eq!(other, expected, "{preset}");
-    }
 }

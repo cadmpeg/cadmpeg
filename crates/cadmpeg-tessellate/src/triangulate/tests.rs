@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bridge, clip, inside, segments_cross, triangulate, Rings};
-use crate::plane::{cross2, signed_area, Uv};
+use cadmpeg_ir::math::{Point3, Vector3};
+
+use super::{bridge, clip, inside, polygon, segments_cross, triangulate, Rings};
+use crate::plane::{cross, cross2, dot, signed_area, sub, Uv};
 
 fn area(points: &[Uv], triangles: &[[usize; 3]]) -> f64 {
     triangles
@@ -60,10 +62,6 @@ fn a_concave_ring_keeps_its_notch() {
     assert!((area(&points, &triangles) - signed_area(&points) / 2.0).abs() < 1e-12);
 }
 
-/// The parameter-plane rings of a planar face of the STEP Tools st203-bapl
-/// sample: an outer ring and 25 holes in aligned rows, where bridges pass
-/// through other holes' corners and several meet at one vertex. The first
-/// line is the outer ring; each ring lists `u v` pairs separated by `;`.
 const PLATE_WITH_HOLES: &str = include_str!("plate_with_holes.txt");
 
 #[test]
@@ -102,8 +100,6 @@ fn holes_bridged_to_one_vertex_leave_their_area_uncovered() {
     );
 }
 
-/// Ear clipping that checks every corner from the start of the ring each
-/// time it clips.
 fn clip_rescanning(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
     let mut triangles = Vec::new();
     while ring.len() > 3 {
@@ -143,12 +139,10 @@ fn clip_rescanning(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
             ring[at],
             ring[(at + 1) % count],
         );
-        if cross2(points[a], points[b], points[c]) > 0.0 {
-            triangles.push([a, b, c]);
-        }
+        triangles.push([a, b, c]);
         ring.remove(at);
     }
-    if ring.len() == 3 && cross2(points[ring[0]], points[ring[1]], points[ring[2]]) > 0.0 {
+    if ring.len() == 3 {
         triangles.push([ring[0], ring[1], ring[2]]);
     }
     triangles
@@ -178,20 +172,22 @@ fn star(
         .collect()
 }
 
-#[test]
-fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
+fn random_numbers() -> impl FnMut() -> f64 {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut random = move || {
+    move || {
         state = state
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         f64::from_bits(0x3ff0_0000_0000_0000 | (state >> 12)) - 1.0
-    };
+    }
+}
+
+#[test]
+fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
+    let mut random = random_numbers();
     let mut clipped = 0;
     for case in 0..400_u32 {
         let mut points = Vec::new();
-        // Coarse grids repeat and align vertices; fine ones keep the ring
-        // simple.
         let step = [1e-9, 0.05, 0.25][usize::try_from(case % 3).unwrap()];
         let count = 4 + case % 60;
         let outer = star(
@@ -212,7 +208,6 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
             })
             .collect();
         let rings = if case % 5 == 4 {
-            // A ring through arbitrary vertices crosses itself.
             vec![(0..count)
                 .map(|_| {
                     points.push([(8.0 * random()).round(), (8.0 * random()).round()]);
@@ -231,4 +226,152 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
         }
     }
     assert!(clipped > 5_000, "{clipped}");
+}
+
+fn cut(ring: &[Point3]) -> Vec<[usize; 3]> {
+    let mut triangles = Vec::new();
+    assert!(polygon(ring, ring.len(), &mut triangles));
+    triangles
+}
+
+fn turns(ring: &[Point3], triangles: &[[usize; 3]]) -> Vec<Vector3> {
+    triangles
+        .iter()
+        .map(|[a, b, c]| cross(sub(ring[*b], ring[*a]), sub(ring[*c], ring[*a])))
+        .collect()
+}
+
+#[test]
+fn a_polygon_that_fans_from_its_first_vertex_keeps_the_fan() {
+    let notch = [[2.0, 1.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0], [4.0, 0.0]];
+    let ring = notch.map(|[x, y]| Point3::new(x, 7.0, y));
+    assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+    let split = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 2.0]];
+    let ring = split.map(|[x, y]| Point3::new(x, y, 0.0));
+    assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3]]);
+}
+
+#[test]
+fn a_concave_polygon_is_cut_inside_its_sides_in_each_plane_and_direction() {
+    let notch = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [2.0, 1.0], [0.0, 4.0]];
+    let places: [fn([f64; 2]) -> Point3; 4] = [
+        |[x, y]| Point3::new(x, y, 3.0),
+        |[x, y]| Point3::new(3.0, x, y),
+        |[x, y]| Point3::new(y, 3.0, x),
+        |[x, y]| Point3::new(x, y, 0.5 * x - 0.25 * y),
+    ];
+    for place in places {
+        for reversed in [false, true] {
+            let mut ring = notch.map(place);
+            if reversed {
+                ring.reverse();
+            }
+            let triangles = cut(&ring);
+            assert_eq!(triangles.len(), 3);
+            let turns = turns(&ring, &triangles);
+            let whole = turns.iter().fold(Vector3::new(0.0, 0.0, 0.0), |sum, turn| {
+                Vector3::new(sum.x + turn.x, sum.y + turn.y, sum.z + turn.z)
+            });
+            assert!(turns.iter().all(|turn| dot(*turn, whole) > 0.0));
+            let largest = [whole.x, whole.y, whole.z]
+                .into_iter()
+                .fold(0.0, |best: f64, part| best.max(part.abs()));
+            assert!((largest - 20.0).abs() < 1e-12, "{whole:?}");
+        }
+    }
+}
+
+#[track_caller]
+fn assert_covers(ring: &[Uv]) {
+    let raised: Vec<Point3> = ring
+        .iter()
+        .map(|[x, y]| Point3::new(*x, *y, 0.5 * x - 0.25 * y))
+        .collect();
+    let triangles = cut(&raised);
+    assert_eq!(triangles.len(), ring.len() - 2);
+    let covered: f64 = triangles
+        .iter()
+        .map(|[a, b, c]| cross2(ring[*a], ring[*b], ring[*c]).abs())
+        .sum();
+    let enclosed = signed_area(ring).abs();
+    assert!(
+        (covered - enclosed).abs() <= 1e-9 * enclosed,
+        "{covered} for {enclosed}: {ring:?} {triangles:?}"
+    );
+    for side in 0..ring.len() {
+        let ends = [side, (side + 1) % ring.len()];
+        let uses = triangles
+            .iter()
+            .flat_map(|[a, b, c]| [[*a, *b], [*b, *c], [*c, *a]])
+            .filter(|edge| *edge == ends)
+            .count();
+        assert_eq!(uses, 1, "{ends:?} of {triangles:?}");
+    }
+}
+
+#[test]
+fn a_concave_polygon_that_repeats_points_in_a_row_is_cut_inside_its_sides() {
+    let mut ring: [Uv; 6] = [
+        [4.0, 0.0],
+        [4.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 4.0],
+        [0.0, 4.0],
+        [0.0, 0.0],
+    ];
+    for _ in 0..ring.len() {
+        ring.rotate_left(1);
+        assert_covers(&ring);
+    }
+}
+
+#[test]
+fn the_triangles_of_a_polygon_add_up_to_its_area() {
+    let mut random = random_numbers();
+    for case in 0..600_u32 {
+        let mut points = Vec::new();
+        let step = 1.0 / 1024.0;
+        star(
+            &mut random,
+            &mut points,
+            [0.0, 0.0],
+            [1.0, 6.0],
+            4 + case % 30,
+            step,
+        );
+        let most = 1 + case % 4;
+        let mut ring = Vec::new();
+        for point in points {
+            ring.push(point);
+            for _ in 1..most {
+                if random() < 0.4 {
+                    ring.push(point);
+                }
+            }
+        }
+        if case % 2 == 1 {
+            ring.reverse();
+        }
+        let start = usize::try_from(case).unwrap() % ring.len();
+        ring.rotate_left(start);
+        assert_covers(&ring);
+    }
+}
+
+#[test]
+fn a_polygon_that_crosses_itself_says_that_its_triangles_overlap() {
+    let ring =
+        [[0.0, 0.0], [4.0, 0.0], [1.0, 3.0], [4.0, 4.0]].map(|[x, y]| Point3::new(x, y, 0.0));
+    let mut triangles = Vec::new();
+    assert!(!polygon(&ring, ring.len(), &mut triangles));
+    assert_eq!(triangles.len(), 2);
+}
+
+#[test]
+fn a_concave_polygon_past_the_limit_keeps_the_fan_and_says_so() {
+    let ring = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [2.0, 1.0], [0.0, 4.0]]
+        .map(|[x, y]| Point3::new(x, y, 0.0));
+    let mut triangles = Vec::new();
+    assert!(!polygon(&ring, 4, &mut triangles));
+    assert_eq!(triangles, [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
 }

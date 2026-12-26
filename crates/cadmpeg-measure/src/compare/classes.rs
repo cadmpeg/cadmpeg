@@ -7,34 +7,17 @@
 //! the two documents by multiplicity in ID order and leaves the surplus
 //! unmatched. A class that is not clean is ambiguous.
 
+use cadmpeg_ir::disjoint_set;
 use std::collections::BTreeMap;
 
-/// One class of bodies, by index into the bodies of both documents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Class {
-    /// Pairs `(a, b)` of a clean class.
     Paired(Vec<(usize, usize)>),
-    /// A body with no partner on the other side.
     Unmatched(usize),
-    /// A body with no comparable quantity.
     Unmeasured(usize),
-    /// The members of a class that is not clean.
     Ambiguous(Vec<usize>),
 }
 
-/// The root of `index` in a union-find forest, halving the path to it.
-fn root(parent: &mut [usize], mut index: usize) -> usize {
-    while parent[index] != index {
-        parent[index] = parent[parent[index]];
-        index = parent[index];
-    }
-    index
-}
-
-/// The classes of the bodies whose sides are `sides` (`false` for the first
-/// document), whose comparability is `measurable`, connected by the
-/// compatible pairs `edges`, each stated once between two distinct bodies.
-/// Indices of each side are in ID order.
 pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usize)]) -> Vec<Class> {
     let count = sides.len();
     let mut parent: Vec<usize> = (0..count).collect();
@@ -46,18 +29,15 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
     }
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {
-            let (from, to) = (root(&mut parent, first), root(&mut parent, second));
-            if from != to {
-                parent[to.max(from)] = to.min(from);
-            }
+            disjoint_set::union_to_least(&mut parent, first, second);
         }
     }
-    // Every two of `n` members are compatible where their pairs number
-    // n(n - 1)/2.
     let mut pairs: BTreeMap<usize, usize> = BTreeMap::new();
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {
-            *pairs.entry(root(&mut parent, first)).or_default() += 1;
+            *pairs
+                .entry(disjoint_set::root(&mut parent, first))
+                .or_default() += 1;
         }
     }
     let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -66,7 +46,7 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
         if !measured {
             continue;
         }
-        let label = root(&mut parent, index);
+        let label = disjoint_set::root(&mut parent, index);
         let members = components.entry(label).or_default();
         if members.is_empty() {
             order.push(label);
@@ -111,7 +91,6 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
 mod tests {
     use super::Class;
 
-    /// The classes under `compatible`, connected by every compatible pair.
     fn classes(
         sides: &[bool],
         measurable: &[bool],

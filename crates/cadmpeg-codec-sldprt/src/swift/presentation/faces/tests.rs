@@ -1,5 +1,7 @@
 use super::{identity_references, DocumentLayout, FaceIdentity, IdentityReference};
 use crate::layout::identity_reference_header as header;
+use crate::test_support::carchive::declaration;
+use crate::test_support::cstring;
 
 const FACE_REFERENCE_TAG: u16 = 0x8040;
 const HOP_TAG: u16 = 0x8042;
@@ -8,31 +10,6 @@ const STRING_HANDLE_TAG: u16 = 0x8046;
 const DOCUMENT_INDEX: u16 = 0x001e;
 const UNRELATED_TAG: u16 = 0x8099;
 const STAMP: u32 = 0x5486_f06c;
-
-fn declaration(class: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(
-        &u16::try_from(class.len())
-            .expect("class length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(class.as_bytes());
-    bytes
-}
-
-fn framed(text: &str) -> Vec<u8> {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut bytes = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(units.len()).expect("short text"),
-    ];
-    for unit in units {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
-}
 
 fn header(hops: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -47,28 +24,25 @@ fn header(hops: u32) -> Vec<u8> {
     bytes
 }
 
-/// The head of a `moExtObject_c` written in place, up to its strings.
 fn document_head() -> Vec<u8> {
     let mut bytes = declaration("moExtObject_c");
     bytes.extend(declaration("moCStringHandle_c"));
-    bytes.extend(framed("C:\\part.SLDPRT"));
+    bytes.extend(cstring("C:\\part.SLDPRT"));
     bytes.extend_from_slice(&STRING_HANDLE_TAG.to_le_bytes());
-    bytes.extend(framed("part"));
+    bytes.extend(cstring("part"));
     bytes.extend_from_slice(&2u16.to_le_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&STAMP.to_le_bytes());
     bytes
 }
 
-/// A `moExtObject_c` written in place with `strings` empty strings and a
-/// `gap`-byte run before its configuration name.
 pub(in crate::swift) fn document_with(strings: usize, gap: usize) -> Vec<u8> {
     let mut bytes = document_head();
     for _ in 0..strings {
-        bytes.extend(framed(""));
+        bytes.extend(cstring(""));
     }
     bytes.extend(vec![0; gap]);
-    bytes.extend(framed("Default"));
+    bytes.extend(cstring("Default"));
     bytes.extend_from_slice(&[0; 12]);
     bytes
 }
@@ -86,14 +60,10 @@ fn identity_words(feature: u32, words: &[u32]) -> Vec<u8> {
     bytes
 }
 
-/// The first face reference of the archive, whose hop declares its identity
-/// class, `moFR_c` and the document in place.
 pub(in crate::swift) fn declared_reference(feature: u32, words: [u32; 3]) -> Vec<u8> {
     declared_reference_with(&document(), feature, words, &[])
 }
 
-/// A declared first face reference with the given in-place document; each
-/// entry of `more` is a further hop entry.
 pub(in crate::swift) fn declared_reference_with(
     document: &[u8],
     feature: u32,
@@ -119,8 +89,6 @@ pub(in crate::swift) fn declared_reference_with(
     bytes
 }
 
-/// A later face reference whose hop and `moFR_c` use class tags and whose
-/// document is a back-reference.
 pub(in crate::swift) fn tagged_reference(
     feature: u32,
     words: [u32; 3],
@@ -261,17 +229,14 @@ fn a_two_string_document_is_read_as_an_assumed_layout() {
     );
 }
 
-/// A document whose bytes frame a configuration string after two strings and
-/// after three: an empty string, then 13 bytes, an empty configuration
-/// string, and the `Default` configuration string.
 fn two_count_document() -> Vec<u8> {
     let mut bytes = document_head();
-    bytes.extend(framed(""));
-    bytes.extend(framed(""));
-    bytes.extend(framed(""));
+    bytes.extend(cstring(""));
+    bytes.extend(cstring(""));
+    bytes.extend(cstring(""));
     bytes.extend_from_slice(&[0; 13]);
-    bytes.extend(framed(""));
-    bytes.extend(framed("Default"));
+    bytes.extend(cstring(""));
+    bytes.extend(cstring("Default"));
     bytes.extend_from_slice(&[0; 12]);
     bytes
 }

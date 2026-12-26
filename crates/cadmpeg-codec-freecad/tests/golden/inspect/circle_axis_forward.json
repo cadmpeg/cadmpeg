@@ -1,0 +1,253 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "11612",
+        "crc32": "e5707b47",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 40896,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 3399
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11670",
+        "crc32": "78c32d1d",
+        "data_offset": "3493",
+        "header_offset": "3441"
+      },
+      "expanded": 356,
+      "kind": "deflate",
+      "name": "StringHasher.Table.txt",
+      "role": "auxiliary",
+      "stored": 99
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11738",
+        "crc32": "04c3bed1",
+        "data_offset": "3654",
+        "header_offset": "3592"
+      },
+      "expanded": 9143,
+      "kind": "deflate",
+      "name": "PolarForwardCircleBody.Shape.brp",
+      "role": "brep",
+      "stored": 1311
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11816",
+        "crc32": "39db9ce5",
+        "data_offset": "5031",
+        "header_offset": "4965"
+      },
+      "expanded": 1063,
+      "kind": "deflate",
+      "name": "PolarForwardCircleBody.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 351
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11898",
+        "crc32": "68f81696",
+        "data_offset": "5450",
+        "header_offset": "5382"
+      },
+      "expanded": 2424,
+      "kind": "deflate",
+      "name": "PolarForwardCircleDisk.AddSubShape.brp",
+      "role": "brep",
+      "stored": 402
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11982",
+        "crc32": "97ccaaec",
+        "data_offset": "5914",
+        "header_offset": "5852"
+      },
+      "expanded": 2646,
+      "kind": "deflate",
+      "name": "PolarForwardCircleDisk.Shape.brp",
+      "role": "brep",
+      "stored": 448
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12060",
+        "crc32": "00000000",
+        "data_offset": "6434",
+        "header_offset": "6362"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "PolarForwardCircleDisk.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12148",
+        "crc32": "29fc710d",
+        "data_offset": "6504",
+        "header_offset": "6436"
+      },
+      "expanded": 8642,
+      "kind": "deflate",
+      "name": "PolarForwardCircleSeed.AddSubShape.brp",
+      "role": "brep",
+      "stored": 734
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12232",
+        "crc32": "0619f34b",
+        "data_offset": "7310",
+        "header_offset": "7238"
+      },
+      "expanded": 250,
+      "kind": "deflate",
+      "name": "PolarForwardCircleSeed.AddSubShape.Map.txt",
+      "role": "auxiliary",
+      "stored": 133
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12320",
+        "crc32": "9b26340a",
+        "data_offset": "7505",
+        "header_offset": "7443"
+      },
+      "expanded": 11770,
+      "kind": "deflate",
+      "name": "PolarForwardCircleSeed.Shape.brp",
+      "role": "brep",
+      "stored": 1191
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12398",
+        "crc32": "75c59839",
+        "data_offset": "8762",
+        "header_offset": "8696"
+      },
+      "expanded": 877,
+      "kind": "deflate",
+      "name": "PolarForwardCircleSeed.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 310
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12480",
+        "crc32": "00000000",
+        "data_offset": "9144",
+        "header_offset": "9072"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "PolarForwardCircleSeed.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12568",
+        "crc32": "94cd833f",
+        "data_offset": "9204",
+        "header_offset": "9146"
+      },
+      "expanded": 16361,
+      "kind": "deflate",
+      "name": "PolarForwardCircle.Shape.brp",
+      "role": "brep",
+      "stored": 1694
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12642",
+        "crc32": "ccc03297",
+        "data_offset": "10960",
+        "header_offset": "10898"
+      },
+      "expanded": 1695,
+      "kind": "deflate",
+      "name": "PolarForwardCircle.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 488
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12720",
+        "crc32": "e0708a00",
+        "data_offset": "11492",
+        "header_offset": "11448"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12780",
+        "crc32": "af12c5a0",
+        "data_offset": "11535",
+        "header_offset": "11497"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "Spacings",
+      "role": "auxiliary",
+      "stored": 7
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12834",
+        "crc32": "00000000",
+        "data_offset": "11610",
+        "header_offset": "11542"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "PolarForwardCircle.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=13",
+    "physical ledger spans=120 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

@@ -1,114 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::default_trait_access)]
-use super::{find_color, style_application_order, ColorResolution, StyleDomain};
+use crate::test_support::assert_retains;
+use crate::test_support::has_loss;
+use crate::test_support::retains_record_number;
 use cadmpeg_ir::design::options::NativeOptions;
-use std::collections::BTreeSet;
 
-mod cache_storage;
-mod depth_limits;
 mod layers;
+mod occurrence_styles;
 mod shared_walks;
 mod surface_styles;
 
-/// A style whose override walk does not terminate states no depth. Its
-/// position is stated as absence and sorts after every stated depth; the
-/// decoder does not read it as the deepest style.
-#[test]
-fn a_style_with_no_stated_depth_takes_a_position_of_its_own() {
-    crate::test_support::with_service_context(b"", |_, ctx| {
-        let (exchange, _) = crate::test_support::with_service_context(
-        b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
-#1=COLOUR_RGB('surface',1.,0.,0.);\
-#2=SURFACE_STYLE_FILL_AREA(#1);\
-#3=PRESENTATION_STYLE_ASSIGNMENT((#2));\
-#4=CARTESIAN_POINT('',(0.,0.,0.));\
-#5=STYLED_ITEM('',(#3),#4);\
-#6=OVER_RIDING_STYLED_ITEM('',(#3),#4,#6);\
-ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner)
-    .expect("parse style graph");
-        assert_eq!(
-            style_application_order(5, &exchange, ctx).expect("local style depth"),
-            (false, Some(0))
-        );
-        assert_eq!(
-            style_application_order(6, &exchange, ctx).expect("local style depth"),
-            (true, None)
-        );
-        let mut styles = vec![6_u64, 5_u64];
-        styles.sort_by_key(|id| {
-            style_application_order(*id, &exchange, ctx).expect("local style depth")
-        });
-        assert_eq!(styles, [5, 6]);
-    });
+#[track_caller]
+fn assert_sole_opaque_color(ir: &cadmpeg_ir::CadIr, r: f64, g: f64, b: f64) {
+    assert_eq!(ir.model.appearances.len(), 1);
+    assert_eq!(
+        ir.model.appearances[0].base_color,
+        Some(cadmpeg_ir::topology::Color::new(r, g, b, 1.0).expect("valid color"))
+    );
 }
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::transform::Transform;
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_inline, export};
-use crate::{StepCodec, StepSchema, StepWriteOptions};
-
-#[test]
-fn presentation_layer_expands_all_product_definition_views() {
-    use cadmpeg_ir::presentation::PresentationItem;
-
-    let result = decode_inline(
-        "#1=APPLICATION_CONTEXT('mechanical design');
-#2=PRODUCT_CONTEXT('',#1,'mechanical');
-#3=PRODUCT('P','Part','',(#2));
-#4=PRODUCT_DEFINITION_FORMATION('v1','',#3);
-#5=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
-#8=PRODUCT_DEFINITION('manufacturing view','',#7,#5);
-#7=PRODUCT_DEFINITION_FORMATION('v2','',#3);
-#6=PRODUCT_DEFINITION('design view','',#4,#5);
-#9=PRESENTATION_LAYER_ASSIGNMENT('definition views','',(#3));",
-    );
-
-    let layer = result
-        .ir()
-        .model
-        .presentation_layers
-        .first()
-        .expect("product presentation layer");
-    assert!(matches!(
-        layer.items.iter().map(|item| &item.entity).collect::<Vec<_>>().as_slice(),
-        [
-            PresentationItem::Product { product: first },
-            PresentationItem::Product { product: second },
-        ] if first.as_str() == "step:product:product#3-definition-6"
-            && second.as_str() == "step:product:product#3-definition-8"
-    ));
-    assert!(result
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .any(|definition| { definition.id.as_str() == "step:product:product#3-definition-8" }));
-    assert!(result
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .any(|definition| { definition.id.as_str() == "step:product:product#3-definition-6" }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
+use crate::{StepSchema, StepWriteOptions};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
 
 #[test]
 fn ps04_product_definition_views_keep_identity_when_records_reordered() {
     use cadmpeg_ir::presentation::PresentationItem;
 
-    let decode_fixture = |bytes: &[u8]| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode PS-04 fixture")
-    };
+    let decode_fixture = |bytes: &[u8]| decode_source(bytes);
     let product_views = |result: &cadmpeg_ir::codec::DecodeResult| {
         let mut views = result
             .ir()
@@ -169,9 +95,7 @@ fn ps04_product_definition_views_keep_identity_when_records_reordered() {
     reordered_members.sort();
     assert_eq!(source_members, reordered_members);
     for result in [&source_order, &reordered] {
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid(result.ir());
     }
 }
 
@@ -202,8 +126,7 @@ fn presentation_layer_preserves_empty_label_and_visibility() {
         [PresentationItem::Source { source_id }] if source_id == "#1"
     ));
 
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -221,11 +144,7 @@ pub(crate) fn step_color_assets_round_trip_names_and_tessellation_targets_strict
         ),
     ];
     for (source, schema, expected_names) in cases {
-        let ir = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("decode styled STEP")
-            .into_parts()
-            .0;
+        let ir = decode_source(source).into_parts().0;
         let mut bytes = Vec::new();
         write_step(
             &ir,
@@ -236,9 +155,7 @@ pub(crate) fn step_color_assets_round_trip_names_and_tessellation_targets_strict
             },
         )
         .expect("strict styled STEP write");
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode written styled STEP");
+        let decoded = decode_source(bytes);
         let names = decoded
             .ir()
             .model
@@ -266,29 +183,8 @@ pub(crate) fn step_color_assets_round_trip_names_and_tessellation_targets_strict
 }
 
 #[test]
-fn mapped_presentation_does_not_report_body_placement_loss() {
-    let result = decode_inline(
-        "#1=CARTESIAN_POINT('',(0.,0.));
-#2=DIRECTION('',(1.,0.));
-#3=AXIS2_PLACEMENT_2D('',#1,#2);
-#4=REPRESENTATION_MAP(#3,#5);
-#5=PRESENTATION_VIEW('',(),#6);
-#6=REPRESENTATION_CONTEXT('','');
-#7=CARTESIAN_POINT('',(10.,0.));
-#8=AXIS2_PLACEMENT_2D('',#7,#2);
-#9=MAPPED_ITEM('',#4,#8);",
-    );
-    assert!(!result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("MAPPED_ITEM #9 has no resolved body placement")));
-}
-
-#[test]
 fn presentation_layers_target_complex_tessellation_surface_sets() {
-    let mut source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_tessellation.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let mut source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
     .replace(
         "#7=COMPLEX_TRIANGULATED_FACE('strip and fan',#6,4,((1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,0.,-1.)),$,(4,3,2,1),((1,2,3,4)),((1,2,4)));",
         "#7=COMPLEX_TRIANGULATED_SURFACE_SET('strip and fan',#6,4,((1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,0.,-1.)),(4,3,2,1),((1,2,3,4)),((1,2,4)));",
@@ -298,9 +194,7 @@ fn presentation_layers_target_complex_tessellation_surface_sets() {
         end,
         "#78=PRESENTATION_LAYER_ASSIGNMENT('mesh layer','',(#7));\n",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode layer target");
+    let decoded = decode_source(source);
 
     let layer = decoded
         .ir()
@@ -314,25 +208,14 @@ fn presentation_layers_target_complex_tessellation_surface_sets() {
         cadmpeg_ir::presentation::PresentationItem::Tessellation { tessellation }
             if tessellation.as_str().ends_with("#7")
     )));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 
-    let mut output = Vec::new();
-    let report = write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write tessellation layer");
+    let (output, report) = written_step(decoded.ir(), StepSchema::Ap242Edition3);
     assert!(!report.losses.iter().any(|loss| {
         loss.message
             .contains("layer 'mesh layer' has 1 item(s) without a writable STEP carrier")
     }));
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode tessellation layer");
+    let roundtrip = decode_source(output);
     assert!(roundtrip
         .ir()
         .model
@@ -353,10 +236,7 @@ fn presentation_layers_target_complex_tessellation_surface_sets() {
 fn complex_presentation_annotation_inherits_text_and_placement() {
     use cadmpeg_ir::pmi::PmiDefinition;
 
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_presentation_pmi.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_presentation_pmi.p21")
     .replace(
         "#7=TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$);",
         "#7=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$));",
@@ -365,9 +245,7 @@ fn complex_presentation_annotation_inherits_text_and_placement() {
         "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
         "#8=(ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex presentation PMI");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().model.pmi.len(), 1);
     let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
@@ -402,19 +280,14 @@ fn composite_presentation_text_does_not_depend_on_set_order() {
     };
     let text = &presentation.text;
     assert!(text.is_none());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PresentationAnnotationTextUnordered.kind()
-            && loss.message.contains("2 reachable text carriers")
-    }));
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records");
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::PresentationAnnotationTextUnordered.kind(),
+        &["2 reachable text carriers"]
+    ));
     for id in [1, 2, 3] {
         assert!(
-            unknowns
-                .iter()
-                .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+            retains_record_number(result.ir(), id),
             "ambiguous text carrier #{id} was not retained"
         );
     }
@@ -422,10 +295,7 @@ fn composite_presentation_text_does_not_depend_on_set_order() {
 
 #[test]
 fn presentation_graph_search_does_not_hide_unmodeled_tessellated_carriers() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_presentation_pmi.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_presentation_pmi.p21")
     .replace(
         "#7=TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$);",
         "#7=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$));",
@@ -438,25 +308,15 @@ fn presentation_graph_search_does_not_hide_unmodeled_tessellated_carriers() {
         "ENDSEC;\nEND-ISO-10303-21;",
         "#11=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('tess carrier') TESSELLATED_GEOMETRIC_SET((#12)) TESSELLATED_ITEM());\n#12=TESSELLATED_CURVE_SET('tess curve',#13,((1,2)));\n#13=COORDINATES_LIST('',((0.,0.,0.),(1.,0.,0.)));\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode presentation graph with tessellated carrier");
+    let result = decode_source(source);
 
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records");
     assert!(
-        unknowns
-            .iter()
-            .any(|record| record.id.as_str().ends_with("#11")),
+        retains_record_number(result.ir(), 11),
         "unmodeled tessellated wrapper #11 was not retained"
     );
     for id in [12, 13] {
         assert!(
-            !unknowns
-                .iter()
-                .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+            !retains_record_number(result.ir(), id),
             "decoded tessellated curve carrier #{id} was retained as opaque"
         );
     }
@@ -490,11 +350,7 @@ fn styled_free_curve_is_a_reachable_source_carrier() {
             .map(|source| source.object_id.as_str()),
         Some("#10")
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(!validation.findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
-            && finding.entity.as_deref() == Some("step:data:curve#7")
-    }));
+    assert_carrier_reachable(result.ir(), "step:data:curve#7");
 }
 
 #[test]
@@ -522,60 +378,12 @@ fn overriding_style_suppresses_the_base_binding() {
 }
 
 #[test]
-fn independent_face_styles_keep_bindings_without_source_order_scalar_color() {
-    let source = String::from_utf8(include_bytes!("../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
-        .replace(
-            "#68=STYLED_ITEM('',(#66),#19);",
-            "#68=STYLED_ITEM('',(#66),#19);\n#69=COLOUR_RGB('independent blue',0.,0.,1.);\n#70=FILL_AREA_STYLE_COLOUR('',#69);\n#71=FILL_AREA_STYLE('',(#70));\n#72=SURFACE_STYLE_FILL_AREA(#71);\n#73=SURFACE_SIDE_STYLE('',(#72));\n#74=SURFACE_STYLE_USAGE(.BOTH.,#73);\n#75=PRESENTATION_STYLE_ASSIGNMENT((#74));\n#76=STYLED_ITEM('',(#75),#29);",
-        );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode independent face styles");
-
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "step:data:face#29")
-        .expect("styled face");
-    assert!(face.color.is_none());
-    assert_eq!(
-        result
-            .ir()
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| {
-                matches!(
-                    &binding.target.entity,
-                    cadmpeg_ir::appearance::AppearanceTarget::Face(face)
-                        if face.as_str() == "step:data:face#29"
-                )
-            })
-            .count(),
-        2
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::ConflictingScalarColors.kind()
-            && loss.message.contains("#47")
-            && loss.message.contains("#76")
-            && loss.message.contains("scalar color omitted")
-    }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
 fn independent_face_style_permutations_do_not_select_by_instance_order() {
     for input in [
         include_bytes!("tests/data/ap05_independent_styles_first.p21").as_slice(),
         include_bytes!("tests/data/ap05_independent_styles_reordered.p21").as_slice(),
     ] {
-        let result = StepCodec::default()
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .expect("decode independent style permutation");
+        let result = decode_source(input);
         let face = result
             .ir()
             .geometry
@@ -606,15 +414,12 @@ fn independent_face_style_permutations_do_not_select_by_instance_order() {
                 })
             }));
         }
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::ConflictingScalarColors.kind()
-                && loss.message.contains("#47")
-                && loss.message.contains("#76")
-                && loss.message.contains("scalar color omitted")
-        }));
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert!(has_loss(
+            &result.report().losses,
+            StepLossCode::ConflictingScalarColors.kind(),
+            &["#47", "#76", "scalar color omitted"]
+        ));
+        assert_valid(result.ir());
     }
 }
 
@@ -622,10 +427,7 @@ fn independent_face_style_permutations_do_not_select_by_instance_order() {
 fn independent_same_rgb_styles_choose_lower_alpha_for_scalar_color() {
     const EPS_ALPHA: f64 = 0.000_001;
 
-    let source = String::from_utf8(
-        include_bytes!("tests/data/ap05_independent_styles_first.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("tests/data/ap05_independent_styles_first.p21")
     .replace(
         "#60=COLOUR_RGB('independent blue',0.,0.,1.);",
         "#60=COLOUR_RGB('independent red transparent',1.,0.,0.);",
@@ -642,9 +444,7 @@ fn independent_same_rgb_styles_choose_lower_alpha_for_scalar_color() {
         "ENDSEC;\nEND-ISO-10303-21;",
         "#77=SURFACE_STYLE_TRANSPARENT(0.25);\n#78=SURFACE_STYLE_TRANSPARENT(0.75);\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode same-RGB independent styles");
+    let result = decode_source(source);
     let face = result
         .ir()
         .geometry
@@ -652,15 +452,14 @@ fn independent_same_rgb_styles_choose_lower_alpha_for_scalar_color() {
         .iter()
         .find(|face| face.id.as_str() == "step:data:face#29")
         .expect("styled face");
-    let color = face.color.expect("same-RGB scalar face color");
+    let color = shown_color(result.ir(), &face.id).expect("same-RGB face color");
     assert!((color.a() - 0.25).abs() < EPS_ALPHA);
     assert!(!result
         .report()
         .losses
         .iter()
         .any(|loss| { loss.code == StepLossCode::ConflictingScalarColors.kind() }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -679,11 +478,11 @@ fn same_type_surface_colors_do_not_select_by_alpha_or_source_order() {
     for input in [source, reordered.as_str()] {
         let result = decode_inline(input);
         assert!(result.ir().model.appearance_bindings.is_empty());
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.message.contains("STYLED_ITEM #8")
-                && loss.message.contains("equal-precedence")
-        }));
+        assert!(has_loss(
+            &result.report().losses,
+            cadmpeg_ir::unknown::part::record_undecoded_kind(),
+            &["STYLED_ITEM #8", "equal-precedence"]
+        ));
         assert!(result
             .ir()
             .geometry
@@ -694,53 +493,8 @@ fn same_type_surface_colors_do_not_select_by_alpha_or_source_order() {
 }
 
 #[test]
-fn context_dependent_styles_are_not_flattened_without_context() {
-    let result = decode_inline(
-        "#1=COLOUR_RGB('shaded red',1.,0.,0.);
-#2=PRESENTATION_STYLE_ASSIGNMENT((#1));
-#3=COLOUR_RGB('wire blue',0.,0.,1.);
-#4=PRESENTATION_STYLE_ASSIGNMENT((#3));
-#5=CARTESIAN_POINT('shaded context',(0.,0.,0.));
-#6=CARTESIAN_POINT('wire context',(1.,0.,0.));
-#7=PRESENTATION_STYLE_BY_CONTEXT((#2),#5);
-#8=PRESENTATION_STYLE_BY_CONTEXT((#4),#6);
-#9=STYLED_ITEM('',(#7,#8),#10);
-#10=CARTESIAN_POINT('styled point',(0.,1.,0.));",
-    );
-
-    assert!(result.ir().model.appearances.is_empty());
-    assert!(result.ir().model.appearance_bindings.is_empty());
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    for id in [
-        "step:data:styled_item#9",
-        "step:data:presentation_style_by_context#7",
-        "step:data:presentation_style_by_context#8",
-    ] {
-        assert!(
-            unknowns.iter().any(|record| record.id.as_str() == id),
-            "missing {id}"
-        );
-    }
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains("#7 in #5")
-            && loss.message.contains("#8 in #6")
-    }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
 fn context_dependent_styles_remain_native_for_distinct_contexts() {
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("tests/data/ap08_context_styles.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode context-qualified style witness");
+    let result = decode_source(include_bytes!("tests/data/ap08_context_styles.p21"));
 
     assert_eq!(result.ir().model.appearances.len(), 1);
     assert_eq!(result.ir().model.appearance_bindings.len(), 1);
@@ -749,28 +503,20 @@ fn context_dependent_styles_remain_native_for_distinct_contexts() {
         cadmpeg_ir::appearance::AppearanceTarget::Point(point)
             if point.as_str() == "step:data:point#13"
     ));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains("#10 in #5")
-            && loss.message.contains("#11 in #7")
-    }));
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    for id in [
-        "step:data:styled_item#12",
-        "step:data:presentation_style_by_context#10",
-        "step:data:presentation_style_by_context#11",
-    ] {
-        assert!(
-            unknowns.iter().any(|record| record.id.as_str() == id),
-            "missing {id}"
-        );
-    }
-    assert!(!unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:styled_item#15"));
+    assert!(has_loss(
+        &result.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &["#10 in #5", "#11 in #7"]
+    ));
+    assert_retains(
+        result.ir(),
+        &[
+            "step:data:styled_item#12",
+            "step:data:presentation_style_by_context#10",
+            "step:data:presentation_style_by_context#11",
+        ],
+    );
+    assert!(!retains_record(result.ir(), "step:data:styled_item#15"));
     assert!(result
         .ir()
         .geometry
@@ -785,9 +531,7 @@ fn context_style_retention_is_independent_of_style_set_order() {
         include_bytes!("tests/data/ap08_context_styles.p21").as_slice(),
         include_bytes!("tests/data/ap08_context_styles_reordered.p21").as_slice(),
     ] {
-        let result = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("decode context style order witness");
+        let result = decode_source(source);
         assert!(result.ir().model.appearance_bindings.iter().all(|binding| {
             !matches!(
                 &binding.target.entity,
@@ -795,11 +539,11 @@ fn context_style_retention_is_independent_of_style_set_order() {
                     if point.as_str() == "step:data:point#3"
             )
         }));
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.message.contains("#10 in #5")
-                && loss.message.contains("#11 in #7")
-        }));
+        assert!(has_loss(
+            &result.report().losses,
+            cadmpeg_ir::unknown::part::record_undecoded_kind(),
+            &["#10 in #5", "#11 in #7"]
+        ));
         let unknowns = result
             .ir()
             .native_unknowns("step")
@@ -819,10 +563,7 @@ fn context_style_retention_is_independent_of_style_set_order() {
 
 #[test]
 fn complex_representation_invisibility_reaches_surface_body() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_tessellation.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
     .replace(
         "#39=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#38),#2);",
         "#39=(CHARACTERIZED_REPRESENTATION() REPRESENTATION('',(#38),#2) MANIFOLD_SURFACE_SHAPE_REPRESENTATION());",
@@ -831,9 +572,7 @@ fn complex_representation_invisibility_reaches_surface_body() {
         "ENDSEC;\nEND-ISO-10303-21;",
         "#91=INVISIBILITY((#39));\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex representation invisibility");
+    let decoded = decode_source(source);
 
     let body = decoded
         .ir()
@@ -843,12 +582,11 @@ fn complex_representation_invisibility_reaches_surface_body() {
         .find(|body| body.id.as_str() == "step:data:body#38")
         .expect("surface body");
     assert_eq!(body.visible, Some(false));
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss
-                .message
-                .contains("INVISIBILITY #91 targets unsupported item #39")
-    }));
+    assert!(!has_loss(
+        &decoded.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["INVISIBILITY #91 targets unsupported item #39"]
+    ));
 }
 
 #[test]
@@ -902,18 +640,12 @@ fn styled_item_invisibility_is_binding_scoped() {
     assert!(bindings
         .iter()
         .any(|binding| { rgb(binding) == Some([1.0, 0.0, 0.0]) && binding.visible.is_none() }));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss
-                .message
-                .contains("INVISIBILITY #14 targets unsupported item #13")
-    }));
-    assert!(!result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:invisibility#14"));
+    assert!(!has_loss(
+        &result.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["INVISIBILITY #14 targets unsupported item #13"]
+    ));
+    assert!(!retains_record(result.ir(), "step:data:invisibility#14"));
 }
 
 #[test]
@@ -991,11 +723,11 @@ fn a_transparency_listed_outside_a_rendering_is_reported() {
         .filter_map(|appearance| appearance.base_color.map(cadmpeg_ir::topology::Color::a))
         .collect::<Vec<_>>();
     assert_eq!(alphas, vec![1.0]);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::SurfaceTransparencyMisplaced.kind()
-            && loss.message.contains("SURFACE_SIDE_STYLE #9")
-            && loss.message.contains("#7")
-    }));
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::SurfaceTransparencyMisplaced.kind(),
+        &["SURFACE_SIDE_STYLE #9", "#7"]
+    ));
 }
 
 #[test]
@@ -1004,9 +736,7 @@ fn duplicate_surface_transparency_properties_do_not_select_by_set_order() {
         include_bytes!("tests/data/ap10_duplicate_transparency_first.p21").as_slice(),
         include_bytes!("tests/data/ap10_duplicate_transparency_reordered.p21").as_slice(),
     ] {
-        let result = StepCodec::default()
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .expect("decode duplicate transparency witness");
+        let result = decode_source(input);
         let appearance = result
             .ir()
             .model
@@ -1019,17 +749,39 @@ fn duplicate_surface_transparency_properties_do_not_select_by_set_order() {
             })
             .expect("red appearance");
         assert_eq!(appearance.base_color.expect("appearance color").a(), 1.0);
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::SurfaceTransparencyConflict.kind()
-                && loss.message.contains("rendering #12")
-                && loss.message.contains("#10=0.25")
-                && loss.message.contains("#11=0.75")
-                && loss.message.contains("transparency omitted")
-        }));
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert!(has_loss(
+            &result.report().losses,
+            StepLossCode::SurfaceTransparencyConflict.kind(),
+            &[
+                "rendering #12",
+                "#10=0.25",
+                "#11=0.75",
+                "transparency omitted"
+            ]
+        ));
+        assert_valid(result.ir());
     }
+}
+
+#[track_caller]
+fn assert_binding_hidden(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    is_target: impl Fn(&cadmpeg_ir::appearance::AppearanceTarget) -> bool,
+    warning: &str,
+) {
+    let binding = result
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| is_target(&binding.target.entity))
+        .expect("styled item appearance binding");
+    assert_eq!(binding.visible, Some(false));
+    assert!(!has_loss(
+        &result.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &[warning]
+    ));
 }
 
 #[test]
@@ -1044,26 +796,11 @@ fn point_style_invisibility_on_a_point_set_is_binding_scoped() {
 #7=STYLED_ITEM('',(#6),#2);
 #8=INVISIBILITY((#7));",
     );
-    let binding = result
-        .ir()
-        .model
-        .appearance_bindings
-        .iter()
-        .find(|binding| {
-            matches!(
-                &binding.target.entity,
-                cadmpeg_ir::appearance::AppearanceTarget::Point(point)
-                    if point.as_str() == "step:data:point#1"
-            )
-        })
-        .expect("point styled item appearance binding");
-    assert_eq!(binding.visible, Some(false));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss
-                .message
-                .contains("INVISIBILITY #8 targets unsupported item #7")
-    }));
+    assert_binding_hidden(
+        &result,
+        |target| matches!(target, cadmpeg_ir::appearance::AppearanceTarget::Point(id) if id.as_str() == "step:data:point#1"),
+        "INVISIBILITY #8 targets unsupported item #7",
+    );
 }
 
 #[test]
@@ -1079,26 +816,11 @@ fn invisibility_on_a_base_styled_item_hides_overriding_bindings() {
 #8=OVER_RIDING_STYLED_ITEM('',(#6),#3,#7);
 #9=INVISIBILITY((#7));",
     );
-    let binding = result
-        .ir()
-        .model
-        .appearance_bindings
-        .iter()
-        .find(|binding| {
-            matches!(
-                &binding.target.entity,
-                cadmpeg_ir::appearance::AppearanceTarget::Curve(curve)
-                    if curve.as_str() == "step:data:curve#3"
-            )
-        })
-        .expect("overriding styled item appearance binding");
-    assert_eq!(binding.visible, Some(false));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss
-                .message
-                .contains("INVISIBILITY #9 targets unsupported item #7")
-    }));
+    assert_binding_hidden(
+        &result,
+        |target| matches!(target, cadmpeg_ir::appearance::AppearanceTarget::Curve(id) if id.as_str() == "step:data:curve#3"),
+        "INVISIBILITY #9 targets unsupported item #7",
+    );
 }
 
 #[test]
@@ -1116,18 +838,12 @@ fn presentation_layer_invisibility_is_layer_scoped() {
         .find(|layer| layer.name == "hidden layer")
         .expect("hidden presentation layer");
     assert_eq!(layer.visible, Some(false));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss
-                .message
-                .contains("INVISIBILITY #3 targets unsupported item #2")
-    }));
-    assert!(!result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:invisibility#3"));
+    assert!(!has_loss(
+        &result.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["INVISIBILITY #3 targets unsupported item #2"]
+    ));
+    assert!(!retains_record(result.ir(), "step:data:invisibility#3"));
 }
 
 #[test]
@@ -1175,8 +891,7 @@ fn presentation_records_retain_non_color_geometry_owners() {
             .object_id,
         "#10"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -1230,8 +945,7 @@ fn complex_styled_item_decodes_color_and_owns_its_curve() {
         .expect("STEP unknown arena")
         .iter()
         .all(|record| record.id.as_str() != "step:data:styled_item#6"));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -1264,33 +978,7 @@ fn complex_surface_targets_use_surface_style_domain() {
 #6=STYLED_ITEM('',(#5),#7);
 #7=(ADVANCED_FACE() FACE_SURFACE());",
     );
-    assert_eq!(result.ir().model.appearances.len(), 1);
-    assert_eq!(
-        result.ir().model.appearances[0].base_color,
-        Some(cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0).expect("valid color"))
-    );
-}
-
-#[test]
-fn surface_style_usage_prefers_positive_side_over_set_order() {
-    let result = decode_inline(
-        "#1=COLOUR_RGB('negative',1.,0.,0.);
-#2=SURFACE_STYLE_RENDERING(#1,$,$,$,$,$);
-#3=SURFACE_SIDE_STYLE('',(#2));
-#4=SURFACE_STYLE_USAGE(.NEGATIVE.,#3);
-#5=COLOUR_RGB('positive',0.,1.,0.);
-#6=SURFACE_STYLE_RENDERING(#5,$,$,$,$,$);
-#7=SURFACE_SIDE_STYLE('',(#6));
-#8=SURFACE_STYLE_USAGE(.POSITIVE.,#7);
-#9=PRESENTATION_STYLE_ASSIGNMENT((#4,#8));
-#10=STYLED_ITEM('',(#9),#11);
-#11=(ADVANCED_FACE() FACE_SURFACE());",
-    );
-    assert_eq!(result.ir().model.appearances.len(), 1);
-    assert_eq!(
-        result.ir().model.appearances[0].base_color,
-        Some(cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0).expect("valid color"))
-    );
+    assert_sole_opaque_color(result.ir(), 0.0, 0.0, 1.0);
 }
 
 #[test]
@@ -1299,9 +987,7 @@ fn surface_style_usage_permutations_keep_positive_side_scalar_color() {
         include_bytes!("tests/data/ap06_surface_sides_positive_negative_first.p21").as_slice(),
         include_bytes!("tests/data/ap06_surface_sides_positive_negative_reordered.p21").as_slice(),
     ] {
-        let result = StepCodec::default()
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .expect("decode surface side permutation");
+        let result = decode_source(input);
         assert_eq!(result.ir().model.appearances.len(), 1);
         assert_eq!(
             result.ir().model.appearances[0].base_color,
@@ -1315,13 +1001,11 @@ fn surface_style_usage_permutations_keep_positive_side_scalar_color() {
             .find(|face| face.id.as_str() == "step:data:face#29")
             .expect("styled face");
         assert_eq!(
-            face.color,
-            Some(cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0).expect("valid color"))
+            shown_color(result.ir(), &face.id),
+            cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0)
         );
         assert!(result.report().losses.is_empty());
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid(result.ir());
     }
 }
 
@@ -1336,11 +1020,7 @@ fn curve_targets_use_curve_style_domain() {
 #6=STYLED_ITEM('',(#5),#7);
 #7=POLYLINE('styled curve',());",
     );
-    assert_eq!(result.ir().model.appearances.len(), 1);
-    assert_eq!(
-        result.ir().model.appearances[0].base_color,
-        Some(cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0).expect("valid color"))
-    );
+    assert_sole_opaque_color(result.ir(), 0.0, 1.0, 0.0);
 }
 
 #[test]
@@ -1354,11 +1034,7 @@ fn point_targets_use_point_style_domain() {
 #6=STYLED_ITEM('',(#5),#7);
 #7=CARTESIAN_POINT('styled point',(0.,0.,0.));",
     );
-    assert_eq!(result.ir().model.appearances.len(), 1);
-    assert_eq!(
-        result.ir().model.appearances[0].base_color,
-        Some(cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0).expect("valid color"))
-    );
+    assert_sole_opaque_color(result.ir(), 0.0, 1.0, 0.0);
 }
 
 #[test]
@@ -1379,10 +1055,10 @@ fn complex_null_style_inherited_partial_suppresses_false_color_warning() {
 #2=(PRESENTATION_STYLE_ASSIGNMENT(()) STYLE_ASSIGNMENT((NULL_STYLE(.NULL.))));
 #3=STYLED_ITEM('',(#2),#1);",
     );
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("STYLED_ITEM #3 has no resolved surface color")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "STYLED_ITEM #3 has no resolved surface color"
+    ));
 }
 
 #[test]
@@ -1408,16 +1084,9 @@ fn body_layers_and_visibility_cover_every_region_shape_item() {
         native_ref: None,
     });
 
-    let mut bytes = Vec::new();
-    write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write body presentation");
+    let bytes = written_step(&ir, StepSchema::Ap214).0;
     let (exchange, diagnostics) =
-        crate::test_support::with_service_context(&bytes, crate::parse::parse_inner)
+        crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)
             .expect("parse body presentation");
     assert!(diagnostics.is_empty());
     let layer = exchange
@@ -1490,8 +1159,7 @@ pub(crate) fn presentation_reader_normalizes_invalid_layer_and_common_datum_inpu
         PmiDefinition::DatumSystem { references }
             if references.len() == 1
     )));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -1536,22 +1204,12 @@ fn presentation_reader_resolves_complex_datum_reference_inheritance() {
 pub(crate) fn hidden_body_geometry_and_visibility_round_trip() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].visible = Some(false);
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let s = String::from_utf8(buf).unwrap();
+    let (s, report) = written_step(&ir, StepSchema::Ap214);
     assert!(s.contains("MANIFOLD_SOLID_BREP"));
     assert!(s.contains("ADVANCED_FACE"));
     assert!(s.contains("INVISIBILITY"));
     assert!(report.losses.is_empty());
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(s.into_bytes()), &DecodeOptions::default())
-        .expect("decode hidden body");
+    let decoded = decode_source(s.into_bytes());
     assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 
     let mut transformed = unit_cube().expect("unit cube fixture is admitted");
@@ -1567,15 +1225,9 @@ pub(crate) fn hidden_body_geometry_and_visibility_round_trip() {
     let transformed_text = export(&transformed);
     assert!(transformed_text.contains("MAPPED_ITEM"));
     assert!(transformed_text.contains("ADVANCED_BREP_SHAPE_REPRESENTATION"));
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(transformed_text),
-            &DecodeOptions::default(),
-        )
-        .expect("decode hidden transformed body");
+    let decoded = decode_source(transformed_text);
     assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 
-    // An explicitly visible body exports unchanged.
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].visible = Some(true);
     let s = export(&ir);
@@ -1591,9 +1243,6 @@ pub(crate) fn body_color_becomes_per_face_styled_item_presentation() {
     let s = export(&ir);
     assert!(s.contains("COLOUR_RGB('',0.25,0.5,0.75)"));
     assert!(s.contains("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"));
-    // The body color is pushed down onto every face: one STYLED_ITEM per face,
-    // each targeting an ADVANCED_FACE rather than the solid. OCCT/VTK viewers
-    // (e.g. f3d) read colors only from faces, not MANIFOLD_SOLID_BREP.
     let styled: Vec<&str> = s.lines().filter(|l| l.contains("STYLED_ITEM")).collect();
     assert_eq!(styled.len(), face_count);
     let solid = s
@@ -1618,45 +1267,25 @@ pub(crate) fn body_color_becomes_per_face_styled_item_presentation() {
 
 #[test]
 pub(crate) fn face_appearance_binding_styles_the_advanced_face() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::ids::AppearanceId;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let face = ir.geometry.faces[0].id.clone();
-    ir.model.appearances.push(Appearance {
-        id: AppearanceId::mint("test:model:appearance#black".to_string())
-            .expect("identity grammar"),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.125, 0.125, 0.125, 1.0).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::default(),
-        textures: Vec::new(),
-    });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "test:model:appearance-binding#face"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::Face(face).into(),
-        appearance: AppearanceId::mint("test:model:appearance#black".to_string())
-            .expect("identity grammar"),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
+    ir.model.appearances.push(bare_appearance(
+        AppearanceId::mint("test:model:appearance#black".to_string()).expect("identity grammar"),
+        None,
+        Some(cadmpeg_ir::topology::Color::new(0.125, 0.125, 0.125, 1.0).expect("valid color")),
+    ));
+    ir.model.appearance_bindings.push(bare_binding(
+        "test:model:appearance-binding#face",
+        AppearanceTarget::Face(face),
+        AppearanceId::mint("test:model:appearance#black".to_string()).expect("identity grammar"),
+    ));
     let s = export(&ir);
     assert!(s.contains("COLOUR_RGB('',0.125,0.125,0.125)"));
     let styled: Vec<&str> = s.lines().filter(|l| l.contains("STYLED_ITEM")).collect();
     assert_eq!(styled.len(), 1);
-    // The styled item targets an ADVANCED_FACE instance.
     let target = styled[0]
         .rsplit_once(',')
         .map(|(_, tail)| tail.trim_end_matches(");").to_string())
@@ -1669,48 +1298,27 @@ pub(crate) fn face_appearance_binding_styles_the_advanced_face() {
 
 #[test]
 fn vertex_appearance_binding_styles_the_vertex_point() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::ids::AppearanceId;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let vertex = ir.geometry.vertices[0].id.clone();
-    ir.model.appearances.push(Appearance {
-        id: AppearanceId::mint("test:model:appearance#vertex".to_string())
-            .expect("identity grammar"),
-        name: Some("vertex green".to_string()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.125, 0.75, 0.25, 1.0).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::default(),
-        textures: Vec::new(),
-    });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "test:model:appearance-binding#vertex"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::Vertex(vertex).into(),
-        appearance: AppearanceId::mint("test:model:appearance#vertex".to_string())
-            .expect("identity grammar"),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
+    ir.model.appearances.push(bare_appearance(
+        AppearanceId::mint("test:model:appearance#vertex".to_string()).expect("identity grammar"),
+        Some("vertex green"),
+        Some(cadmpeg_ir::topology::Color::new(0.125, 0.75, 0.25, 1.0).expect("valid color")),
+    ));
+    ir.model.appearance_bindings.push(bare_binding(
+        "test:model:appearance-binding#vertex",
+        AppearanceTarget::Vertex(vertex),
+        AppearanceId::mint("test:model:appearance#vertex".to_string()).expect("identity grammar"),
+    ));
 
     let text = export(&ir);
     assert!(text.contains("POINT_STYLE"));
     assert!(text.contains("COLOUR_RGB('vertex green',0.125,0.75,0.25)"));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode vertex appearance");
+    let decoded = decode_source(text);
     assert!(decoded
         .ir()
         .model
@@ -1741,19 +1349,11 @@ fn point_presentation_layer_writes_the_cartesian_point_carrier() {
         native_ref: None,
     });
 
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write point layer");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(!report.losses.iter().any(|loss| {
         loss.message
             .contains("layer 'point layer' has 1 item(s) without a writable STEP carrier")
     }));
-    let text = String::from_utf8(bytes).expect("STEP is UTF-8");
     assert!(text.contains("PRESENTATION_LAYER_ASSIGNMENT('point layer','standalone points',"));
 }
 
@@ -1848,9 +1448,7 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
             .contains("layer 'mixed layer' has 3 item(s) without a writable STEP carrier")
     }));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode mixed presentation layer");
+    let decoded = decode_source(bytes);
     let layer = decoded
         .ir()
         .model
@@ -1868,63 +1466,34 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
     assert!(matches!(&items[2].entity, PresentationItem::Pmi { .. }));
 }
 
-/// The soccer-ball case: a body carries a base color and one face overrides it.
-/// Every face must be styled (body color pushed down onto the faces that do not
-/// override it), and the overriding face must carry its own color.
 #[test]
 pub(crate) fn face_override_wins_over_body_color_and_body_fills_the_rest() {
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::ids::AppearanceId;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let face_count = ir.geometry.faces.len();
-    // White body base color.
     ir.geometry.bodies[0].color =
         Some(cadmpeg_ir::topology::Color::new(1.0, 1.0, 1.0, 1.0).expect("valid color"));
-    // Black override on a single face, via an appearance binding.
     let face = ir.geometry.faces[0].id.clone();
-    ir.model.appearances.push(Appearance {
-        id: AppearanceId::mint("test:model:appearance#black".to_string())
-            .expect("identity grammar"),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: Some(
-            cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0).expect("valid color"),
-        ),
-        properties: std::collections::BTreeMap::default(),
-        textures: Vec::new(),
-    });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: "test:model:appearance-binding#face"
-            .try_into()
-            .expect("valid identity"),
-        target: AppearanceTarget::Face(face).into(),
-        appearance: AppearanceId::mint("test:model:appearance#black".to_string())
-            .expect("identity grammar"),
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
+    ir.model.appearances.push(bare_appearance(
+        AppearanceId::mint("test:model:appearance#black".to_string()).expect("identity grammar"),
+        None,
+        Some(cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0).expect("valid color")),
+    ));
+    ir.model.appearance_bindings.push(bare_binding(
+        "test:model:appearance-binding#face",
+        AppearanceTarget::Face(face),
+        AppearanceId::mint("test:model:appearance#black".to_string()).expect("identity grammar"),
+    ));
 
     let s = export(&ir);
-    // Both colors are present, and every face is styled.
     assert!(s.contains("COLOUR_RGB('',1.,1.,1.)"));
     assert!(s.contains("COLOUR_RGB('',0.,0.,0.)"));
     let styled: Vec<&str> = s.lines().filter(|l| l.contains("STYLED_ITEM")).collect();
     assert_eq!(styled.len(), face_count);
-    // Each color's style chain is emitted once and shared; grouping the styled
-    // items by their style ref must yield exactly two groups sized 1 and
-    // face_count - 1 (the lone override plus every inherited face).
     let mut per_style = std::collections::BTreeMap::<String, usize>::default();
     for item in &styled {
-        // STYLED_ITEM('color',(#psa),#face)
         let psa = item
             .split_once(",(")
             .and_then(|(_, tail)| tail.split(')').next())
@@ -1938,37 +1507,83 @@ pub(crate) fn face_override_wins_over_body_color_and_body_fills_the_rest() {
 }
 
 #[test]
-fn surface_color_search_ignores_curve_style_colors() {
-    let (exchange, _) = crate::test_support::with_service_context(
-        b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
-#1=COLOUR_RGB('curve',0.,0.,1.);\
-#2=CURVE_STYLE('',#1);\
-#3=COLOUR_RGB('surface',1.,0.,0.);\
-#4=SURFACE_STYLE_FILL_AREA(#3);\
-#5=PRESENTATION_STYLE_ASSIGNMENT((#2,#4));\
-ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner,
-    )
-    .expect("parse style graph");
-    crate::test_support::with_service_context(b"", |_, ctx| {
-        let color = find_color(
-            5,
-            &exchange,
-            StyleDomain::Surface,
-            super::ColorSearchState {
-                active: &mut BTreeSet::new(),
-                cache: &mut super::ColorCache::default(),
-                losses: &mut Vec::new(),
-                invalid_surface_sides: &mut BTreeSet::new(),
-            },
-            ctx,
-        )
-        .expect("colour search resolves")
-        .expect("surface color");
-        let ColorResolution::Candidate(color) = color else {
-            panic!("expected one surface color");
-        };
-        assert_eq!(color.color.r(), 1.0);
-        assert_eq!(color.color.b(), 0.0);
-    });
+fn face_overriding_styled_item_keeps_body_styled_item_active_and_typed() {
+    let source = include_str!("../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#47=OVER_RIDING_STYLED_ITEM('',(#46),#29,#67);\n", "")
+        .replace("#67=STYLED_ITEM('',(#66),#29);\n", "");
+    let end = source.rfind("ENDSEC;").expect("DATA section end");
+    let mut with_styles = source;
+    with_styles.insert_str(
+        end,
+        "#900=COLOUR_RGB('body_yellow',1.,1.,0.);\n\
+         #901=FILL_AREA_STYLE_COLOUR('',#900);\n\
+         #902=FILL_AREA_STYLE('',(#901));\n\
+         #903=SURFACE_STYLE_FILL_AREA(#902);\n\
+         #904=SURFACE_SIDE_STYLE('',(#903));\n\
+         #905=SURFACE_STYLE_USAGE(.BOTH.,#904);\n\
+         #906=PRESENTATION_STYLE_ASSIGNMENT((#905));\n\
+         #907=STYLED_ITEM('',(#906),#31);\n\
+         #910=COLOUR_RGB('face_red',1.,0.,0.);\n\
+         #911=FILL_AREA_STYLE_COLOUR('',#910);\n\
+         #912=FILL_AREA_STYLE('',(#911));\n\
+         #913=SURFACE_STYLE_FILL_AREA(#912);\n\
+         #914=SURFACE_SIDE_STYLE('',(#913));\n\
+         #915=SURFACE_STYLE_USAGE(.BOTH.,#914);\n\
+         #916=PRESENTATION_STYLE_ASSIGNMENT((#915));\n\
+         #917=OVER_RIDING_STYLED_ITEM('',(#916),#29,#907);\n",
+    );
+    let result = decode_source(with_styles);
+    let body_id = result.ir().geometry.bodies[0].id.clone();
+    let appearance_color = |appearance_id: &cadmpeg_ir::ids::AppearanceId| {
+        result
+            .ir()
+            .model
+            .appearances
+            .iter()
+            .find(|a| a.id == *appearance_id)
+            .and_then(|a| a.base_color)
+            .expect("appearance base color")
+    };
+    let body_binding = result
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| {
+            matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Body(id) if *id == body_id
+            )
+        })
+        .expect("body keeps its base yellow appearance binding");
+    let body_color = appearance_color(&body_binding.appearance);
+    assert_eq!(
+        (body_color.r(), body_color.g(), body_color.b()),
+        (1.0, 1.0, 0.0)
+    );
+    let face_binding = result
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| {
+            matches!(
+                &binding.target.entity,
+                cadmpeg_ir::appearance::AppearanceTarget::Face(id)
+                    if id.as_str() == "step:data:face#29"
+            )
+        })
+        .expect("face keeps its override red appearance binding");
+    let face_color = appearance_color(&face_binding.appearance);
+    assert_eq!(
+        (face_color.r(), face_color.g(), face_color.b()),
+        (1.0, 0.0, 0.0)
+    );
+    for id in 900..=907 {
+        assert!(
+            !crate::test_support::retains_record_number(result.ir(), id),
+            "base style chain record #{id} should be typed"
+        );
+    }
+    assert_valid(result.ir());
 }

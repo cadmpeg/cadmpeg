@@ -4,25 +4,17 @@
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::node::{Node, NodeKind};
 use super::operation::PlaneFrame;
 use super::PmDcWorkPlane;
 
-/// Unit-length and orthogonality bound of the stored in-plane axes.
 const EPS_WORK_PLANE_FRAME: f64 = 1.0e-10;
 
-/// Internal centimetres to model millimetres.
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
-/// Native family of a work plane whose frame does not admit.
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";
 
-/// The model-space plane of a work-plane record.
-///
-/// The stored `u` and `v` axes are orthonormal; the normal is `u × v` and the
-/// origin converts from centimetres to millimetres.
 pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
     let u = Vector3::from(record.u_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
     let v = Vector3::from(record.v_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
@@ -38,17 +30,15 @@ pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {
     PlaneFrame::new(Point3::new(origin[0], origin[1], origin[2]), u.cross(v), u)
 }
 
-/// The plane of a work-plane record, when its frame admits.
 pub(crate) fn plane(record: &PmDcWorkPlane) -> Option<PlaneValue> {
     let frame = frame(record)?;
     Some(PlaneValue {
         origin: frame.origin,
-        normal: UnitVector3::normalized_nonzero(frame.normal.into())?,
-        x_axis: UnitVector3::normalized_nonzero(frame.u_axis.into())?,
+        normal: frame.normal,
+        x_axis: frame.u_axis,
     })
 }
 
-/// One loss per history work plane that stays native.
 pub(crate) fn native_losses(nodes: &[Node]) -> Vec<LossNote> {
     nodes
         .iter()

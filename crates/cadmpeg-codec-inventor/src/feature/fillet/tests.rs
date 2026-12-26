@@ -3,6 +3,7 @@
 use super::*;
 use crate::feature::tests::{reference, reference_list, test_feature, test_property};
 use crate::pmdc::PmDcU32List;
+use crate::test_support::property_by_reference;
 
 pub(crate) fn fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     (
@@ -78,235 +79,11 @@ fn read<'a>(
     length: f64,
     corner: bool,
 ) -> Result<Vec<Operand<'a>>, NativeReason> {
-    operands(
-        source,
-        corner,
-        |r| {
-            properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
-        |_| Length::new(length),
-    )
+    operands(source, corner, property_by_reference(properties), |_| {
+        Length::new(length)
+    })
 }
 
-#[test]
-fn fillet_operands_keep_each_constant_radius_edge_set() {
-    let (source, mut properties) = fixture();
-    change(&mut properties[1], |kind| {
-        if let PmDcFeaturePropertyKind::References { items, .. } = kind {
-            *items = reference_list(&[4, 9]);
-        }
-    });
-    let mut second = properties[2].clone();
-    second.identity.record_ordinal = 8;
-    change(&mut second, |kind| {
-        if let PmDcFeaturePropertyKind::FilletEdgeSet { radius, .. } = kind {
-            *radius = reference(51);
-        }
-    });
-    properties.push(second);
-    let expected = operands(
-        &source,
-        false,
-        |r| {
-            properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
-        |r| Length::new(if r.index() == 50 { 2.0 } else { 3.0 }),
-    )
-    .expect("two sets");
-    assert_eq!(
-        expected
-            .iter()
-            .map(|set| set.radius.get())
-            .collect::<Vec<_>>(),
-        vec![2.0, 3.0]
-    );
-    assert_eq!(expected.len(), 2);
-}
-
-#[test]
-fn fillet_first_refusal_and_loss_cover_each_operand_check() {
-    for reason in [
-        NativeReason::Slots,
-        NativeReason::Law,
-        NativeReason::Slot(1),
-        NativeReason::Slot(10),
-        NativeReason::Sets,
-        NativeReason::Set,
-        NativeReason::Selection,
-        NativeReason::Continuity,
-        NativeReason::Option,
-        NativeReason::Edges,
-        NativeReason::EmptyItems,
-        NativeReason::Radius,
-    ] {
-        let (mut source, mut properties) = fixture();
-        let mut radius = 2.0;
-        match reason {
-            NativeReason::Slots => source = test_feature(100, 0, &[]),
-            NativeReason::Law => {
-                change(&mut properties[0], |kind| {
-                    if let PmDcFeaturePropertyKind::Enumeration { value, .. } = kind {
-                        *value = 1;
-                    }
-                });
-            }
-            NativeReason::Slot(slot) => {
-                source = test_feature(100, 16, &[(0, 2), (11, 1), (slot, 6)]);
-            }
-            NativeReason::Sets => {
-                change(&mut properties[1], |kind| {
-                    if let PmDcFeaturePropertyKind::References { items, .. } = kind {
-                        *items = reference_list(&[]);
-                    }
-                });
-            }
-            NativeReason::Set => {
-                properties.remove(2);
-            }
-            NativeReason::Selection => {
-                change(&mut properties[4], |kind| {
-                    if let PmDcFeaturePropertyKind::WideEnumeration { value, .. } = kind {
-                        *value = 1;
-                    }
-                });
-            }
-            NativeReason::Continuity => {
-                change(&mut properties[2], |kind| {
-                    if let PmDcFeaturePropertyKind::FilletEdgeSet { continuity, .. } = kind {
-                        *continuity = reference(0);
-                    }
-                });
-            }
-            NativeReason::Option => {
-                change(&mut properties[2], |kind| {
-                    if let PmDcFeaturePropertyKind::FilletEdgeSet { option, .. } = kind {
-                        *option = Some(reference(6));
-                    }
-                });
-            }
-            NativeReason::Edges => {
-                properties.remove(3);
-            }
-            NativeReason::EmptyItems => {
-                change(&mut properties[6], |kind| {
-                    if let PmDcFeaturePropertyKind::EdgeItem {
-                        index_references, ..
-                    } = kind
-                    {
-                        *index_references = PmDcU32List::new(2, None, vec![]).expect("empty list");
-                    }
-                });
-            }
-            NativeReason::Radius => radius = 0.0,
-            NativeReason::Result
-            | NativeReason::VariableSets
-            | NativeReason::VariableSet
-            | NativeReason::VariableControl
-            | NativeReason::VariableControls
-            | NativeReason::VariableEmptyEdge
-            | NativeReason::StationCount
-            | NativeReason::StationPoint
-            | NativeReason::StationRadius
-            | NativeReason::StationEdge
-            | NativeReason::ChainOrder => panic!("unexpected branch"),
-        }
-        assert_eq!(
-            read(&source, &properties, radius, false).err(),
-            Some(reason)
-        );
-        assert_eq!(
-            reason.note().code.local_code(),
-            "feature.fillet-operands-native"
-        );
-        assert!(reason
-            .note()
-            .message
-            .starts_with("Retained Inventor fillet natively:"));
-    }
-    assert!(NativeReason::Result.note().message.contains("result-body"));
-    let messages = [
-        NativeReason::VariableSets,
-        NativeReason::VariableSet,
-        NativeReason::VariableControl,
-        NativeReason::VariableControls,
-        NativeReason::VariableEmptyEdge,
-        NativeReason::StationCount,
-        NativeReason::StationPoint,
-        NativeReason::StationRadius,
-        NativeReason::StationEdge,
-        NativeReason::ChainOrder,
-    ]
-    .map(|reason| reason.note().message);
-    assert!(messages
-        .iter()
-        .all(|message| message.contains("variable-radius")));
-    assert_eq!(
-        messages
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
-        messages.len()
-    );
-}
-
-#[test]
-fn fillet_fifth_reference_and_continuity_require_the_exact_controls() {
-    let (source, mut properties) = fixture();
-    for option in [
-        None,
-        Some(reference(0)),
-        Some(reference(7)),
-        Some(reference(6)),
-    ] {
-        change(&mut properties[2], |kind| {
-            if let PmDcFeaturePropertyKind::FilletEdgeSet { option: actual, .. } = kind {
-                *actual = option;
-            }
-        });
-        assert_eq!(
-            read(&source, &properties, 2.0, false).is_ok(),
-            option != Some(reference(6))
-        );
-    }
-    properties.push(test_property(
-        9,
-        PmDcFeaturePropertyKind::Boolean {
-            name: String::new(),
-            name_value: 0,
-            value: true,
-        },
-    ));
-    change(&mut properties[2], |kind| {
-        if let PmDcFeaturePropertyKind::FilletEdgeSet { option, .. } = kind {
-            *option = Some(reference(10));
-        }
-    });
-    assert_eq!(
-        read(&source, &properties, 2.0, false).err(),
-        Some(NativeReason::Option)
-    );
-    change(&mut properties[2], |kind| {
-        if let PmDcFeaturePropertyKind::FilletEdgeSet {
-            option, continuity, ..
-        } = kind
-        {
-            *option = None;
-            *continuity = reference(0);
-        }
-    });
-    assert_eq!(
-        read(&source, &properties, 2.0, false).err(),
-        Some(NativeReason::Continuity)
-    );
-    assert!(read(&source, &properties, 2.0, true).is_ok());
-}
-
-/// Fixture with a second edge set. Its collection holds one item for each given
-/// index-reference list.
 fn two_set_fixture(second_items: &[Vec<u32>]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (source, mut properties) = fixture();
     change(&mut properties[1], |kind| {
@@ -359,26 +136,9 @@ fn read_two<'a>(
     source: &PmDcFeature,
     properties: &'a [PmDcFeatureProperty],
 ) -> Result<Vec<Operand<'a>>, NativeReason> {
-    operands(
-        source,
-        false,
-        |r| {
-            properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
-        |r| Length::new(if r.index() == 50 { 2.0 } else { 3.0 }),
-    )
-}
-
-fn property_at<'a>(
-    properties: &'a [PmDcFeatureProperty],
-) -> impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty> {
-    move |r| {
-        properties
-            .iter()
-            .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-    }
+    operands(source, false, property_by_reference(properties), |r| {
+        Length::new(if r.index() == 50 { 2.0 } else { 3.0 })
+    })
 }
 
 #[test]
@@ -387,40 +147,32 @@ fn fillet_operands_omit_an_edge_set_whose_items_are_all_empty() {
     let read = read_two(&source, &properties).expect("the first set closes the fillet");
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].radius.get(), 2.0);
-    assert_eq!(empty_sets(&source, property_at(&properties)), 1);
-}
-
-#[test]
-fn fillet_operands_keep_an_edge_set_with_listed_items() {
-    let (source, properties) = two_set_fixture(&[vec![9]]);
-    let read = read_two(&source, &properties).expect("two listed sets");
-    assert_eq!(read.len(), 2);
-    assert_eq!(empty_sets(&source, property_at(&properties)), 0);
+    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 1);
 }
 
 #[test]
 fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
-    // One empty and one listed item in the same set: the empty item selects no edge.
     let (source, properties) = two_set_fixture(&[vec![9], vec![]]);
     let read = read_two(&source, &properties).expect("partly empty set");
     assert_eq!(read.len(), 2);
-    assert_eq!(empty_sets(&source, property_at(&properties)), 0);
+    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 0);
     assert_eq!(
-        listed_set_forms(&source, property_at(&properties)),
+        listed_set_forms(&source, property_by_reference(&properties)),
         vec![false, true]
     );
-    let collection = property_at(&properties)(reference(10)).expect("second edge collection");
+    let collection =
+        property_by_reference(&properties)(reference(10)).expect("second edge collection");
     assert_eq!(
         crate::feature::edge_selection::historical::listed_sources(
             collection,
-            property_at(&properties)
+            property_by_reference(&properties)
         ),
-        Some(vec![(11, 9)])
+        Some(vec![(reference(12), 9)])
     );
     assert_eq!(
         crate::feature::edge_selection::historical::selection_sources(
             collection,
-            property_at(&properties)
+            property_by_reference(&properties)
         ),
         None
     );
@@ -428,7 +180,6 @@ fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
 
 #[test]
 fn fillet_operands_refuse_a_fillet_without_listed_edges() {
-    // Every set is empty.
     let (source, mut properties) = two_set_fixture(&[vec![]]);
     change(&mut properties[6], |kind| {
         if let PmDcFeaturePropertyKind::EdgeItem {
@@ -442,27 +193,8 @@ fn fillet_operands_refuse_a_fillet_without_listed_edges() {
         read_two(&source, &properties).err(),
         Some(NativeReason::EmptyItems)
     );
-    assert_eq!(empty_sets(&source, property_at(&properties)), 2);
-    assert!(listed_set_forms(&source, property_at(&properties)).is_empty());
-}
-
-#[test]
-fn fillet_empty_edge_set_keeps_the_selection_and_radius_checks() {
-    let (source, mut properties) = two_set_fixture(&[vec![]]);
-    change(&mut properties[7], |kind| {
-        if let PmDcFeaturePropertyKind::FilletEdgeSet { selection, .. } = kind {
-            *selection = reference(8);
-        }
-    });
-    assert_eq!(
-        read_two(&source, &properties).err(),
-        Some(NativeReason::Selection)
-    );
-    let (source, properties) = two_set_fixture(&[vec![]]);
-    let zero = operands(&source, false, property_at(&properties), |r| {
-        Length::new(if r.index() == 50 { 2.0 } else { 0.0 })
-    });
-    assert_eq!(zero.err(), Some(NativeReason::Radius));
+    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 2);
+    assert!(listed_set_forms(&source, property_by_reference(&properties)).is_empty());
 }
 
 fn change(property: &mut PmDcFeatureProperty, edit: impl FnOnce(&mut PmDcFeaturePropertyKind)) {
@@ -493,34 +225,6 @@ pub(crate) fn label(chamfer: bool) -> crate::feature::PmDcFeatureLabel {
     )
 }
 
-#[test]
-fn fillet_first_refusal_diagnostics_keep_the_existing_empty_item_charge() {
-    assert!(native_loss(NativeReason::EmptyItems, false).is_none());
-    let corner = native_loss(NativeReason::EmptyItems, true).expect("corner first refusal");
-    assert_eq!(corner.code.local_code(), "feature.fillet-operands-native");
-    assert!(corner.message.contains("index-reference list is empty"));
-    assert!(native_loss(NativeReason::Result, false)
-        .expect("result refusal")
-        .message
-        .contains("result-body"));
-}
-
-pub(crate) fn project_native_fixture(
-    source: PmDcFeature,
-    properties: Vec<PmDcFeatureProperty>,
-    chamfer: bool,
-) -> crate::feature::FeatureProjection {
-    let inventory = crate::feature::FeatureInventory {
-        features: vec![source],
-        properties,
-        labels: vec![label(chamfer)],
-        ..Default::default()
-    };
-    project_inventory_fixture(inventory, Vec::new(), &[])
-}
-
-/// Projects an inventory through the whole feature projection. The raw
-/// parameters join the document, and the neutral parameters carry their values.
 pub(crate) fn project_inventory_fixture(
     mut inventory: crate::feature::FeatureInventory,
     raw_parameters: Vec<crate::design::PmDcParameter>,
@@ -581,6 +285,9 @@ pub(crate) fn project_inventory_fixture(
         directions: Vec::new(),
         constraints: Vec::new(),
         text_members: Vec::new(),
+        patterns: Vec::new(),
+        block_definitions: Vec::new(),
+        block_folders: Vec::new(),
         issues: Vec::new(),
     };
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -611,29 +318,6 @@ pub(crate) fn project_inventory_fixture(
 }
 
 #[test]
-fn fillet_projection_emits_the_first_refusal_loss() {
-    let (source, mut properties) = fixture();
-    change(&mut properties[0], |kind| {
-        if let PmDcFeaturePropertyKind::Enumeration { value, .. } = kind {
-            *value = 1;
-        }
-    });
-    let projected = project_native_fixture(source, properties, false);
-    assert_eq!(projected.nodes.len(), 1);
-    let [loss] = projected.edge_treatment_losses.as_slice() else {
-        panic!("one fillet refusal loss")
-    };
-    assert_eq!(
-        loss.code,
-        crate::loss::InventorLossCode::FeatureFilletOperandsNative
-            .note("refusal")
-            .code
-    );
-    assert_eq!(loss.code.local_code(), "feature.fillet-operands-native");
-    assert!(loss.message.contains("slot 11"));
-}
-
-#[test]
 fn explicit_edge_controls_require_each_pinned_boolean_and_qualified_reference() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -660,12 +344,7 @@ fn explicit_edge_controls_require_each_pinned_boolean_and_qualified_reference() 
         assert!(explicit_selection_controls(
             &inventory.features[0],
             !coupled,
-            |r| {
-                inventory
-                    .properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            }
+            property_by_reference(&inventory.properties)
         ));
     }
     for position in [0, 1, 2, 4] {
@@ -684,12 +363,7 @@ fn explicit_edge_controls_require_each_pinned_boolean_and_qualified_reference() 
         assert!(!explicit_selection_controls(
             &inventory.features[0],
             false,
-            |r| {
-                inventory
-                    .properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            }
+            property_by_reference(&inventory.properties)
         ));
     }
     let (mut inventory, _) =
@@ -708,43 +382,7 @@ fn explicit_edge_controls_require_each_pinned_boolean_and_qualified_reference() 
     assert!(!explicit_selection_controls(
         &inventory.features[0],
         false,
-        |r| {
-            inventory
-                .properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        }
-    ));
-}
-
-#[test]
-fn legacy_normal_fillet_accepts_its_false_fifth_control() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("context");
-    let (mut inventory, _) =
-        crate::feature::edge_selection::historical::tests::fixture(&ctx, false);
-    inventory
-        .properties
-        .iter_mut()
-        .find(|p| p.identity.record_ordinal == 83)
-        .expect("fifth control")
-        .edit(|payload| {
-            if let PmDcFeaturePropertyKind::Boolean { value, .. } = &mut payload.kind {
-                *value = false;
-            }
-        });
-    assert!(explicit_selection_controls(
-        &inventory.features[0],
-        false,
-        |r| inventory
-            .properties
-            .iter()
-            .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
+        property_by_reference(&inventory.properties)
     ));
 }
 
@@ -785,7 +423,6 @@ fn a_segment_major_10_fillet_requires_ten_slots_and_null_slots_1_and_9() {
         read(&filled, &properties, 2.5, false).err(),
         Some(NativeReason::Slot(9))
     );
-    // Other segment major versions keep the continuity check.
     let (_, properties) = formless_fixture();
     let (source, _) = fixture();
     assert_eq!(

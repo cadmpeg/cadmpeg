@@ -23,8 +23,9 @@ use crate::report::check::Ruled;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::transform::Transform;
+use cadmpeg_core::graph::keyed_cycles;
 use nominals::BoundParameters;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 fn error(findings: &mut Vec<Finding>, annotation: &str, message: Ruled<'_>) {
     record_finding(
@@ -81,22 +82,17 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
             add(drawing.id.as_str(), drawing);
         }
     });
-    let composite_graph: BTreeMap<&str, BTreeSet<&str>> = ir
-        .model
-        .pmi
-        .iter()
-        .filter_map(|annotation| {
-            if let PmiDefinition::GeometricTolerance { composite_of, .. } = &annotation.definition {
-                Some((
-                    annotation.id.as_str(),
-                    composite_of.iter().map(crate::ids::PmiId::as_str).collect(),
-                ))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let composite_cycles = super::cycles::on_cycles(&composite_graph);
+    let composites = ir.model.pmi.iter().filter_map(|annotation| {
+        if let PmiDefinition::GeometricTolerance { composite_of, .. } = &annotation.definition {
+            Some((
+                annotation.id.as_str(),
+                composite_of.iter().map(crate::ids::PmiId::as_str),
+            ))
+        } else {
+            None
+        }
+    });
+    let composite_cycles: BTreeSet<&str> = keyed_cycles(composites).members().collect();
     let context = ir
         .model
         .pmi
@@ -589,6 +585,15 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
             }
             PmiDefinition::Datum { .. } => {}
+            PmiDefinition::Note { text } => {
+                if text.is_empty() {
+                    error(
+                        findings,
+                        annotation.id.as_str(),
+                        crate::rule!("pmi.note-without-text", "note states no text"),
+                    );
+                }
+            }
             PmiDefinition::DatumTarget {
                 datum,
                 placement,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter, equation, and configuration-local scalar decode tests.
 
+use crate::test_support::design::{feature, parameter};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -17,30 +18,6 @@ use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
 const EPS_VALUE: f64 = 1.0e-12;
-
-fn parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|value| value.as_str() == name)
-        })
-        .unwrap()
-}
-
-fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-}
 
 #[test]
 fn decode_projects_every_dimension_as_a_neutral_parameter() {

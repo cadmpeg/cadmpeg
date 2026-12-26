@@ -27,63 +27,34 @@ use cadmpeg_ir::CadIr;
 use super::super::{export, Exported};
 use crate::brep::convert::nurbs_only;
 
-/// Half angle of the cones of `sheet`.
 const HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_6;
 
-/// The surface of the face of `sheet`. Each holds the circle of radius 1
-/// about `z` at `z = 0`.
 #[derive(Clone, Copy, Debug)]
 enum Carrier {
-    /// The cone of radius 1 at the origin about `−z` that narrows up `+z` at
-    /// `HALF_ANGLE` to its apex.
     Cone,
-    /// The same locus as `Cone`, about `+z` with half angle `−HALF_ANGLE`.
     FlippedCone,
-    /// The same locus as `Cone`, with radius 0 at its apex.
+    FoldedCone,
     ApexCone,
-    /// The unit sphere about the origin, at its pole on `+z`.
     Sphere,
-    /// The unit sphere about the origin, at its pole on `−z`.
     LowerSphere,
-    /// The plane `z = 1`.
     Plane,
 }
 
-/// The form of the inner loop of `sheet`.
 #[derive(Clone, Copy, Debug)]
 enum Apex {
-    /// One coedge of an edge closed on its vertex at `apex_point`, on a
-    /// degenerate curve at that vertex.
     Point,
-    /// As `Point`, on a degenerate curve `0.5` above the vertex, with edge
-    /// tolerance `1`.
     WithinTolerance,
-    /// As `Point`, with the vertex and its curve `0.4` above `apex_point`,
-    /// and vertex tolerance `1`.
     VertexTolerance,
-    /// As `Point`, with the vertex and its curve `0.4` above `apex_point`,
-    /// and edge tolerance `1`.
     EdgeToleranceGap,
-    /// As `Point`, on a degenerate curve `0.5` above the vertex.
     Off,
-    /// As `Point`, with the vertex and the curve at `(0, 0, 5)`.
     OffSurface,
-    /// As `Point`, on no curve.
     Curveless,
-    /// As `Point`, from the vertex to the base vertex.
     Open,
-    /// As `Point`, with a pole at the vertex after the coedge.
     Pole,
-    /// As `Point`, with a line pcurve on the coedge.
     Pcurve,
-    /// Two coedges of two edges of form `Point`.
     Twice,
-    /// As `Point`, with a second coedge of the edge in a third loop, next
-    /// about the edge to each other.
     Shared,
-    /// As `Shared`, with each coedge next about the edge to itself.
     SeparateRings,
-    /// As `Point`, listed as the outer loop of the face.
     First,
 }
 
@@ -91,11 +62,9 @@ fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &st
     mint(format!("test:model:cone#{key}")).expect("identity grammar")
 }
 
-/// The apex of the cones, or the pole of the sphere, at which the inner
-/// loop lies; on `Plane`, a point of the plane.
 fn apex_point(carrier: Carrier) -> Point3 {
     match carrier {
-        Carrier::Cone | Carrier::FlippedCone | Carrier::ApexCone => {
+        Carrier::Cone | Carrier::FlippedCone | Carrier::FoldedCone | Carrier::ApexCone => {
             Point3::new(0.0, 0.0, 1.0 / HALF_ANGLE.tan())
         }
         Carrier::Sphere | Carrier::Plane => Point3::new(0.0, 0.0, 1.0),
@@ -118,6 +87,7 @@ fn surface(carrier: Carrier) -> SolvedSurfaceGeometry {
     match carrier {
         Carrier::Cone => cone(origin, down, 1.0, HALF_ANGLE),
         Carrier::FlippedCone => cone(origin, up, 1.0, -HALF_ANGLE),
+        Carrier::FoldedCone => cone(origin, down, 1.0, HALF_ANGLE + std::f64::consts::PI),
         Carrier::ApexCone => cone(apex_point(carrier), down, 0.0, HALF_ANGLE),
         Carrier::Sphere | Carrier::LowerSphere => SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(origin, up, reference, 1.0).expect("sphere"),
@@ -128,8 +98,6 @@ fn surface(carrier: Carrier) -> SolvedSurfaceGeometry {
     }
 }
 
-/// A sheet on `carrier` whose outer loop is the base circle and whose inner
-/// loop has form `apex`.
 fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
@@ -231,7 +199,6 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
             metadata: PcurveMetadata::general(None, None, None),
         });
     }
-    // (coedge, edge, loop, next coedge about the edge)
     let mut coedges = vec![
         ("base", "base", "outer", "base"),
         ("apex", "apex", "inner", "apex"),
@@ -349,6 +316,7 @@ fn a_loop_of_one_point_edge_at_an_apex_or_pole_is_written_as_a_vertex_loop() {
     for (carrier, apex) in [
         (Carrier::Cone, Apex::Point),
         (Carrier::FlippedCone, Apex::Point),
+        (Carrier::FoldedCone, Apex::Point),
         (Carrier::ApexCone, Apex::Point),
         (Carrier::Cone, Apex::WithinTolerance),
         (Carrier::Cone, Apex::VertexTolerance),
@@ -386,7 +354,6 @@ fn a_loop_of_one_point_edge_at_an_apex_or_pole_is_written_as_a_vertex_loop() {
     }
 }
 
-/// Each other loop keeps one edgeuse per coedge, and each edge its record.
 #[test]
 fn a_loop_that_is_not_one_point_edge_at_an_apex_or_pole_keeps_its_edgeuses() {
     for (carrier, apex, edgeuses, edges) in [

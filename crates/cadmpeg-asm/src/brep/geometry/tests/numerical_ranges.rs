@@ -111,6 +111,7 @@ fn numerical_audit_pcurve_ranges_keep_active_domain_and_nonzero_intervals() {
     use crate::sab::{Record, Token};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::topology::Sense;
     let points = vec![Point2::new(0., 0.), Point2::new(1., 0.)];
     for d in [1., 1e-16] {
         let c =
@@ -135,13 +136,13 @@ fn numerical_audit_pcurve_ranges_keep_active_domain_and_nonzero_intervals() {
             len: 0,
         };
         assert_eq!(
-            super::super::pcurve_ranges_on_domain(&c, Some(&edge)),
-            Some(vec![[0., d]])
+            super::super::coedge_pcurve_interval(&c, Some(&edge), Sense::Forward, false),
+            Some([0., d])
         );
     }
     let c = PcurveNurbs::from_lanes(1, vec![-1., 0., 1., 2.], points, None, false).unwrap();
     assert_eq!(
-        super::super::pcurve_ranges_on_domain(&c, None),
-        Some(vec![[0., 1.]])
+        super::super::coedge_pcurve_interval(&c, None, Sense::Forward, false),
+        Some([0., 1.])
     );
 }

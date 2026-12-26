@@ -110,6 +110,19 @@ impl std::error::Error for RoundTripError {}
 /// Returns [`RoundTripError`] when the measurement pass fails or its
 /// session is refused.
 pub fn measured(label: &str, ir: &CadIr) -> Result<MeasureReport, RoundTripError> {
+    measured_selection(label, ir, &Selection::default())
+}
+
+/// [`measured`], with a row for each entity that `selection` names.
+///
+/// # Errors
+///
+/// Returns [`RoundTripError`] as [`measured`] does.
+pub fn measured_selection(
+    label: &str,
+    ir: &CadIr,
+    selection: &Selection,
+) -> Result<MeasureReport, RoundTripError> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0)
@@ -120,14 +133,13 @@ pub fn measured(label: &str, ir: &CadIr) -> Result<MeasureReport, RoundTripError
         geometry_transferred: true,
     };
     let report = Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &Selection::default())
+        .measure(&ctx, selection)
         .map_err(|_| RoundTripError::new(label, RoundTripFailure::MeasurementFailed))?;
     ctx.finish_session()
         .map_err(|_| RoundTripError::new(label, RoundTripFailure::SessionRefused))?;
     Ok(report)
 }
 
-/// `before` and `after` compared without entity identities.
 fn compared(
     label: &str,
     before: &CadIr,
@@ -210,8 +222,6 @@ pub fn measures_decide(label: &str, ir: &CadIr) -> Result<Option<MeasureReport>,
     Ok(decides.then_some(report))
 }
 
-/// The quantity names, sides and causes that keep `comparison` from
-/// agreeing, as one line.
 fn disagreements(comparison: &Comparison) -> String {
     let disagreeing = |rows: &[Row]| -> Vec<String> {
         rows.iter()

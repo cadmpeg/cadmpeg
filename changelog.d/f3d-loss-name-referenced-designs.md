@@ -1,0 +1,1 @@
+Name the references, operation tables, occurrences and display rows that a loss of a referenced Fusion design counts. Loss codes and severities are unchanged; a script that compares the full loss text must compare the code.

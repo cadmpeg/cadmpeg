@@ -1236,18 +1236,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "container.scan-diagnostic",
-            "kind": "decode_diagnostic",
-            "namespace": "rhino"
-          }
-        },
-        "message": "object at 177 has nil object UUID",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "container.integrity-failure",
             "kind": "integrity_failure",
             "namespace": "rhino"

@@ -14,8 +14,8 @@ pub(crate) struct RelationRecordCase {
 }
 
 impl RelationRecordCase {
-    pub(crate) fn decode(&self) -> crate::records::sketch_relations::SketchRelation {
-        let record = crate::records::decal::DesignRecordHeader {
+    pub(crate) fn decode(&self) -> cadmpeg_f3d_native::records::sketch_relations::SketchRelation {
+        let record = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
             id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
             record_index: self.record_index,
             class_tag: self.class_tag.clone().try_into().unwrap(),
@@ -34,6 +34,36 @@ impl RelationRecordCase {
         assert_eq!(records.len(), 1, "{}", self.label);
         records.pop().unwrap()
     }
+}
+
+pub(crate) fn memberless_relation(
+    id: &str,
+    record_index: u32,
+    state: u64,
+) -> cadmpeg_f3d_native::records::sketch_relations::SketchRelation {
+    use cadmpeg_f3d_native::records::sketch_relations::{
+        SketchRelation, SketchRelationDefinition, SketchRelationDraft,
+    };
+    SketchRelation::try_new(SketchRelationDraft {
+        id: id.to_owned(),
+        record_index,
+        class_tag: "300".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+        state_offset: 0,
+        owner_reference: 1,
+        owner_entity_id: None,
+        auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+            Vec::new(),
+        ),
+        rectangular_counted_reference_count: None,
+        members: Vec::new().try_into().unwrap(),
+        owner_reference_offset: 0,
+        definition: SketchRelationDefinition::new(state, None).unwrap(),
+        entity_genesis: None,
+        return_members: Vec::new().try_into().unwrap(),
+        raw_bytes: vec![0; 24],
+    })
+    .unwrap()
 }
 
 pub(crate) fn relation_fixture_records() -> Vec<RelationRecordCase> {
@@ -64,6 +94,16 @@ pub(crate) fn rectangular_grid_pattern_record(
     flags: [u8; 3],
     direction_reference_count: u32,
 ) -> Vec<u8> {
+    suppressed_grid_pattern_record(counts, distances, flags, direction_reference_count, &[])
+}
+
+pub(crate) fn suppressed_grid_pattern_record(
+    counts: [u32; 2],
+    distances: [f64; 2],
+    flags: [u8; 3],
+    direction_reference_count: u32,
+    suppressed: &[u32],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     super::lp_ascii(&mut bytes, "300");
     bytes.extend_from_slice(&10u64.to_le_bytes());
@@ -76,7 +116,11 @@ pub(crate) fn rectangular_grid_pattern_record(
     for index in 0..direction_reference_count {
         super::push_reference_u64(&mut bytes, u64::from(100 + index));
     }
-    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(suppressed.len()).unwrap().to_le_bytes());
+    for ordinal in suppressed {
+        bytes.extend_from_slice(&ordinal.to_le_bytes());
+    }
     for (n, count_parameter, direction, value, distance_parameter) in [
         (counts[0], 20u64, [1.0f64, 0.0, 0.0], distances[0], 21u64),
         (counts[1], 22, [0.0, 1.0, 0.0], distances[1], 23),

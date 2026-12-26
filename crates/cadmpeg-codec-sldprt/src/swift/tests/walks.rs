@@ -8,11 +8,8 @@ use crate::swift::{
 use cadmpeg_ir::scalar::PositiveReal;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Layers whose path count, 2^20, a per-path walk would visit.
 const DEEP_LAYERS: usize = 20;
-/// Layers small enough for the per-path reference walk.
 const SHALLOW_LAYERS: usize = 10;
-/// Work a linear walk of the deep graph stays under.
 const LINEAR_WORK: usize = 1 << 10;
 
 fn cylinder(radius: f64) -> Entity {
@@ -38,10 +35,6 @@ fn hole(children: &[String]) -> Entity {
     feature
 }
 
-/// Features `a{i}` and `b{i}` reference both features of layer `i + 1`, so the
-/// paths to the bottom double with each layer. The bottom features are
-/// cylinders of radius `bottom` and `bottom + spread`. With `side` set, `a{i}`
-/// also references a cylinder `c{i}` of radius `bottom + spread * (i + 2)`.
 fn layered(layers: usize, bottom: f64, spread: f64, side: bool) -> Vec<(String, Entity)> {
     let mut features = Vec::new();
     for layer in 0..layers {
@@ -77,7 +70,6 @@ fn diameter(feature: &Entity) -> Option<PositiveReal> {
         .and_then(|radius| PositiveReal::new(radius.get() * 2.0))
 }
 
-/// The per-path diameter walk the memoized walk replaces.
 fn per_path_diameters(
     index: &BTreeMap<&str, &Entity>,
     id: &str,
@@ -104,7 +96,6 @@ fn per_path_diameters(
     visited.remove(id);
 }
 
-/// The per-path measurement walk the memoized walk replaces.
 fn per_path_measurement(
     index: &BTreeMap<&str, &Entity>,
     id: &str,

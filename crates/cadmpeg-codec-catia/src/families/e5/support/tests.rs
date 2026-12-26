@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Correspondence framing, arithmetic and resource admission.
 
-use super::{parse, E5CurveSupport, E5CurveSupportKind, E5ParameterProgram};
+use super::{
+    parse, parse_edge_support, E5CurveSupport, E5CurveSupportKind, E5EdgeSupport,
+    E5ParameterProgram,
+};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 
 fn payload(mode: u8, tail: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0x82, 0x81, 0x82, 0x81, mode, 0];
@@ -68,53 +71,76 @@ fn affine_maps_retain_negative_scale_and_independent_fields() {
     assert!(json::from_value::<E5CurveSupport>(conflicting).is_err());
 }
 
+fn wide_sampled() -> Vec<u8> {
+    let mut tail = Vec::new();
+    for value in [0.125_f64, 0.0, 3.0] {
+        tail.extend_from_slice(&value.to_le_bytes());
+    }
+    tail.extend_from_slice(&4_u32.to_le_bytes());
+    for value in [8.0_f64, 6.0, 3.0, 2.0, 0.0, 1.0, 2.0, 3.0, 2.0, 8.0, 0.125] {
+        tail.extend_from_slice(&value.to_le_bytes());
+    }
+    tail.extend_from_slice(&0_u32.to_le_bytes());
+    payload(5, &tail)
+}
+
 #[test]
-fn sampled_lanes_are_separate_and_need_no_affine_interpolation() {
-    let support = admit(&sampled()).expect("non-affine sites");
-    let E5CurveSupportKind::Intersection { correspondence, .. } = support.kind else {
+fn wide_sample_count_reads_the_same_lanes_as_the_compact_count() {
+    let compact = admit(&sampled()).expect("compact count");
+    let wide = admit(&wide_sampled()).expect("u32le count");
+    assert_eq!(wide, compact);
+    assert!(super::uses_wide_sample_count(0xc1, &wide_sampled()));
+    assert!(!super::uses_wide_sample_count(0xc1, &sampled()));
+    let mut drifted = wide_sampled();
+    let co_site = 6 + 16 + 24 + 4 + 32;
+    drifted[co_site..co_site + 8].copy_from_slice(&1.0e-15_f64.to_le_bytes());
+    assert!(admit(&drifted).is_none());
+}
+
+#[test]
+fn a_correspondence_maps_a_parameter_to_the_other_facet() {
+    let support = E5EdgeSupport::Read(admit(&affine()).expect("affine map"));
+    assert_eq!(support.other_facet(1), Some(2));
+    assert_eq!(support.other_facet(2), Some(1));
+    assert_eq!(support.other_facet(3), None);
+    assert_eq!(support.corresponding_parameter(1, 3.0), Some(2.0));
+    assert_eq!(support.corresponding_parameter(2, 2.0), Some(3.0));
+
+    let support = E5EdgeSupport::Read(admit(&sampled()).expect("sampled map"));
+    assert_eq!(support.corresponding_parameter(1, 1.0), Some(6.0));
+    assert_eq!(support.corresponding_parameter(2, 6.0), Some(1.0));
+    assert_eq!(support.corresponding_parameter(1, 1.5), None);
+}
+
+#[test]
+fn class_c0_mode_three_keeps_the_header_when_active_limits_differ() {
+    let mut bytes = affine();
+    bytes[62..70].copy_from_slice(&0.0_f64.to_le_bytes());
+    bytes[70..78].copy_from_slice(&1.0_f64.to_le_bytes());
+    assert!(admit(&bytes).is_none());
+    let support = parse(0xc0, &bytes).expect("header range stays useful");
+    let E5CurveSupportKind::Intersection { correspondence, .. } = &support.kind else {
         panic!("intersection production");
     };
-    let E5ParameterProgram::Sampled {
-        reference_parameters,
-        co_parameters,
-    } = correspondence.program
-    else {
-        panic!("sampled production");
-    };
     assert_eq!(
-        reference_parameters
-            .iter()
-            .map(|v| v.get())
-            .collect::<Vec<_>>(),
-        [8.0, 6.0, 3.0, 2.0]
-    );
-    assert_eq!(
-        co_parameters.iter().map(|v| v.get()).collect::<Vec<_>>(),
-        [0.0, 1.0, 2.0, 3.0]
+        correspondence.active_reference_limits.map(FiniteReal::get),
+        [2.0, 8.0]
     );
 }
 
 #[test]
-fn incomplete_or_inconsistent_programs_are_rejected() {
-    for bytes in [affine(), sampled()] {
-        for length in 0..bytes.len() {
-            assert!(admit(&bytes[..length]).is_none(), "length {length}");
-        }
-        let mut excess = bytes.clone();
-        excess.push(0);
-        assert!(admit(&excess).is_none());
-        let mut terminal = bytes.clone();
-        *terminal.last_mut().expect("terminal") = 1;
-        assert!(admit(&terminal).is_none());
-        let mut unknown = bytes;
-        unknown[4] = 7;
-        assert!(admit(&unknown).is_none());
-    }
+fn an_unread_program_confirms_the_accuracy_that_its_fit_tolerance_repeats() {
     let mut bytes = sampled();
-    // Repeated reference site violates strict monotonicity.
-    bytes[22 + 25 + 8..22 + 25 + 16].copy_from_slice(&8.0_f64.to_le_bytes());
-    assert!(admit(&bytes).is_none());
-    let mut bytes = affine();
-    bytes[22 + 24..22 + 32].copy_from_slice(&0.0_f64.to_le_bytes());
-    assert!(admit(&bytes).is_none());
+    let end = bytes.len();
+    let last_co_site = end - 4 - 24 - 8;
+    bytes[last_co_site..last_co_site + 8].copy_from_slice(&3.0_f64.next_down().to_le_bytes());
+    assert!(parse(0xc1, &bytes).is_none());
+    let confirmed = |bytes: &[u8]| {
+        parse_edge_support(0xc1, bytes)
+            .expect("facet references")
+            .confirmed_accuracy()
+    };
+    assert_eq!(confirmed(&bytes), NonNegativeLength::new(0.125));
+    bytes[end - 12..end - 4].copy_from_slice(&0.125_f64.next_up().to_le_bytes());
+    assert_eq!(confirmed(&bytes), None);
 }

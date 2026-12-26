@@ -5,6 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::{run_eval, solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityRole, Operand, PlanarCurve, SketchRelation,
 };
@@ -60,18 +61,6 @@ fn symmetric_plate(depth: f64, measure: SymmetricMeasure) -> CadIr {
     ir
 }
 
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
-}
-
 #[test]
 fn symmetric_measures_write_both_conventions_and_edit() {
     for (measure, convention, at_four, at_six) in [
@@ -81,6 +70,7 @@ fn symmetric_measures_write_both_conventions_and_edit() {
         let (output, _, imported, _, losses) =
             document(&symmetric_plate(4.0, measure), Encoding::Json, None).unwrap();
         assert!(!imported);
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty(), "{losses:?}");
         let extent = &output["features"][1]["extent"];
         assert_eq!(extent["direction"], "symmetric");
@@ -123,12 +113,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
             *measure = None;
         }
     }
-    // Without input/after evaluations establishing the convention, the writer
-    // does not invent a convention from the format or operation kind.
     let err = document(&unstated, Encoding::Json, None).unwrap_err();
     assert!(err.to_string().contains("unsupported span"), "{err}");
 
-    // Add unambiguous input and after evaluations with caps at ±2.0 (Total for amount=4.0).
     let scope_def = unstated.design.scopes[0].definition.clone();
     let container_id = unstated.design.scopes[0].roots[0].clone();
     let feat_id = unstated
@@ -214,6 +201,7 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
     let (output, _, imported_resolved, _, losses_resolved) =
         document(&unstated, Encoding::Json, None).unwrap();
     assert!(!imported_resolved);
+    let losses_resolved = without_assumed_joints(losses_resolved);
     assert!(losses_resolved.is_empty(), "{losses_resolved:?}");
     let extent = &output["features"][1]["extent"];
     assert_eq!(extent["direction"], "symmetric");
@@ -233,7 +221,6 @@ fn a_canvas_is_omitted_without_a_step_import() {
             source_settings: NativeOptions::new(),
         },
     );
-    // Canvas sits between the sketch and the extrude in the timeline.
     let canvas = ir.design.features.pop().unwrap();
     let extrude = ir.design.features.pop().unwrap();
     ir.design.features.push(canvas);
@@ -455,39 +442,13 @@ fn rollback_marker_excludes_omitted_canvas() {
     assert_eq!(output["features"].as_array().unwrap().len(), 4);
     assert_eq!(output["marker"], json!(2));
 
-    if let Some(cli) = solidcraft_cli_path() {
-        let path = std::env::temp_dir().join(format!(
-            "solidcraft-canvas-marker-{}.sc",
-            std::process::id()
-        ));
-        let report = std::env::temp_dir().join(format!(
-            "solidcraft-canvas-marker-{}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, serde_json::to_vec(&output).unwrap()).unwrap();
-        let status = std::process::Command::new(cli)
-            .args([
-                "eval",
-                &path.to_string_lossy(),
-                "--json-out",
-                &report.to_string_lossy(),
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            status.status.success(),
-            "canvas-marker eval failed {}\n{}",
-            status.status,
-            String::from_utf8_lossy(&status.stderr)
-        );
-        let parsed: Value =
-            cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    if let Some(cli) = solidcraft_cli() {
+        let (report, _) = run_eval(&cli, "canvas-marker", &serde_json::to_vec(&output).unwrap());
+        let parsed: Value = cadmpeg_core::serde_erase::json::from_slice(&report).unwrap();
         assert_eq!(parsed["bodies"].as_array().unwrap().len(), 1);
         close(volume(&parsed), 1000.0);
         assert_eq!(parsed["timeline"][2]["rolled_back"], true);
         assert_eq!(parsed["timeline"][3]["rolled_back"], true);
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(report).unwrap();
     }
 }
 
@@ -551,18 +512,14 @@ fn text_parameter_loss_survives_empty_history_and_step_fallback() {
 
 #[test]
 fn post_cut_canvas_keeps_feature_outcomes_counts_exact() {
-    use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
-
     let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
     design::push_feature(&mut ir, "Canvas", canvas_operation());
 
-    let body = write(
-        EncodeInput::new(&ir, None),
+    let body = exported(
+        &ir,
         Encoding::Json,
-        Consumption::NotConsumed,
-        Some(crate::writer::import::test_step_exporter),
-    )
-    .unwrap();
+        crate::writer::import::test_step_exporter,
+    );
     assert!(
         body.notes
             .iter()

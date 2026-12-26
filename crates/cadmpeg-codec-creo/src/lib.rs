@@ -71,6 +71,7 @@ mod legacy_feature;
 mod legacy_geometry;
 mod loop_array;
 mod loss;
+mod model_accuracy;
 mod placement;
 mod primdata;
 mod psb;
@@ -88,6 +89,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
+
+fn capture_refusal<T>(
+    refusal: &mut Option<CodecError>,
+    result: Result<T, CodecError>,
+) -> Option<T> {
+    result.map_err(|error| *refusal = Some(error)).ok()
+}
 
 /// Codec for Creo Parametric and Pro/ENGINEER PSB `.prt` files.
 #[derive(Debug, Default, Clone, Copy)]

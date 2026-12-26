@@ -1,167 +1,207 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
+use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_test_support::polyhedron::cross;
 
 use crate::test_support::smbh_header_fixture::smbh_header_prefix;
+use crate::test_support::smbh_records::{
+    insert_before_history, point_at_added_record, solved_records, token_offsets, BODY_ATTRIBUTE,
+    BODY_TRANSFORM, COEDGE_ATTRIBUTE, FACE_ATTRIBUTE,
+};
 use crate::test_support::tokens_fixture::{
     push_u8_string, t_attribute_base, t_dbl, t_end, t_ident, t_long, t_pos, t_ref, t_subident,
     t_vec,
 };
 
-/// Assemble the active slice: header prefix + records + `delta_state` boundary.
-/// `RecordTable` indices are the order below, starting at 0 (`asmheader`).
+#[derive(Clone, Copy)]
+pub(crate) struct TriangleBodySpec {
+    pub(crate) key: i64,
+    pub(crate) region_ident: &'static str,
+    pub(crate) face_attr: i64,
+    pub(crate) points: [[f64; 3]; 3],
+    pub(crate) edge_attrs: [i64; 3],
+    pub(crate) edge_curves: [i64; 3],
+    pub(crate) edge_params: (f64, f64),
+    pub(crate) edge_senses: [u8; 3],
+    pub(crate) vertices: [(i64, i64, i64); 3],
+}
+
+impl Default for TriangleBodySpec {
+    fn default() -> Self {
+        Self {
+            key: 42,
+            region_ident: "region",
+            face_attr: -1,
+            points: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            edge_attrs: [-1; 3],
+            edge_curves: [-1; 3],
+            edge_params: (0.0, 1.0),
+            edge_senses: [0x0b; 3],
+            vertices: [(10, 0, 16), (10, 1, 17), (12, 0, 18)],
+        }
+    }
+}
+
+pub(crate) fn push_triangle_body(
+    r: &mut Vec<u8>,
+    first_record: i64,
+    ref_width: RefWidth,
+    spec: &TriangleBodySpec,
+) {
+    let at = |record: i64| first_record + record - 1;
+    let put_ref = |b: &mut Vec<u8>, v: i64| match ref_width {
+        RefWidth::Four => {
+            b.push(0x0c);
+            b.extend_from_slice(&i32::try_from(v).unwrap().to_le_bytes());
+        }
+        RefWidth::Eight => t_ref(b, v),
+    };
+    let put_long = |b: &mut Vec<u8>, v: i64| match ref_width {
+        RefWidth::Four => {
+            b.push(0x04);
+            b.extend_from_slice(&i32::try_from(v).unwrap().to_le_bytes());
+        }
+        RefWidth::Eight => t_long(b, v),
+    };
+    let [first, second, third] = spec.points;
+    let to_second = difference(second, first);
+    let normal = unit(cross(to_second, difference(third, first)));
+    let reference = unit(to_second);
+
+    t_ident(r, "body");
+    put_ref(r, -1);
+    put_long(r, spec.key);
+    put_ref(r, -1);
+    put_ref(r, at(2));
+    put_ref(r, -1);
+    put_ref(r, -1);
+    t_end(r);
+
+    t_ident(r, spec.region_ident);
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(3));
+    put_ref(r, at(1));
+    t_end(r);
+
+    t_ident(r, "shell");
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(4));
+    put_ref(r, -1);
+    put_ref(r, at(2));
+    t_end(r);
+
+    t_ident(r, "face");
+    put_ref(r, spec.face_attr);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(5));
+    put_ref(r, at(3));
+    put_ref(r, -1);
+    put_ref(r, at(6));
+    r.push(0x0b);
+    r.push(0x0b);
+    t_end(r);
+
+    t_ident(r, "loop");
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(7));
+    put_ref(r, at(4));
+    t_end(r);
+
+    t_subident(r, "plane");
+    t_ident(r, "surface");
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    t_pos(r, first);
+    t_vec(r, normal);
+    t_vec(r, reference);
+    r.push(0x0b);
+    t_end(r);
+
+    for (next, prev, edge) in [(8, 9, 10), (9, 7, 11), (7, 8, 12)] {
+        t_ident(r, "coedge");
+        put_ref(r, -1);
+        put_long(r, -1);
+        put_ref(r, -1);
+        put_ref(r, at(next));
+        put_ref(r, at(prev));
+        put_ref(r, -1);
+        put_ref(r, at(edge));
+        r.push(0x0b);
+        put_ref(r, at(5));
+        put_long(r, 0);
+        put_ref(r, -1);
+        t_end(r);
+    }
+
+    for (idx, (start, end)) in [(13, 14), (14, 15), (15, 13)].into_iter().enumerate() {
+        t_ident(r, "edge");
+        put_ref(r, spec.edge_attrs[idx]);
+        put_long(r, -1);
+        put_ref(r, -1);
+        put_ref(r, at(start));
+        t_dbl(r, spec.edge_params.0);
+        put_ref(r, at(end));
+        t_dbl(r, spec.edge_params.1);
+        put_ref(r, -1);
+        put_ref(r, spec.edge_curves[idx]);
+        r.push(spec.edge_senses[idx]);
+        push_u8_string(r, "unknown");
+        t_end(r);
+    }
+
+    for (edge, index_flag, point) in spec.vertices {
+        t_ident(r, "vertex");
+        put_ref(r, -1);
+        put_long(r, -1);
+        put_ref(r, -1);
+        put_ref(r, at(edge));
+        put_long(r, index_flag);
+        put_ref(r, at(point));
+        t_end(r);
+    }
+
+    for p in spec.points {
+        t_ident(r, "point");
+        put_ref(r, -1);
+        put_long(r, -1);
+        put_ref(r, -1);
+        t_pos(r, p);
+        t_end(r);
+    }
+}
+
 pub(crate) fn synthetic_geometry_smbh() -> Vec<u8> {
     synthetic_geometry_smbh_with_points([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 }
 
-/// The geometry of [`synthetic_geometry_smbh`] with the three vertex points
-/// (records 16, 17, 18) at `points`, in cm. The face's plane is the plane of
-/// the points: its root is the first point, its UV reference direction runs
-/// to the second, and its normal follows the loop's order.
 pub(crate) fn synthetic_geometry_smbh_with_points(points: [[f64; 3]; 3]) -> Vec<u8> {
-    let [first, second, third] = points;
-    let to_second = difference(second, first);
-    let normal = unit(cross(to_second, difference(third, first)));
-    let reference = unit(to_second);
-    // Indices: 0 asmheader, 1 body, 2 region, 3 shell, 4 face, 5 loop,
-    // 6 plane, 7/8/9 coedges, 10/11/12 edges, 13/14/15 vertices,
-    // 16/17/18 points.
     let mut r = Vec::new();
-
-    // 0: asmheader
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
-
-    // 1: body  (chunk3 = first_region)
-    t_ident(&mut r, "body");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, 42); // 1 native ASM body key
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, 2); // 3 first_region
-    t_ref(&mut r, -1); // 4 wire
-    t_ref(&mut r, -1); // 5 transform
-    t_end(&mut r);
-
-    // 2: region  (chunk4 = first_shell, chunk5 = owner_body)
-    t_ident(&mut r, "region");
-    t_ref(&mut r, -1); // 0 next
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 null
-    t_ref(&mut r, 3); // 4 first_shell
-    t_ref(&mut r, 1); // 5 owner_body
-    t_end(&mut r);
-
-    // 3: shell  (chunk5 = first_face, chunk7 = owner_region)
-    t_ident(&mut r, "shell");
-    t_ref(&mut r, -1); // 0 next
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 null
-    t_ref(&mut r, -1); // 4 null
-    t_ref(&mut r, 4); // 5 first_face
-    t_ref(&mut r, -1); // 6 wire
-    t_ref(&mut r, 2); // 7 owner_region
-    t_end(&mut r);
-
-    // 4: face  (chunk4 first_loop, chunk5 owner_shell, chunk7 surface, chunk8 sense)
-    t_ident(&mut r, "face");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 next_face
-    t_ref(&mut r, 5); // 4 first_loop
-    t_ref(&mut r, 3); // 5 owner_shell
-    t_ref(&mut r, -1); // 6 null
-    t_ref(&mut r, 6); // 7 surface
-    r.push(0x0b); // 8 sense = forward
-    r.push(0x0b); // 9 sides = single
-    t_end(&mut r);
-
-    // 5: loop  (chunk4 first_coedge, chunk5 owner_face)
-    t_ident(&mut r, "loop");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, -1); // 3 next_loop
-    t_ref(&mut r, 7); // 4 first_coedge
-    t_ref(&mut r, 4); // 5 owner_face
-    t_end(&mut r);
-
-    // 6: plane-surface  (origin, normal, uv-origin)
-    t_subident(&mut r, "plane");
-    t_ident(&mut r, "surface");
-    t_ref(&mut r, -1); // attrib
-    t_long(&mut r, -1); // history
-    t_ref(&mut r, -1); // null
-    t_pos(&mut r, first); // root
-    t_vec(&mut r, normal); // normal
-    t_vec(&mut r, reference); // UV reference direction
-    r.push(0x0b); // sense
-    t_end(&mut r);
-
-    // 7/8/9: coedges forming the ring 7 -> 8 -> 9 -> 7
-    let coedges = [(7i64, 8, 9, 10), (8, 9, 7, 11), (9, 7, 8, 12)];
-    for (_id, next, prev, edge) in coedges {
-        t_ident(&mut r, "coedge");
-        t_ref(&mut r, -1); // 0 attrib
-        t_long(&mut r, -1); // 1 history
-        t_ref(&mut r, -1); // 2 null
-        t_ref(&mut r, next); // 3 next
-        t_ref(&mut r, prev); // 4 prev
-        t_ref(&mut r, -1); // 5 partner (open loop, none)
-        t_ref(&mut r, edge); // 6 edge
-        r.push(0x0b); // 7 sense = forward
-        t_ref(&mut r, 5); // 8 owner_loop
-        t_long(&mut r, 0); // 9 reserved
-        t_ref(&mut r, -1); // 10 pcurve
-        t_end(&mut r);
-    }
-
-    // 10/11/12: edges  (start, end vertices), curve = null
-    let edges = [(10i64, 13, 14), (11, 14, 15), (12, 15, 13)];
-    for (_id, start, end) in edges {
-        t_ident(&mut r, "edge");
-        t_ref(&mut r, -1); // 0 attrib
-        t_long(&mut r, -1); // 1 history
-        t_ref(&mut r, -1); // 2 null
-        t_ref(&mut r, start); // 3 start_vertex
-        t_dbl(&mut r, 0.0); // 4 t_start
-        t_ref(&mut r, end); // 5 end_vertex
-        t_dbl(&mut r, 1.0); // 6 t_end
-        t_ref(&mut r, -1); // 7 owner_coedge
-        t_ref(&mut r, -1); // 8 curve (degenerate: none)
-        r.push(0x0b); // 9 sense
-        push_u8_string(&mut r, "unknown"); // 10 continuity text
-        t_end(&mut r);
-    }
-
-    // 13/14/15: vertices (owning_edge, index_flag, point)
-    let verts = [(13i64, 10, 0, 16), (14, 10, 1, 17), (15, 12, 0, 18)];
-    for (_id, edge, index_flag, point) in verts {
-        t_ident(&mut r, "vertex");
-        t_ref(&mut r, -1); // 0 attrib
-        t_long(&mut r, -1); // 1 history
-        t_ref(&mut r, -1); // 2 null
-        t_ref(&mut r, edge); // 3 owning_edge
-        t_long(&mut r, index_flag); // 4 index_flag
-        t_ref(&mut r, point); // 5 point
-        t_end(&mut r);
-    }
-
-    // 16/17/18: points  (coordinates in cm; ×10 = mm)
-    for p in points {
-        t_ident(&mut r, "point");
-        t_ref(&mut r, -1); // attrib
-        t_long(&mut r, -1); // history
-        t_ref(&mut r, -1); // null
-        t_pos(&mut r, p);
-        t_end(&mut r);
-    }
-
-    // History boundary: previous record's 0x11 + 0x0d 0x0b 'delta_state'.
-    t_ident(&mut r, "delta_state"); // 0x0d 0x0b 'delta_state'
+    push_triangle_body(
+        &mut r,
+        1,
+        RefWidth::Eight,
+        &TriangleBodySpec {
+            points,
+            ..Default::default()
+        },
+    );
+    t_ident(&mut r, "delta_state");
 
     let mut out = smbh_header_prefix();
     out.extend_from_slice(&r);
@@ -241,17 +281,17 @@ pub(crate) fn synthetic_geometry_with_history_smbh() -> Vec<u8> {
         t_ref(&mut tail, reference);
     }
     tail.push(0x0b);
-    t_long(&mut tail, 1); // board present
-    t_ref(&mut tail, 0); // board owner
-    t_long(&mut tail, 2); // board number
-    t_long(&mut tail, 1); // change present
-    t_ref(&mut tail, 1830); // old
-    t_ref(&mut tail, 1); // new: update
-    t_long(&mut tail, 1); // change present
-    t_ref(&mut tail, -1); // old null
-    t_ref(&mut tail, 8); // new: insert
-    t_long(&mut tail, 0); // end changes
-    t_long(&mut tail, 0); // end boards
+    t_long(&mut tail, 1);
+    t_ref(&mut tail, 0);
+    t_long(&mut tail, 2);
+    t_long(&mut tail, 1);
+    t_ref(&mut tail, 1830);
+    t_ref(&mut tail, 1);
+    t_long(&mut tail, 1);
+    t_ref(&mut tail, -1);
+    t_ref(&mut tail, 8);
+    t_long(&mut tail, 0);
+    t_long(&mut tail, 0);
     t_end(&mut tail);
     t_ident(&mut tail, "history_payload");
     t_long(&mut tail, 37);
@@ -309,27 +349,28 @@ pub(crate) fn synthetic_geometry_with_insert_history_smbh() -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn synthetic_geometry_with_transform_smbh() -> Vec<u8> {
+pub(super) fn synthetic_geometry_with_added_records(
+    slot: (usize, usize),
+    records: Vec<u8>,
+) -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let body = &records[1];
-    let transform_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        body,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("body reference tokens")[4];
-    bytes[transform_ref + 1..transform_ref + 9].copy_from_slice(&19i64.to_le_bytes());
+    point_at_added_record(&mut bytes, slot);
+    insert_before_history(&mut bytes, records);
+    bytes
+}
 
+fn push_rgb_color(bytes: &mut Vec<u8>, next: i64, previous: i64, owner: i64, channels: [f64; 4]) {
+    t_subident(bytes, "rgb_color");
+    t_subident(bytes, "st");
+    t_ident(bytes, "attrib");
+    t_attribute_base(bytes, next, previous, owner);
+    for channel in channels {
+        t_dbl(bytes, channel);
+    }
+    t_end(bytes);
+}
+
+pub(crate) fn synthetic_geometry_with_transform_smbh() -> Vec<u8> {
     let mut transform = Vec::new();
     t_ident(&mut transform, "transform");
     for vector in [
@@ -343,67 +384,13 @@ pub(crate) fn synthetic_geometry_with_transform_smbh() -> Vec<u8> {
     t_dbl(&mut transform, 1.0);
     transform.extend_from_slice(&[0x0b, 0x0b, 0x0b]);
     t_end(&mut transform);
-    bytes.splice(limit..limit, transform);
-    bytes
+    synthetic_geometry_with_added_records(BODY_TRANSFORM, transform)
 }
 
 pub(crate) fn synthetic_geometry_with_body_color_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let body = &records[1];
-    let attribute_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        body,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("body reference tokens")[0];
-    bytes[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
     let mut attribute = Vec::new();
-    t_subident(&mut attribute, "rgb_color");
-    t_subident(&mut attribute, "st");
-    t_ident(&mut attribute, "attrib");
-    t_attribute_base(&mut attribute, -1, -1, 1);
-    t_dbl(&mut attribute, 0.1);
-    t_dbl(&mut attribute, 0.2);
-    t_dbl(&mut attribute, 0.3);
-    t_dbl(&mut attribute, 1.0);
-    t_end(&mut attribute);
-    bytes.splice(limit..limit, attribute);
-    bytes
-}
-
-fn synthetic_geometry_with_body_attribute_chain_smbh(attribute_chain: Vec<u8>) -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let body = &records[1];
-    let attribute_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        body,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("body reference tokens")[0];
-    bytes[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-    bytes.splice(limit..limit, attribute_chain);
-    bytes
+    push_rgb_color(&mut attribute, -1, -1, 1, [0.1, 0.2, 0.3, 1.0]);
+    synthetic_geometry_with_added_records(BODY_ATTRIBUTE, attribute)
 }
 
 pub(crate) fn synthetic_geometry_with_body_truecolor_chain_smbh() -> Vec<u8> {
@@ -416,15 +403,8 @@ pub(crate) fn synthetic_geometry_with_body_truecolor_chain_smbh() -> Vec<u8> {
     attributes.extend_from_slice(&i64::from(0xc2_20_40_60_u32).to_le_bytes());
     t_end(&mut attributes);
 
-    t_subident(&mut attributes, "rgb_color");
-    t_subident(&mut attributes, "st");
-    t_ident(&mut attributes, "attrib");
-    t_attribute_base(&mut attributes, -1, 19, 1);
-    for channel in [0.8, 0.7, 0.6, 1.0] {
-        t_dbl(&mut attributes, channel);
-    }
-    t_end(&mut attributes);
-    synthetic_geometry_with_body_attribute_chain_smbh(attributes)
+    push_rgb_color(&mut attributes, -1, 19, 1, [0.8, 0.7, 0.6, 1.0]);
+    synthetic_geometry_with_added_records(BODY_ATTRIBUTE, attributes)
 }
 
 pub(crate) fn synthetic_geometry_with_body_decimal_color_chain_smbh(decimal: &str) -> Vec<u8> {
@@ -436,32 +416,16 @@ pub(crate) fn synthetic_geometry_with_body_decimal_color_chain_smbh(decimal: &st
     push_u8_string(&mut attributes, decimal);
     t_end(&mut attributes);
 
-    t_subident(&mut attributes, "rgb_color");
-    t_subident(&mut attributes, "st");
-    t_ident(&mut attributes, "attrib");
-    t_attribute_base(&mut attributes, -1, 19, 1);
-    for channel in [0.8, 0.7, 0.6, 1.0] {
-        t_dbl(&mut attributes, channel);
-    }
-    t_end(&mut attributes);
-    synthetic_geometry_with_body_attribute_chain_smbh(attributes)
+    push_rgb_color(&mut attributes, -1, 19, 1, [0.8, 0.7, 0.6, 1.0]);
+    synthetic_geometry_with_added_records(BODY_ATTRIBUTE, attributes)
 }
 
 pub(crate) fn synthetic_geometry_with_face_color_smbh() -> Vec<u8> {
     let mut attribute = Vec::new();
-    t_subident(&mut attribute, "rgb_color");
-    t_subident(&mut attribute, "st");
-    t_ident(&mut attribute, "attrib");
-    t_attribute_base(&mut attribute, -1, -1, 4);
-    t_dbl(&mut attribute, 0.15);
-    t_dbl(&mut attribute, 0.25);
-    t_dbl(&mut attribute, 0.35);
-    t_dbl(&mut attribute, 1.0);
-    t_end(&mut attribute);
-    synthetic_geometry_with_first_face_attribute(attribute)
+    push_rgb_color(&mut attribute, -1, -1, 4, [0.15, 0.25, 0.35, 1.0]);
+    synthetic_geometry_with_added_records(FACE_ATTRIBUTE, attribute)
 }
 
-/// The generated geometry whose face carries the material GUID `guid`.
 pub(crate) fn synthetic_geometry_with_face_material_smbh(guid: &str) -> Vec<u8> {
     let mut attribute = Vec::new();
     t_subident(&mut attribute, "ATTRIB_CUSTOM");
@@ -471,46 +435,12 @@ pub(crate) fn synthetic_geometry_with_face_material_smbh(guid: &str) -> Vec<u8> 
     t_long(&mut attribute, 1);
     push_u8_string(&mut attribute, guid);
     t_end(&mut attribute);
-    synthetic_geometry_with_first_face_attribute(attribute)
-}
-
-/// The generated geometry with `attribute` as the first attribute of its face.
-fn synthetic_geometry_with_first_face_attribute(attribute: Vec<u8>) -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let face = &records[4];
-    let attribute_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        face,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("face reference tokens")[0];
-    bytes[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
-    bytes.splice(limit..limit, attribute);
-    bytes
+    synthetic_geometry_with_added_records(FACE_ATTRIBUTE, attribute)
 }
 
 pub(crate) fn synthetic_geometry_with_mesh_surface_smbh() -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
+    let records = solved_records(&bytes);
     let plane = records
         .iter()
         .find(|record| record.head() == "plane")
@@ -531,26 +461,6 @@ pub(crate) fn synthetic_geometry_with_face_attribute_smbh() -> Vec<u8> {
 }
 
 fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let owner = &records[owner_record_index];
-    let record = &mut bytes[owner.offset..owner.offset + owner.len];
-    let attribute_ref = record.iter().position(|byte| *byte == 0x0c).unwrap();
-    record[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut attribute = Vec::new();
     t_subident(&mut attribute, "ATTRIB_CUSTOM");
     t_ident(&mut attribute, "attrib");
@@ -596,40 +506,15 @@ fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
     t_long(&mut attribute, 1);
     t_dbl(&mut attribute, 1_579_392_000_000_007.0);
     t_end(&mut attribute);
-    bytes.splice(delta..delta, attribute);
-    bytes
+    synthetic_geometry_with_added_records((owner_record_index, 0), attribute)
 }
 
-/// One `sketch_attrib_def` payload form: the form selector the third header
-/// integer carries and the members that follow it.
 pub(crate) enum SketchLinkForm<'a> {
-    /// Form `3`: the members as one tagged ASCII field.
     Tagged(&'a str),
-    /// Form `2` or `0`: the members as integers.
     Integers(i64, &'a [i64]),
 }
 
 pub(crate) fn synthetic_geometry_with_sketch_link_smbh(form: SketchLinkForm<'_>) -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let coedge = &records[7];
-    let record = &mut bytes[coedge.offset..coedge.offset + coedge.len];
-    let attribute_ref = record.iter().position(|byte| *byte == 0x0c).unwrap();
-    record[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut attribute = Vec::new();
     t_subident(&mut attribute, "ATTRIB_CUSTOM");
     t_ident(&mut attribute, "attrib");
@@ -651,8 +536,71 @@ pub(crate) fn synthetic_geometry_with_sketch_link_smbh(form: SketchLinkForm<'_>)
         }
     }
     t_end(&mut attribute);
-    bytes.splice(delta..delta, attribute);
-    bytes
+    synthetic_geometry_with_added_records(COEDGE_ATTRIBUTE, attribute)
+}
+
+fn push_wire_edge(records: &mut Vec<u8>, coedge: i64, height: f64) {
+    t_ident(records, "wire");
+    t_ref(records, -1);
+    t_long(records, -1);
+    for reference in [-1, -1, coedge, 3, -1] {
+        t_ref(records, reference);
+    }
+    records.push(0x0b);
+    t_end(records);
+
+    t_ident(records, "coedge");
+    t_ref(records, -1);
+    t_long(records, -1);
+    for reference in [-1, coedge, coedge, -1, coedge + 1] {
+        t_ref(records, reference);
+    }
+    records.push(0x0b);
+    t_ref(records, coedge - 1);
+    t_long(records, 0);
+    t_ref(records, -1);
+    t_end(records);
+
+    t_ident(records, "edge");
+    t_ref(records, -1);
+    t_long(records, -1);
+    t_ref(records, -1);
+    t_ref(records, coedge + 2);
+    t_dbl(records, 0.0);
+    t_ref(records, coedge + 3);
+    t_dbl(records, 2.0);
+    t_ref(records, coedge);
+    t_ref(records, coedge + 6);
+    records.push(0x0b);
+    push_u8_string(records, "unknown");
+    t_end(records);
+
+    for (point, index_flag) in [(coedge + 4, 0), (coedge + 5, 1)] {
+        t_ident(records, "vertex");
+        t_ref(records, -1);
+        t_long(records, -1);
+        t_ref(records, -1);
+        t_ref(records, coedge + 1);
+        t_long(records, index_flag);
+        t_ref(records, point);
+        t_end(records);
+    }
+    for position in [[0.0, 0.0, height], [2.0, 0.0, height]] {
+        t_ident(records, "point");
+        t_ref(records, -1);
+        t_long(records, -1);
+        t_ref(records, -1);
+        t_pos(records, position);
+        t_end(records);
+    }
+    t_subident(records, "straight");
+    t_ident(records, "curve");
+    t_ref(records, -1);
+    t_long(records, -1);
+    t_ref(records, -1);
+    t_pos(records, [0.0, 0.0, height]);
+    t_vec(records, [1.0, 0.0, 0.0]);
+    t_end(records);
 }
 
 pub(crate) fn synthetic_wire_body_smbh() -> Vec<u8> {
@@ -684,67 +632,7 @@ pub(crate) fn synthetic_wire_body_smbh() -> Vec<u8> {
     }
     t_end(&mut records);
 
-    t_ident(&mut records, "wire");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    for reference in [-1, -1, 5, 3, -1] {
-        t_ref(&mut records, reference);
-    }
-    records.push(0x0b);
-    t_end(&mut records);
-
-    t_ident(&mut records, "coedge");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    for reference in [-1, 5, 5, -1, 6] {
-        t_ref(&mut records, reference);
-    }
-    records.push(0x0b);
-    t_ref(&mut records, 4);
-    t_long(&mut records, 0);
-    t_ref(&mut records, -1);
-    t_end(&mut records);
-
-    t_ident(&mut records, "edge");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    t_ref(&mut records, -1);
-    t_ref(&mut records, 7);
-    t_dbl(&mut records, 0.0);
-    t_ref(&mut records, 8);
-    t_dbl(&mut records, 2.0);
-    t_ref(&mut records, 5);
-    t_ref(&mut records, 11);
-    records.push(0x0b);
-    push_u8_string(&mut records, "unknown");
-    t_end(&mut records);
-
-    for (point, index_flag) in [(9, 0), (10, 1)] {
-        t_ident(&mut records, "vertex");
-        t_ref(&mut records, -1);
-        t_long(&mut records, -1);
-        t_ref(&mut records, -1);
-        t_ref(&mut records, 6);
-        t_long(&mut records, index_flag);
-        t_ref(&mut records, point);
-        t_end(&mut records);
-    }
-    for position in [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]] {
-        t_ident(&mut records, "point");
-        t_ref(&mut records, -1);
-        t_long(&mut records, -1);
-        t_ref(&mut records, -1);
-        t_pos(&mut records, position);
-        t_end(&mut records);
-    }
-    t_subident(&mut records, "straight");
-    t_ident(&mut records, "curve");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    t_ref(&mut records, -1);
-    t_pos(&mut records, [0.0, 0.0, 0.0]);
-    t_vec(&mut records, [1.0, 0.0, 0.0]);
-    t_end(&mut records);
+    push_wire_edge(&mut records, 5, 0.0);
     t_ident(&mut records, "delta_state");
 
     let mut out = smbh_header_prefix();
@@ -813,152 +701,36 @@ pub(crate) fn synthetic_free_vertex_body_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_mixed_face_wire_body_smbh() -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     for (record_index, reference_ordinal) in [(1usize, 3usize), (3, 5)] {
         let record = &records[record_index];
-        let offsets = cadmpeg_asm::test_support::sab::payload_token_offsets(
-            &bytes,
-            record,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-            0x0c,
-        )
-        .expect("generated reference offsets");
+        let offsets = token_offsets(&bytes, record, 0x0c);
         let offset = offsets[reference_ordinal];
         bytes[offset + 1..offset + 9].copy_from_slice(&19i64.to_le_bytes());
     }
-    let updated = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let updated = solved_records(&bytes);
     assert_eq!(updated[1].ref_at(4), Some(19));
     assert_eq!(updated[3].ref_at(6), Some(19));
 
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut appended = Vec::new();
-    t_ident(&mut appended, "wire");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    for reference in [-1, -1, 20, 3, -1] {
-        t_ref(&mut appended, reference);
-    }
-    appended.push(0x0b);
-    t_end(&mut appended);
-
-    t_ident(&mut appended, "coedge");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    for reference in [-1, 20, 20, -1, 21] {
-        t_ref(&mut appended, reference);
-    }
-    appended.push(0x0b);
-    t_ref(&mut appended, 19);
-    t_long(&mut appended, 0);
-    t_ref(&mut appended, -1);
-    t_end(&mut appended);
-
-    t_ident(&mut appended, "edge");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    t_ref(&mut appended, -1);
-    t_ref(&mut appended, 22);
-    t_dbl(&mut appended, 0.0);
-    t_ref(&mut appended, 23);
-    t_dbl(&mut appended, 2.0);
-    t_ref(&mut appended, 20);
-    t_ref(&mut appended, 26);
-    appended.push(0x0b);
-    push_u8_string(&mut appended, "unknown");
-    t_end(&mut appended);
-
-    for (point, index_flag) in [(24, 0), (25, 1)] {
-        t_ident(&mut appended, "vertex");
-        t_ref(&mut appended, -1);
-        t_long(&mut appended, -1);
-        t_ref(&mut appended, -1);
-        t_ref(&mut appended, 21);
-        t_long(&mut appended, index_flag);
-        t_ref(&mut appended, point);
-        t_end(&mut appended);
-    }
-    for position in [[0.0, 0.0, 1.0], [2.0, 0.0, 1.0]] {
-        t_ident(&mut appended, "point");
-        t_ref(&mut appended, -1);
-        t_long(&mut appended, -1);
-        t_ref(&mut appended, -1);
-        t_pos(&mut appended, position);
-        t_end(&mut appended);
-    }
-    t_subident(&mut appended, "straight");
-    t_ident(&mut appended, "curve");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    t_ref(&mut appended, -1);
-    t_pos(&mut appended, [0.0, 0.0, 1.0]);
-    t_vec(&mut appended, [1.0, 0.0, 0.0]);
-    t_end(&mut appended);
-    bytes.splice(delta..delta, appended);
+    push_wire_edge(&mut appended, 20, 1.0);
+    insert_before_history(&mut bytes, appended);
     bytes
 }
 
 pub(crate) fn synthetic_geometry_with_degenerate_curve_smbh() -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let edge = &records[10];
-    let offsets = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        edge,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("generated edge reference offsets");
+    let offsets = token_offsets(&bytes, edge, 0x0c);
     bytes[offsets[3] + 1..offsets[3] + 9].copy_from_slice(&13i64.to_le_bytes());
     bytes[offsets[5] + 1..offsets[5] + 9].copy_from_slice(&19i64.to_le_bytes());
     let vertex = &records[14];
-    let owner = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        vertex,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("generated vertex reference offsets")[2];
+    let owner = token_offsets(&bytes, vertex, 0x0c)[2];
     bytes[owner + 1..owner + 9].copy_from_slice(&11i64.to_le_bytes());
-    let endpoint = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        vertex,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x04,
-    )
-    .expect("generated vertex integer offsets")[1];
+    let endpoint = token_offsets(&bytes, vertex, 0x04)[1];
     bytes[endpoint + 1..endpoint + 9].copy_from_slice(&0i64.to_le_bytes());
 
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut curve = Vec::new();
     t_subident(&mut curve, "degenerate_curve");
     t_ident(&mut curve, "curve");
@@ -968,124 +740,27 @@ pub(crate) fn synthetic_geometry_with_degenerate_curve_smbh() -> Vec<u8> {
     t_pos(&mut curve, [0.0, 0.0, 0.0]);
     curve.extend_from_slice(&[0x0b, 0x0b]);
     t_end(&mut curve);
-    bytes.splice(delta..delta, curve);
+    insert_before_history(&mut bytes, curve);
     bytes
 }
 
-/// Two disjoint one-triangle bodies with the given native body keys. The second
-/// triangle lies one centimetre above the first.
 pub(crate) fn synthetic_two_body_smbh(keys: [i64; 2]) -> Vec<u8> {
     let mut r = Vec::new();
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
     for (height, (first, key)) in [(1_i64, keys[0]), (19, keys[1])].into_iter().enumerate() {
-        let at = |record: i64| first + record - 1;
-        let height = f64::from(u32::try_from(height).unwrap());
-        t_ident(&mut r, "body");
-        t_ref(&mut r, -1);
-        t_long(&mut r, key);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(2));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_end(&mut r);
-        t_ident(&mut r, "region");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(3));
-        t_ref(&mut r, at(1));
-        t_end(&mut r);
-        t_ident(&mut r, "shell");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(4));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(2));
-        t_end(&mut r);
-        t_ident(&mut r, "face");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(5));
-        t_ref(&mut r, at(3));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(6));
-        r.push(0x0b);
-        r.push(0x0b);
-        t_end(&mut r);
-        t_ident(&mut r, "loop");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(7));
-        t_ref(&mut r, at(4));
-        t_end(&mut r);
-        t_subident(&mut r, "plane");
-        t_ident(&mut r, "surface");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_pos(&mut r, [0.0, 0.0, height]);
-        t_vec(&mut r, [0.0, 0.0, 1.0]);
-        t_vec(&mut r, [1.0, 0.0, 0.0]);
-        r.push(0x0b);
-        t_end(&mut r);
-        for (next, prev, edge) in [(8, 9, 10), (9, 7, 11), (7, 8, 12)] {
-            t_ident(&mut r, "coedge");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(next));
-            t_ref(&mut r, at(prev));
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(edge));
-            r.push(0x0b);
-            t_ref(&mut r, at(5));
-            t_long(&mut r, 0);
-            t_ref(&mut r, -1);
-            t_end(&mut r);
-        }
-        for (start, end) in [(13, 14), (14, 15), (15, 13)] {
-            t_ident(&mut r, "edge");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(start));
-            t_dbl(&mut r, 0.0);
-            t_ref(&mut r, at(end));
-            t_dbl(&mut r, 1.0);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, -1);
-            r.push(0x0b);
-            push_u8_string(&mut r, "unknown");
-            t_end(&mut r);
-        }
-        for (edge, index_flag, point) in [(10, 0, 16), (10, 1, 17), (12, 0, 18)] {
-            t_ident(&mut r, "vertex");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(edge));
-            t_long(&mut r, index_flag);
-            t_ref(&mut r, at(point));
-            t_end(&mut r);
-        }
-        for point in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] {
-            t_ident(&mut r, "point");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_pos(&mut r, [point[0], point[1], height]);
-            t_end(&mut r);
-        }
+        let z = f64::from(u32::try_from(height).unwrap());
+        push_triangle_body(
+            &mut r,
+            first,
+            RefWidth::Eight,
+            &TriangleBodySpec {
+                key,
+                points: [[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]],
+                ..Default::default()
+            },
+        );
     }
     t_ident(&mut r, "delta_state");
     let mut out = smbh_header_prefix();
@@ -1093,83 +768,72 @@ pub(crate) fn synthetic_two_body_smbh(keys: [i64; 2]) -> Vec<u8> {
     out
 }
 
-/// Two triangular faces sharing one edge: face 4 rests on a plane (analytic),
-/// face 5 on a `spline-surface` (undecoded → unknown-geometry carrier). The
-/// shared edge 16 is used by coedge 10 (face 4, forward) and coedge 13 (face 5,
-/// reversed), which must decode as mutually-referencing partners.
 pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
     let mut r = Vec::new();
 
-    // 0: asmheader
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
 
-    // 1: body
     t_ident(&mut r, "body");
-    t_ref(&mut r, -1); // 0 attrib
-    t_long(&mut r, -1); // 1 history
-    t_ref(&mut r, -1); // 2 null
-    t_ref(&mut r, 2); // 3 first_region
-    t_ref(&mut r, -1); // 4 wire
-    t_ref(&mut r, -1); // 5 transform
+    t_ref(&mut r, -1);
+    t_long(&mut r, -1);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, 2);
+    t_ref(&mut r, -1);
+    t_ref(&mut r, -1);
     t_end(&mut r);
 
-    // 2: region
     t_ident(&mut r, "region");
     t_ref(&mut r, -1);
     t_long(&mut r, -1);
     t_ref(&mut r, -1);
     t_ref(&mut r, -1);
-    t_ref(&mut r, 3); // first_shell
-    t_ref(&mut r, 1); // owner_body
+    t_ref(&mut r, 3);
+    t_ref(&mut r, 1);
     t_end(&mut r);
 
-    // 3: shell (first_face = 4)
     t_ident(&mut r, "shell");
     t_ref(&mut r, -1);
     t_long(&mut r, -1);
     t_ref(&mut r, -1);
     t_ref(&mut r, -1);
     t_ref(&mut r, -1);
-    t_ref(&mut r, 4); // first_face
+    t_ref(&mut r, 4);
     t_ref(&mut r, -1);
-    t_ref(&mut r, 2); // owner_region
+    t_ref(&mut r, 2);
     t_end(&mut r);
 
-    // Face builder: next_face, first_loop, surface.
     let face = |r: &mut Vec<u8>, next: i64, first_loop: i64, surface: i64| {
         t_ident(r, "face");
-        t_ref(r, -1); // 0 attrib
-        t_long(r, -1); // 1 history
-        t_ref(r, -1); // 2 null
-        t_ref(r, next); // 3 next_face
-        t_ref(r, first_loop); // 4 first_loop
-        t_ref(r, 3); // 5 owner_shell
-        t_ref(r, -1); // 6 null
-        t_ref(r, surface); // 7 surface
-        r.push(0x0b); // 8 sense forward
-        r.push(0x0b); // 9 sides single
+        t_ref(r, -1);
+        t_long(r, -1);
+        t_ref(r, -1);
+        t_ref(r, next);
+        t_ref(r, first_loop);
+        t_ref(r, 3);
+        t_ref(r, -1);
+        t_ref(r, surface);
+        r.push(0x0b);
+        r.push(0x0b);
         t_end(r);
     };
-    face(&mut r, 5, 6, 8); // 4: plane face
-    face(&mut r, -1, 7, 9); // 5: spline face
+    face(&mut r, 5, 6, 8);
+    face(&mut r, -1, 7, 9);
 
-    // Loop builder: first_coedge, owner_face.
     let lp = |r: &mut Vec<u8>, first_coedge: i64, owner_face: i64| {
         t_ident(r, "loop");
         t_ref(r, -1);
         t_long(r, -1);
         t_ref(r, -1);
-        t_ref(r, -1); // next_loop
+        t_ref(r, -1);
         t_ref(r, first_coedge);
         t_ref(r, owner_face);
         t_end(r);
     };
-    lp(&mut r, 10, 4); // 6: loop of face 4
-    lp(&mut r, 13, 5); // 7: loop of face 5
+    lp(&mut r, 10, 4);
+    lp(&mut r, 13, 5);
 
-    // 8: plane-surface
     t_subident(&mut r, "plane");
     t_ident(&mut r, "surface");
     t_ref(&mut r, -1);
@@ -1181,7 +845,6 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
     r.push(0x0b);
     t_end(&mut r);
 
-    // 9: spline-surface (undecoded carrier; only needs to frame cleanly)
     t_subident(&mut r, "spline");
     t_ident(&mut r, "surface");
     t_ref(&mut r, -1);
@@ -1191,55 +854,50 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
     r.push(0x0b);
     t_end(&mut r);
 
-    // Coedge builder: next, prev, partner, edge, sense_reversed, owner_loop.
     let ce =
         |r: &mut Vec<u8>, next: i64, prev: i64, partner: i64, edge: i64, rev: bool, owner: i64| {
             t_ident(r, "coedge");
-            t_ref(r, -1); // 0 attrib
-            t_long(r, -1); // 1 history
-            t_ref(r, -1); // 2 null
-            t_ref(r, next); // 3 next
-            t_ref(r, prev); // 4 prev
-            t_ref(r, partner); // 5 partner
-            t_ref(r, edge); // 6 edge
-            r.push(if rev { 0x0a } else { 0x0b }); // 7 sense
-            t_ref(r, owner); // 8 owner_loop
-            t_long(r, 0); // 9 reserved
-            t_ref(r, -1); // 10 pcurve
+            t_ref(r, -1);
+            t_long(r, -1);
+            t_ref(r, -1);
+            t_ref(r, next);
+            t_ref(r, prev);
+            t_ref(r, partner);
+            t_ref(r, edge);
+            r.push(if rev { 0x0a } else { 0x0b });
+            t_ref(r, owner);
+            t_long(r, 0);
+            t_ref(r, -1);
             t_end(r);
         };
-    // Loop of face 4: 10 -> 11 -> 12 -> 10; coedge 10 partners coedge 13.
-    ce(&mut r, 11, 12, 13, 16, false, 6); // 10 (shared edge, forward)
-    ce(&mut r, 12, 10, -1, 17, false, 6); // 11
-    ce(&mut r, 10, 11, -1, 18, false, 6); // 12
-                                          // Loop of face 5: 13 -> 14 -> 15 -> 13; coedge 13 partners coedge 10.
-    ce(&mut r, 14, 15, 10, 16, true, 7); // 13 (shared edge, reversed)
-    ce(&mut r, 15, 13, -1, 19, false, 7); // 14
-    ce(&mut r, 13, 14, -1, 20, false, 7); // 15
+    ce(&mut r, 11, 12, 13, 16, false, 6);
+    ce(&mut r, 12, 10, -1, 17, false, 6);
+    ce(&mut r, 10, 11, -1, 18, false, 6);
+    ce(&mut r, 14, 15, 10, 16, true, 7);
+    ce(&mut r, 15, 13, -1, 19, false, 7);
+    ce(&mut r, 13, 14, -1, 20, false, 7);
 
-    // Edge builder: start_vertex, end_vertex.
     let edge = |r: &mut Vec<u8>, start: i64, end: i64| {
         t_ident(r, "edge");
-        t_ref(r, -1); // 0 attrib
-        t_long(r, -1); // 1 history
-        t_ref(r, -1); // 2 null
-        t_ref(r, start); // 3 start_vertex
-        t_dbl(r, 0.0); // 4 t_start
-        t_ref(r, end); // 5 end_vertex
-        t_dbl(r, 1.0); // 6 t_end
-        t_ref(r, -1); // 7 owner_coedge
-        t_ref(r, -1); // 8 curve (none)
-        r.push(0x0b); // 9 sense
-        push_u8_string(r, "unknown"); // 10 continuity
+        t_ref(r, -1);
+        t_long(r, -1);
+        t_ref(r, -1);
+        t_ref(r, start);
+        t_dbl(r, 0.0);
+        t_ref(r, end);
+        t_dbl(r, 1.0);
+        t_ref(r, -1);
+        t_ref(r, -1);
+        r.push(0x0b);
+        push_u8_string(r, "unknown");
         t_end(r);
     };
-    edge(&mut r, 21, 22); // 16 A->B (shared)
-    edge(&mut r, 22, 23); // 17 B->C
-    edge(&mut r, 23, 21); // 18 C->A
-    edge(&mut r, 21, 24); // 19 A->D
-    edge(&mut r, 24, 22); // 20 D->B
+    edge(&mut r, 21, 22);
+    edge(&mut r, 22, 23);
+    edge(&mut r, 23, 21);
+    edge(&mut r, 21, 24);
+    edge(&mut r, 24, 22);
 
-    // Vertex builder: owning_edge, point.
     let vert = |r: &mut Vec<u8>, owning_edge: i64, index_flag: i64, point: i64| {
         t_ident(r, "vertex");
         t_ref(r, -1);
@@ -1250,12 +908,11 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
         t_ref(r, point);
         t_end(r);
     };
-    vert(&mut r, 16, 0, 25); // 21 A
-    vert(&mut r, 16, 1, 26); // 22 B
-    vert(&mut r, 17, 1, 27); // 23 C
-    vert(&mut r, 19, 1, 28); // 24 D
+    vert(&mut r, 16, 0, 25);
+    vert(&mut r, 16, 1, 26);
+    vert(&mut r, 17, 1, 27);
+    vert(&mut r, 19, 1, 28);
 
-    // Points.
     for p in [
         [0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -1270,7 +927,6 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
         t_end(&mut r);
     }
 
-    // History boundary.
     t_ident(&mut r, "delta_state");
 
     let mut out = smbh_header_prefix();
@@ -1282,15 +938,37 @@ fn difference(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 fn unit(v: [f64; 3]) -> [f64; 3] {
     let length = v[0].hypot(v[1]).hypot(v[2]);
     v.map(|component| component / length)
+}
+
+pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
+    let records = solved_records(smbh);
+    let framed = &records[index];
+    let record = &mut smbh[framed.offset..framed.offset + framed.len];
+    let reference = record.iter().rposition(|byte| *byte == 0x0c).unwrap();
+    record[reference + 1..reference + 9].copy_from_slice(&999i64.to_le_bytes());
+}
+
+pub(crate) fn mixed_smbh_with_spline_surface(
+    subtype: &str,
+    body: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
+    let mut bytes = synthetic_mixed_smbh();
+    let records = solved_records(&bytes);
+    let old = &records[9];
+    let mut surface = Vec::new();
+    t_subident(&mut surface, "spline");
+    t_ident(&mut surface, "surface");
+    t_ref(&mut surface, -1);
+    t_long(&mut surface, -1);
+    t_ref(&mut surface, -1);
+    surface.push(0x0f);
+    t_ident(&mut surface, subtype);
+    body(&mut surface);
+    surface.push(0x10);
+    t_end(&mut surface);
+    bytes.splice(old.offset..old.offset + old.len, surface);
+    bytes
 }

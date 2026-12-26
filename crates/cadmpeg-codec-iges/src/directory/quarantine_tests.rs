@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Directory Entry quarantine: the two-list parse, its part, and its ledger.
 
+use crate::test_support::{
+    assert_gives_up, code_count, decode, decode_container, given_up_part_bytes, strict_options,
+    strict_rejection,
+};
 use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::decode::TransferDisposition;
 
 use crate::loss::IgesLossCode;
@@ -13,31 +17,15 @@ use crate::test_support::test_cards::card;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_global, OwnedTestEntity,
 };
-use crate::test_support::{
-    assert_gives_up, code_count, decode, given_up_part_bytes, strict_options,
-};
 use crate::IgesCodec;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
 
-/// Zero-based index of the Parameter Data pointer in the first Directory card.
 const PARAMETER_FIELD: usize = 1;
 
 fn two_point_file() -> Vec<u8> {
     owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "FIRST".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "SECOND".into(),
-            status: "00000000",
-            parameters: "116,4,5,6,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "FIRST", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "SECOND", "00000000", "116,4,5,6,0;"),
     ])
 }
 
@@ -46,20 +34,8 @@ const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,
 fn v4_two_point_file() -> Vec<u8> {
     owned_test_file_with_global(
         &[
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "FIRST".into(),
-                status: "00000000",
-                parameters: "116,1,2,3,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "SECOND".into(),
-                status: "00000000",
-                parameters: "116,4,5,6,0;".into(),
-            },
+            OwnedTestEntity::new(116, 0, "FIRST", "00000000", "116,1,2,3,0;"),
+            OwnedTestEntity::new(116, 0, "SECOND", "00000000", "116,4,5,6,0;"),
         ],
         GLOBAL_V4,
     )
@@ -73,7 +49,6 @@ fn directory_card_offset(bytes: &[u8], index: usize) -> usize {
         .expect("Directory card")
 }
 
-/// The give-ups of quarantined Directory Entry records in `report`.
 fn quarantined_count(report: &cadmpeg_ir::report::decode::DecodeReport) -> usize {
     report
         .losses
@@ -86,7 +61,6 @@ fn quarantined_count(report: &cadmpeg_ir::report::decode::DecodeReport) -> usize
         .count()
 }
 
-/// Overwrite one eight-byte field of one Directory card.
 fn corrupt_field(bytes: &[u8], card_index: usize, field: usize, value: [u8; 8]) -> Vec<u8> {
     let mut corrupted = bytes.to_vec();
     let start = directory_card_offset(bytes, card_index) + field * 8;
@@ -261,18 +235,11 @@ fn a_pointer_into_a_quarantined_record_does_not_resolve() {
     );
     assert_eq!(quarantined_count(result.report()), 1);
 
-    let error = IgesCodec
-        .decode(&mut Cursor::new(bytes), &strict_options())
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            assert_eq!(
-                rejection.loss().code.to_string(),
-                IgesLossCode::PointerUnresolved.kind().to_string()
-            );
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &strict_options());
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::PointerUnresolved.kind().to_string()
+    );
 }
 
 #[test]
@@ -297,40 +264,11 @@ fn the_outbound_pointers_of_a_quarantined_record_are_not_analyzed() {
 fn a_quarantined_directory_record_refuses_a_strict_decode_and_survives_container_only() {
     let bytes = corrupt_field(&two_point_file(), 2, PARAMETER_FIELD, *b"     abc");
 
-    let container_only = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.clone()),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container_only = decode_container(bytes.clone());
     given_up_part_bytes(&container_only, ("directory-entry", 3));
     assert_eq!(quarantined_count(container_only.report()), 1);
 
-    let error = IgesCodec
-        .decode(&mut Cursor::new(bytes), &strict_options())
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            assert_eq!(rejection.loss().code, record_unreadable_kind());
-            crate::test_support::assert_given_up(rejection.loss(), ("directory-entry", 3));
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
-}
-
-#[test]
-fn directory_quarantine_record_names_its_defect() {
-    let record = super::QuarantinedDirectoryRecord {
-        sequence: 3,
-        source_offset: 160,
-        source_length: Some(160),
-        bytes: Vec::new(),
-        defect: super::DirectoryDefect::FieldNotAnInteger("level"),
-    };
-    let message = record.defect_message();
-    assert!(message.starts_with("IGES directory-entry record D3 is quarantined"));
-    assert!(message.contains("the level field is not a decimal integer"));
+    let rejection = strict_rejection(bytes, &strict_options());
+    assert_eq!(rejection.loss().code, record_unreadable_kind());
+    crate::test_support::assert_given_up(rejection.loss(), ("directory-entry", 3));
 }

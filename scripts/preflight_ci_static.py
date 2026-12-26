@@ -2,8 +2,8 @@
 """CI's static checks and `cargo fmt --all --check` pass on the working tree.
 
 The commands come from `.github/workflows/ci.yml`: every `python3` line of
-the `static` job, and the `cargo fmt` line of the `lint` job, so the list
-follows CI. The Python tooling tests run only when `scripts/` changed.
+the `static` job, and the format and compile-plan checks of the `lint` job, so
+the list follows CI. The Python tooling tests run only when `scripts/` changed.
 Formatting covers every crate, including ones the branch did not mean to
 touch. None of these commands compiles Rust.
 """
@@ -49,7 +49,7 @@ def commands(workflow: str, scripts_changed: bool) -> list[str]:
         found = [command for command in found if "unittest" not in command]
     lint_fmt = (job_commands(workflow, "lint", "python3 scripts/check-fmt.py")
                 or job_commands(workflow, "lint", "cargo fmt"))
-    return found + lint_fmt
+    return found + lint_fmt + job_commands(workflow, "lint", "python3 scripts/check-build-reuse.py")
 
 
 def run(context):

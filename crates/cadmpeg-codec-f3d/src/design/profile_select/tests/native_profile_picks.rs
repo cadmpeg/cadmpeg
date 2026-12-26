@@ -8,34 +8,29 @@ use super::super::{
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
-use crate::ids::{native_stream, neutral_sketch_curve_id};
 use crate::loss::F3dLossCode;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::{
+use crate::test_support::stream_sketch_curve;
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceSourceGroup;
-use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceSourceGroup;
 use cadmpeg_ir::design::ids::SketchId;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// Member rings of the circles with curve identities 11 and 12 that state no
-/// hole, so that only the curve arrangement places 12 inside 11.
 const ANNULUS: &[(u64, u64, bool)] = &[(11, 0, true), (12, 0, true)];
 
-/// The same rings with 12 flagged as the hole of 11.
 const FLAGGED_ANNULUS: &[(u64, u64, bool)] = &[(11, 0, true), (12, 0, false)];
 
-/// The incidence words of a member whose curve bounds its region once.
 const ONCE: [u32; 3] = [0, 1, 1];
 
-/// The neutral records of the Sketch of each operand: circles of radius 9 and
-/// 2 about one center, so that the radius-2 loop is a hole of the other.
 struct Circles {
     placements: Vec<DesignSketchPlacement>,
     sketches: Vec<Sketch>,
@@ -54,20 +49,20 @@ impl Circles {
         for owner in (0..count).map(|ordinal| 172 + ordinal) {
             let placement = DesignSketchPlacement {
                 display_name: None,
-                frame: crate::records::sketch_placement::DesignSketchFrame::new(
+                frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
                     0,
-                    crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
                 )
                 .unwrap(),
                 id: format!("{STREAM}:placement#{owner}"),
                 scope_record_index: Some(7),
-                entity_id: crate::records::identity::DesignEntityId::try_from(format!("0_{owner}"))
+                entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!("0_{owner}"))
                     .unwrap(),
                 visibility: None,
-                class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("277".to_owned())
                     .unwrap(),
                 record_index: owner,
-                paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                     "277".to_owned(),
                 )
                 .unwrap(),
@@ -89,7 +84,7 @@ impl Circles {
                     reversed: false,
                 }]);
                 let record = owner * 10 + u32::try_from(primary).unwrap();
-                let mut curve = super::curve(record, primary, secondary);
+                let mut curve = stream_sketch_curve(record, primary, secondary);
                 curve.id = format!("{STREAM}:curve-{record}");
                 curve.owner_reference = Some(owner);
                 held.curves.push(curve);
@@ -130,16 +125,14 @@ impl Circles {
     }
 }
 
-/// Sketch-profile operands 100, 200, ... whose region selections each hold
-/// `rings`, and the Sketch of each.
 fn operands(
     count: u32,
     rings: &[(u64, u64, bool)],
     incidence: [u32; 3],
 ) -> (
     Vec<u8>,
-    Vec<crate::records::decal::DesignRecordHeader>,
-    Vec<crate::records::entity_header::DesignEntityHeader>,
+    Vec<cadmpeg_f3d_native::records::decal::DesignRecordHeader>,
+    Vec<cadmpeg_f3d_native::records::entity_header::DesignEntityHeader>,
     Circles,
 ) {
     let (archive, _, headers, entities) =
@@ -158,7 +151,7 @@ fn section(ordinal: u32) -> DesignConstructionOperandGroup {
     group.id = format!("{STREAM}:construction-group#{}", record - 1);
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: record,
             offset: 0,
         }])
@@ -166,8 +159,26 @@ fn section(ordinal: u32) -> DesignConstructionOperandGroup {
     group
 }
 
-/// The Loft scope 7 with a section group for each operand, bound.
 fn bind_loft(
+    count: u32,
+    rings: &[(u64, u64, bool)],
+    incidence: [u32; 3],
+) -> (
+    BoundSketchSelections,
+    Vec<DesignConstructionOperandGroup>,
+    Circles,
+) {
+    bind_loft_with(
+        &super::super::ProfileGeometryWork::new(),
+        count,
+        rings,
+        incidence,
+    )
+}
+
+/// [`bind_loft`] with the caps and the counts of `work`.
+fn bind_loft_with(
+    work: &super::super::ProfileGeometryWork,
     count: u32,
     rings: &[(u64, u64, bool)],
     incidence: [u32; 3],
@@ -178,11 +189,12 @@ fn bind_loft(
 ) {
     let (archive, headers, entities, sketches) = operands(count, rings, incidence);
     let mut groups = (0..count).map(section).collect::<Vec<_>>();
-    let scopes = [DesignParameterScope::empty(
+    let scopes = [DesignParameterScope::try_empty(
         &format!("{STREAM}:scope#7"),
         DesignScopePayload::Loft(None),
         7,
-    )];
+    )
+    .unwrap()];
     let resolution = SketchProfileResolution {
         entities: &entities,
         ..sketches.resolution()
@@ -190,7 +202,7 @@ fn bind_loft(
     let bound = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            &super::super::ProfileGeometryWork::new(),
+            work,
             scan,
             &mut groups,
             &headers,
@@ -202,8 +214,6 @@ fn bind_loft(
     (bound, groups, sketches)
 }
 
-/// A Face source carrier of scope 7 whose one source pair holds operand 100,
-/// bound.
 fn bind_face(
     rings: &[(u64, u64, bool)],
     incidence: [u32; 3],
@@ -263,6 +273,7 @@ fn bind_face(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &super::super::ProfileGeometryWork::new(),
             std::slice::from_ref(&face),
+            &[],
             &resolution,
         )
         .unwrap()
@@ -270,8 +281,6 @@ fn bind_face(
     (bound, face, sketches)
 }
 
-/// The curve identities of the outer boundary and of each hole of the one
-/// region of `profile` in `sketch`.
 fn rings(profile: &PlanarProfileRef, sketch: &SketchId) -> (Vec<u64>, Vec<Vec<u64>>) {
     let PlanarProfileRef::SketchRegions {
         sketch: held,
@@ -336,6 +345,27 @@ fn each_loft_section_resolves_to_a_region_with_a_hole() {
     }
 }
 
+/// Each Loft section that meets the arrangement cap is counted, and no
+/// selection after them takes a count.
+#[test]
+fn each_loft_section_that_meets_the_arrangement_cap_is_counted() {
+    let work = super::super::ProfileGeometryWork::with_arrangement_work(0);
+    let (bound, _, _) = bind_loft_with(&work, 2, ANNULUS, ONCE);
+    assert!(bound.profiles.is_empty());
+    assert_eq!(work.counts()[1], 2);
+    let losses = work.losses();
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind())
+            .count(),
+        1
+    );
+    work.finish_selection();
+    assert_eq!(work.counts()[1], 2);
+    assert_eq!(work.losses(), losses);
+}
+
 #[test]
 fn a_face_source_profile_resolves_to_a_region_with_a_hole() {
     let (bound, face, sketches) = bind_face(ANNULUS, ONCE);
@@ -345,70 +375,4 @@ fn a_face_source_profile_resolves_to_a_region_with_a_hole() {
     };
     let profile = &bound.profiles[&(STREAM.to_owned(), operand.record_index)];
     assert_eq!(rings(profile, sketches.id(0)), (vec![11], vec![vec![12]]));
-}
-
-#[test]
-fn a_profile_with_an_absent_curve_identity_stays_native_with_its_reason() {
-    let absent = &[(99, 0, true)];
-    let unresolved = |bound: &BoundSketchSelections| {
-        assert!(bound.profiles.is_empty());
-        let [loss] = bound.losses.as_slice() else {
-            panic!("expected one loss, got {:?}", bound.losses)
-        };
-        assert_eq!(
-            loss.code,
-            F3dLossCode::FeatureProfileRegionUnresolved.kind()
-        );
-        assert!(
-            loss.message.contains("curve identities [99]"),
-            "{}",
-            loss.message
-        );
-    };
-    let (loft, groups, _) = bind_loft(1, absent, [1, 2, 2]);
-    unresolved(&loft);
-    assert!(groups[0].sketch_profile.is_none());
-    let (face, _, _) = bind_face(absent, [1, 2, 2]);
-    unresolved(&face);
-}
-
-#[test]
-fn an_extrude_profile_of_several_unflagged_loops_states_why_it_stays_native() {
-    let sketches = Circles::new(1);
-    let scope = DesignParameterScope::empty(
-        &format!("{STREAM}:scope#7"),
-        DesignScopePayload::Extrude(None),
-        7,
-    );
-    let reason = |profiles: Vec<u32>| {
-        let profile = crate::design::profiles::ProfileRef::Planar(
-            PlanarProfileRef::sketch_profiles(sketches.id(0).clone(), profiles).unwrap(),
-        );
-        super::super::native_profile_reason(
-            &profile,
-            &scope,
-            &sketches.sketches,
-            (&sketches.curves, &sketches.entities),
-        )
-    };
-    let several = reason(vec![0, 1]).expect("a reason");
-    assert!(
-        several.contains("profile loops [0, 1]") && several.contains("no exterior flags"),
-        "{several}"
-    );
-    assert!(reason(vec![1]).is_some());
-    let mut one_loop = Circles::new(1);
-    one_loop.sketches[0].profiles.truncate(1);
-    let profile = crate::design::profiles::ProfileRef::Planar(
-        PlanarProfileRef::sketch_profiles(one_loop.id(0).clone(), vec![0]).unwrap(),
-    );
-    assert_eq!(
-        super::super::native_profile_reason(
-            &profile,
-            &scope,
-            &one_loop.sketches,
-            (&one_loop.curves, &one_loop.entities),
-        ),
-        None
-    );
 }

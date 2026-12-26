@@ -2,18 +2,21 @@
 //! Resolution of a write request against the source: the synthesis catalog and
 //! the preservation path.
 
+use cadmpeg_test_support::roundtrip::synthesized_targets_re_decode;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
+use crate::test_support::decode;
 use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::IgesCodec;
 use crate::IgesVersion;
-use cadmpeg_ir::codec::write::target::{target_loss_kind, TargetRequest, SOURCE_DIALECT_DISPLACED};
+use cadmpeg_ir::codec::write::target::{target_loss_kind, SOURCE_DIALECT_DISPLACED};
 use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::codec::write::{EncodeError, Encoder};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::export::FidelityResolution;
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_ir::topology::Point;
@@ -30,6 +33,12 @@ fn point_file_at_version_flag(flag: u8) -> Vec<u8> {
     point_file_with_global(global.as_bytes())
 }
 
+fn target_of(report: &ExportReport) -> Option<String> {
+    wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(report, "identity/target")
+        .as_ref()
+        .map(ToString::to_string)
+}
+
 fn inherit(
     ir: &CadIr,
     fidelity: Option<&cadmpeg_ir::SourceFidelity>,
@@ -37,21 +46,10 @@ fn inherit(
     IgesCodec.plan(EncodeInput::new(ir, fidelity))
 }
 
-/// The flagship case: `convert in.igs -o out.igs` on a file that is not the
-/// catalog default keeps the file it was handed.
-///
-/// The command line names no target for a same-format conversion, so the
-/// request inherits as `Inherit` does, the resolved dialect is the source's
-/// by construction, and the replay law admits byte replay. Under the catalog default this file would have been
-/// silently rewritten as 5.3.
 #[test]
 fn inherit_replays_a_non_default_version_verbatim() {
     let source = point_file_at_version_flag(9);
-    let decoded = EditableDecodeResult::from(
-        IgesCodec
-            .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-            .expect("point fixture decodes"),
-    );
+    let decoded = EditableDecodeResult::from(decode(source.clone()));
     let plan =
         inherit(decoded.ir(), Some(decoded.source_fidelity())).expect("inherited target plans");
 
@@ -60,12 +58,7 @@ fn inherit_replays_a_non_default_version_verbatim() {
         WritePath::VerbatimReplay { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.1-fixed-ascii".to_owned())
     );
     assert!(matches!(
@@ -80,16 +73,9 @@ fn inherit_replays_a_non_default_version_verbatim() {
     assert_eq!(written, source);
 }
 
-/// With no retained image there is nothing to preserve, so `Inherit` falls to
-/// the semantic writer — at the source's own version, not the catalog default.
 #[test]
 fn inherit_synthesizes_the_source_version_when_the_image_is_gone() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_at_version_flag(9)),
-            &DecodeOptions::default(),
-        )
-        .expect("point fixture decodes");
+    let decoded = decode(point_file_at_version_flag(9));
     let plan = inherit(decoded.ir(), None).expect("inherited target plans");
 
     assert!(matches!(
@@ -97,12 +83,7 @@ fn inherit_synthesizes_the_source_version_when_the_image_is_gone() {
         WritePath::Synthesized { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.1-fixed-ascii".to_owned())
     );
     assert_eq!(
@@ -119,12 +100,7 @@ fn inherit_synthesizes_the_source_version_when_the_image_is_gone() {
 /// both dialects, and the output decodes back as the default.
 #[test]
 fn inherit_writes_a_source_dialect_the_writer_cannot_synthesize_as_the_default() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_at_version_flag(1)),
-            &DecodeOptions::default(),
-        )
-        .expect("point fixture decodes");
+    let decoded = decode(point_file_at_version_flag(1));
     assert_eq!(
         decoded
             .ir()
@@ -143,12 +119,7 @@ fn inherit_writes_a_source_dialect_the_writer_cannot_synthesize_as_the_default()
         WritePath::Synthesized { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.3-fixed-ascii".to_owned())
     );
     let displacement = plan
@@ -183,16 +154,9 @@ fn inherit_writes_a_source_dialect_the_writer_cannot_synthesize_as_the_default()
     );
 }
 
-/// The same source written at an explicit catalog row states that row and
-/// charges the displacement of the source's dialect.
 #[test]
 fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_at_version_flag(1)),
-            &DecodeOptions::default(),
-        )
-        .expect("point fixture decodes");
+    let decoded = decode(point_file_at_version_flag(1));
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).expect("explicit target plans");
 
     assert!(matches!(
@@ -200,12 +164,7 @@ fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
         WritePath::Synthesized { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.3-fixed-ascii".to_owned())
     );
     assert_eq!(
@@ -222,10 +181,6 @@ fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
         )));
 }
 
-/// The catalog is the five Fixed ASCII rows the semantic writer emits, each
-/// reachable by its bare version as well as its id. Compressed ASCII and Binary
-/// are deliberately absent: no input makes the writer produce them, and they are
-/// written by preserving a source image instead.
 #[test]
 fn the_catalog_is_the_fixed_ascii_versions_the_writer_emits() {
     let targets = IgesCodec.targets();
@@ -261,35 +216,11 @@ fn every_synthesized_target_re_decodes_as_the_dialect_the_report_named() {
         None,
     ));
 
-    for version in IgesVersion::ALL {
-        let plan = IgesCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .unwrap_or_else(|error| panic!("{version:?} is a catalog row, got {error}"));
-        let claimed = wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target",
-        )
-        .clone()
-        .expect("an IGES write always names its dialect");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).expect("synthesis writes");
-
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .unwrap_or_else(|error| panic!("{version:?} output must decode, got {error}"));
-        let classified = decoded
-            .report()
-            .dialects()
-            .unwrap_or_else(|| panic!("{version:?} output must classify a host dialect"))
-            .primary()
-            .dialect()
-            .clone();
-        assert_eq!(
-            classified, claimed,
-            "{version:?}: the report claims {claimed} but the bytes are {classified}"
-        );
-    }
+    synthesized_targets_re_decode(
+        &IgesCodec,
+        &ir,
+        IgesVersion::ALL
+            .into_iter()
+            .map(|version| (version, version.descriptor())),
+    );
 }

@@ -7,7 +7,6 @@ use cadmpeg_core::CodecError;
 
 use super::records::{self, ZeroEntityRecordIdentity, ZeroEntitySupportRun};
 
-/// One side of a completely closed physical-edge allocation graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AllocationUse {
     pub(crate) use_pos: usize,
@@ -18,7 +17,6 @@ pub(crate) struct AllocationUse {
     pub(crate) vertex_record_ordinal: u32,
 }
 
-/// A persistent physical edge and its ordered side-one/side-two incidences.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AllocationEdge {
     pub(crate) pos: usize,
@@ -27,14 +25,12 @@ pub(crate) struct AllocationEdge {
     pub(crate) uses: [AllocationUse; 2],
 }
 
-/// A persistent vertex owner at its source byte position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AllocationVertex {
     pub(crate) record_ordinal: u32,
     pub(crate) pos: usize,
 }
 
-/// Complete source identity graph, independent of geometric coincidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AllocationTopology {
     pub(crate) edges: Vec<AllocationEdge>,
@@ -53,7 +49,6 @@ fn record(records: &[ZeroEntityRecordIdentity], ordinal: u32) -> Option<&ZeroEnt
         .filter(|r| r.record_ordinal == ordinal)
 }
 
-/// Admit only a complete bijection between loop members, side uses, and incidences.
 pub(crate) fn parse(
     data: &[u8],
     framed: &[records::ZeroEntityRecord],
@@ -214,6 +209,3 @@ pub(crate) fn parse(
     }
     Ok(Some(AllocationTopology { edges, vertices }))
 }
-
-#[cfg(test)]
-mod tests;

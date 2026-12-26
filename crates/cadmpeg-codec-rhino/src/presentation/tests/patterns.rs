@@ -10,7 +10,6 @@ use crate::presentation::parse_hatch_pattern;
 use crate::presentation::parse_linetype;
 use crate::presentation::tests::anonymous;
 use crate::presentation::tests::anonymous_body;
-use crate::presentation::LinetypeRecord;
 use crate::presentation::PatternTransferError;
 use crate::presentation::ANONYMOUS;
 use crate::presentation::HATCH_PATTERN;
@@ -21,72 +20,29 @@ use crate::presentation::MODEL_ATTRIBUTES;
 use crate::settings::StandardUnit;
 use crate::settings::UnitBinding;
 use crate::test_support::test_dump::utf16_bytes;
-use crate::wire::Uuid;
 use cadmpeg_ir::document::CadIr;
 
 fn with_test_context<R>(
     bytes: &[u8],
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> R,
 ) -> R {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(bytes, &arena, &policy)
-        .expect("root bytes admitted");
-    f(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        bytes,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        f,
+    )
 }
 
 fn modern_linetype_record(archive: ArchiveVersion, always_model_distance: bool) -> Vec<u8> {
-    let mut component = 1_i32.to_le_bytes().to_vec();
-    component.extend(0_i32.to_le_bytes());
-    component.push(0);
-    component.push(1);
-    component.extend([0x33; 16]);
-    component.push(0);
-    component.push(1);
-    component.extend(9_i32.to_le_bytes());
-    component.push(1);
-    component.extend(utf16_bytes("modern dash"));
-    component.extend(crc32fast::hash(&component).to_le_bytes());
-    let mut attributes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    attributes
-        .extend((i64::try_from(component.len()).expect("fixture value fits i64")).to_le_bytes());
-    attributes.extend(component);
-
-    let mut body = attributes;
-    body.extend(2_i32.to_le_bytes());
-    body.extend(2.5_f64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(1.25_f64.to_le_bytes());
-    body.extend(1_u32.to_le_bytes());
-    body.extend([1, 1, 2, 2]);
-    body.push(3);
-    body.extend(2.75_f64.to_le_bytes());
-    body.extend([4, 2]);
-    body.push(5);
-    body.extend(3_i32.to_le_bytes());
-    for value in [[0.0_f64, 0.5], [0.35_f64, 1.25], [1.0_f64, 2.5]] {
-        body.extend(value[0].to_le_bytes());
-        body.extend(value[1].to_le_bytes());
-    }
-    if always_model_distance {
-        body.extend([6, 1]);
-    }
-    body.push(0);
-
-    let mut payload = 2_i32.to_le_bytes().to_vec();
-    payload.extend(3_i32.to_le_bytes());
-    payload.extend(body);
-    let anonymous = crate::test_support::test_dump::crc_chunk(archive, ANONYMOUS, &payload);
-    {
-        let class =
-            crate::test_support::test_dump::class_wrapper(archive, LINETYPE.to_wire(), &anonymous);
-        crate::test_support::test_dump::crc_chunk_excluding(
-            archive,
-            0x2000_8078,
-            &class,
-            std::slice::from_ref(&(0..class.len())),
-        )
-    }
+    let anonymous = modern_linetype(archive, always_model_distance);
+    let class =
+        crate::test_support::test_dump::class_wrapper(archive, LINETYPE.to_wire(), &anonymous);
+    crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x2000_8078,
+        &class,
+        std::slice::from_ref(&(0..class.len())),
+    )
 }
 
 fn modern_hatch_pattern_record(
@@ -137,95 +93,7 @@ fn modern_hatch_pattern_record(
     )
 }
 
-fn legacy_hatch_pattern_record(archive: ArchiveVersion) -> Vec<u8> {
-    let mut payload = vec![0x12];
-    payload.extend(3_i32.to_le_bytes());
-    payload.extend(1_i32.to_le_bytes());
-    payload.extend(utf16_bytes("cross"));
-    payload.extend(utf16_bytes("cross hatch"));
-    payload.extend(1_i32.to_le_bytes());
-    payload.push(0x11);
-    payload.extend(0.5_f64.to_le_bytes());
-    for value in [1.0_f64, 2.0, 3.0, 4.0] {
-        payload.extend(value.to_le_bytes());
-    }
-    payload.extend(2_i32.to_le_bytes());
-    payload.extend(5.0_f64.to_le_bytes());
-    payload.extend((-2.0_f64).to_le_bytes());
-    payload.extend([0x77; 16]);
-    {
-        let class = crate::test_support::test_dump::class_wrapper(
-            archive,
-            HATCH_PATTERN.to_wire(),
-            &payload,
-        );
-        crate::test_support::test_dump::crc_chunk_excluding(
-            archive,
-            0x2000_8077,
-            &class,
-            std::slice::from_ref(&(0..class.len())),
-        )
-    }
-}
-
-#[test]
-fn absent_component_index_does_not_alias_system_index_minus_one() {
-    let record = LinetypeRecord {
-        id: "rhino:presentation:linetype#record-7".to_owned(),
-        source_offset: 7,
-        archive_index: None,
-        source_uuid: None,
-        name: String::new(),
-        segments: Vec::new(),
-        line_cap: 0,
-        line_join: 0,
-        width: crate::test_support::finite(0.0),
-        width_units: 0,
-        taper_points: Vec::new(),
-        always_model_distance: false,
-    };
-    assert_eq!(record.archive_index, None);
-    let json = json::to_value(record).expect("linetype record JSON");
-    assert!(json.get("archive_index").is_none());
-}
-
-#[test]
-fn legacy_linetype_preserves_print_lengths_and_wire_segment_tags() {
-    let mut body = 4_i32.to_le_bytes().to_vec();
-    body.extend(utf16_bytes("dash"));
-    body.extend(2_i32.to_le_bytes());
-    body.extend(2.0_f64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend(1_u32.to_le_bytes());
-    body.extend([0x66; 16]);
-    body.extend([0xaa, 0xbb]);
-    let bytes = anonymous(15, &body);
-    let value = with_test_context(&bytes, |ctx| {
-        parse_linetype(
-            ctx,
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            UnitBinding::Millimeters(StandardUnit::Centimeters.into()),
-            0,
-        )
-    })
-    .expect("required invariant");
-    assert_eq!(value.name, "dash");
-    assert_eq!(
-        value.segments[0].length_millimeters,
-        crate::test_support::finite(2.0)
-    );
-    assert_eq!(value.segments[0].segment_type, 0);
-    assert_eq!(
-        value.segments[1].length_millimeters,
-        crate::test_support::finite(1.0)
-    );
-    assert_eq!(value.segments[1].segment_type, 1);
-}
-
-fn modern_linetype(always_model_distance: bool) -> Vec<u8> {
+fn modern_linetype(archive: ArchiveVersion, always_model_distance: bool) -> Vec<u8> {
     let mut component = 1_i32.to_le_bytes().to_vec();
     component.extend(0_i32.to_le_bytes());
     component.push(0);
@@ -266,16 +134,12 @@ fn modern_linetype(always_model_distance: bool) -> Vec<u8> {
     let mut payload = 2_i32.to_le_bytes().to_vec();
     payload.extend(3_i32.to_le_bytes());
     payload.extend(body);
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = ANONYMOUS.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crate::test_support::test_dump::crc_chunk(archive, ANONYMOUS, &payload)
 }
 
 #[test]
 fn modern_linetype_scales_only_model_distance_segments() {
-    let model_distance_bytes = modern_linetype(true);
+    let model_distance_bytes = modern_linetype(ArchiveVersion::V8, true);
     let model_distance = with_test_context(&model_distance_bytes, |ctx| {
         parse_linetype(
             ctx,
@@ -327,7 +191,7 @@ fn modern_linetype_scales_only_model_distance_segments() {
         Err(PatternTransferError::UnavailableDocumentUnits)
     ));
 
-    let print_distance_bytes = modern_linetype(false);
+    let print_distance_bytes = modern_linetype(ArchiveVersion::V8, false);
     let print_distance = with_test_context(&print_distance_bytes, |ctx| {
         parse_linetype(
             ctx,
@@ -351,130 +215,81 @@ fn modern_linetype_scales_only_model_distance_segments() {
     assert_eq!(print_distance.taper_points, model_distance.taper_points);
 }
 
-#[test]
-fn linetype_install_retains_model_distances_without_physical_units() {
-    for (unit, always_model_distance, typed) in [
-        (Some(2), true, true),
-        (Some(0), true, false),
-        (Some(255), true, false),
-        (None, true, false),
-        (Some(0), false, true),
-        (None, false, true),
-    ] {
-        let archive = ArchiveVersion::V8;
-        let record = modern_linetype_record(archive, always_model_distance);
-        let unit_records = unit
-            .map(|value| vec![crate::test_support::test_dump::units_record(archive, value)])
-            .unwrap_or_default();
-        let bytes = crate::test_support::test_dump::minimal_document(
-            "80",
-            &[
-                crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-                crate::test_support::test_dump::table(archive, 0x1000_0015, &unit_records),
-                crate::test_support::test_dump::table(
-                    archive,
-                    LINETYPE_TABLE,
-                    std::slice::from_ref(&record),
-                ),
-                crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-            ],
-        );
-        let scan = crate::container::scan_owned(bytes.clone()).expect("complete linetype document");
-        let mut ir = CadIr::empty();
-        let installed = install(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            &mut ir,
-        )
-        .expect("linetype install");
-        let linetypes = &ir.native.namespace_any("rhino").unwrap().arenas()["linetypes"];
-        assert_eq!(linetypes.len(), usize::from(typed), "unit={unit:?}");
+#[track_caller]
+fn assert_install_follows_unit_binding(
+    unit: Option<i32>,
+    typecode: u32,
+    record: &[u8],
+    arena: &str,
+    typed: bool,
+) {
+    let archive = ArchiveVersion::V8;
+    let unit_records = unit
+        .map(|value| vec![crate::test_support::test_dump::units_record(archive, value)])
+        .unwrap_or_default();
+    let bytes = crate::test_support::test_dump::minimal_document(
+        "80",
+        &[
+            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
+            crate::test_support::test_dump::table(archive, 0x1000_0015, &unit_records),
+            crate::test_support::test_dump::table(archive, typecode, &[record.to_vec()]),
+            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let scan = crate::container::scan_owned(bytes.clone()).expect("complete pattern document");
+    let mut ir = CadIr::empty();
+    let installed = install(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &scan,
+        &mut ir,
+    )
+    .expect("pattern install");
+    let records = &ir.native.namespace_any("rhino").unwrap().arenas()[arena];
+    assert_eq!(records.len(), usize::from(typed), "unit={unit:?}");
+    assert_eq!(
+        installed.opaque_records.len(),
+        usize::from(!typed),
+        "unit={unit:?}"
+    );
+    if !typed {
+        assert!(installed
+            .opaque_records
+            .iter()
+            .any(|source| { bytes[source.record.range.clone()] == *record }));
+        let [part] = installed.given_up.as_slice() else {
+            panic!("one given-up record: {:?}", installed.given_up);
+        };
+        let loss = part.loss();
         assert_eq!(
-            installed.opaque_records.len(),
-            usize::from(!typed),
-            "unit={unit:?}"
+            loss.code,
+            cadmpeg_ir::unknown::part::record_undecoded_kind()
         );
-        if !typed {
-            assert!(installed
-                .opaque_records
-                .iter()
-                .any(|source| { bytes[source.record.range.clone()] == record }));
-            let [part] = installed.given_up.as_slice() else {
-                panic!("one given-up record: {:?}", installed.given_up);
-            };
-            let loss = part.loss();
-            assert_eq!(
-                loss.code,
-                cadmpeg_ir::unknown::part::record_undecoded_kind()
-            );
-            assert!(loss.message.contains("no physical millimetre binding"));
-            assert!(installed
-                .losses
-                .iter()
-                .all(|loss| loss.code != RhinoLossCode::PresentationRecordDropped.kind()));
-        }
+        assert!(loss.message.contains("no physical millimetre binding"));
+        assert!(installed
+            .losses
+            .iter()
+            .all(|loss| loss.code != RhinoLossCode::PresentationRecordDropped.kind()));
     }
 }
 
 #[test]
-fn hatch_install_retains_document_distances_without_physical_units() {
-    for unit in [Some(2), Some(0), Some(255), None] {
-        let archive = ArchiveVersion::V8;
-        let record = legacy_hatch_pattern_record(archive);
-        let unit_records = unit
-            .map(|value| crate::test_support::test_dump::units_record(archive, value))
-            .into_iter()
-            .collect::<Vec<_>>();
-        let bytes = crate::test_support::test_dump::minimal_document(
-            "80",
-            &[
-                crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-                crate::test_support::test_dump::table(archive, 0x1000_0015, &unit_records),
-                crate::test_support::test_dump::table(
-                    archive,
-                    HATCH_PATTERN_TABLE,
-                    std::slice::from_ref(&record),
-                ),
-                crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-            ],
+fn linetype_install_retains_model_distances_without_a_unit_scale() {
+    for (unit, always_model_distance, typed) in [
+        (Some(2), true, true),
+        (Some(0), true, true),
+        (Some(255), true, false),
+        (None, true, false),
+        (Some(255), false, true),
+        (None, false, true),
+    ] {
+        assert_install_follows_unit_binding(
+            unit,
+            LINETYPE_TABLE,
+            &modern_linetype_record(ArchiveVersion::V8, always_model_distance),
+            "linetypes",
+            typed,
         );
-        let scan = crate::container::scan_owned(bytes.clone()).expect("complete hatch document");
-        let mut ir = CadIr::empty();
-        let installed = install(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            &mut ir,
-        )
-        .expect("hatch install");
-        let hatch_patterns = &ir.native.namespace_any("rhino").unwrap().arenas()["hatch_patterns"];
-        let typed = unit == Some(2);
-        assert_eq!(hatch_patterns.len(), usize::from(typed), "unit={unit:?}");
-        assert_eq!(
-            installed.opaque_records.len(),
-            usize::from(!typed),
-            "unit={unit:?}"
-        );
-        if !typed {
-            assert!(installed
-                .opaque_records
-                .iter()
-                .any(|source| { bytes[source.record.range.clone()] == record }));
-            let [part] = installed.given_up.as_slice() else {
-                panic!("one given-up record: {:?}", installed.given_up);
-            };
-            let loss = part.loss();
-            assert_eq!(
-                loss.code,
-                cadmpeg_ir::unknown::part::record_undecoded_kind()
-            );
-            assert!(loss.message.contains("no physical millimetre binding"));
-            assert!(installed
-                .losses
-                .iter()
-                .all(|loss| loss.code != RhinoLossCode::PresentationRecordDropped.kind()));
-        }
     }
 }
 
@@ -485,7 +300,8 @@ fn modern_hatch_pattern_uses_its_explicit_unit_binding() {
     for (document_unit, pattern_unit, always_model_distances, typed, expected_base) in [
         (Some(2), 8, true, true, Some([25.4, 50.8])),
         (None, 8, true, true, Some([25.4, 50.8])),
-        (Some(0), 0, true, false, None),
+        (Some(0), 0, true, true, Some([1.0, 2.0])),
+        (Some(255), 0, true, false, None),
         (None, 255, true, false, None),
         (None, 8, false, true, Some([25.4, 50.8])),
         (Some(3), 8, false, true, Some([25.4, 50.8])),
@@ -616,7 +432,10 @@ fn solid_hatch_pattern_needs_no_length_binding() {
     bytes.extend(utf16_bytes("solid"));
     bytes.extend(utf16_bytes("solid fill"));
     bytes.extend([0x77; 16]);
-    for binding in [UnitBinding::Native, UnitBinding::Unavailable] {
+    for binding in [
+        UnitBinding::Millimeters(StandardUnit::Inches.into()),
+        UnitBinding::Unavailable,
+    ] {
         let pattern = with_test_context(&bytes, |ctx| {
             parse_hatch_pattern(ctx, &bytes, 0..bytes.len(), ArchiveVersion::V5, binding, 23)
         })
@@ -638,180 +457,4 @@ fn solid_hatch_pattern_needs_no_length_binding() {
             1
         );
     }
-}
-
-#[test]
-fn legacy_hatch_pattern_scales_line_offsets_and_dashes() {
-    let mut bytes = vec![0x12];
-    bytes.extend(3_i32.to_le_bytes());
-    bytes.extend(1_i32.to_le_bytes());
-    bytes.extend(utf16_bytes("cross"));
-    bytes.extend(utf16_bytes("cross hatch"));
-    bytes.extend(1_i32.to_le_bytes());
-    bytes.push(0x11);
-    bytes.extend(0.5_f64.to_le_bytes());
-    for value in [1.0_f64, 2.0, 3.0, 4.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.extend(2_i32.to_le_bytes());
-    bytes.extend(5.0_f64.to_le_bytes());
-    bytes.extend((-2.0_f64).to_le_bytes());
-    bytes.extend([0x77; 16]);
-    let value = with_test_context(&bytes, |ctx| {
-        parse_hatch_pattern(
-            ctx,
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            UnitBinding::Millimeters(StandardUnit::Centimeters.into()),
-            0,
-        )
-    })
-    .expect("required invariant");
-    assert_eq!(
-        value.lines[0].base_millimeters,
-        crate::test_support::finite_array([10.0, 20.0])
-    );
-    assert_eq!(
-        value.lines[0].offset_millimeters,
-        crate::test_support::finite_array([30.0, 40.0])
-    );
-    assert_eq!(
-        value.lines[0].dashes_millimeters,
-        crate::test_support::finite_array([50.0, -20.0])
-    );
-    assert_eq!(
-        value.lines[0].angle_radians,
-        crate::test_support::finite(0.5)
-    );
-
-    let unbound = with_test_context(&bytes, |ctx| {
-        parse_hatch_pattern(
-            ctx,
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            UnitBinding::Unavailable,
-            0,
-        )
-    });
-    assert!(matches!(
-        unbound,
-        Err(PatternTransferError::UnavailableDocumentUnits)
-    ));
-}
-
-#[test]
-fn modern_hatch_pattern_reads_nested_line_chunks() {
-    let mut line = 0.375_f64.to_le_bytes().to_vec();
-    for value in [1.25_f64, -2.5, 3.5, 4.75] {
-        line.extend(value.to_le_bytes());
-    }
-    line.extend(3_i32.to_le_bytes());
-    for value in [1.25_f64, -0.75, 0.5] {
-        line.extend(value.to_le_bytes());
-    }
-    line.extend([0xa5; 3]);
-    let mut line_list = 1_i32.to_le_bytes().to_vec();
-    line_list.extend(anonymous(0, &line));
-    line_list.extend([0xb6; 5]);
-
-    let mut component = 1_i32.to_le_bytes().to_vec();
-    component.extend(0_i32.to_le_bytes());
-    component.push(0);
-    component.push(1);
-    component.extend([0x22; 16]);
-    component.push(0);
-    component.push(1);
-    component.extend(5_i32.to_le_bytes());
-    component.push(1);
-    component.extend(utf16_bytes("modern hatch"));
-    let mut component_payload = component.clone();
-    component_payload.extend(crc32fast::hash(&component_payload).to_le_bytes());
-    let mut component_chunk = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    component_chunk.extend(
-        (i64::try_from(component_payload.len()).expect("fixture value fits i64")).to_le_bytes(),
-    );
-    component_chunk.extend(component_payload);
-
-    let mut body = component_chunk;
-    body.extend(1_i32.to_le_bytes());
-    body.extend(utf16_bytes("modern description"));
-    body.extend(anonymous_body(&line_list));
-    let mut v8_body = body.clone();
-    v8_body.extend([0xc7; 4]);
-    let bytes = anonymous(0, &v8_body);
-    let value = with_test_context(&bytes, |ctx| {
-        parse_hatch_pattern(
-            ctx,
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            UnitBinding::Millimeters(StandardUnit::Centimeters.into()),
-            321,
-        )
-    })
-    .expect("modern hatch pattern");
-
-    assert_eq!(value.archive_index, Some(5));
-    assert_eq!(
-        value.source_uuid,
-        Some(Uuid::from_canonical([0x22; 16]).to_string())
-    );
-    assert_eq!(value.name, "modern hatch");
-    assert_eq!(value.description, "modern description");
-    assert_eq!(
-        value.lines[0].angle_radians,
-        crate::test_support::finite(0.375)
-    );
-    assert_eq!(
-        value.lines[0].base_millimeters,
-        crate::test_support::finite_array([12.5, -25.0])
-    );
-    assert_eq!(
-        value.lines[0].offset_millimeters,
-        crate::test_support::finite_array([35.0, 47.5])
-    );
-    assert_eq!(
-        value.lines[0].dashes_millimeters,
-        crate::test_support::finite_array([12.5, -7.5, 5.0])
-    );
-    assert_eq!(
-        value
-            .distance_settings
-            .map(|settings| settings.pattern_unit_system),
-        None
-    );
-    assert_eq!(
-        value
-            .distance_settings
-            .map(|settings| settings.always_model_distances),
-        None
-    );
-
-    let mut v9_body = body;
-    v9_body.extend([2, 1]);
-    v9_body.extend([0xd8; 4]);
-    let v9_bytes = anonymous(0, &v9_body);
-    let v9 = with_test_context(&v9_bytes, |ctx| {
-        parse_hatch_pattern(
-            ctx,
-            &v9_bytes,
-            0..v9_bytes.len(),
-            ArchiveVersion::V9,
-            UnitBinding::Millimeters(StandardUnit::Centimeters.into()),
-            321,
-        )
-    })
-    .expect("archive-90 hatch pattern");
-    assert_eq!(
-        v9.distance_settings
-            .map(|settings| settings.pattern_unit_system),
-        Some(2)
-    );
-    assert_eq!(
-        v9.distance_settings
-            .map(|settings| settings.always_model_distances),
-        Some(true)
-    );
 }

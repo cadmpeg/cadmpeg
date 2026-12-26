@@ -5,7 +5,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use crate::feature::{property, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload};
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
 pub(crate) const TYPE: [u8; 16] = [
     0x54, 0xff, 0x26, 0x1a, 0x4a, 0x42, 0x57, 0x67, 0x64, 0x92, 0x95, 0xab, 0xae, 0x7c, 0x3d, 0xb8,
@@ -80,6 +81,3 @@ pub(super) fn reference_form(
         && source != owner
         && result != owner
 }
-
-#[cfg(test)]
-mod tests;

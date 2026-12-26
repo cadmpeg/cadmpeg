@@ -82,6 +82,34 @@
             "id": "step:file:length-unit#document",
             "status": "unspecified"
           }
+        ],
+        "unknowns": [
+          {
+            "id": "step:data:applied_document_reference#3",
+            "links": [
+              "step:data:document#2"
+            ]
+          },
+          {
+            "id": "step:data:document#2",
+            "links": [
+              "step:data:document_type#1"
+            ]
+          },
+          {
+            "id": "step:data:document_type#1",
+            "links": []
+          },
+          {
+            "id": "step:data:external_source#4",
+            "links": []
+          },
+          {
+            "id": "step:data:externally_defined_item#5",
+            "links": [
+              "step:data:external_source#4"
+            ]
+          }
         ]
       }
     },
@@ -145,9 +173,9 @@
   },
   "report": {
     "coverage": {
-      "bytes_named_opaque": 0,
+      "bytes_named_opaque": 277,
       "bytes_structural": 289,
-      "bytes_typed": 396,
+      "bytes_typed": 119,
       "bytes_unclassified": 0,
       "data_sections": 1,
       "entity_instances": 7
@@ -173,6 +201,30 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "document.link-not-represented",
+            "kind": "metadata_not_transferred",
+            "namespace": "step"
+          }
+        },
+        "message": "document reference #3 to SPEC-42 (Interface control drawing) is not represented: no decoded product definition is PRODUCT_DEFINITION_CONTEXT #6",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "document.link-not-represented",
+            "kind": "metadata_not_transferred",
+            "namespace": "step"
+          }
+        },
+        "message": "EXTERNALLY_DEFINED_ITEM #5 names item 'fastener-table' of external source 'https://example.invalid/library', which no model record carries",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "geometry.document-length-unit-assumed",
             "kind": "decode_diagnostic",
             "namespace": "step"
@@ -192,12 +244,102 @@
         },
         "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
         "severity": "error"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
+        "message": "preserved 1 APPLIED_DOCUMENT_REFERENCE instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 377,
+          "tag": "APPLIED_DOCUMENT_REFERENCE"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
+        "message": "preserved 1 DOCUMENT instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 319,
+          "tag": "DOCUMENT"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
+        "message": "preserved 1 DOCUMENT_TYPE instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 256,
+          "tag": "DOCUMENT_TYPE"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
+        "message": "preserved 1 EXTERNALLY_DEFINED_ITEM instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 489,
+          "tag": "EXTERNALLY_DEFINED_ITEM"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "decode.opaque-record-preserved",
+            "kind": "record_not_typed",
+            "namespace": "step"
+          }
+        },
+        "count": 1,
+        "message": "preserved 1 EXTERNAL_SOURCE instance(s) as named opaque STEP records",
+        "provenance": {
+          "format": "step",
+          "offset": 434,
+          "tag": "EXTERNAL_SOURCE"
+        },
+        "severity": "warning"
       }
     ],
     "notes": [
       "external document SPEC-42 (Interface control drawing) from supplier vault",
       "external source https://example.invalid/library item fastener-table",
-      "byte accounting: 289 structural, 396 typed, 0 named opaque, 0 unclassified"
+      "byte accounting: 289 structural, 119 typed, 277 named opaque, 0 unclassified"
     ],
     "transfer": {
       "geometry_transferred": false,
@@ -216,7 +358,65 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "798825f2c096d313ec10cffaed1b3065acc83f01687257ec5ca2e3fbfd3c3a7d",
     "file_digests": {},
-    "retained_records": {},
-    "unrepresented": []
+    "retained_records": {
+      "step:data:applied_document_reference#3": {
+        "bytes": {
+          "data": "IzM9QVBQTElFRF9ET0NVTUVOVF9SRUZFUkVOQ0UoIzIsJ3N1cHBsaWVyIHZhdWx0JywoIzYpKTs=",
+          "kind": "inline"
+        },
+        "offset": 377,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
+      "step:data:document#2": {
+        "bytes": {
+          "data": "IzI9RE9DVU1FTlQoJ1NQRUMtNDInLCdJbnRlcmZhY2UgY29udHJvbCBkcmF3aW5nJywnJywjMSk7",
+          "kind": "inline"
+        },
+        "offset": 319,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
+      "step:data:document_type#1": {
+        "bytes": {
+          "data": "IzE9RE9DVU1FTlRfVFlQRSgnY29uZmlndXJhdGlvbiBjb250cm9sbGVkIGRvY3VtZW50IHZlcnNpb24nKTs=",
+          "kind": "inline"
+        },
+        "offset": 256,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
+      "step:data:external_source#4": {
+        "bytes": {
+          "data": "IzQ9RVhURVJOQUxfU09VUkNFKCdodHRwczovL2V4YW1wbGUuaW52YWxpZC9saWJyYXJ5Jyk7",
+          "kind": "inline"
+        },
+        "offset": 434,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      },
+      "step:data:externally_defined_item#5": {
+        "bytes": {
+          "data": "IzU9RVhURVJOQUxMWV9ERUZJTkVEX0lURU0oJ2Zhc3RlbmVyLXRhYmxlJywjNCk7",
+          "kind": "inline"
+        },
+        "offset": 489,
+        "stream": "",
+        "untyped": [
+          "model"
+        ]
+      }
+    },
+    "unrepresented": [
+      "model"
+    ]
   }
 }

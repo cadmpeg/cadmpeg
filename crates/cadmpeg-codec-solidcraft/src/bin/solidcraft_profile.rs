@@ -26,8 +26,6 @@ use cadmpeg_ir::report::Severity;
 use serde::Serialize;
 use serde_json::Value;
 
-/// The families and records that decode natively by decision, and the open
-/// item or ladder step that keeps each one open.
 const L6_GAPS: &[&str] = &[
     "SC-02: sketch planes built from the model (midplane, two edges, axis and point, three points, tangent, along a path, perpendicular, through a point)",
     "SC-03: variable and spline fillet radii",
@@ -74,7 +72,6 @@ struct Fixture {
 #[serde(transparent)]
 struct WriteAssertions(BTreeMap<&'static str, bool>);
 
-/// The write assertions, with what each one states.
 const WRITE_ASSERTIONS: &[(&str, &str)] = &[
     ("replay_identical", "unedited designs replay byte for byte"),
     ("parameter_edit_round_trip", "a parameter edit reads back"),
@@ -221,7 +218,6 @@ fn fixture(path: &Path, bytes: &[u8], dialect: String) -> Result<Profiled, Failu
     })
 }
 
-/// Edit parameter `name`, write, and read the edit back.
 fn parameter_edit(
     ir: &cadmpeg_ir::CadIr,
     fidelity: &cadmpeg_ir::SourceFidelity,
@@ -262,7 +258,6 @@ fn parameter_edit(
         .any(|parameter| named(parameter) && wanted.as_ref() == Some(&parameter.definition)))
 }
 
-/// Generate the model without its source; the bytes are returned.
 fn source_less(ir: &cadmpeg_ir::CadIr) -> Result<Vec<u8>, Failure> {
     let mut bare = ir.clone();
     bare.source = None;
@@ -278,7 +273,6 @@ fn source_less(ir: &cadmpeg_ir::CadIr) -> Result<Vec<u8>, Failure> {
     Ok(out)
 }
 
-/// Whether `solidcraft-cli` evaluates `bytes` without an error.
 fn native_accepts(bytes: &[u8]) -> bool {
     let Some(cli) = std::env::var_os("SOLIDCRAFT_CLI") else {
         return false;
@@ -395,7 +389,6 @@ fn gates(fixtures: &[Fixture], write: &WriteAssertions) -> Vec<Gate> {
         gate("L8", "appearances and application data are typed or retained with identity", gaps(L8_GAPS)),
         gate("L9", "writes are deterministic, edits survive, targets are refused or generated, SolidCraft accepts the output", write_blockers),
     ];
-    // A gate passes only when every earlier one does.
     let mut open = false;
     for gate in &mut gates {
         if open {
@@ -436,7 +429,6 @@ fn main() -> Result<(), Failure> {
     let mut unsupported_edit = true;
     for path in paths(Path::new(&root))? {
         let bytes = fs::read(&path)?;
-        // A drawing container is no design: the ladder counts designs.
         let dialect = dialect(&bytes);
         if dialect.contains("drawing") {
             continue;

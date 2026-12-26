@@ -21,6 +21,7 @@ path = "src/main.rs"
 [features]
 # Registry ids are the feature names. `fcstd` enables the FreeCAD codec crate.
 default = [
+  "cadmpeg-registry/default",
   "fcstd",
   "f3d",
   "inventor",
@@ -40,7 +41,15 @@ default = [
   "usd",
   "onshape",
   "solidcraft",
+  "shapr3d",
+  "vwx",
+  "skp",
+  "prc",
+  "rvt",
+  "dwg",
   "xt",
+  "3dxml",
+  "jt",
 ]
 #
 # Each id forwards to the same feature of `cadmpeg-registry`, which owns the
@@ -65,7 +74,15 @@ alibre = ["cadmpeg-registry/alibre"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 usd = ["cadmpeg-registry/usd"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
+shapr3d = ["cadmpeg-registry/shapr3d"]
+vwx = ["cadmpeg-registry/vwx"]
+skp = ["cadmpeg-registry/skp"]
+prc = ["cadmpeg-registry/prc"]
+rvt = ["cadmpeg-registry/rvt"]
+dwg = ["cadmpeg-registry/dwg"]
 xt = ["cadmpeg-registry/xt"]
+3dxml = ["cadmpeg-registry/3dxml"]
+jt = ["cadmpeg-registry/jt"]
 
 [dependencies]
 cadmpeg-core.workspace = true
@@ -101,6 +118,9 @@ tikv-jemallocator.workspace = true
 sigpipe.workspace = true
 
 [dev-dependencies]
+cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
+cadmpeg-asm = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
 cadmpeg-codec-solidcraft.workspace = true
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
 assert_cmd.workspace = true

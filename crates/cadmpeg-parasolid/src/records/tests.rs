@@ -29,7 +29,7 @@ fn descriptor(bytes: &mut Vec<u8>, op: u8, name: &str, class: u16, scalar: u8) {
     bytes.push(u8::try_from(name.len()).unwrap());
     bytes.extend_from_slice(name.as_bytes());
     bytes.extend_from_slice(&class.to_be_bytes());
-    bytes.extend_from_slice(&[0, 1]); // Positive integer zero: scalar.
+    bytes.extend_from_slice(&[0, 1]);
     if class == 0 {
         bytes.extend_from_slice(&[1, scalar]);
     }
@@ -218,12 +218,6 @@ fn unestablished_primary_scalar_codes_cannot_enter_status_metadata() {
     });
 }
 
-/// The base-11000 lists that the embedded carrier form states.
-///
-/// The emitter writes typed nodes with the `ff` first-use byte, which declares
-/// the base field list of each type unchanged. BODY is the 23-field base list
-/// plus four pointer-width index-map cells; FACE stops at `sense`; SHELL and
-/// REGION follow the base-11004 lists.
 #[test]
 fn base_11000_lists_follow_the_embedded_carrier_form() {
     let body: Vec<_> = super::base::fields(BaseVersion::V11000, 12)

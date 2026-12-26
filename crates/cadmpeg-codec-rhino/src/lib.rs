@@ -49,6 +49,7 @@ mod objects;
 mod polyedge;
 mod presentation;
 mod product;
+mod retention;
 mod rich_text;
 mod settings;
 mod subd;
@@ -83,7 +84,6 @@ macro_rules! writer_vocabulary {
     ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
         $(#[$all_meta])*
         const ALL: [Self; $count] = [$(Self::$variant),+];
-        /// The generic encoder view projected from [`Self::ALL`].
         const TARGETS: &'static [TargetDescriptor] = &[
             $(Self::$variant.descriptor()),+
         ];
@@ -179,16 +179,12 @@ impl CodecBackend for RhinoCodec {
 impl EncoderBackend for RhinoCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "Rhino";
-    /// Writes B-rep, meshes and placements only; design arenas are refused, not
-    /// read.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(RhinoArchiveVersion::TARGETS, Some(3));
 
-    /// Synthesis-only encoder. 3DM has no retained-image path, so an
-    /// off-catalog Rhino source is written as the catalog default.
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,

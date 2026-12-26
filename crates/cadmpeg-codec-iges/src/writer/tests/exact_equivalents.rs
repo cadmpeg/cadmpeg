@@ -2,70 +2,42 @@
 //! Documents that IGES states through an exact equivalent are written and
 //! read back.
 
-use std::io::Cursor;
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use super::positions;
+use super::written;
+use crate::test_support::decode;
+use cadmpeg_core::decode::DecodeArena;
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeRecord;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Face, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::losses::charged;
 
-use super::super::pcurve_entity;
-use super::super::records::TopologyIndex;
 use crate::test_support::decoded_with;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 const OPEN_SHELL: &[u8] = include_bytes!("../../../tests/golden/fixtures/explicit_open_shell.igs");
 const LINE: &[u8] = include_bytes!("../../../tests/golden/fixtures/line.igs");
 const ELLIPSE: &[u8] = include_bytes!("../../../tests/golden/fixtures/conic_ellipse.igs");
 const PARABOLA: &[u8] = include_bytes!("../../../tests/golden/fixtures/conic_parabola.igs");
 const COMPOSITE: &[u8] = include_bytes!("../../../tests/golden/fixtures/composite_curve.igs");
-/// Bound on the distance of a placed source point from the written curve.
 const ON_CURVE: f64 = 1.0e-6;
 const LOOPLESS_FACE: &[u8] =
     include_bytes!("../../../tests/golden/fixtures/parameter_domain_trimmed_surface.igs");
 
 fn decoded(bytes: &[u8]) -> CadIr {
-    IgesCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-        .expect("the file decodes")
-        .ir()
-        .clone()
+    decode(bytes.to_vec()).ir().clone()
 }
 
-fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
-}
-
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
-/// The (type, form) of each Directory Entry, in file order.
 fn directory(bytes: &[u8]) -> Vec<(i64, i64)> {
     let text = std::str::from_utf8(bytes).expect("IGES Fixed ASCII is UTF-8");
     let cards = text
@@ -103,17 +75,6 @@ fn assert_rows_eq(actual: Option<Transform>, expected: [[f64; 4]; 3]) {
             "{actual} != {expected}"
         );
     }
-}
-
-fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
-    ir.geometry
-        .points
-        .iter()
-        .map(|point| {
-            let position = point.position().get();
-            [position.x, position.y, position.z]
-        })
-        .collect()
 }
 
 fn transformed(rows: [[f64; 4]; 3], point: [f64; 3]) -> [f64; 3] {
@@ -156,7 +117,6 @@ fn support<'ir>(ir: &'ir CadIr, face: &Face) -> &'ir SolvedSurfaceGeometry {
     }
 }
 
-/// The parameter curves on the loops of `face`.
 fn boundary_pcurves<'ir>(ir: &'ir CadIr, face: &'ir Face) -> Vec<&'ir Pcurve> {
     let geometry = &ir.geometry;
     face.loops
@@ -179,8 +139,6 @@ fn boundary_pcurves<'ir>(ir: &'ir CadIr, face: &'ir Face) -> Vec<&'ir Pcurve> {
         .collect()
 }
 
-/// The support points at sixteen equal steps of each parameter curve on a
-/// face boundary.
 fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -208,9 +166,6 @@ fn boundary_samples(ir: &CadIr) -> Vec<[f64; 3]> {
     points
 }
 
-/// A point of the support of `face` and the unit normal there, oriented by
-/// the support's reversed-normal flag and the face sense. The point is on the face boundary where the face carries
-/// a parameter curve, and at the parameter origin otherwise.
 fn oriented_normal(ir: &CadIr, face: &Face) -> ([f64; 3], [f64; 3]) {
     let solved = support(ir, face);
     let arena = DecodeArena::new();
@@ -411,8 +366,6 @@ fn a_reversed_face_writes_its_support_with_exchanged_parameters() {
     );
 }
 
-/// Assert that every face of `ir` has its oriented normal pointing away from
-/// `centre`, a point inside the convex solid that the faces bound.
 fn assert_faces_outward(ir: &CadIr, centre: [f64; 3]) {
     for face in &ir.geometry.faces {
         let (point, normal) = oriented_normal(ir, face);
@@ -423,9 +376,6 @@ fn assert_faces_outward(ir: &CadIr, centre: [f64; 3]) {
     }
 }
 
-/// The unit cube with its top face on a bilinear B-spline patch whose
-/// parameter derivatives point into the cube, so that only the patch's
-/// reversed-normal flag turns the face outward.
 fn cube_with_reversed_normal_top() -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     add_document_root(&mut ir);
@@ -558,26 +508,6 @@ fn a_face_without_a_boundary_loop_writes_an_untrimmed_type_144() {
 }
 
 #[test]
-fn a_line_pcurve_writes_as_a_degree_1_type_126() {
-    test_ctx!(ctx);
-    let pcurve = Pcurve {
-        id: "test:model:pcurve#line".try_into().expect("valid identity"),
-        geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(1.0, 0.0), Point2::new(0.0, 1.0))
-                .expect("a unit direction"),
-        ),
-        metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, 2.0]), None),
-    };
-    let mut ir = CadIr::empty();
-    ir.geometry.pcurves.push(pcurve.clone());
-    let index = TopologyIndex::new(&ir);
-    let entity = pcurve_entity(&ctx, &index, &pcurve).expect("a line pcurve is written");
-    assert_eq!(entity.type_code, 126);
-    let parameters = String::from_utf8(entity.parameter_body).expect("ASCII parameters");
-    assert!(parameters.starts_with("1,1,"), "{parameters}");
-}
-
-#[test]
 fn a_native_curve_without_a_directory_sequence_is_listed_with_that_cause() {
     let mut ir = CadIr::empty();
     let mut fields = serde_json::Map::new();
@@ -629,20 +559,16 @@ fn a_solid_under_a_reflecting_non_uniform_map_reads_back_outward() {
     assert_faces_outward(&read, [-1.0, 0.5, 0.5]);
 }
 
-/// A file of one independent Type 104 hyperbola.
 fn hyperbola_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 104,
-        form: 2,
-        label: "HYPERBOL".into(),
-        status: "00000000",
-        parameters:
-            "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;"
-                .into(),
-    }])
+    owned_test_file(&[OwnedTestEntity::new(
+        104,
+        2,
+        "HYPERBOL",
+        "00000000",
+        "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
+    )])
 }
 
-/// The solved carrier and the parameter interval of each edge of `ir`.
 fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
     ir.geometry
         .edges
@@ -666,7 +592,6 @@ fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
         .collect()
 }
 
-/// The distance from `point` to the nearest of `curves`.
 fn distance_to_curves(
     ctx: &DecodeContext<'_>,
     curves: &[(&SolvedCurveGeometry, [f64; 2])],

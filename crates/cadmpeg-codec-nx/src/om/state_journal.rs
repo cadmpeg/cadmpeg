@@ -163,45 +163,18 @@ impl<'de> Deserialize<'de> for JournalRow {
 #[cfg(test)]
 mod tests {
     use super::JournalRow;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_extent_bounds;
 
     #[test]
     fn journal_row_wire_preserves_tokens_and_derives_end() {
         let json = r#"{"timestamp":0,"value_marker":255,"value":0,"raw_value":"ff00000000","schema_id":0,"raw_schema_id":"900000","state_ordinal":0,"raw_state_ordinal":"a00000","source_offset":100,"end_offset":117}"#;
-        let row: JournalRow = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&row).unwrap(), json);
-        let wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        let mut mismatch = wire.clone();
-        mismatch["end_offset"] = 116.into();
-        assert!(json::from_value::<JournalRow>(mismatch)
-            .unwrap_err()
-            .to_string()
-            .contains("end_offset"));
-        let mut boundary = wire.clone();
-        boundary["source_offset"] = (u64::MAX - 17).into();
-        boundary["end_offset"] = u64::MAX.into();
-        assert!(json::from_value::<JournalRow>(boundary).is_ok());
-        let mut overflow = wire;
-        overflow["source_offset"] = (u64::MAX - 16).into();
-        overflow["end_offset"] = u64::MAX.into();
-        assert!(json::from_value::<JournalRow>(overflow)
-            .unwrap_err()
-            .to_string()
-            .contains("source_offset"));
-    }
-
-    #[test]
-    fn journal_source_row_bounds_complete_framing() {
-        let bytes = [
-            0xe0, 0, 0, 0, 0, 0xff, 0, 0, 0, 0, 0x90, 0, 0, 0xa0, 0, 0, 0x13,
-        ];
-        let row = JournalRow::read(&bytes, 0, bytes.len(), 100).unwrap();
-        assert_eq!(row.offset(), 100);
-        assert_eq!(row.byte_len(), bytes.len());
-        assert_eq!(row.into_absolute(200).unwrap().end_offset(), 317);
-        for end in 0..bytes.len() {
-            assert!(JournalRow::read(&bytes, 0, end, 100).is_none());
-        }
-        assert!(JournalRow::read(&bytes, 0, bytes.len(), usize::MAX - 16).is_none());
+        assert_canonical_wire::<JournalRow>(json);
+        assert_extent_bounds::<JournalRow>(
+            json,
+            ("end_offset", 116),
+            &[("source_offset", u64::MAX - 17), ("end_offset", u64::MAX)],
+            &[("source_offset", u64::MAX - 16), ("end_offset", u64::MAX)],
+        );
     }
 }

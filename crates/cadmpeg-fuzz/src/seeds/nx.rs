@@ -38,9 +38,6 @@ pub fn record(tag: u8, len: usize) -> Result<Vec<u8>, CodecError> {
     Ok(r)
 }
 
-/// A partition stream with one POINT, one PLANE, one CYLINDER and one LINE
-/// record at their fixed lengths. Each record carries a node id at +2; the
-/// surfaces and the line carry the `+` sense byte at +18.
 fn partition_stream() -> Result<Vec<u8>, CodecError> {
     let mut s = Vec::new();
     s.extend_from_slice(b"PS\x00\x00\x00?: TRANSMIT FILE (partition) created by modeller version 3400176\x00\x00\x00\x0fSCH_TEST_1_9999\x00");
@@ -81,12 +78,8 @@ pub fn just_magic() -> Vec<u8> {
     MAGIC.to_vec()
 }
 
-/// An `EXTREFSTREAM` payload: a record index over one empty record (7) and one
-/// four-slot handle-set record (6), each handle-set slot naming one string of
-/// the end-anchored four-string table that closes the payload.
 fn external_reference_stream() -> Result<Vec<u8>, CodecError> {
     let mut p = b"EXTREFSTREAM".to_vec();
-    // Header through byte 24, which is zero.
     p.extend_from_slice(&[0; 13]);
     // Record index in ascending offset order: record 7 at 45, record 6 at 51,
     // then the zero terminator.

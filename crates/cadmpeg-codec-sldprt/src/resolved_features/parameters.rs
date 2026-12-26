@@ -1,11 +1,12 @@
 //! Design parameter enrichment and scalar synchronisation.
 
-use super::scalars::{value_only_value_offset, FeatureObjectNames};
+use super::scalars::{value_only_value_offset, FeatureObjects};
 use super::{NAME_MARKER, VALUE_ONLY_SCALAR_HEADER};
 use crate::records::{
-    FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputRelationFamily,
-    FeatureInputScalar, FeatureInputScalarRole,
+    indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName,
+    FeatureInputRelationFamily, FeatureInputScalar, FeatureInputScalarRole,
 };
+use cadmpeg_core::decode::u64_from_index;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,8 +17,6 @@ pub(super) enum ScalarUnit {
     Count,
 }
 
-/// A lane's scalars by owner. A scalar naming a feature belongs to it; an
-/// unreferenced scalar belongs to the object whose open span holds its offset.
 struct ScalarOwners<'a> {
     referenced: HashMap<&'a str, Vec<usize>>,
     unreferenced: Vec<(u64, usize)>,
@@ -40,8 +39,6 @@ impl<'a> ScalarOwners<'a> {
         }
     }
 
-    /// Indices, in scalar order, of the scalars `feature` owns over the span
-    /// after `start` and before `end`.
     fn owned(&self, feature: &str, start: u64, end: Option<u64>) -> Vec<usize> {
         let first = self
             .unreferenced
@@ -63,7 +60,6 @@ impl<'a> ScalarOwners<'a> {
     }
 }
 
-/// A lane's class declarations and name records in offset order.
 struct DeclaredParameters<'a> {
     classes: Vec<&'a FeatureInputClass>,
     name_offsets: Vec<u64>,
@@ -85,8 +81,6 @@ impl<'a> DeclaredParameters<'a> {
         }
     }
 
-    /// The last class declared before `name`, the later of two at one
-    /// offset, when no other name lies between them.
     fn class_of(&self, name: &FeatureInputName) -> Option<&'a FeatureInputClass> {
         let before = self
             .classes
@@ -102,7 +96,6 @@ impl<'a> DeclaredParameters<'a> {
     }
 }
 
-/// Project stored dimension values into native feature parameters.
 pub(crate) fn enrich_history_parameters<'a>(
     histories: &mut [crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
@@ -184,21 +177,13 @@ pub(crate) fn enrich_parameters<'a>(
                 scalar_units.insert(scalar.as_str(), unit);
             }
         }
-        let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::<(u64, usize, usize)>::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                let Some(name) = object_names.of(feature) else {
-                    continue;
-                };
-                starts.push((name.offset, history_index, feature_index));
-            }
-        }
-        starts.sort_by_key(|left| left.0);
+        let objects = FeatureObjects::new(histories, lane);
         let owners = ScalarOwners::new(&lane.scalars);
-        for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
-            let end = starts.get(index + 1).map(|next| next.0);
-            let feature = &histories[history_index].features[feature_index];
+        for ((history_index, feature_index), feature) in indexed_features(histories) {
+            let Some((start, end)) = objects.interval(feature) else {
+                continue;
+            };
+            let (start, end) = (u64_from_index(start), end.map(u64_from_index));
             let mut owned = BTreeMap::<&str, Vec<&FeatureInputScalar>>::new();
             for scalar in owners
                 .owned(&feature.id, start, end)
@@ -356,8 +341,6 @@ pub(crate) fn enrich_parameters<'a>(
             feature.parameters.entry(name).or_insert(expression);
         }
     }
-    // Keep the named cell in the parameter roster, without fabricating a
-    // numeric expression, so later parameters retain their identities.
     for (history, feature, name) in unread {
         let Some(name) = cadmpeg_core::text::NonBlankString::new(name) else {
             continue;
@@ -369,12 +352,6 @@ pub(crate) fn enrich_parameters<'a>(
     }
 }
 
-/// Infer a length unit from the owning operation and its native display role.
-/// A dimension that its feature's role makes a length (an extrude depth, an
-/// offset plane distance, a linear pattern spacing, a Move Face distance;
-/// `native_parameter_is_length`) stores metres, as the parameter bound to it
-/// does. A standard fillet placeholder such as `R0` also identifies a
-/// radius; variable fillets use indexed radii instead.
 fn scalar_unit_from_feature_parameter(
     feature: &crate::records::Feature,
     name: &str,
@@ -443,9 +420,6 @@ pub(super) fn thin_revolve_scalar_unit(
     }
 }
 
-/// The value offset of the value-only scalar named by `name`, in a lane that
-/// writes the zero-padded 22-byte header where `padded` is set (see
-/// [`super::scalars::padded_header`]).
 pub(super) fn value_only_scalar_offset(
     payload: &[u8],
     name: &FeatureInputName,

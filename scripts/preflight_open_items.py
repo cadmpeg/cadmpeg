@@ -30,8 +30,9 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
 NAME = "open-items"
@@ -114,7 +115,103 @@ def tree_findings(root: Path) -> list[str]:
     return findings
 
 
-def item_file_problems(context, path: str) -> list[str]:
+LedgerEntry = tuple[str, str, int, str]
+
+
+def _read_rev_item_files(context, revision: str, folder: str) -> list[LedgerEntry]:
+    """Read all item files under `folder/` at `revision` using one cat-file batch."""
+    listed = context.git("ls-tree", "-r", "-z", "--name-only", revision, f"{folder}/").stdout
+    paths = sorted(entry for entry in listed.split("\0") if entry.endswith(".md"))
+    if not paths:
+        return []
+    payload = "".join(f"{revision}:{entry}\n" for entry in paths).encode("utf-8")
+    batch = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=context.root,
+        input=payload,
+        capture_output=True,
+        check=False,
+    )
+    if batch.returncode != 0:
+        return [(PurePosixPath(entry).stem, "", 0, entry) for entry in paths]
+    entries: list[LedgerEntry] = []
+    offset = 0
+    raw = batch.stdout
+    for entry in paths:
+        newline = raw.find(b"\n", offset)
+        if newline < 0:
+            entries.append((PurePosixPath(entry).stem, "", 0, entry))
+            continue
+        header = raw[offset:newline].decode("utf-8", errors="replace").split()
+        offset = newline + 1
+        if len(header) >= 3 and header[1] == "blob":
+            size = int(header[2])
+            text = raw[offset:offset + size].decode("utf-8", errors="replace")
+            offset += size + 1
+            found = items(text)
+            if found:
+                entries += [(identifier, title, line, entry)
+                            for identifier, title, line in found]
+            else:
+                entries.append((PurePosixPath(entry).stem, "", 0, entry))
+        else:
+            entries.append((PurePosixPath(entry).stem, "", 0, entry))
+    return entries
+
+
+def read_ledger(context, folder: str, which: str) -> list[LedgerEntry]:
+    """Unify `<folder>.md` and `<folder>/**/*.md` into one logical ledger."""
+    doc_path = f"{folder}.md"
+    if which == "base":
+        entries = [(identifier, title, line, doc_path)
+                   for identifier, title, line in items(context.read_base(doc_path))]
+        entries += _read_rev_item_files(context, context.base, folder)
+        return entries
+    if which == "upstream":
+        entries = [(identifier, title, line, doc_path)
+                   for identifier, title, line in items(context.read_upstream(doc_path))]
+        entries += _read_rev_item_files(context, context.upstream, folder)
+        return entries
+    entries = [(identifier, title, line, doc_path)
+               for identifier, title, line in items(context.read(doc_path))]
+    if context.rev:
+        entries += _read_rev_item_files(context, context.rev, folder)
+    else:
+        for part in item_files(context.root / doc_path):
+            label = part.relative_to(context.root).as_posix()
+            found = items(part.read_text(encoding="utf-8"))
+            if found:
+                entries += [(identifier, title, line, label)
+                            for identifier, title, line in found]
+            else:
+                entries.append((part.stem, "", 0, label))
+    return entries
+
+
+def _document_folder(path: str) -> str:
+    match = ITEM_FILE.match(path)
+    return match.group(1) if match else path.removesuffix(".md")
+
+
+def _by_id(entries: list[LedgerEntry]) -> dict[str, list[LedgerEntry]]:
+    grouped: dict[str, list[LedgerEntry]] = defaultdict(list)
+    for entry in entries:
+        grouped[entry[0]].append(entry)
+    return grouped
+
+
+def _strip_paths(entries: list[LedgerEntry]) -> list[tuple[str, str, int]]:
+    return [(identifier, title, line) for identifier, title, line, _ in entries]
+
+
+def item_file_problems(
+    context,
+    path: str,
+    *,
+    base_ledger: list[LedgerEntry] | None = None,
+    upstream_ledger: list[LedgerEntry] | None = None,
+    current_ledger: list[LedgerEntry] | None = None,
+) -> list[str]:
     """Name and collision findings for one changed item file."""
     text = context.read(path)
     if text is None:
@@ -125,20 +222,39 @@ def item_file_problems(context, path: str) -> list[str]:
         return problems
     identifier, title, line = new[0]
     folder = ITEM_FILE.match(path).group(1)
-    listed = context.git("ls-tree", "-r", "--name-only", context.upstream, f"{folder}/").stdout
-    upstream = [entry for entry in listed.split("\n") if entry.endswith(".md")]
-    taken = [(PurePosixPath(entry).stem, "", 0) for entry in upstream]
-    taken += items(context.read_upstream(f"{folder}.md"))
-    others = [entry for entry in upstream
-              if entry != path and PurePosixPath(entry).stem == identifier]
-    same = items(context.read_upstream(path))
-    if not others and context.read_base(path) is None and same and same[0][1] != title:
-        others = [path]
-    if not others:
-        return []
-    free = next_free(identifier.split("-")[0], new, taken)
-    return [f"{path}:{line}: {identifier} \"{title}\" collides with upstream's {others[0]}; "
-            f"next free is {free}"]
+    if base_ledger is None:
+        base_ledger = read_ledger(context, folder, "base")
+    if upstream_ledger is None:
+        upstream_ledger = read_ledger(context, folder, "upstream")
+    if current_ledger is None:
+        current_ledger = read_ledger(context, folder, "current")
+
+    prefix = identifier.split("-")[0]
+    all_taken = (new, _strip_paths(current_ledger), _strip_paths(upstream_ledger))
+    findings: list[str] = []
+
+    other_current = [entry for entry in current_ledger
+                     if entry[0] == identifier and entry[3] != path]
+    if other_current:
+        free = next_free(prefix, *all_taken)
+        findings.append(
+            f"{path}:{line}: {identifier} \"{title}\" duplicates {other_current[0][3]}; "
+            f"next free is {free}"
+        )
+
+    base_ids = {entry[0] for entry in base_ledger}
+    if identifier not in base_ids:
+        for _, upstream_title, _, upstream_path in _by_id(upstream_ledger).get(identifier, ()):
+            is_item_file = bool(ITEM_FILE.match(upstream_path))
+            if (is_item_file and upstream_path != path) or upstream_title != title:
+                target = upstream_path if is_item_file else f"{upstream_path} \"{upstream_title}\""
+                free = next_free(prefix, *all_taken)
+                findings.append(
+                    f"{path}:{line}: {identifier} \"{title}\" collides with upstream's {target}; "
+                    f"next free is {free}"
+                )
+                break
+    return findings
 
 
 def pr_number(context) -> int | None:
@@ -170,30 +286,69 @@ def run(context):
         return context.passed("no open-items document changed")
     results = []
     claimed: list[tuple[str, list[tuple[str, str, int]]]] = []
+    ledgers: dict[tuple[str, str], list[LedgerEntry]] = {}
+
+    def get_ledger(folder: str, which: str) -> list[LedgerEntry]:
+        key = (folder, which)
+        if key not in ledgers:
+            ledgers[key] = read_ledger(context, folder, which)
+        return ledgers[key]
+
     for path in paths:
+        folder = _document_folder(path)
+        base_ledger = get_ledger(folder, "base")
+        upstream_ledger = get_ledger(folder, "upstream")
+        current_ledger = get_ledger(folder, "current")
+        base_ids = {entry[0] for entry in base_ledger}
+        upstream_by_id = _by_id(upstream_ledger)
+
         if ITEM_FILE.match(path):
-            problems = item_file_problems(context, path)
+            text = context.read(path)
+            if text is None:
+                continue
+            problems = item_file_problems(
+                context,
+                path,
+                base_ledger=base_ledger,
+                upstream_ledger=upstream_ledger,
+                current_ledger=current_ledger,
+            )
             if problems:
                 results.append(context.failed(f"open-item ID collision in {path}", *problems,
                                               RENUMBER))
-            elif context.read_base(path) is None and context.read_upstream(path) is None:
-                claimed.append((path, items(context.read(path))))
+            else:
+                new = items(text)
+                claimed.append((path, [entry for entry in new
+                                       if entry[0] not in base_ids
+                                       and entry[0] not in upstream_by_id]))
             continue
+
         new = items(context.read(path))
-        base_ids = {identifier for identifier, _, _ in items(context.read_base(path))}
-        upstream = items(context.read_upstream(path))
-        upstream_titles = {identifier: title for identifier, title, _ in upstream}
-        problems = duplicates(path, new, upstream)
+        current_counts = Counter(entry[0] for entry in current_ledger)
+        all_taken = (new, _strip_paths(current_ledger), _strip_paths(upstream_ledger))
+        problems = [
+            f"{path}:{line}: {identifier} appears {current_counts[identifier]} times; "
+            f"next free is {next_free(identifier.split('-')[0], *all_taken)}"
+            for identifier, _, line in new if current_counts[identifier] > 1
+        ]
         for identifier, title, line in new:
-            if (identifier not in base_ids and identifier in upstream_titles
-                    and upstream_titles[identifier] != title):
-                free = next_free(identifier.split("-")[0], new, upstream)
-                problems.append(f"{path}:{line}: {identifier} \"{title}\" collides with upstream's "
-                                f"{identifier} \"{upstream_titles[identifier]}\"; next free is {free}")
+            if identifier in base_ids:
+                continue
+            for _, upstream_title, _, upstream_path in upstream_by_id.get(identifier, ()):
+                if upstream_title != title:
+                    free = next_free(identifier.split("-")[0], *all_taken)
+                    target = (f"{identifier} \"{upstream_title}\"" if upstream_path == path
+                              else f"{upstream_path} \"{upstream_title}\"")
+                    problems.append(
+                        f"{path}:{line}: {identifier} \"{title}\" collides with upstream's "
+                        f"{target}; next free is {free}"
+                    )
+                    break
         if problems:
             results.append(context.failed(f"open-item ID collision in {path}", *problems, RENUMBER))
-        claimed.append((path, [entry for entry in new if entry[0] not in base_ids
-                               and entry[0] not in upstream_titles]))
+        claimed.append((path, [entry for entry in new
+                               if entry[0] not in base_ids
+                               and entry[0] not in upstream_by_id]))
     if any(new for _, new in claimed):
         number = pr_number(context)
         if number is not None:

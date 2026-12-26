@@ -13,7 +13,6 @@ enum Value {
 }
 
 #[derive(Serialize, Deserialize)]
-// The target key states its own reader, so the derive adds no bound of its own.
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Wire<T> {
     #[serde(flatten)]
@@ -72,6 +71,7 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
 #[cfg(test)]
 mod tests {
     use super::super::{DataBlockControlReference, ObjectReference};
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -102,8 +102,7 @@ mod tests {
             );
         }
         let json = r#"{"id":"r","data_block":"block","ordinal":0,"kind":"tagged28","value":268435455,"source_offset":10}"#;
-        let record: DataBlockControlReference = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&record).unwrap(), json);
+        assert_canonical_wire::<DataBlockControlReference>(json);
         for json in [
             json.replace("tagged28", "record_ordinal16"),
             json.replace("268435455", "268435456"),

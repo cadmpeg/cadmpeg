@@ -3,14 +3,15 @@
 
 pub(crate) mod box_brep;
 pub(crate) mod curve_bounded;
+pub(crate) mod cylinder_on_spline;
 pub(crate) mod exchange;
+pub(crate) mod external_part;
 pub(crate) mod revolved_wedge;
+pub(crate) mod two_cubes;
 pub(crate) mod validated_part;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
-/// A desktop-limit context for a test that drives the writer without an
-/// encode plan.
 pub(crate) fn write_context() -> &'static DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
     Box::leak(Box::new(DecodeContext::new(
@@ -38,12 +39,11 @@ pub(crate) fn with_policy_context<T>(
     use_context(bytes, &ctx)
 }
 
-/// Tokenize one complete clear-text exchange structure.
 pub(crate) fn lex(
     input: &[u8],
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<crate::lex::Token>, crate::lex::LexError> {
-    let mut lexer = crate::lex::Lexer::new(input, ctx);
+) -> Result<Vec<cadmpeg_ir::part21::lex::Token>, cadmpeg_ir::part21::lex::LexError> {
+    let mut lexer = crate::parse::exchange_lexer(input, ctx);
     let mut tokens = Vec::new();
     while let Some(token) = lexer.next_token()? {
         tokens.push(token);
@@ -53,7 +53,6 @@ pub(crate) fn lex(
 
 pub(crate) mod pmi_limits;
 
-/// The `name` attribute the decoder states for the carrier `id`.
 pub(crate) fn carrier_name<'a>(ir: &'a cadmpeg_ir::document::CadIr, id: &str) -> Option<&'a str> {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
     ir.model.attributes.iter().find_map(|attribute| {
@@ -71,4 +70,131 @@ pub(crate) fn carrier_name<'a>(ir: &'a cadmpeg_ir::document::CadIr, id: &str) ->
             _ => None,
         }
     })
+}
+
+pub(crate) fn reports_loss(report: &cadmpeg_ir::report::decode::DecodeReport, text: &str) -> bool {
+    report.losses.iter().any(|loss| loss.message.contains(text))
+}
+
+#[track_caller]
+pub(crate) fn retains_record(ir: &cadmpeg_ir::CadIr, id: &str) -> bool {
+    ir.native_unknowns("step")
+        .expect("STEP unknown arena")
+        .iter()
+        .any(|record| record.id.as_str() == id)
+}
+
+#[track_caller]
+pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool {
+    let suffix = format!("#{number}");
+    ir.native_unknowns("step")
+        .expect("STEP unknown arena")
+        .iter()
+        .any(|record| record.id.as_str().ends_with(&suffix))
+}
+
+#[track_caller]
+pub(crate) fn assert_valid(ir: &cadmpeg_ir::CadIr) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[track_caller]
+pub(crate) fn assert_valid_case(case: &str, ir: &cadmpeg_ir::CadIr) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{case}: {:#?}", validation.findings);
+}
+
+#[track_caller]
+pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(!validation.findings.iter().any(|finding| {
+        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
+            && finding.entity.as_deref() == Some(id)
+    }));
+}
+
+#[track_caller]
+pub(crate) fn assert_retains(ir: &cadmpeg_ir::CadIr, ids: &[&str]) {
+    for id in ids {
+        assert!(retains_record(ir, id), "missing {id}");
+    }
+}
+
+#[track_caller]
+pub(crate) fn assert_retains_source(
+    result: &cadmpeg_test_support::EditableDecodeResult,
+    statements: &[&[u8]],
+) {
+    let retained = result
+        .ir()
+        .native_unknowns("step")
+        .expect("retained source");
+    for bytes in statements {
+        assert!(
+            retained.iter().any(|record| {
+                result
+                    .source_fidelity()
+                    .retained_record(record.id.as_str())
+                    .is_some_and(|source| source.data() == Some(*bytes))
+            }),
+            "not retained: {}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
+}
+
+/// One minimal Part 21 exchange with the given implementation `level` and
+/// post-HEADER `body` sections.
+pub(crate) fn p21_exchange(level: &str, body: &str) -> String {
+    format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'{level}');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;{body}END-ISO-10303-21;"
+    )
+}
+
+/// One minimal Part 21 2;1 exchange with `data` as its DATA section.
+pub(crate) fn p21_data(data: &str) -> String {
+    p21_exchange("2;1", &format!("DATA;{data}ENDSEC;"))
+}
+pub(crate) fn has_loss(
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    code: cadmpeg_ir::report::loss::LossKind,
+    fragments: &[&str],
+) -> bool {
+    losses.iter().any(move |loss| {
+        loss.code == code
+            && fragments
+                .iter()
+                .all(|fragment| loss.message.contains(fragment))
+    })
+}
+
+pub(crate) fn mirror_x_with_translation(
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> cadmpeg_ir::transform::Transform {
+    cadmpeg_ir::transform::Transform::affine([
+        [-1.0, 0.0, 0.0, tx],
+        [0.0, 1.0, 0.0, ty],
+        [0.0, 0.0, 1.0, tz],
+    ])
+    .expect("finite mirror")
+}
+
+pub(crate) fn root_definition(
+    id: &str,
+    occurrences: &[&str],
+) -> cadmpeg_ir::products::ProductDefinition {
+    let mut definition = cadmpeg_ir::products::ProductDefinition::root(
+        cadmpeg_ir::ids::ProductDefinitionId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::products::ExternalDocument::default(),
+    );
+    definition.occurrences = occurrences
+        .iter()
+        .map(|occurrence| {
+            cadmpeg_ir::ids::OccurrenceId::mint(*occurrence).expect("identity grammar")
+        })
+        .collect();
+    definition
 }

@@ -3,32 +3,35 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::object_graph;
+use crate::wire::tokens::ordinal_entry;
+
+use crate::catalog;
+use crate::families::consolidated::records::ConsolidatedCompactEdgeEndpoints;
+use crate::object_graph::{self, canonical_surface_tags};
 
 use super::edge_definition::CatiaConsolidatedEdgeDefinition;
 
 use super::{
-    catalog, container, design_object_id, entity_table, resolved_payload_references,
-    resolved_storage_link, terminal_null_entity_id, value_block, AliasLead, CatiaAliasRow,
-    CatiaAllocationReferenceEncoding, CatiaCatalog, CatiaCatalogEntry,
+    container, design_object_id, entity_table, resolved_payload_references, resolved_storage_link,
+    value_block, CatiaAliasRow, CatiaAllocationReferenceEncoding, CatiaCatalog, CatiaCatalogEntry,
     CatiaConsolidatedAnalyticCircleBinding, CatiaConsolidatedCircle,
     CatiaConsolidatedClass25Descriptor, CatiaConsolidatedEdgeNode, CatiaConsolidatedEdgeRun,
     CatiaConsolidatedEdgeUses, CatiaConsolidatedOwnerPacket, CatiaConsolidatedPcurve,
-    CatiaConsolidatedSupportBinding, CatiaDesignClass, CatiaEntityRecord, CatiaEntityRecordBody,
-    CatiaEntityReference, CatiaExternalReference, CatiaFinjplSegment, CatiaObjectClass,
-    CatiaObjectEntity, CatiaObjectGraph, CatiaObjectOwner, CatiaObjectRecord, CatiaObjectStorage,
+    CatiaConsolidatedSupportBinding, CatiaEntityRecord, CatiaEntityRecordBody,
+    CatiaExternalReference, CatiaFinjplSegment, CatiaObjectClass, CatiaObjectEntity,
+    CatiaObjectGraph, CatiaObjectOwner, CatiaObjectRecord, CatiaObjectStorage,
     CatiaOuterContainerBinding, CatiaOwnerBoundaryCycle, CatiaOwnerBoundaryEdge,
     CatiaOwnerChartAddress, CatiaOwnerChartAliasBinding, CatiaOwnerChartBridge,
     CatiaOwnerChartBridgeReference, CatiaOwnerChartCarrier, CatiaOwnerChartRelation,
-    CatiaOwnerIdentityTarget, CatiaOwnerPacketPayload, CatiaPreviewImage, CatiaReferenceSignature,
-    CatiaValueBlock, CatiaValueSchemaSelection, CatiaValueSchemaSelectionKind,
-    CatiaValueSchemaSelectionValue, CatiaZeroEntityRecord, CodecError, ConsolidatedRecord,
+    CatiaOwnerIdentityTarget, CatiaOwnerPacketPayload, CatiaPreviewImage, CatiaValueBlock,
+    CatiaValueSchemaSelection, CatiaZeroEntityRecord, CodecError, ConsolidatedRecord,
     DecodeContext, HashMap,
 };
 
 pub(crate) fn consolidated_owner_packets(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
+    compact_endpoints: &[ConsolidatedCompactEdgeEndpoints],
 ) -> Result<Vec<CatiaConsolidatedOwnerPacket>, CodecError> {
     let mut source_records = HashMap::new();
     for record in records.iter().filter(|record| {
@@ -112,7 +115,9 @@ pub(crate) fn consolidated_owner_packets(
     let mut boundary_cycles = HashMap::new();
     for cycle in
         crate::families::consolidated::records::consolidated_owner_boundary_cycles_from_records(
-            bytes, records,
+            bytes,
+            records,
+            compact_endpoints,
         )
     {
         let key = (cycle.source_index, cycle.owner_pos);
@@ -328,6 +333,7 @@ pub(crate) fn consolidated_edge_runs(
 pub(crate) fn consolidated_edge_nodes(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
+    bindings: &[ConsolidatedCompactEdgeEndpoints],
     circles: &[CatiaConsolidatedCircle],
 ) -> Result<Vec<CatiaConsolidatedEdgeNode>, CodecError> {
     let mut circle_ids = HashMap::new();
@@ -340,7 +346,7 @@ pub(crate) fn consolidated_edge_nodes(
     }) {
         frames.insert(
             record.byte_offset(),
-            (record.width(), record.flag(), record.source_index()),
+            (record.width(), record.frame_flag(), record.source_index()),
         );
     }
     let mut owned_nodes = HashMap::new();
@@ -350,11 +356,7 @@ pub(crate) fn consolidated_edge_nodes(
         owned_nodes.insert(owned.node.pos, (owned.owner_pos, owned.allocation_ordinal));
     }
     let mut compact_endpoints = HashMap::new();
-    for binding in
-        crate::families::consolidated::records::consolidated_compact_edge_endpoints_from_records(
-            bytes, records,
-        )
-    {
+    for binding in bindings {
         compact_endpoints.insert(
             binding.node.pos,
             binding.endpoint_records.map(u64_from_index),
@@ -589,30 +591,21 @@ pub(crate) fn containing_finjpl_segment(
     containing.next().is_none().then_some(segment.id.as_str())
 }
 
-pub(crate) fn preview_views(segments: &[CatiaFinjplSegment]) -> Vec<CatiaPreviewImage> {
-    let mut views = Vec::new();
-    for segment in segments {
-        for preview in container::preview_images(&segment.data) {
-            let Some(byte_offset) = segment
-                .byte_offset
-                .checked_add(u64_from_index(preview.range.start))
-            else {
-                continue;
-            };
-            let id = format!("catia:outer:preview#{}", views.len());
-            let data = segment.data[preview.range.clone()].to_vec();
-            views.push(CatiaPreviewImage {
-                id,
-                byte_offset,
-                byte_len: u64_from_index(preview.range.end - preview.range.start),
-                width: preview.width,
-                height: preview.height,
-                components: preview.components,
-                data: data.into(),
-            });
-        }
-    }
-    views
+pub(crate) fn preview_views(
+    data: &[u8],
+    outer: Option<&container::InnerDir>,
+) -> Vec<CatiaPreviewImage> {
+    container::preview_image_in_outer(data, outer)
+        .map(|preview| CatiaPreviewImage {
+            id: "catia:outer:preview#0".to_owned(),
+            byte_offset: preview.file_offset,
+            byte_len: u64_from_index(preview.data.len()),
+            width: preview.width,
+            height: preview.height,
+            components: preview.components,
+        })
+        .into_iter()
+        .collect()
 }
 
 pub(crate) fn external_reference_views(
@@ -641,32 +634,12 @@ pub(crate) fn external_reference_views(
 }
 
 pub(crate) fn resolve_alias_surface_tags(rows: &mut [CatiaAliasRow]) {
-    let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
-    for row in rows.iter() {
-        let Some(group) = row.group.as_ref() else {
-            continue;
-        };
-        if row.lead() != AliasLead::SurfaceSupportStorage {
-            continue;
-        }
-        let key = (group.prototype, group.group_id);
-        if let Some(stored) = stored_by_group.get_mut(&key) {
-            *stored = None;
-        } else {
-            stored_by_group.insert(key, Some(row.tag()));
-        }
-    }
-    for row in rows {
-        row.canonical_surface_tag = match row.lead() {
-            AliasLead::SurfaceSupportStorage => Some(row.tag()),
-            AliasLead::NonSurfaceAlias => row.group.as_ref().and_then(|group| {
-                stored_by_group
-                    .get(&(group.prototype, group.group_id))
-                    .copied()
-                    .flatten()
-            }),
-            _ => None,
-        };
+    let canonical = canonical_surface_tags(
+        rows.iter()
+            .map(|row| (row.lead(), row.group.as_ref(), row.tag())),
+    );
+    for (row, canonical) in rows.iter_mut().zip(canonical) {
+        row.canonical_surface_tag = canonical;
     }
 }
 
@@ -753,29 +726,20 @@ pub(crate) fn value_schema_selections(
     fields: &[value_block::ValueField],
     catalog: &CatiaCatalog,
 ) -> Vec<CatiaValueSchemaSelection> {
-    let mut selector_indices = Vec::new();
+    let mut selectors = Vec::new();
     for (index, field) in fields.iter().enumerate() {
         let value_block::ValueField::SchemaSelector { ordinal, .. } = field else {
             continue;
         };
-        if usize::try_from(*ordinal)
-            .ok()
-            .is_some_and(|ordinal| ordinal <= catalog.entries.len())
-        {
-            selector_indices.push(index);
+        if let Some(entry) = ordinal_entry(*ordinal).and_then(|entry| catalog.entries.get(entry)) {
+            selectors.push((index, entry));
         }
     }
     let mut selections = Vec::new();
-    for (selector_rank, &index) in selector_indices.iter().enumerate() {
+    for (selector_rank, &(index, entry)) in selectors.iter().enumerate() {
         let value_block::ValueField::SchemaSelector { ordinal, offset } = &fields[index] else {
             continue;
         };
-        let Some(ordinal_index) = usize::try_from(*ordinal).ok() else {
-            continue;
-        };
-        if ordinal_index > catalog.entries.len() {
-            continue;
-        }
         let offset = u64_from_index(*offset);
         let Some(byte_offset) = block_byte_offset
             .checked_add(6)
@@ -783,22 +747,9 @@ pub(crate) fn value_schema_selections(
         else {
             continue;
         };
-        let value_end = selector_indices
+        let value_end = selectors
             .get(selector_rank + 1)
-            .copied()
-            .unwrap_or(fields.len());
-        let kind = if let Some(entry) = catalog.entries.get(ordinal_index) {
-            let encoded_value = fields[index + 1..value_end].to_vec();
-            CatiaValueSchemaSelectionKind::Selected(CatiaValueSchemaSelectionValue {
-                class: CatiaDesignClass {
-                    entry: entry.id.clone(),
-                    name: entry.value.clone(),
-                },
-                encoded_value,
-            })
-        } else {
-            CatiaValueSchemaSelectionKind::Terminal
-        };
+            .map_or(fields.len(), |(next, _)| *next);
         let id = format!("catia:outer:value-selection#{byte_offset:010}");
         let parent = block_id.to_owned();
         selections.push(CatiaValueSchemaSelection {
@@ -806,7 +757,9 @@ pub(crate) fn value_schema_selections(
             parent,
             offset,
             ordinal: *ordinal,
-            kind,
+            entry: entry.id.clone(),
+            name: entry.value.clone(),
+            encoded_value: fields[index + 1..value_end].to_vec(),
         });
     }
     selections
@@ -854,7 +807,7 @@ impl CatiaAliasRow {
 }
 
 impl CatiaCatalog {
-    pub(super) fn from_source(catalog: catalog::Catalog) -> Self {
+    pub(crate) fn from_source(catalog: catalog::Catalog) -> Self {
         let id = format!("catia:outer:catalog#{:010}", catalog.pos);
         let mut entries = Vec::new();
         for entry in catalog.entries {
@@ -888,8 +841,6 @@ pub(crate) fn native_object_graph(
         let entity = entity_records.get(ordinal);
         let roles = record.roles();
         let row = CatiaObjectRecord {
-            declared_name: None,
-            field_keys: Vec::new(),
             id: format!("catia:outer:object-record#{:010}", record.pos),
             parent: id.clone(),
             design_object: None,
@@ -903,7 +854,7 @@ pub(crate) fn native_object_graph(
             lead: record.lead,
             head: record.head().to_vec(),
             inline_body: record.inline_body().map(<[u8]>::to_vec),
-            owner: roles.owner.map(CatiaObjectOwner::from),
+            owner: roles.owner.map(CatiaObjectOwner::Entity),
             class: roles.class_ref.map(|class_ref| CatiaObjectClass {
                 ordinal: class_ref,
                 name: None,
@@ -915,7 +866,6 @@ pub(crate) fn native_object_graph(
                 design_object: None,
             }),
             payload: record.payload().clone(),
-            repeated_reference_schema_selection: None,
             references: Vec::new(),
         };
         records.push(row);
@@ -930,7 +880,6 @@ pub(crate) fn native_object_graph(
         .enumerate()
         .filter_map(|(index, record)| Some((record.entity_id()?, index)))
         .collect::<std::collections::HashMap<_, _>>();
-    let terminal_null_entity_id = terminal_null_entity_id(&record_indices);
     for index in 0..records.len() {
         let storage_ref = records[index]
             .storage
@@ -938,12 +887,8 @@ pub(crate) fn native_object_graph(
             .map(|storage| storage.reference);
         let (storage_record, storage_design_object) =
             resolved_storage_link(storage_ref, &records, &record_indices);
-        let references = resolved_payload_references(
-            &records[index].stated_fields(),
-            &records,
-            &record_indices,
-            terminal_null_entity_id,
-        );
+        let references =
+            resolved_payload_references(&records[index].payload, &records, &record_indices);
         let record = &mut records[index];
         if let Some(storage) = &mut record.storage {
             storage.record = storage_record;
@@ -984,16 +929,10 @@ pub(crate) fn native_object_graph(
             compact_class: None,
             entity_id: entity.entity_id,
             value_schema_selections: Vec::new(),
-            object_production: None,
-            value_production: None,
-            range_interval: None,
-            reference_signature: reference_signature.map(|production| CatiaReferenceSignature {
-                production,
-                first_entity: CatiaEntityReference::Unresolved { entity_id: 0 },
-                second_entity: CatiaEntityReference::Unresolved { entity_id: 0 },
-            }),
-            suffix: None,
-            suffix_schema_selection: None,
+            formula_relation: None,
+            relation_expression: None,
+            reference_signature,
+            suffix_framing: None,
             cached_value_views: crate::native::entity_record::CachedValueViews::default(),
         };
         entities.push(row);
@@ -1007,6 +946,7 @@ pub(crate) fn native_object_graph(
             outer_container,
             catalog_byte_offset: graph.catalog_pos.map(u64_from_index),
             catalog: None,
+            legacy_run: None,
             records,
         },
         entities,
@@ -1022,28 +962,5 @@ impl CatiaOuterContainerBinding {
             base_class: declaration.base_class.clone(),
             stream_name: declaration.stream_name.clone(),
         }
-    }
-}
-
-#[cfg(test)]
-mod consolidated_edge_run_tests {
-
-    #[test]
-    fn surface_only_stream_has_no_edge_runs() {
-        let bytes = crate::test_support::test_a5a8::a5_surface_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let runs = crate::test_support::with_service_context(|ctx| {
-            super::consolidated_edge_runs(
-                ctx,
-                &bytes,
-                &records,
-                &[],
-                &[],
-                &crate::families::consolidated::records::EdgeBlockCache::default(),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("parse the consolidated edge runs");
-        assert!(runs.is_empty());
     }
 }

@@ -70,7 +70,7 @@ impl ObjectReference {
             0x38 => ObjectReferenceEncoding::U24,
             _ => return None,
         };
-        let value = object_ref(bytes, at, true)?;
+        let value = object_ref(bytes, at)?;
         Some(Self { value, encoding })
     }
 

@@ -23,8 +23,6 @@ fn below(state: &mut u64, bound: u64) -> usize {
     usize::try_from(xorshift(state) % bound).expect("small")
 }
 
-/// A star-shaped polygon about `center`, with repeated vertices, flat edges
-/// and long spokes mixed in.
 fn star(state: &mut u64, center: Point2, scale: f64) -> Vec<Point2> {
     let count = 16 + below(state, 150);
     let mut points = Vec::with_capacity(count);
@@ -54,9 +52,6 @@ fn star(state: &mut u64, center: Point2, scale: f64) -> Vec<Point2> {
     points
 }
 
-/// Points on, near and away from the polygon: vertices, the levels of
-/// vertices, edges offset by about the tolerance, and points that are not
-/// finite.
 fn probes(state: &mut u64, polygon: &[Point2], tolerance: f64, scale: f64) -> Vec<Point2> {
     let mut points = vec![
         Point2::new(f64::NAN, polygon[0].v),

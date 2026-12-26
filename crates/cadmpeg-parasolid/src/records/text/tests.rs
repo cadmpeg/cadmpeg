@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Token readings of the text transmit form (`parasolid.md` §3.2).
 
-use super::{read, read_value, Out, TextAssumptions, TextStop, TextStopReason, Tokens};
+use super::{read, TextAssumptions, Tokens};
 use crate::records::fields::NULL_REAL;
+use crate::records::transcode::{Encoding, TransmitStop, TransmitStopReason};
 use crate::records::{DataType, PrimaryRecords};
 use crate::test_support::transmit::{
     finish_transmit_stream, transferable_wire_stream, wrap_text_lines, TRANSFERABLE_WIRE_TEXT,
@@ -10,20 +11,23 @@ use crate::test_support::transmit::{
 use crate::xt::stream::{read as read_header, TransmitForm};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
-/// The header tokens of a base-13006 partition stream with maximum type 250.
 const EMBEDDED_HEADER: &str = "T27 : TRANSMIT FILE (partition)17 SCH_999_999_13006250 0 ";
 
-/// The binary encoding of one field element that `text` states, and the
-/// assumed readings it counted.
-fn value(text: &str, data_type: DataType) -> Result<(Vec<u8>, TextAssumptions), TextStopReason> {
-    let mut tokens = Tokens {
-        view: View::over_retained(text.as_bytes()),
-    };
-    let mut out = Out::default();
-    let mut assumed = TextAssumptions::default();
-    read_value(&mut tokens, &mut out, data_type, &mut assumed)?;
+fn value(
+    text: &str,
+    data_type: DataType,
+) -> Result<(Vec<u8>, TextAssumptions), TransmitStopReason> {
+    let mut tokens = Tokens::new(View::over_retained(text.as_bytes()));
+    let mut out = Vec::new();
+    tokens.elements(data_type, 1, &mut out)?;
     assert!(tokens.view.is_empty(), "{text:?} leaves unread bytes");
-    Ok((out.bytes, assumed))
+    Ok((
+        out,
+        TextAssumptions {
+            null_composites: tokens.null_composites,
+            ..TextAssumptions::default()
+        },
+    ))
 }
 
 fn bytes(text: &str, data_type: DataType) -> Vec<u8> {
@@ -37,9 +41,7 @@ fn reals(values: &[f64]) -> Vec<u8> {
         .collect()
 }
 
-/// The binary stream that the text stream `text` states, where it stopped,
-/// and the assumed readings it counted.
-fn read_stream(text: &[u8]) -> (Vec<u8>, Option<TextStop>, TextAssumptions) {
+fn read_stream(text: &[u8]) -> (Vec<u8>, Option<TransmitStop>, TextAssumptions) {
     let arena = DecodeArena::new();
     let (ctx, root) =
         DecodeContext::from_root_bytes(text, &arena, &DecodePolicy::default()).unwrap();
@@ -68,11 +70,11 @@ fn integer_fields_are_decimals_with_twos_complement_negatives() {
     assert_eq!(bytes("70000 ", DataType::Integer), 70_000_u32.to_be_bytes());
     assert_eq!(
         value("256 ", DataType::Byte),
-        Err(TextStopReason::InvalidToken)
+        Err(TransmitStopReason::InvalidToken)
     );
     assert_eq!(
         value("4294967296 ", DataType::Integer),
-        Err(TextStopReason::InvalidToken)
+        Err(TransmitStopReason::InvalidToken)
     );
 }
 
@@ -84,7 +86,7 @@ fn characters_and_logicals_are_single_bytes_without_a_separator() {
     assert_eq!(bytes("F", DataType::Logical), [0]);
     assert_eq!(
         value("1", DataType::Logical),
-        Err(TextStopReason::InvalidToken)
+        Err(TransmitStopReason::InvalidToken)
     );
 }
 
@@ -101,11 +103,11 @@ fn reals_read_as_the_nearest_binary64_and_the_null_token_is_the_null_real() {
     assert_eq!(bytes("?", DataType::Real), NULL_REAL);
     assert_eq!(
         value("1x ", DataType::Real),
-        Err(TextStopReason::InvalidToken)
+        Err(TransmitStopReason::InvalidToken)
     );
     assert_eq!(
         value("1e999 ", DataType::Real),
-        Err(TextStopReason::InvalidToken)
+        Err(TransmitStopReason::InvalidToken)
     );
 }
 
@@ -147,7 +149,7 @@ fn a_null_token_for_an_interval_hvec_or_box_is_an_assumed_reading() {
 fn an_unestablished_field_type_stops_the_read() {
     assert_eq!(
         value("1 ", DataType::Unestablished(b'q')),
-        Err(TextStopReason::UnsupportedField)
+        Err(TransmitStopReason::UnsupportedField)
     );
 }
 
@@ -165,9 +167,9 @@ fn a_header_states_the_binary_header_values() {
     let (binary, stop, _) = read_stream(text.as_bytes());
     assert_eq!(
         stop,
-        Some(TextStop {
+        Some(TransmitStop {
             offset: text.find("1 0").unwrap(),
-            reason: TextStopReason::NotPrimary,
+            reason: TransmitStopReason::NotPrimary,
         })
     );
     let mut expected = b"PS".to_vec();
@@ -250,9 +252,9 @@ fn a_malformed_token_stops_after_the_last_complete_node() {
     let (binary, stop, _) = read_stream(format!("{EMBEDDED_HEADER}{body}").as_bytes());
     assert_eq!(
         stop,
-        Some(TextStop {
+        Some(TransmitStop {
             offset: EMBEDDED_HEADER.len() + body.find("16").unwrap(),
-            reason: TextStopReason::InvalidToken,
+            reason: TransmitStopReason::InvalidToken,
         })
     );
     let records = PrimaryRecords::read(&binary).unwrap().unwrap();
@@ -264,7 +266,7 @@ fn a_malformed_token_stops_after_the_last_complete_node() {
 fn a_stream_without_its_terminator_is_truncated() {
     let text = format!("{EMBEDDED_HEADER}13 255 2 3 0 1");
     let (_, stop, _) = read_stream(text.as_bytes());
-    assert_eq!(stop.unwrap().reason, TextStopReason::Truncated);
+    assert_eq!(stop.unwrap().reason, TransmitStopReason::Truncated);
 }
 
 #[test]
@@ -273,7 +275,7 @@ fn an_unestablished_base_stops_after_the_header() {
         read_stream(b"T27 : TRANSMIT FILE (partition)17 SCH_999_999_19008250 0 12 1 0");
     assert_eq!(
         stop.unwrap().reason,
-        TextStopReason::UnestablishedBase { base: 19008 }
+        TransmitStopReason::UnestablishedBase { base: 19008 }
     );
     assert!(read_header(&binary, TransmitForm::Transmit).is_some());
 }
@@ -282,5 +284,5 @@ fn an_unestablished_base_stops_after_the_header() {
 fn a_stream_that_opens_with_another_byte_has_no_header() {
     let (binary, stop, _) = read_stream(b"PS");
     assert!(binary.is_empty());
-    assert_eq!(stop.unwrap().reason, TextStopReason::Header);
+    assert_eq!(stop.unwrap().reason, TransmitStopReason::Header);
 }

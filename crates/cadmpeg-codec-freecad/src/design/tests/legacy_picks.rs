@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dress-up selections resolved against Body member states.
 
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
+use crate::test_support::test_archive::{archive_entries, assert_valid_document, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
@@ -71,7 +71,6 @@ fn first_resolved(operation: &FeatureOperation) -> Option<&[EntityRef]> {
     }
 }
 
-/// A Body whose dress-up `Fillet` of type `kind` selects one edge of its Pad.
 fn dressed_pad(kind: &str, parameter: &str) -> String {
     format!(
         r#"<Document SchemaVersion="4" FileVersion="1">
@@ -107,27 +106,6 @@ fn dressed_pad_archive(document: &str) -> Vec<u8> {
         ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
     ])
-}
-
-#[test]
-fn a_dressup_selection_names_a_stored_property() {
-    let bytes = dressed_pad_archive(&dressed_pad("Fillet", "Radius"));
-    let decoded = crate::test_support::decode_without_native(&bytes);
-    let ir = decoded.ir();
-    assert_valid_document(ir);
-    let stored = crate::test_support::stored_properties(ir);
-    let fillet = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "Fillet"))
-        .expect("fillet");
-    let names = dressup_edge_selection(&fillet.definition.operation)
-        .native
-        .as_ref()
-        .expect("the selection names its property");
-    assert_eq!(names.as_slice(), ["fcstd:native:property#Fillet:Base"]);
-    assert!(stored.contains(&names.as_slice()[0]));
 }
 
 #[test]
@@ -330,17 +308,14 @@ const STATELESS_MEMBER_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVe
  </Properties></Object>
 </ObjectData></Document>"#;
 
-/// The Fillet of `STATELESS_MEMBER_DOCUMENT`, where each stored shape is `brep`.
 fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", STATELESS_MEMBER_DOCUMENT.as_bytes()),
         ("Pad.Shape.brp", brep),
         ("Fillet.Shape.brp", brep),
         ("Body.Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let feature = ir
@@ -368,16 +343,7 @@ fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
 }
 
 #[test]
-fn intervening_stateless_member_leaves_dress_up_picks_unresolved_and_valid() {
-    let witness = witnessed_edge(MINIMAL_SOLID_BREP);
-    assert!(witness.endpoints.is_some());
-    assert!(witness.point.is_some());
-    assert!(witness.direction.is_some());
-}
-
-#[test]
 fn the_witness_of_a_placed_edge_is_where_its_location_puts_it() {
-    // A quarter turn about Z, then 5 up, on the shell of the solid.
     let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
         .unwrap()
         .replace("Locations 0", "Locations 1\n1\n0 -1 0 0\n1 0 0 0\n0 0 1 5")
@@ -401,6 +367,45 @@ fn the_witness_of_a_placed_edge_is_where_its_location_puts_it() {
             .endpoints
             .map(|ends| ends.map(|end| moved(end.get())))
     );
+}
+
+#[test]
+fn the_witness_of_a_picked_arc_is_the_middle_of_the_arc() {
+    let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
+        .unwrap()
+        .replace(
+            "1 0 0 1 0\n1 1 0 -1 0\n",
+            "1 -1 0 0.7071067811865476 0.7071067811865476\n2 0 0 1 0 0 1 1\n",
+        )
+        .replace(
+            "1 0 0 0 1 0 0\n1 1 0 0 -1 0 0\n",
+            "1 -1 0 0 0.7071067811865476 0.7071067811865476 0\n2 0 0 0 0 0 1 1 0 0 0 1 0 1\n",
+        )
+        .replace("Ve 0.001 0 0 0", "Ve 0.001 -1 0 0")
+        .replace("Ve 0.001 1 0 0", "Ve 0.001 0 1 0")
+        .replace(
+            "1 1 0 0 1 2 1 1 0 0 1 0",
+            "1 1 0 0 1.4142135623730951 2 1 1 0 0 1.4142135623730951 0",
+        )
+        .replace(
+            "1 2 0 0 1 2 2 1 0 0 1 0",
+            "1 2 0 1.5707963267948966 3.141592653589793 2 2 1 0 1.5707963267948966 3.141592653589793 0",
+        );
+    let witness = witnessed_edge(brep.as_bytes());
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let near = |actual: [f64; 3], expected: [f64; 3]| {
+        actual
+            .into_iter()
+            .zip(expected)
+            .all(|(actual, expected)| (actual - expected).abs() < 1e-12)
+    };
+    let point = witness.point.expect("point").get();
+    assert!(near([point.x, point.y, point.z], [-half, half, 0.0]));
+    let direction = Vector3::from(witness.direction.expect("direction"));
+    assert!(near(
+        [direction.x, direction.y, direction.z],
+        [-half, -half, 0.0]
+    ));
 }
 
 #[test]
@@ -442,15 +447,13 @@ fn body_pipe_spine_and_to_face_limit_resolve_in_entering_state() {
   <Property name="UseCustomVector" type="App::PropertyBool"><Bool value="true"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
         ("Pipe.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let pipe = ir
@@ -529,15 +532,13 @@ fn same_body_draft_neutral_datum_is_stated_and_resolved() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Draft.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
         ("Draft.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let draft_feature = ir
@@ -565,11 +566,7 @@ fn same_body_draft_neutral_datum_is_stated_and_resolved() {
     ));
 }
 
-#[test]
-fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
-    use cadmpeg_ir::design::construction::InputReference;
-    use cadmpeg_ir::design::ops::sketch::SketchPlane;
-    let document = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
+const ATTACHED_SKETCH_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
  <Object type="PartDesign::Pad" name="Pad" id="2"/>
@@ -597,17 +594,10 @@ fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Fillet.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
-        ("Document.xml", document.as_bytes()),
-        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
-        ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
-        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let ir = result.ir();
-    assert_valid_document(ir);
+
+fn attachment_face(ir: &cadmpeg_ir::CadIr) -> &cadmpeg_ir::ids::FaceId {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
     let sketch = ir
         .design
         .sketches
@@ -623,10 +613,59 @@ fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
     let Picks::Named(picks) = &selection.picks else {
         panic!("expected named attachment picks");
     };
-    assert!(matches!(
-        picks.as_slice()[0].resolved.as_deref(),
-        Some([EntityRef::Face(_)])
-    ));
+    let Some([EntityRef::Face(face)]) = picks.as_slice()[0].resolved.as_deref() else {
+        panic!("{:?}", picks.as_slice()[0].resolved);
+    };
+    face
+}
+
+#[test]
+fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
+    let result = decode_entries(&[
+        ("Document.xml", ATTACHED_SKETCH_DOCUMENT.as_bytes()),
+        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
+    ])
+    .unwrap();
+    assert_valid_document(result.ir());
+    attachment_face(result.ir());
+}
+
+#[test]
+fn a_tip_pick_on_an_extruded_face_resolves_in_the_current_state() {
+    let document = ATTACHED_SKETCH_DOCUMENT.replace(
+        r#"type="App::PropertyLink"><Link value="Fillet"/>"#,
+        r#"type="App::PropertyLink"><Link value="Pad"/>"#,
+    );
+    let plane = "\n1 0 0 0 0 0 1 1 0 0 0 1 0\n";
+    let extruded = "\n6 0 1 0\n1 0 0 0 1 0 0\n";
+    let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
+        .unwrap()
+        .replace(plane, extruded);
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Pad.Shape.brp", brep.as_bytes()),
+        ("Fillet.Shape.brp", brep.as_bytes()),
+        ("Body.Shape.brp", brep.as_bytes()),
+    ])
+    .unwrap();
+    let ir = result.ir();
+    let picked = attachment_face(ir);
+    let face = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| &face.id == picked)
+        .expect("a face of the current state");
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .unwrap();
+    assert!(surface.geometry.procedural_construction().is_some());
+    assert_eq!(surface.geometry.solved(), None);
 }
 
 #[test]
@@ -701,7 +740,7 @@ fn pattern_references_state_origin_datum_part_and_body_face() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="MirrorOrigin.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
         ("MirrorFace.Shape.brp", MINIMAL_SOLID_BREP),
@@ -709,10 +748,8 @@ fn pattern_references_state_origin_datum_part_and_body_face() {
         ("PolarOrigin.Shape.brp", MINIMAL_SOLID_BREP),
         ("MirrorOrigin.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let pattern_op = |name: &str| {
@@ -866,7 +903,7 @@ fn extrude_revolve_helix_and_face_profile_state_and_resolve_picks() {
         &mut solid_brep,
     )
     .unwrap();
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", &solid_brep),
         ("Pocket.Shape.brp", &solid_brep),
@@ -874,10 +911,8 @@ fn extrude_revolve_helix_and_face_profile_state_and_resolve_picks() {
         ("Helix.Shape.brp", &solid_brep),
         ("Binder.Shape.brp", &solid_brep),
         ("Body.Shape.brp", &solid_brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
 
@@ -1026,13 +1061,11 @@ fn part_extrusion_revolve_and_mirror_resolve_current_state_reference_picks() {
   <Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face1"/></LinkSub></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Base.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
 

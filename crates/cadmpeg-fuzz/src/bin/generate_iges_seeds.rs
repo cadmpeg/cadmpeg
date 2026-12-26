@@ -8,11 +8,8 @@ use cadmpeg_fuzz::seed_paths::seed_dir;
 
 const GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
-/// Columns 1 through 72 of a card carry its data.
 const CARD_DATA_COLUMNS: usize = 72;
 
-/// Columns 1 through 64 of a parameter card carry its data; columns 65 through
-/// 72 carry the directory entry pointer.
 const PARAMETER_DATA_COLUMNS: usize = 64;
 
 fn card(data: &[u8], section: u8, sequence: u32) -> io::Result<Vec<u8>> {
@@ -57,8 +54,6 @@ fn parameter_card(data: &[u8], directory_sequence: u32, sequence: u32) -> io::Re
 
 fn prefix() -> io::Result<Vec<u8>> {
     let mut bytes = card(b"cadmpeg generated fuzz seed", b'S', 1)?;
-    // A card ordinal is one-based and bounded by the fixed global section, so
-    // the ordinal carries its own width.
     for (index, chunk) in GLOBAL.chunks(CARD_DATA_COLUMNS).enumerate() {
         bytes.extend(card(
             chunk,

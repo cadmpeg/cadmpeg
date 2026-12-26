@@ -3,16 +3,20 @@
 
 use std::env;
 use std::fs;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::serde_erase::json::from_slice;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
+use cadmpeg_ir::units::UnitVector2;
 use cadmpeg_test_support::design;
 use serde_json::Value;
 use zip::ZipArchive;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
 use crate::f3d_freecad::{pad, verify_pad};
 use crate::support::fixture;
 
@@ -27,12 +31,8 @@ fn source_less() -> cadmpeg_ir::CadIr {
 }
 
 fn convert(dir: &Path, input: &str, output: &str) -> PathBuf {
-    let result = cadmpeg()
-        .current_dir(dir)
-        .args(["convert", input, "-o", output, "--report", "-"])
-        .assert()
-        .success();
-    let report: Value = from_slice(&result.get_output().stdout).unwrap();
+    let result = run_in(dir, &["convert", input, "-o", output, "--report", "-"]).success();
+    let report = report_on_stdout(&result);
     let findings = report["check_report"]["findings"].as_array().unwrap();
     assert!(
         findings.iter().all(|f| f["severity"] != "error"),
@@ -74,6 +74,54 @@ fn solidcraft_to_freecad() {
 }
 
 #[test]
+fn solidcraft_infinite_lines_to_freecad() {
+    let mut ir = source_less();
+    let sketch = design::sketch_id("Sketch");
+    let mut helper = |key: &str, curve: PlanarCurve| {
+        let mut entity = design::entity(&sketch, key, curve);
+        entity.construction = Some(true);
+        ir.design.sketch_entities.push(entity);
+    };
+    helper("joint", PlanarCurve::Point(design::point(3.0, 4.0)));
+    for (key, direction) in [("slanted", [0.6, 0.8]), ("level", [1.0, 0.0])] {
+        let line = PlanarCurve::InfiniteLine {
+            through: design::point(3.0, 4.0),
+            direction: UnitVector2::new(direction).unwrap(),
+        };
+        helper(key, line);
+    }
+    for key in ["slanted", "level"] {
+        let relation = SketchRelation::Coincident {
+            a: Operand::Entity(design::entity_id("joint")),
+            b: Operand::Entity(design::entity_id(key)),
+        };
+        design::push_constraint(&mut ir, "Sketch", &format!("on-{key}"), relation);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path(), "pad.cadir.json", &ir);
+    convert(dir.path(), "pad.cadir.json", "pad.sc");
+    let written = convert(dir.path(), "pad.sc", "converted.FCStd");
+    verify_pad(&written);
+    let decoded = cadmpeg_codec_freecad::FcstdCodec
+        .decode(
+            &mut Cursor::new(fs::read(written).unwrap()),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    let lines = decoded.ir().design.sketch_entities.iter().filter(|entity| {
+        entity.construction == Some(true)
+            && matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
+            )
+    });
+    assert_eq!(lines.count(), 2);
+}
+
+#[test]
 fn freecad_to_solidcraft() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path(), "pad.cadir.json", &source_less());
@@ -81,33 +129,42 @@ fn freecad_to_solidcraft() {
     verify_solidcraft(&convert(dir.path(), "pad.FCStd", "converted.sc"), "p_1");
 }
 
+/// The writer has no form for a suppressed feature, and the design has no body,
+/// so the document is empty and the report says why.
 #[test]
-fn freecad_refuses_a_suppressed_pad() {
+fn freecad_leaves_out_a_suppressed_pad() {
     let mut ir = source_less();
     design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path(), "pad.cadir.json", &ir);
-    let result = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let result = run_in(
+        dir.path(),
+        &[
             "convert",
             "pad.cadir.json",
             "-o",
             "pad.FCStd",
             "--report",
             "-",
-        ])
-        .assert()
-        .code(2);
-    let report: Value = from_slice(&result.get_output().stdout).unwrap();
-    let refusal = &report["refusal"];
-    assert_eq!(refusal["stage"], "plan");
-    let message = refusal["message"].as_str().unwrap();
+        ],
+    )
+    .success();
+    let report = report_on_stdout(&result);
+    let losses = report["export"]["losses"].as_array().unwrap();
+    let message = |code: &str| {
+        losses
+            .iter()
+            .find(|loss| loss["code"]["value"]["code"] == code)
+            .and_then(|loss| loss["message"].as_str())
+            .unwrap_or_else(|| panic!("{code}: {losses:?}"))
+    };
+    message("output.empty");
+    let history = message("writer.history-omitted");
     assert!(
-        message.contains("Pad") && message.contains("suppressed"),
-        "{message}"
+        history.contains("Pad") && history.contains("suppressed"),
+        "{history}"
     );
-    assert!(!dir.path().join("pad.FCStd").exists());
+    assert!(dir.path().join("pad.FCStd").exists());
 }
 
 fn solidcraft_cli() -> Option<PathBuf> {

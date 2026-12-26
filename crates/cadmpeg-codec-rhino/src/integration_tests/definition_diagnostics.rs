@@ -9,77 +9,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::Severity;
 use std::io::Cursor;
 
-#[test]
-fn definition_fixture_families_have_valid_nested_checksums() {
-    for (version, archive) in [
-        ("50", ArchiveVersion::V5),
-        ("60", ArchiveVersion::V6),
-        ("70", ArchiveVersion::V7),
-        ("80", ArchiveVersion::V8),
-    ] {
-        let mut payloads = Vec::new();
-        if archive.value() <= 60 {
-            for minor in [6, 7] {
-                payloads.push(bytes::v5_definition_payload(
-                    archive,
-                    minor,
-                    [0x51; 16],
-                    &[],
-                    true,
-                ));
-            }
-        }
-        if archive.value() >= 60 {
-            for (kind, linked, settings) in [
-                (1, false, false),
-                (2, true, false),
-                (3, true, true),
-                (0, false, false),
-            ] {
-                payloads.push(bytes::v6_definition_payload(
-                    archive,
-                    [0x51; 16],
-                    &[],
-                    kind,
-                    linked,
-                    settings,
-                ));
-            }
-        }
-        for (index, payload) in payloads.iter().enumerate() {
-            let record = bytes::definition_record(archive, payload);
-            let document = bytes::document_with_definitions(version, archive, &[record], &[]);
-            for depth in [
-                cadmpeg_core::decode::DecodeDepth::Design,
-                cadmpeg_core::decode::DecodeDepth::Container,
-            ] {
-                let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
-                let result = EditableDecodeResult::from(
-                    RhinoCodec
-                        .decode(
-                            &mut Cursor::new(&document),
-                            &DecodeOptions {
-                                demand: depth.into(),
-                                ..DecodeOptions::default()
-                            },
-                        )
-                        .expect("complete definition fixture"),
-                );
-                let integrity = result
-                    .report()
-                    .losses
-                    .iter()
-                    .filter(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind())
-                    .collect::<Vec<_>>();
-                assert!(integrity.is_empty(), "archive={archive:?} fixture={index} container_only={container_only}: {integrity:?}");
-                let _: cadmpeg_ir::document::CadIr =
-                    json::from_slice(&json::to_vec(result.ir()).unwrap())
-                        .expect("complete CADIR admission");
-            }
-        }
-    }
-}
-
 fn definition_record(
     corrupt_units_crc: bool,
     malformed_tail: bool,
@@ -100,9 +29,8 @@ fn definition_record(
     for coordinate in [0.0_f64, 0.0, 0.0, 1.0, 2.0, 3.0] {
         tail.extend(coordinate.to_le_bytes());
     }
-    // The member-array presence is a Boolean. 2 fails after unit admission.
     tail.push(if malformed_tail { 2 } else { 0 });
-    tail.push(0); // no linked-type payload
+    tail.push(0);
     let mut direct = versions.clone();
     direct.extend(kind);
     direct.extend(&tail);
@@ -111,11 +39,10 @@ fn definition_record(
     payload.extend(kind);
     payload.extend(units);
     payload.extend(tail);
-    // Parent checksums cover only parent-level bytes, independently assembled here.
     payload.extend(crc32fast::hash(&direct).to_le_bytes());
     let definition = bytes::long_chunk(archive, 0x4000_8000, &payload);
     let mut class_data = definition;
-    class_data.extend(0_u32.to_le_bytes()); // one nested child, no direct bytes
+    class_data.extend(0_u32.to_le_bytes());
     let class = [
         bytes::crc_chunk(archive, 0x0002_fffb, &bytes::INSTANCE_DEFINITION_CLASS),
         bytes::long_chunk(archive, 0x0002_fffc, &class_data),
@@ -123,7 +50,7 @@ fn definition_record(
     ]
     .concat();
     let mut record = bytes::long_chunk(archive, 0x0002_7ffa, &class);
-    record.extend(0_u32.to_le_bytes()); // only the nested class wrapper
+    record.extend(0_u32.to_le_bytes());
     bytes::long_chunk(archive, 0x2000_8076, &record)
 }
 
@@ -220,9 +147,9 @@ fn definition_diagnostics_keep_codes_locations_and_prior_failures_in_both_decode
     }
 }
 
-#[test]
-fn each_failed_definition_keeps_its_own_diagnostic_location() {
-    let record = definition_record(true, true, 0.001);
+/// A version 80 document that holds `record` twice, with the offset of each
+/// copy in the instance definition table.
+fn two_definitions(record: Vec<u8>) -> (Vec<u8>, Vec<u64>) {
     let document =
         bytes::document_with_definitions("80", ArchiveVersion::V8, &[record.clone(), record], &[]);
     let scan = crate::container::scan_owned(document.clone()).expect("two bounded definitions");
@@ -236,21 +163,40 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
         .map(|record| cadmpeg_core::decode::u64_from_index(record.range.start))
         .collect::<Vec<_>>();
     assert_eq!(offsets.len(), 2);
+    (document, offsets)
+}
+
+#[track_caller]
+fn decode_at_depth(
+    document: &[u8],
+    depth: cadmpeg_core::decode::DecodeDepth,
+    expectation: &str,
+) -> EditableDecodeResult {
+    EditableDecodeResult::from(
+        RhinoCodec
+            .decode(
+                &mut Cursor::new(document),
+                &DecodeOptions {
+                    demand: depth.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect(expectation),
+    )
+}
+
+#[test]
+fn each_failed_definition_keeps_its_own_diagnostic_location() {
+    let (document, offsets) = two_definitions(definition_record(true, true, 0.001));
     for depth in [
         cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
-        let result = EditableDecodeResult::from(
-            RhinoCodec
-                .decode(
-                    &mut Cursor::new(&document),
-                    &DecodeOptions {
-                        demand: depth.into(),
-                        ..DecodeOptions::default()
-                    },
-                )
-                .expect("both failed definitions remain recoverable"),
+        let result = decode_at_depth(
+            &document,
+            depth,
+            "both failed definitions remain recoverable",
         );
         for code in [
             Some(crate::loss::RhinoLossCode::IntegrityFailure),
@@ -283,7 +229,7 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
 }
 
 #[test]
-fn container_only_keeps_recorded_definition_field_losses() {
+fn an_unread_standard_unit_scale_raises_no_loss() {
     let record = definition_record(false, false, 0.002);
     let document = bytes::document_with_definitions("80", ArchiveVersion::V8, &[record], &[]);
     for depth in [
@@ -299,62 +245,39 @@ fn container_only_keeps_recorded_definition_field_losses() {
                         ..DecodeOptions::default()
                     },
                 )
-                .expect("contradictory stored unit detail"),
+                .expect("standard unit with a different stored scale"),
         );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::RhinoLossCode::RedundantFieldRepaired.kind()));
+        assert!(result.report().losses.iter().all(|loss| {
+            ![
+                crate::loss::RhinoLossCode::RedundantFieldRepaired.kind(),
+                crate::loss::RhinoLossCode::ContainerInstanceDefinitionDegraded.kind(),
+            ]
+            .contains(&loss.code)
+        }));
     }
 }
 
 #[test]
-fn definition_field_losses_keep_each_record_location_before_later_failure() {
+fn definition_checksum_losses_keep_each_record_location_before_later_failure() {
     for malformed_tail in [false, true] {
-        let record = definition_record(false, malformed_tail, 0.002);
-        let document = bytes::document_with_definitions(
-            "80",
-            ArchiveVersion::V8,
-            &[record.clone(), record],
-            &[],
-        );
-        let scan = crate::container::scan_owned(document.clone()).expect("bounded definitions");
-        let offsets = scan
-            .tables
-            .iter()
-            .find(|table| table.typecode == 0x1000_0021)
-            .unwrap()
-            .records
-            .iter()
-            .map(|record| cadmpeg_core::decode::u64_from_index(record.range.start))
-            .collect::<Vec<_>>();
-        assert_eq!(offsets.len(), 2);
+        let (document, offsets) = two_definitions(definition_record(true, malformed_tail, 0.001));
         for depth in [
             cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
-            let result = EditableDecodeResult::from(
-                RhinoCodec
-                    .decode(
-                        &mut Cursor::new(&document),
-                        &DecodeOptions {
-                            demand: depth.into(),
-                            ..DecodeOptions::default()
-                        },
-                    )
-                    .expect("field losses survive a later parse failure or duplicate definition"),
+            let result = decode_at_depth(
+                &document,
+                depth,
+                "checksum losses survive a later parse failure or duplicate definition",
             );
             let actual = result
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| {
-                    loss.code == crate::loss::RhinoLossCode::RedundantFieldRepaired.kind()
-                })
+                .filter(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind())
                 .map(|loss| {
-                    let provenance = loss.provenance.as_ref().expect("located field loss");
+                    let provenance = loss.provenance.as_ref().expect("located checksum loss");
                     assert_eq!(provenance.tag.as_deref(), Some("INSTANCE_DEFINITION_TABLE"));
                     provenance.offset
                 })

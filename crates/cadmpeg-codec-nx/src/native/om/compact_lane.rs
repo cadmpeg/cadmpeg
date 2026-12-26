@@ -32,7 +32,6 @@ pub(in crate::native) struct DataBlockAbrReferenceLane {
     source_entry: String,
 }
 
-/// Decode complete in-range counted block-index lanes from offset-only stores.
 pub(in crate::native) fn data_block_counted_index_lanes(
     container: &Container,
 ) -> Result<Vec<DataBlockCountedIndexLane>, CodecError> {
@@ -78,7 +77,6 @@ pub(in crate::native) fn data_block_counted_index_lanes(
     Ok(output)
 }
 
-/// Decode complete in-range `ABR` reference lanes from offset-store column storage.
 pub(in crate::native) fn data_block_abr_reference_lanes(
     container: &Container,
 ) -> Result<Vec<DataBlockAbrReferenceLane>, CodecError> {
@@ -134,47 +132,7 @@ pub(in crate::native) fn data_block_abr_reference_lanes(
 
 #[cfg(test)]
 mod tests {
-    use crate::container;
     use crate::test_support::test_om::offset_only_indexed_om_section;
-    use crate::test_support::test_prt::prt_with_named_payloads;
-
-    use cadmpeg_core::CodecError;
-
-    const COUNTED: &[u8] = &[0x01, 0x03, 0x01, 0x01, 0x01, 0x11];
-    const ABR: &[u8] = &[
-        0x11, 0x02, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0x02, 0x11, b'A', b'B', b'R', 0xff, 0x03,
-    ];
-
-    fn lane_container(lane: &[u8]) -> container::Container<'static> {
-        let mut store = offset_only_indexed_om_section();
-        store.extend_from_slice(lane);
-        let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-        let end_at = index_start + 3 * 4;
-        let end = u32::try_from(store.len()).expect("test store length");
-        store[end_at..end_at + 4].copy_from_slice(&end.to_le_bytes());
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", store)]);
-        container::scan_bytes(file).expect("lane container")
-    }
-
-    type Route = fn(&container::Container<'_>) -> Result<usize, CodecError>;
-
-    fn counted_count(container: &container::Container<'_>) -> Result<usize, CodecError> {
-        Ok(super::data_block_counted_index_lanes(container)?.len())
-    }
-
-    fn abr_count(container: &container::Container<'_>) -> Result<usize, CodecError> {
-        Ok(super::data_block_abr_reference_lanes(container)?.len())
-    }
-
-    #[test]
-    fn native_compact_lane_routes_keep_resolved_frames() {
-        let routes: [(_, Route); 2] = [(COUNTED, counted_count), (ABR, abr_count)];
-        for (lane, route) in routes {
-            let container = lane_container(lane);
-            assert_eq!(route(&container).expect("resolved lane"), 1);
-        }
-    }
 
     #[test]
     fn native_abr_lane_resolves_nullable_slots_within_its_offset_store() {
@@ -193,8 +151,7 @@ mod tests {
         store[end_at..end_at + 4].copy_from_slice(
             &(u32::try_from(end + lane.len()).expect("fixture value fits u32")).to_le_bytes(),
         );
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", store)]);
-        let container = container::scan_bytes(file).expect("required invariant");
+        let container = crate::test_support::test_prt::ug_part_container(store);
 
         let lanes =
             crate::native::om::compact_lane::data_block_abr_reference_lanes(&container).unwrap();

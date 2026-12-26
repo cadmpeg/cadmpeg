@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 
 use crate::container::Container;
 
-use super::joined_payload::JoinedPayload;
+use super::binary64_lane_from_wire;
+use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
 use super::FeatureConstructionPayload;
@@ -32,17 +33,20 @@ use crate::om::pattern::PatternTerminal;
 use crate::om::pattern::PatternValue;
 use crate::om::pattern::PatternWide;
 use crate::om::pattern::PatternWideValues;
-use cadmpeg_core::nonempty::NonEmpty;
 use cadmpeg_core::printable::PrintableString;
 use serde::Serialize;
 use std::num::NonZeroU8;
 
 mod borrowed_wires;
 
+use super::construction_payload_frames;
+use super::construction_payload_strings;
 use super::format_feature_child_id;
 use super::format_feature_history_id;
 use super::offset_data_block_bytes;
+use super::printable_strings;
 
+use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
 use super::visit_feature_history_operation_records;
 
@@ -274,40 +278,14 @@ impl TryFrom<FeaturePatternConstructionBinary64LaneWire>
 {
     type Error = String;
     fn try_from(wire: FeaturePatternConstructionBinary64LaneWire) -> Result<Self, Self::Error> {
-        let count = wire.values.len();
-        if wire.raw_values.len() != count
-            || wire.value_payload_offsets.len() != count
-            || wire.value_source_offsets.len() != count
-        {
-            return Err(
-                "FeaturePatternConstructionBinary64Lane scalar columns must have equal lengths"
-                    .into(),
-            );
-        }
-        let values = wire
-            .values
-            .into_iter()
-            .zip(wire.raw_values)
-            .zip(wire.value_source_offsets)
-            .map(|((value, raw), source)| {
-                Ok((
-                    ConstructionBinary64Frame::atom_from_wire(value, *raw)?,
-                    source,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let lane = FramedScalarRun::new(
-            ConstructionBinary64Frame,
+        let lane = binary64_lane_from_wire(
+            wire.values,
+            wire.raw_values,
             wire.payload_offset,
-            NonEmpty::from_admitted_vec(values).ok_or("values must contain a binary64 atom")?,
+            wire.value_payload_offsets,
+            wire.value_source_offsets,
+            "FeaturePatternConstructionBinary64Lane scalar columns must have equal lengths",
         )?;
-        if !lane
-            .iter()
-            .map(|(offset, _, _)| offset)
-            .eq(wire.value_payload_offsets)
-        {
-            return Err("value_payload_offsets must follow the contiguous binary64 atoms".into());
-        }
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
@@ -903,71 +881,52 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
     }
 }
 
-/// Decode and resolve exact ordered construction references in pattern
-/// payloads without assigning seed or transform semantics to their slots.
 pub(in crate::native) fn feature_pattern_references(
     container: &Container,
 ) -> Result<Vec<FeaturePatternReference>, cadmpeg_core::CodecError> {
-    let indexed = container.indexed_om_sections();
-    let mut references = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
-        container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let Some(decoded) = PatternReferences::read(record.payload_view()) else {
-                return;
-            };
+    let references = resolved_feature_payload_references(container, |record, base| {
+        Ok(PatternReferences::read(record).and_then(|decoded| {
             let layout = decoded.layout();
-            for (ordinal, reference) in decoded.into_references().into_iter().enumerate() {
-                let item = (|| -> Result<FeaturePatternReference, cadmpeg_core::CodecError> {
-                    let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                        cadmpeg_core::CodecError::malformed(
-                            "NX pattern reference ordinal exceeds u32",
-                        )
-                    })?;
-                    Ok(FeaturePatternReference {
-                        id: format_feature_history_id(
-                            "pattern-reference",
-                            section_key,
-                            operation_ordinal,
-                            Some(ordinal),
-                        ),
-                        operation_label: format_feature_history_id(
-                            "operation-label",
-                            section_key,
-                            operation_ordinal,
-                            None,
-                        ),
-                        layout,
-                        ordinal: ordinal_u32,
-                        token: reference.token,
-                        data_block: unique_offset_data_block_id(&indexed, reference.token.value()),
-                        source_offset: entry_offset
-                            + cadmpeg_core::decode::u64_from_index(reference.offset),
-                    })
-                })();
-                let item = match item {
-                    Ok(item) => item,
-                    Err(error) => {
-                        failure = Some(error);
-                        return;
-                    }
-                };
-                references.push(item);
-            }
-        },
-    )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    Ok(references)
+            decoded
+                .into_references()
+                .into_iter()
+                .map(|reference| {
+                    let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
+                    Some(((reference.token, layout), base.checked_add(offset)?))
+                })
+                .collect()
+        }))
+    })?;
+    references
+        .into_iter()
+        .map(|reference| {
+            let (token, layout) = reference.token;
+            let ordinal = u32::try_from(reference.ordinal).map_err(|_| {
+                cadmpeg_core::CodecError::malformed("NX pattern reference ordinal exceeds u32")
+            })?;
+            Ok(FeaturePatternReference {
+                id: format_feature_history_id(
+                    "pattern-reference",
+                    &reference.section_key,
+                    reference.operation_ordinal,
+                    Some(reference.ordinal),
+                ),
+                operation_label: format_feature_history_id(
+                    "operation-label",
+                    &reference.section_key,
+                    reference.operation_ordinal,
+                    None,
+                ),
+                layout,
+                ordinal,
+                token,
+                data_block: reference.data_block,
+                source_offset: reference.source_offset,
+            })
+        })
+        .collect()
 }
 
-/// Decode and resolve the exact counted reference lane in `Pattern Feature`
-/// payloads without assigning roles to its references.
 pub(in crate::native) fn feature_pattern_counted_reference_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternCountedReferenceLane>, cadmpeg_core::CodecError> {
@@ -1002,7 +961,6 @@ pub(in crate::native) fn feature_pattern_counted_reference_lanes(
     Ok(lanes)
 }
 
-/// Reconstruct ordered logical payloads from complete pattern-reference graphs.
 pub(in crate::native) fn feature_pattern_construction_payloads(
     container: &Container,
     labels: &[FeatureOperationLabel],
@@ -1050,17 +1008,7 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
         else {
             continue;
         };
-        let Some(store) = data_blocks
-            .first()
-            .and_then(|block| block.rsplit_once(":block#").map(|(prefix, _)| prefix))
-        else {
-            continue;
-        };
-        if data_blocks.iter().any(|block| {
-            block
-                .rsplit_once(":block#")
-                .is_none_or(|(prefix, _)| prefix != store)
-        }) {
+        if !blocks_share_one_store(&data_blocks) {
             continue;
         }
         let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
@@ -1087,95 +1035,63 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
     Ok(output)
 }
 
-/// Decode canonical printable strings from reconstructed pattern payloads.
 pub(in crate::native) fn feature_pattern_construction_strings(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
-) -> Result<Vec<FeaturePatternConstructionString>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut strings = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, value) in crate::om::string_values(joined.bytes(), 0)
-            .into_iter()
-            .enumerate()
-        {
-            let payload_offset = cadmpeg_core::decode::u64_from_index(value.offset);
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
-            };
-            let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                cadmpeg_core::CodecError::malformed("NX pattern string ordinal exceeds u32")
-            })?;
-            let id = format_feature_child_id(&payload.id, "-string-", ordinal);
-            let value = value.value.as_str().to_owned();
-            let value = PrintableString::new(value)
-                .map_err(|error| cadmpeg_core::CodecError::Malformed(error.to_owned()))?;
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-
-            strings.push(FeaturePatternConstructionString {
-                id,
-                operation_label,
-                construction_payload,
-                ordinal: ordinal_u32,
-                value,
-                payload_offset,
-                source_offset,
-            });
-        }
-    }
-    Ok(strings)
+) -> Result<Vec<FeaturePatternConstructionString>, CodecError> {
+    construction_payload_strings(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        printable_strings,
+        |payload| &payload.id,
+        |payload, string| {
+            Ok(FeaturePatternConstructionString {
+                id: string.id,
+                operation_label: payload.operation_label.clone(),
+                construction_payload: payload.id.clone(),
+                ordinal: string.ordinal,
+                value: PrintableString::new(string.text)
+                    .map_err(|error| CodecError::Malformed(error.into()))?,
+                payload_offset: string.payload_offset,
+                source_offset: string.source_offset,
+            })
+        },
+    )
 }
 
-/// Decode complete shifted-binary64 lanes from reconstructed pattern payloads.
 pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
-    _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
     payloads: &[FeatureConstructionPayload],
-) -> Result<Vec<FeaturePatternConstructionBinary64Lane>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut lanes = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, lane) in crate::om::construction_binary64_lanes(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
-            let payload_offset = lane.offset();
+) -> Result<Vec<FeaturePatternConstructionBinary64Lane>, CodecError> {
+    construction_payload_frames(
+        container,
+        payloads,
+        |payload| payload.content.block_ids(),
+        crate::om::construction_binary64_lanes,
+        |payload, ordinal, lane, joined| {
+            let Some(source_offset) = joined.source_offset(lane.offset()) else {
+                return Ok(None);
+            };
             let Some(lane) = lane.map_locations(|offset, ()| joined.source_offset(offset)) else {
-                continue;
+                return Ok(None);
             };
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
-            };
-            let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "{} exceeds its local bound",
-                    "NX pattern binary64 lane ordinal"
-                ))
-            })?;
-            let id = format_feature_child_id(&payload.id, "-binary64-lane-", ordinal);
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-            lanes.push(FeaturePatternConstructionBinary64Lane {
-                id,
-                operation_label,
-                construction_payload,
-                ordinal: ordinal_u32,
+            Ok(Some(FeaturePatternConstructionBinary64Lane {
+                id: format_feature_child_id(&payload.id, "-binary64-lane-", ordinal),
+                operation_label: payload.operation_label.clone(),
+                construction_payload: payload.id.clone(),
+                ordinal: u32::try_from(ordinal).map_err(|_| {
+                    CodecError::malformed(
+                        "NX pattern binary64 lane ordinal exceeds its local bound",
+                    )
+                })?,
                 lane,
                 source_offset,
-            });
-        }
-    }
-    Ok(lanes)
+            }))
+        },
+    )
 }
 
-/// Decode exact counted transform lanes from bounded pattern payloads.
 pub(in crate::native) fn feature_pattern_transform_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternTransformLane>, cadmpeg_core::CodecError> {
@@ -1214,7 +1130,6 @@ pub(in crate::native) fn feature_pattern_transform_lanes(
     Ok(lanes)
 }
 
-/// Decode exact counted output lanes from bounded multi-instance payloads.
 pub(in crate::native) fn feature_multi_instance_output_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureMultiInstanceOutputLane>, cadmpeg_core::CodecError> {
@@ -1248,8 +1163,6 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
     Ok(lanes)
 }
 
-/// Decode exact counted selector lanes from bounded identical-instance output
-/// payloads.
 pub(in crate::native) fn feature_identical_instance_output_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureIdenticalInstanceOutputLane>, cadmpeg_core::CodecError> {
@@ -1293,5 +1206,4 @@ use super::deserialize_reference_lane_count;
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");

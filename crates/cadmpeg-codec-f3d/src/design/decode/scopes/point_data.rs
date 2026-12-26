@@ -2,70 +2,66 @@
 //! Exact point-data levels and work-point constructions.
 
 use super::parameter_scope::payload_prologue;
-use crate::bytes::finite_reals_at;
-use crate::bytes::take_reference;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::DesignWorkPointConstruction;
-use crate::records::feature::work_geometry::DesignWorkPointInput;
-use crate::records::feature::work_geometry::DesignWorkPointRule;
 use cadmpeg_core::decode::View;
-use std::collections::HashMap;
-use std::ops::RangeInclusive;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruction;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInput;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRule;
 
-/// Type GUID of the point-data class a `WorkPoint` scope references. Every
-/// record of this class carries the `point3d` member sequence below.
 pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 
-fn graphic_ascii_end(bytes: &[u8], at: usize, bounds: RangeInclusive<usize>) -> Option<usize> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if !bounds.contains(&length) {
-        return None;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PointDataVersion(u32);
+
+impl PointDataVersion {
+    const KNOWN: [Self; 4] = [Self(0), Self(1), Self(2), Self(3)];
+
+    pub(super) fn new(version: u32) -> Option<Self> {
+        let version = Self(version);
+        Self::KNOWN.contains(&version).then_some(version)
     }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    bytes
-        .get(start..end)?
-        .iter()
-        .all(u8::is_ascii_graphic)
-        .then_some(end)
+
+    pub(super) fn has_bounding_box_index(self) -> bool {
+        self.0 >= 2
+    }
+
+    pub(super) fn has_pick_point_parameter(self) -> bool {
+        self.0 >= 1
+    }
+
+    pub(super) fn has_tangent(self) -> bool {
+        self.0 >= 3
+    }
 }
 
-/// The base class level of a point-data record, read under one record version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PointDataLevel {
-    /// Byte offset of `point3d`'s first coordinate.
+    parameters_at: usize,
     position_at: usize,
-    /// Construction rule that produced the point.
     reference_type: u32,
-    /// Byte offset of the serialized construction rule.
     reference_type_at: usize,
-    /// Counted input-reference run that closes the level.
     inputs: Vec<DesignWorkPointInput>,
 }
 
-/// Read the base class level of the point-data class at `start` under one
-/// record version.
-///
-/// The level closes with a counted reference run. The serialized count is the
-/// only framing authority for that run: `reference_type` selects the
-/// construction rule, but its rule-specific arity is not encoded in the class
-/// member order. The count is bounded by the frame before allocation and each
-/// marked reference must resolve to a record index.
 fn point_data_level(
     bytes: &[u8],
     start: usize,
     end: usize,
-    version: u32,
+    version: PointDataVersion,
 ) -> Option<PointDataLevel> {
     let body = bytes.get(..end)?;
     let mut cursor = payload_prologue(bytes, start, end)?;
-    if version >= 2 {
+    if version.has_bounding_box_index() {
         cursor = cursor.checked_add(4)?;
     }
+    let parameters_at = cursor;
     cursor = cursor.checked_add(16)?;
-    if version >= 1 {
+    if version.has_pick_point_parameter() {
         take_reference(body, &mut cursor)?;
     }
     let position_at = cursor;
@@ -73,7 +69,7 @@ fn point_data_level(
     let reference_type_at = cursor;
     let reference_type = View::u32_le_at(body, cursor)?;
     cursor = cursor.checked_add(4)?;
-    if version >= 3 {
+    if version.has_tangent() {
         cursor = cursor.checked_add(24)?;
     }
     let arity = usize::try_from(View::u32_le_at(body, cursor)?).ok()?;
@@ -96,6 +92,7 @@ fn point_data_level(
         );
     }
     Some(PointDataLevel {
+        parameters_at,
         position_at,
         reference_type,
         reference_type_at,
@@ -116,7 +113,7 @@ pub(super) fn exact_work_point_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignWorkPointConstruction> {
     if scope.kind() != scope::DesignFeatureKind::WorkPoint {
         return None;
@@ -133,12 +130,24 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     point_record_indices: impl IntoIterator<Item = &'a u32>,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignWorkPointConstruction> {
+    exact_point_data(bytes, records, point_record_indices, stream_types)
+        .map(|(construction, _)| construction)
+}
+
+pub(super) fn exact_point_data<'a>(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    point_record_indices: impl IntoIterator<Item = &'a u32>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<(DesignWorkPointConstruction, usize)> {
     let mut candidate = None;
     for record_index in point_record_indices {
         for (start, paired) in records.frames(*record_index) {
-            let Some(after_tag) = graphic_ascii_end(bytes, start, 0..=2000) else {
+            let Some((_, after_tag)) =
+                lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)
+            else {
                 continue;
             };
             if View::u32_le_at(bytes, after_tag) != Some(*record_index) {
@@ -147,21 +156,23 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
             // A class tag is `256` plus an index into the segment's own type
             // table, so it names a different class in every segment and cannot
             // select the point-data class. The type GUID can.
-            let stored = stream_types.get(&u64::from(*record_index)).copied();
+            let stored = stream_types.get(u64::from(*record_index));
             if stored.is_some_and(|(type_guid, _)| type_guid != POINT_DATA_TYPE_GUID) {
                 continue;
             }
-            // The payload begins after the record name that closes the header.
-            let Some(payload_at) = graphic_ascii_end(bytes, after_tag + 8, 0..=256) else {
+            let Some((_, payload_at)) =
+                lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)
+            else {
                 continue;
             };
-            let versions = match stored {
-                Some((_, version)) => [Some(version), None, None, None],
-                None => [Some(0), Some(1), Some(2), Some(3)],
+            let registered = stored.map(|(_, version)| PointDataVersion::new(version));
+            let versions = match &registered {
+                Some(version) => version.as_slice(),
+                None => &PointDataVersion::KNOWN,
             };
             let mut unique_level = None;
             let mut ambiguous_level = false;
-            for version in versions.into_iter().flatten() {
+            for &version in versions {
                 if let Some(level) = point_data_level(bytes, payload_at, paired, version) {
                     match &unique_level {
                         Some(previous) if previous != &level => {
@@ -173,8 +184,6 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
                     }
                 }
             }
-            // Agreement is over the levels the fitting versions name, so the
-            // duplicates are removed by value regardless of version order.
             let Some(level) = unique_level.filter(|_| !ambiguous_level) else {
                 continue;
             };
@@ -188,7 +197,8 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
                         .ok()?,
                     reference_type_offset: u64::try_from(level.reference_type_at).ok()?,
                 };
-                if candidate.replace(construction).is_some() {
+                let located = (construction, level.parameters_at);
+                if candidate.replace(located).is_some() {
                     return None;
                 }
             }
@@ -196,6 +206,3 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     }
     candidate
 }
-
-#[cfg(test)]
-mod tests;

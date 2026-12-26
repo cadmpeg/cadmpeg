@@ -9,44 +9,32 @@
 //! fallback selection that shares no boundary vertex with the faces of one
 //! such operand is withdrawn.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::stable_ref;
 use super::topology_cache::{endpoint_index, TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::boundary_vertices_for_faces;
-use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::topology::face::{
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
+use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand,
 };
 
-/// How a face set meets the prefix-operand lanes of a recipe.
 #[derive(Debug, PartialEq)]
 pub(super) enum LaneFit {
-    /// The faces share a boundary vertex with every lane whose faces can be
-    /// read.
     Touches,
-    /// The faces share no boundary vertex with the lane of this
-    /// prefix-operand ordinal.
     Apart(usize),
-    /// The boundary of one of the faces cannot be read.
     Unreadable,
 }
 
-/// The faces that each prefix operand of one recipe names in one topology.
-/// A lane has boundary vertices only when its operand is one that the parsed
-/// nodes name (every operand when no node parses), no negative Design
-/// reference of the operand names a face, every other reference of it names
-/// faces, every named face lies in the topology, and every one of those faces
-/// can be read.
 pub(super) struct OperandLanes {
     lanes: Vec<(Vec<i64>, Option<HashSet<i64>>)>,
 }
 
 impl OperandLanes {
-    /// `None` when the recipe's prefix operands cannot be numbered.
     pub(super) fn of<'a>(
         operand: &DesignFaceOperand,
         topology: &'a AsmHistoricalTopology,
@@ -130,17 +118,11 @@ impl OperandLanes {
             .map_or(LaneFit::Touches, LaneFit::Apart)
     }
 
-    /// The faces that the prefix operand of ordinal `lane` names.
     fn names(&self, lane: usize) -> &[i64] {
         self.lanes.get(lane).map_or(&[], |(faces, _)| faces)
     }
 }
 
-/// The prefix-operand ordinals that the recipe's parsed nodes name: each
-/// node's root, first prelude value and fan values. A node without a parsed
-/// structure, or one that names an ordinal outside the operands, names none.
-/// `None` when no node has a parsed structure; an empty set when nodes have
-/// one and none names an ordinal.
 fn node_ordinals(operand: &DesignFaceOperand, operand_count: usize) -> Option<HashSet<usize>> {
     let parsed: Vec<_> = operand
         .recipe_nodes
@@ -160,31 +142,27 @@ fn node_ordinals(operand: &DesignFaceOperand, operand_count: usize) -> Option<Ha
             .flat_map(|node| {
                 [node.root, node.prelude[0]]
                     .into_iter()
-                    .chain(node.sides.iter().flat_map(|side| {
-                        std::iter::once(side.header_value).chain(side.scalars.iter().copied())
-                    }))
+                    .chain(node.sides.iter().flat_map(DesignTopologyRecipeSide::values))
             })
             .filter_map(|ordinal| usize::try_from(ordinal).ok())
             .collect(),
     )
 }
 
-/// The fallback faces that the check withdrew, by operand, and their losses.
 #[derive(Default)]
 pub(super) struct Withdrawals {
     pub(super) losses: Vec<LossNote>,
     pub(super) faces: HashMap<String, Vec<i64>>,
+    pub(super) own_names: Vec<super::face_operand_history::OwnNameFace>,
+    pub(super) kept_readings: HashSet<String>,
+    pub(super) deleted_candidates: HashMap<String, BTreeSet<i64>>,
 }
 
 impl Withdrawals {
-    /// Whether the check withdrew faces from `operand`.
     pub(super) fn withdrew(&self, operand: &DesignFaceOperand) -> bool {
         self.faces.contains_key(&operand.id)
     }
 
-    /// Whether a later rule may give `faces` to `operand`: the check withdrew
-    /// nothing from it, or `faces` hold no withdrawn face and share a
-    /// boundary vertex with every lane of its recipe.
     pub(super) fn admits<'a>(
         &self,
         operand: &DesignFaceOperand,
@@ -201,8 +179,6 @@ impl Withdrawals {
             })
     }
 
-    /// Report that `rule` offered `candidate` to `owner` after a withdrawal, and
-    /// that the offer was refused.
     pub(super) fn refuse(&mut self, owner: &str, candidate: &str, rule: &str) {
         self.losses
             .push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
@@ -210,9 +186,6 @@ impl Withdrawals {
             )));
     }
 
-    /// Whether a group rule may give each face of `pairs` to its operand: no
-    /// face of the group is withdrawn from any of its operands, and each
-    /// operand admits its own face.
     pub(super) fn admits_pairs<'a>(
         &self,
         pairs: &[(&DesignFaceOperand, i64)],
@@ -230,8 +203,6 @@ impl Withdrawals {
     }
 }
 
-/// Withdraw the fallback faces of a bounded-face operand when they share no
-/// boundary vertex with the faces of one of its prefix operands.
 pub(super) fn check_fallback_faces<'a>(
     operand: &mut DesignFaceOperand,
     topology: &'a AsmHistoricalTopology,
@@ -261,6 +232,33 @@ pub(super) fn check_fallback_faces<'a>(
         lanes.names(lane),
     )));
     withdrawals.faces.insert(operand.id.clone(), fallback);
+}
+
+/// Withdraw the one fallback face of a bounded-face operand that no name of its
+/// recipe gives, where the first prefix operand names other faces.
+pub(super) fn withdraw_unnamed_face(
+    operand: &mut DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    withdrawals: &mut Withdrawals,
+) {
+    let [face] = operand.resolved_face_slots[..] else {
+        return;
+    };
+    if !super::face_recipe::own_name::names_other_faces(operand, topology, face) {
+        return;
+    }
+    operand.resolved_face_slots.clear();
+    for lane in [
+        &mut operand.preceding_candidate_faces,
+        &mut operand.changed_candidate_faces,
+    ] {
+        lane.retain(|candidate| stable_ref(candidate.as_str()) != Some(face));
+    }
+    withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
+        "Face operand {} withdraws face {face} that its history fallback selects: the first prefix operand of its recipe names other faces, and no prefix operand names face {face}.",
+        operand.id,
+    )));
+    withdrawals.faces.insert(operand.id.clone(), vec![face]);
 }
 
 #[cfg(test)]

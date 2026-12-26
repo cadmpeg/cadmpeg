@@ -12,9 +12,9 @@ use cadmpeg_ir::products::{GeneralTolerance, LinearGeneral};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::StepSchema;
 
 #[test]
 fn a_stated_general_tolerance_is_dropped_and_the_characteristic_is_written() {
@@ -50,14 +50,7 @@ fn a_stated_general_tolerance_is_dropped_and_the_characteristic_is_written() {
     annotation.name = Some("width".to_owned());
     ir.model.pmi.push(annotation);
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write the dimension");
+    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
     let dropped: Vec<_> = report
         .losses
         .iter()
@@ -75,7 +68,6 @@ fn a_stated_general_tolerance_is_dropped_and_the_characteristic_is_written() {
         .losses
         .iter()
         .any(|loss| { loss.code == StepLossCode::PmiAnnotationNotWritten.kind() }));
-    let text = String::from_utf8(output).expect("STEP text");
     assert!(text.contains("DIMENSIONAL_SIZE("), "{text}");
     assert!(
         text.contains("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION("),

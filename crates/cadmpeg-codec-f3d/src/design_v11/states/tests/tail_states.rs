@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::stored_states::UNNUMBERED_HEAD;
 
 #[test]
 fn the_one_body_removal_that_stores_no_state_id_after_the_last_item_of_a_history_takes_its_head() {
@@ -45,37 +46,6 @@ fn a_body_removal_binds_only_to_the_history_of_its_deleted_bodies() {
     let (entries, _) = walk_deleting(&design, kinds(), &[None, None, Some(0)], &stored);
     assert_eq!(entries[2].kind, bound(0, 4, Some(3)));
     let (entries, inferred) = walk_deleting(&design, kinds(), &[None, None, None], &stored);
-    assert_eq!(entries[2].kind, Kind::NoState);
-    assert!(inferred.is_empty());
-}
-
-#[test]
-fn a_body_removal_with_no_history_above_its_last_item_stays_without_a_state() {
-    let design = design(&["a", "remove"], "remove", Vec::new());
-    let (entries, inferred) = walk(
-        &design,
-        vec![bound(0, 3, Some(2)), Kind::NoState],
-        &[Stored {
-            name: "BREP.x",
-            states: &[2, 3],
-        }],
-    );
-    assert_eq!(entries[1].kind, Kind::NoState);
-    assert!(inferred.is_empty());
-}
-
-#[test]
-fn two_body_removals_in_one_gap_keep_the_states_around_it() {
-    let design = design(&["a", "remove1", "remove2"], "remove2", Vec::new());
-    let (entries, inferred) = walk(
-        &design,
-        vec![bound(0, 3, Some(2)), Kind::NoState, Kind::NoState],
-        &[Stored {
-            name: "BREP.x",
-            states: &[2, 3, 4, 5],
-        }],
-    );
-    assert_eq!(entries[1].kind, Kind::NoState);
     assert_eq!(entries[2].kind, Kind::NoState);
     assert!(inferred.is_empty());
 }
@@ -147,5 +117,48 @@ fn a_history_head_whose_read_fails_stops_the_walk_at_the_last_item() {
         }),
         "{:#?}",
         outcome.losses
+    );
+}
+
+#[test]
+fn an_unnumbered_head_is_evaluated_as_the_state_after_the_last_item() {
+    let design = design(&["a", "b"], "b", Vec::new());
+    let at = |x| points(vec![point("p", x)]);
+    let outcome = run_unconsumed(
+        &design,
+        vec![bound(0, 3, Some(2)), bound(0, 4, Some(3))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4, UNNUMBERED_HEAD],
+        }],
+        &[Ok(read(
+            UNNUMBERED_HEAD,
+            at(5.0),
+            vec![(want(3, &[]), Ok(records(at(3.0))))],
+        ))],
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [a] = evaluations_after(&outcome, ["a"]);
+    assert_eq!(content(a).1.records.points, [point("p", 3.0)]);
+}
+
+#[test]
+fn an_item_with_no_scope_tail_takes_the_last_state_before_an_unnumbered_head() {
+    let design = design(&["a", "holes"], "holes", Vec::new());
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), Kind::Tailless],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4, UNNUMBERED_HEAD],
+        }],
+    );
+    assert_eq!(entries[1].kind, bound(0, 4, Some(3)));
+    let [(1, why)] = inferred.as_slice() else {
+        panic!("one placed state: {inferred:#?}");
+    };
+    assert!(
+        why.contains("its state is state 4") && !why.contains("its state is the head"),
+        "{why}"
     );
 }

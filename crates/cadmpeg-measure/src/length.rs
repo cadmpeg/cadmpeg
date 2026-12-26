@@ -14,7 +14,6 @@ use crate::quadrature::{gauss_kronrod_nodes, integrate, integrate_panels, Target
 use crate::reason::UnavailableReason;
 use crate::value::Method;
 
-/// The length of a curve interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Length {
     pub(crate) value: f64,
@@ -22,9 +21,6 @@ pub(crate) struct Length {
     pub(crate) method: Method,
 }
 
-/// Exact piecewise chord length of a degree-1 polynomial NURBS curve over
-/// `[low, high]`, returning `Ok(None)` when outside its unwrapped domain or
-/// non-finite.
 fn linear_polynomial_nurbs_length(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,
@@ -71,9 +67,7 @@ fn linear_polynomial_nurbs_length(
         if !(width.is_finite() && width > 0.0) {
             return Ok(None);
         }
-        // Preserve the exact work charge of the 15-node degree-1 NURBS span
-        // quadrature this closed form replaces: 15 * (1 + (1 + 1) * (1 + 2)).
-        eval.charge(NODES * (1 + 2 * 3))?;
+        eval.charge(1)?;
         let p0 = points[i - 1].get();
         let p1 = points[i].get();
         let seg = ((b - a) / width) * chart.placement.vector(p1.vector_from(p0)).norm();

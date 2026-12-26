@@ -18,61 +18,16 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{MeshProperty, Meshed, TessellationId};
 use cadmpeg_ir::topology::{BodyKind, Face, FaceLoops, Region, Sense, Shell};
 
-/// The chordal deflection of a stated mesh surface: a MESH record states its
-/// facets without a deviation.
 const MESH_CHORDAL_DEFLECTION: f64 = 0.0;
 
-/// The identity namespace of the records a mesh body adds.
 const IDENTITY_PREFIX: &str = "xt:mesh-body";
-
-/// A tessellation property that a MESH record does not state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum MeshDetail {
-    /// Shading normals per triangle corner.
-    CornerNormals,
-    /// The partition of the vertices into triangle strips.
-    Strips,
-    /// The source chordal deflection.
-    ChordalDeflection,
-    /// The native source-object association.
-    SourceObject,
-    /// Undirected feature edges.
-    FeatureEdges,
-    /// Source face or region groups of the triangles.
-    TriangleGroups,
-    /// Texture assignments to triangles.
-    TextureAssignments,
-    /// Texture-coordinate sets.
-    TextureCoordinates,
-    /// Additional per-vertex or per-facet data channels.
-    Channels,
-}
-
-impl MeshDetail {
-    /// The property name a report states.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::CornerNormals => "corner normals",
-            Self::Strips => "strip partition",
-            Self::ChordalDeflection => "chordal deflection",
-            Self::SourceObject => "source object",
-            Self::FeatureEdges => "feature edges",
-            Self::TriangleGroups => "triangle groups",
-            Self::TextureAssignments => "texture assignments",
-            Self::TextureCoordinates => "texture coordinates",
-            Self::Channels => "channels",
-        }
-    }
-}
 
 /// A mesh body whose stated kind differs from its source kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestatedBodyKind {
-    /// The body.
     pub(crate) body: BodyId,
     /// The kind of the source body.
     pub source: BodyKind,
@@ -84,9 +39,9 @@ pub struct RestatedBodyKind {
 pub struct MeshBodies<'a> {
     /// The model to write.
     pub ir: Cow<'a, CadIr>,
-    /// The properties of each stated tessellation that the MESH record does
-    /// not state.
-    pub unstated: BTreeMap<MeshDetail, Vec<TessellationId>>,
+    /// The properties of each stated tessellation. A MESH record states none
+    /// of them.
+    pub unstated: BTreeMap<MeshProperty, Vec<TessellationId>>,
     /// The stated tessellations whose triangle set is open or non-manifold:
     /// some triangle side does not join exactly two triangles. Each is a
     /// loopless face.
@@ -141,7 +96,7 @@ pub fn mesh_bodies(ir: &CadIr) -> Result<MeshBodies<'_>, CodecError> {
     }
     let mut owned = ir.clone();
     let mut shells: BTreeMap<BodyId, (ShellId, Vec<FaceId>)> = BTreeMap::new();
-    let mut unstated: BTreeMap<MeshDetail, Vec<TessellationId>> = BTreeMap::new();
+    let mut unstated: BTreeMap<MeshProperty, Vec<TessellationId>> = BTreeMap::new();
     let mut open = Vec::new();
     let mut open_bodies: BTreeSet<BodyId> = BTreeSet::new();
     for (ordinal, index) in stated_indices.into_iter().enumerate() {
@@ -150,9 +105,9 @@ pub fn mesh_bodies(ir: &CadIr) -> Result<MeshBodies<'_>, CodecError> {
             continue;
         };
         let body = body.clone();
-        for detail in unstated_details(tessellation) {
+        for property in tessellation.stated_properties() {
             unstated
-                .entry(detail)
+                .entry(property)
                 .or_default()
                 .push(tessellation.id.clone());
         }
@@ -247,58 +202,11 @@ pub fn mesh_bodies(ir: &CadIr) -> Result<MeshBodies<'_>, CodecError> {
     })
 }
 
-/// One identity of the records a mesh body adds.
 fn identity<T: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>>(
     kind: &str,
     ordinal: usize,
 ) -> Result<T, CodecError> {
     T::try_from(format!("{IDENTITY_PREFIX}:{kind}#{ordinal}")).map_err(CodecError::malformed)
-}
-
-/// The properties of `tessellation` that a MESH record does not state.
-fn unstated_details(tessellation: &Tessellation) -> Vec<MeshDetail> {
-    let mut details = Vec::new();
-    match tessellation.mesh() {
-        TessellationMesh::CornerShadedList { .. } => details.push(MeshDetail::CornerNormals),
-        TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. } => {
-            details.push(MeshDetail::Strips);
-        }
-        TessellationMesh::List { .. } | TessellationMesh::ShadedList { .. } => {}
-    }
-    let present = [
-        (
-            tessellation.chordal_deflection().is_some(),
-            MeshDetail::ChordalDeflection,
-        ),
-        (
-            tessellation.source_object.is_some(),
-            MeshDetail::SourceObject,
-        ),
-        (
-            !tessellation.feature_edges().is_empty(),
-            MeshDetail::FeatureEdges,
-        ),
-        (
-            !tessellation.triangle_groups().is_empty(),
-            MeshDetail::TriangleGroups,
-        ),
-        (
-            !tessellation.texture_assignments().is_empty(),
-            MeshDetail::TextureAssignments,
-        ),
-        (
-            !tessellation.texture_coordinates().is_empty(),
-            MeshDetail::TextureCoordinates,
-        ),
-        (!tessellation.channels().is_empty(), MeshDetail::Channels),
-    ];
-    details.extend(
-        present
-            .into_iter()
-            .filter(|(present, _)| *present)
-            .map(|(_, detail)| detail),
-    );
-    details
 }
 
 #[cfg(test)]

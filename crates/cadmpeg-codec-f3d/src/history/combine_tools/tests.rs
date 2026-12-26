@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{bind_combine_tools, tool_occurrence_losses};
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
+};
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
+};
+use cadmpeg_f3d_native::records::feature::combine::{
+    BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
+    DesignCombineOperation, DesignCombineTools,
+};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::recipes::{
+    ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
+    ConstructionRecipeSelector, DesignComponentBodyContext, DesignComponentNamingSpace,
+};
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignComponentBody, DesignOperandOwner,
+};
+use cadmpeg_ir::report::loss::LossNote;
+
+const STREAM: &str = "f3d:Design/BulkStream.dat";
+const CONTEXTS: [&str; 2] = [
+    "11111111-1111-1111-1111-111111111111",
+    "22222222-2222-2222-2222-222222222222",
+];
+const TARGET: u32 = 101;
+const TOOL: u32 = 201;
+
+type Links<'a> = &'a [(i64, &'a str, i64)];
+
+fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
+    crate::test_support::history::history(
+        format!("f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-history#0"),
+        0,
+        None,
+        false,
+        states
+            .iter()
+            .enumerate()
+            .map(|(position, &(state_id, links))| {
+                (
+                    AsmDeltaState {
+                        id: format!(
+                            "f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-delta-state#{state_id}"
+                        ),
+                        parent: "history".into(),
+                        byte_offset: 0,
+                        state_id,
+                        version_flag: 1,
+                        state_flag: 0,
+                        previous_ref: None,
+                        next_ref: states.get(position + 1).map(|&(state_id, _)| state_id),
+                        node_index: state_id,
+                        partner_ref: None,
+                        owner_ref: 0,
+                        bulletin_boards: Vec::new(),
+                        records: Vec::new(),
+                        transition: None,
+                    },
+                    Some(AsmHistoricalTopology {
+                        bodies: links.iter().map(|&(body, _, _)| body).collect(),
+                        body_design_links: links
+                            .iter()
+                            .map(|&(body, design_id, design_reference)| {
+                                AsmHistoricalBodyDesignLink {
+                                    body,
+                                    design_id: design_id.into(),
+                                    design_reference,
+                                    length_assumed: false,
+                                }
+                            })
+                            .collect(),
+                        ..AsmHistoricalTopology::default()
+                    }),
+                    Vec::new(),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn operand(record: u32, ordinal: u32, context: &str, slot: i64) -> DesignBodyRecipeOperand {
+    DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+        owner: DesignOperandOwner::ScopeReference {
+            scope_reference_ordinal: ordinal,
+        },
+        class_tag: "365".to_owned().try_into().unwrap(),
+        context_id: context.to_owned().try_into().unwrap(),
+        references: vec![crate::design::test_support::body_recipe_reference(1092, 33)],
+        recipe_id: format!("recipe-{record}"),
+        resolved_body_state_id: Some(1),
+        resolved_body_slot: Some(slot),
+        resolved_body_face_slots: vec![10],
+        next_byte_offset: 256,
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, 100, record)
+    })
+    .unwrap()
+}
+
+fn recipe(record: u32, design_id: &str, selector: u32) -> ConstructionRecipe {
+    ConstructionRecipe {
+        id: format!("recipe-{record}"),
+        byte_offset: 0,
+        kind: ConstructionRecipeKind::Body,
+        design: Some(ConstructionRecipeDesign {
+            id: RecordedValue {
+                value: design_id.into(),
+                offset: 0,
+            },
+            selector: Some(ConstructionRecipeSelector {
+                value: selector,
+                byte_offset: 0,
+            }),
+        }),
+        recipe_index: 0,
+        record_index: None,
+    }
+}
+
+fn combine() -> DesignParameterScope {
+    let mut scope = DesignParameterScope::try_empty(
+        &format!("{STREAM}:design-parameter-scope#100"),
+        DesignFeatureKind::Combine,
+        100,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() else {
+        panic!("Combine payload");
+    };
+    slot.operation = Some(DesignCombineOperation {
+        form: DesignCombineForm::Standard,
+        operation: BooleanKind::Join,
+        operation_offset: 8,
+        keep_tools: false,
+        keep_tools_offset: 12,
+        destination: DesignCombineDestination::TargetComponent,
+        target_record_index: TARGET,
+        target_body_node: None,
+        tools: DesignCombineTools {
+            first: DesignCombineBodySelection {
+                record_index: TOOL,
+                external_identity: None,
+                legacy_external_identity: None,
+                body_node: None,
+            },
+            additional: Vec::new(),
+        },
+        created_body_nodes: Vec::new(),
+        consumed_body_nodes: Vec::new(),
+    });
+    scope
+}
+
+fn naming_space(record: u64, context: &str, blobs: &[&str]) -> DesignComponentNamingSpace {
+    DesignComponentNamingSpace {
+        id: format!("{STREAM}:component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record + 1,
+        context_uuid: format!("{record:08}-3333-3333-3333-333333333333")
+            .try_into()
+            .unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: Some(DesignComponentBodyContext {
+            definition_record_index: record,
+            uuid: context.to_owned().try_into().unwrap(),
+            uuid_offset: 0,
+            blob_names: blobs
+                .iter()
+                .map(|blob| format!("BREP.{blob}.smbh"))
+                .collect(),
+        }),
+    }
+}
+
+fn bound(
+    context: &str,
+    slot: i64,
+    selector: u32,
+    component_links: Links<'_>,
+    naming_spaces: &[DesignComponentNamingSpace],
+) -> [DesignBodyRecipeOperand; 2] {
+    charged(context, slot, selector, component_links, naming_spaces).0
+}
+
+fn charged(
+    context: &str,
+    slot: i64,
+    selector: u32,
+    component_links: Links<'_>,
+    naming_spaces: &[DesignComponentNamingSpace],
+) -> ([DesignBodyRecipeOperand; 2], Vec<(usize, LossNote)>) {
+    let histories = [
+        history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+        history("b", &[(7, component_links), (6, component_links)]),
+    ];
+    let mut operands = [
+        operand(TARGET, 1, CONTEXTS[0], 1),
+        operand(TOOL, 3, context, slot),
+    ];
+    let mut losses = vec![
+        (0, F3dLossCode::BodyLinkLengthAssumed.note("target")),
+        (1, F3dLossCode::BodyLinkLengthAssumed.note("tool")),
+    ];
+    bind_combine_tools(
+        &mut operands,
+        &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", selector)],
+        &[combine()],
+        naming_spaces,
+        &histories,
+        &mut losses,
+    );
+    (operands, losses)
+}
+
+/// A further operand with the recipe of the tool, which reads its body in `state`
+/// or took it from the tool.
+#[test]
+fn an_operand_that_took_its_body_from_a_tool_of_another_component_loses_it() {
+    for (state, context, kept) in [
+        (None, CONTEXTS[1], false),
+        (Some(1), CONTEXTS[1], true),
+        (None, CONTEXTS[0], true),
+    ] {
+        let mut copy = operand(301, 1, context, 1);
+        copy.recipe_id = format!("recipe-{TOOL}");
+        copy.resolved_body_state_id = state;
+        if state.is_none() {
+            copy.resolved_body_face_slots.clear();
+        }
+        let mut operands = [
+            operand(TARGET, 1, CONTEXTS[0], 1),
+            operand(TOOL, 3, CONTEXTS[1], 1),
+            copy,
+        ];
+        let links: Links<'_> = &[(5, "1092", 7)];
+        let mut losses = vec![(
+            2,
+            F3dLossCode::HistoricalBodyRecipeHistoryInferred.note("copy"),
+        )];
+        bind_combine_tools(
+            &mut operands,
+            &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
+            &[combine()],
+            &components(),
+            &[
+                history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+                history("b", &[(7, links), (6, links)]),
+            ],
+            &mut losses,
+        );
+        let [_, tool, copy] = operands;
+        assert!(tool.component_body.is_some());
+        assert_eq!(
+            copy.resolved_body_slot,
+            kept.then_some(1),
+            "{state:?} {context}"
+        );
+        assert_eq!(losses.len(), usize::from(kept), "{state:?} {context}");
+    }
+}
+
+/// One operand reads its body in a state of its own, so the copy can come from it.
+#[test]
+fn a_copy_stays_beside_an_operand_that_reads_its_body_in_a_state() {
+    let with_tool_recipe = |record, state| {
+        let mut operand = operand(record, 1, CONTEXTS[1], 1);
+        operand.recipe_id = format!("recipe-{TOOL}");
+        operand.resolved_body_state_id = state;
+        operand
+    };
+    let mut operands = [
+        operand(TARGET, 1, CONTEXTS[0], 1),
+        operand(TOOL, 3, CONTEXTS[1], 1),
+        with_tool_recipe(301, None),
+        with_tool_recipe(401, Some(1)),
+    ];
+    let links: Links<'_> = &[(5, "1092", 7)];
+    bind_combine_tools(
+        &mut operands,
+        &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
+        &[combine()],
+        &components(),
+        &[
+            history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+            history("b", &[(7, links), (6, links)]),
+        ],
+        &mut Vec::new(),
+    );
+    let [_, tool, copy, stated] = operands;
+    assert!(tool.component_body.is_some());
+    assert_eq!(copy.resolved_body_slot, Some(1));
+    assert_eq!(stated.resolved_body_slot, Some(1));
+}
+
+fn components() -> [DesignComponentNamingSpace; 2] {
+    [
+        naming_space(10, CONTEXTS[0], &["a"]),
+        naming_space(30, CONTEXTS[1], &["b"]),
+    ]
+}
+
+#[test]
+fn a_tool_of_another_component_selects_the_body_whose_last_link_its_recipe_stores() {
+    let [target, tool] = bound(
+        CONTEXTS[1],
+        1,
+        7,
+        &[(5, "1092", 7), (6, "1092", 8)],
+        &components(),
+    );
+    assert_eq!(target.resolved_body_slot, Some(1));
+    assert_eq!(target.component_body, None);
+    assert_eq!(tool.resolved_body_slot, None);
+    assert_eq!(tool.resolved_body_state_id, None);
+    assert!(tool.resolved_body_face_slots.is_empty());
+    assert_eq!(
+        tool.component_body,
+        Some(DesignComponentBody {
+            brep_source: "b.smbh".into(),
+            slot: 5,
+        })
+    );
+}
+
+#[test]
+fn a_tool_of_another_component_without_one_linked_body_selects_no_body() {
+    for (selector, links) in [
+        (7, &[(5, "1092", 7), (6, "1092", 7)][..]),
+        (9, &[(5, "1092", 7), (6, "1092", 8)][..]),
+        (7, &[(5, "109", 7)][..]),
+    ] {
+        for slot in [1, 4] {
+            let [_, tool] = bound(CONTEXTS[1], slot, selector, links, &components());
+            assert_eq!(tool.resolved_body_slot, None);
+            assert_eq!(tool.component_body, None);
+        }
+    }
+}
+
+fn in_part(id: &str) -> String {
+    cadmpeg_f3d_native::ids::qualify(id, "part").expect("a scoped identity")
+}
+
+fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipeOperand; 2] {
+    let mut histories = Vec::new();
+    let mut operands = Vec::new();
+    let mut recipes = Vec::new();
+    let mut scopes = Vec::new();
+    let mut spaces = Vec::new();
+    for (part, slot) in slots.into_iter().enumerate() {
+        let id = |id: String| if part == 1 { in_part(&id) } else { id };
+        let links: Links<'_> = &[(slot, "1092", 7)];
+        for (source, states) in [
+            ("a", [(2, &[(1, "301", 7)][..]), (1, &[(1, "301", 7)][..])]),
+            ("b", [(7, links), (6, links)]),
+        ] {
+            let mut history = history(source, &states);
+            history.id = id(history.id);
+            histories.push(history);
+        }
+        for mut operand in [
+            operand(TARGET, 1, CONTEXTS[0], 1),
+            operand(TOOL, 3, CONTEXTS[1], 1),
+        ] {
+            operand.id = id(operand.id);
+            operand.recipe_id = format!("{part}-{}", operand.recipe_id);
+            operands.push(operand);
+        }
+        for mut recipe in [recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)] {
+            recipe.id = format!("{part}-{}", recipe.id);
+            recipes.push(recipe);
+        }
+        let mut scope = combine();
+        scope.id = id(scope.id);
+        scopes.push(scope);
+        for mut space in components() {
+            space.id = id(space.id);
+            spaces.push(space);
+        }
+    }
+    if finalized {
+        crate::history::discard_projection_caches(&mut histories[2..]);
+        operands[3].resolved_body_slot = None;
+        operands[3].component_body = Some(DesignComponentBody {
+            brep_source: "b.smbh".into(),
+            slot: slots[1],
+        });
+    }
+    bind_combine_tools(
+        &mut operands,
+        &recipes,
+        &scopes,
+        &spaces,
+        &histories,
+        &mut Vec::new(),
+    );
+    let [_, root, _, part] = <[_; 4]>::try_from(operands).expect("two tools and two targets");
+    [root, part]
+}
+
+#[test]
+fn a_tool_selects_the_body_of_the_component_in_its_own_document() {
+    for finalized in [false, true] {
+        let tools = bound_in_two_documents([5, 6], finalized);
+        assert_eq!(
+            tools.map(|tool| tool.component_body.map(|body| body.slot)),
+            [Some(5), Some(6)]
+        );
+    }
+}
+
+fn carrier(stream: &str, record: u32, component: u64) -> DesignComponentOccurrence {
+    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+        id: format!("{stream}:design-component-occurrence#{record}"),
+        class_tag: "256".to_owned().try_into().unwrap(),
+        record_index: record,
+        byte_offset: u64::from(record),
+        component_record_index: component,
+        component_guid: "11111111-2222-4333-8444-555555555555"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        occurrence_guid: format!("{record:08}-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+            .try_into()
+            .unwrap(),
+        placement: DesignComponentOccurrencePlacement::Base,
+        owner_entity: 0,
+    })
+    .unwrap()
+}
+
+fn instances(
+    carrier: &DesignComponentOccurrence,
+    count: usize,
+) -> Vec<cadmpeg_ir::products::Occurrence> {
+    (0..count)
+        .map(|index| {
+            let mut occurrence = cadmpeg_ir::products::Occurrence::new(
+                cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{index}"))
+                    .unwrap(),
+                cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#30").unwrap(),
+                Some(cadmpeg_ir::transform::Transform::identity()),
+            );
+            occurrence.native_ref = cadmpeg_ir::native::native_record_id(carrier.id.clone());
+            occurrence
+        })
+        .collect()
+}
+
+#[test]
+fn a_tool_of_a_component_that_is_placed_several_times_is_charged() {
+    let charged = |tool_links: Links<'_>, carriers: &[DesignComponentOccurrence], count| {
+        let spaces = components();
+        let operands = bound(CONTEXTS[1], 1, 7, tool_links, &spaces);
+        let occurrences = instances(&carriers[0], count);
+        tool_occurrence_losses(&operands, &spaces, carriers, &occurrences)
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>()
+    };
+    let expected = [crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.kind()];
+    let links: Links<'_> = &[(5, "1092", 7)];
+    let one = [carrier(STREAM, 400, 30)];
+    assert!(charged(links, &one, 1).is_empty());
+    assert_eq!(charged(links, &one, 2), expected);
+    let twice = [carrier(STREAM, 400, 30), carrier(STREAM, 401, 30)];
+    assert_eq!(charged(links, &twice, 1), expected);
+    let others = [
+        carrier(STREAM, 400, 30),
+        carrier(STREAM, 401, 10),
+        carrier("f3d:Other/BulkStream.dat", 402, 30),
+    ];
+    assert!(charged(links, &others, 1).is_empty());
+    assert!(charged(&[], &twice, 2).is_empty());
+}

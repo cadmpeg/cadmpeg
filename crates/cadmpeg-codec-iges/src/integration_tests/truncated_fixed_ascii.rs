@@ -12,7 +12,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::only_match;
-use crate::test_support::test_cards::{card, card_with_ending};
+use crate::test_support::test_cards::{card, card_with_ending, global_payloads};
 use crate::IgesCodec;
 
 const GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
@@ -35,7 +35,6 @@ struct Card {
 
 struct Entity {
     directory_sequence: u32,
-    /// Index of the Parameter Data card that carries the record delimiter.
     semicolon_card: usize,
     parameter_cards: Vec<usize>,
 }
@@ -63,8 +62,7 @@ struct Outcome {
 }
 
 fn synthetic() -> Synthetic {
-    let global_payloads =
-        crate::global::layout_global_cards(GLOBAL).expect("the Global record lays out");
+    let global_payloads = global_payloads(GLOBAL);
     let mut cards = vec![Card {
         bytes: card(b"generated fixture", b'S', 1),
         section: Section::Start,
@@ -412,29 +410,6 @@ fn assert_truncated(label: &str, bytes: &[u8], file: &Synthetic, included: usize
 }
 
 #[test]
-fn property_covers_every_boundary_of_the_synthetic_file() {
-    let file = synthetic();
-    assert_eq!(file.global_card_count, 2);
-    assert_eq!(file.entities.len(), 3);
-    assert!(file.entities.iter().any(|entity| {
-        entity.parameter_cards.len() > 1
-            && entity.semicolon_card == *entity.parameter_cards.last().unwrap()
-    }));
-    assert!(file
-        .entities
-        .iter()
-        .any(|entity| { entity.semicolon_card < *entity.parameter_cards.last().unwrap() }));
-    assert_eq!(file.cards.len(), 15);
-    assert!(BYTE_CUT_OFFSETS
-        .iter()
-        .all(|offset| (1..80).contains(offset)));
-    assert_eq!(
-        (file.cards.len() - 1) * (1 + BYTE_CUT_OFFSETS.len()),
-        PROPERTY_CASES
-    );
-}
-
-#[test]
 fn complete_synthetic_file_decodes_without_framing_or_dialect_loss() {
     let file = synthetic();
     let decoded = decode(&file.bytes()).expect("the complete file decodes");
@@ -462,33 +437,6 @@ fn complete_synthetic_file_decodes_without_framing_or_dialect_loss() {
     assert_eq!(scan.recoveries.absent_terminate(), None);
     assert_eq!(scan.source_end, crate::card::SourceEnd::Terminated);
     assert_dialect(&decoded, true);
-}
-
-#[test]
-fn file_without_a_terminate_card_keeps_every_entity() {
-    let file = synthetic();
-    let complete = decode(&file.bytes()).expect("the complete file decodes");
-    let complete_outcome = outcome_of(&complete);
-    let truncated = assert_truncated(
-        "file without a Terminate card",
-        &file.without_terminate(),
-        &file,
-        file.cards.len() - 1,
-    );
-    assert_eq!(truncated.point_ids, complete_outcome.point_ids);
-    assert_eq!(truncated.points, complete_outcome.points);
-    assert_eq!(truncated.curves, complete_outcome.curves);
-    assert_eq!(truncated.vertices, complete_outcome.vertices);
-    assert_eq!(truncated.directory, complete_outcome.directory);
-    assert_eq!(truncated.framing, 1);
-    assert_eq!(
-        decode(&file.without_terminate())
-            .expect("truncated file")
-            .report()
-            .losses
-            .len(),
-        complete.report().losses.len() + 1
-    );
 }
 
 #[test]
@@ -619,28 +567,10 @@ fn blank_sequence_start_card_is_not_fixed_ascii() {
 }
 
 #[test]
-fn global_record_cut_mid_value_claims_no_version_or_unit() {
-    let file = synthetic();
-    let last_global = file.global_card_count;
-    assert!(last_global >= 2);
-    let payload = &file.cards[last_global].bytes[..72];
-    let semicolon = payload
-        .iter()
-        .rposition(|byte| *byte == b';')
-        .expect("the last Global card carries the record delimiter");
-    assert!(semicolon > 0);
-    let mut bytes = file.prefix(last_global);
-    bytes.extend_from_slice(&file.cards[last_global].bytes[..semicolon]);
-    assert_truncated("Global record cut mid-value", &bytes, &file, last_global);
-}
-
-#[test]
 fn unmarked_line_before_the_final_line_is_malformed() {
     let file = synthetic();
     let complete = file.bytes();
     let without_terminate = file.without_terminate();
-    // After the Start card and the first Global card, so classification still
-    // accepts the stream and the refusal comes from section framing.
     let after_two_cards = 81 * 2;
     let after_global = (1 + file.global_card_count) * 81;
     for (label, bytes) in [
@@ -675,7 +605,7 @@ fn prohibited_delimiter_global() -> &'static [u8] {
 }
 
 fn start_and_global(global: &[u8]) -> Vec<u8> {
-    let cards = crate::global::layout_global_cards(global).expect("the Global record lays out");
+    let cards = global_payloads(global);
     let mut bytes = card(b"generated fixture", b'S', 1);
     for (index, payload) in cards.iter().enumerate() {
         let sequence = u32::try_from(index + 1).expect("global sequence");

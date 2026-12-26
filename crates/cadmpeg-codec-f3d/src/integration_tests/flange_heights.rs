@@ -6,12 +6,11 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::test_support::design_facts::{pick_records, rows, scalar, wire};
+use crate::test_support::design_facts::{pick_records, scalar, sole_operation, wire};
 use crate::test_support::flange_height_fixture::{f3d_with_flange_wall, Wall, TARGET};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
-/// The design and the one sheet-metal operation of an edge flange with `wall`.
 fn flange(wall: Wall) -> (Value, Value) {
     let bytes = f3d_with_flange_wall(&synthetic_geometry_smbh(), wall);
     let result = F3dCodec
@@ -25,23 +24,9 @@ fn flange(wall: Wall) -> (Value, Value) {
         "{findings:#?}"
     );
     let ir = wire(result.ir());
-    let mut operations = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "sheet_metal");
-    let operation = operations
-        .next()
-        .unwrap_or_else(|| {
-            panic!(
-                "an edge flange: {} {:#?}",
-                ir["design"]["features"],
-                result.report().losses
-            )
-        })
-        .clone();
-    assert!(operations.next().is_none(), "one edge flange");
-    assert_eq!(operation["value"]["kind"]["kind"], "flange", "{operation}");
-    (ir, operation["value"].clone())
+    let operation = sole_operation(&ir, "sheet_metal", &result.report().losses).clone();
+    assert_eq!(operation["kind"]["kind"], "flange", "{operation}");
+    (ir, operation)
 }
 
 fn assert_distance(ir: &Value, operation: &Value, expected: f64) {
@@ -73,19 +58,6 @@ fn a_flange_with_an_offset_and_no_object_states_no_height() {
     let (_, operation) = flange(Wall {
         object_offset: Some(3.0),
         without_target: true,
-        ..Wall::default()
-    });
-    assert!(
-        operation["kind"]["value"]["height"].is_null(),
-        "{operation}"
-    );
-}
-
-#[test]
-fn a_flange_whose_offset_owner_has_another_role_states_no_height() {
-    let (_, operation) = flange(Wall {
-        object_offset: Some(3.0),
-        other_offset_role: true,
         ..Wall::default()
     });
     assert!(

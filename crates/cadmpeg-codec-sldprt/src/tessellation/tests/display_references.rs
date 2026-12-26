@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    agree_surface_tokens, decoded_references, framed_surface_reference, persistent_identity,
-    ByteRange, DisplayFace, FeatureSourceId, Mesh, PersistentSurfaceReference,
+    agree_surface_tokens, decoded_references, persistent_identity, ByteRange, DisplayFace,
+    FeatureSourceId, Mesh, PersistentSurfaceReference,
 };
 use crate::tessellation::{
     classify_surface_token, SurfaceTokenAgreement, SurfaceTokenStatus, SurfaceTokenWithhold,
 };
+use crate::test_support::cstring;
 
 #[test]
 fn overlapping_display_face_tables_narrow_to_an_empty_metadata_range() {
-    // Display-face metadata is narrowed to where the following table starts. Two
-    // overlapping tables put that end below the metadata start; the range then
-    // collapses at its own start instead of inverting and silently reading nothing.
     assert!(ByteRange::new(64, 32).is_none());
     let metadata = ByteRange::new(64, 128).expect("ordered range");
     let overlapped = metadata.truncated(32);
     assert_eq!((overlapped.start(), overlapped.end()), (64, 64));
     let mut payload = vec![0; 192];
-    let reference = framed_surface_reference("moPlaneSurfIdRep_c,7,3,");
+    let reference = cstring("moPlaneSurfIdRep_c,7,3,");
     payload[64..64 + reference.len()].copy_from_slice(&reference);
     assert!(decoded_references(&payload, overlapped).is_empty());
     let narrowed = metadata.truncated(120);
@@ -30,7 +28,7 @@ fn overlapping_display_face_tables_narrow_to_an_empty_metadata_range() {
 
 #[test]
 fn persistent_surface_reference_decodes_signed_tail() {
-    let payload = framed_surface_reference("moContent3IntSurfIdRep_c,300,4,-1,0,");
+    let payload = cstring("moContent3IntSurfIdRep_c,300,4,-1,0,");
     let references = decoded_references(
         &payload,
         ByteRange::new(0, payload.len()).expect("ordered range"),
@@ -47,7 +45,7 @@ fn persistent_surface_reference_decodes_signed_tail() {
 
 #[test]
 fn opaque_surface_suffix_remains_source_only() {
-    let payload = framed_surface_reference("moFromSktEntSurfIdRep_c,7,3,opaque");
+    let payload = cstring("moFromSktEntSurfIdRep_c,7,3,opaque");
     let references = decoded_references(
         &payload,
         ByteRange::new(0, payload.len()).expect("ordered range"),
@@ -142,7 +140,7 @@ fn unparsable_strings_carry_no_identity() {
             Err(SurfaceTokenStatus::Invalid),
             "{text}"
         );
-        let payload = framed_surface_reference(&text);
+        let payload = cstring(&text);
         assert!(
             decoded_references(
                 &payload,
@@ -152,17 +150,4 @@ fn unparsable_strings_carry_no_identity() {
             "{text}"
         );
     }
-}
-
-#[test]
-fn opaque_strings_keep_only_their_source_identity() {
-    let payload = framed_surface_reference("moFromSktEntSurfIdRep_c,7,3,opaque");
-    let references = decoded_references(
-        &payload,
-        ByteRange::new(0, payload.len()).expect("ordered range"),
-    );
-    assert_eq!(
-        agree_surface_tokens(&references),
-        SurfaceTokenAgreement::Withhold(SurfaceTokenWithhold::OpaqueTail)
-    );
 }

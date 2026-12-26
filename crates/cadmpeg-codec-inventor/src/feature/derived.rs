@@ -6,14 +6,16 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use super::{
-    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    parse_property, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeaturePropertyPayload,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
     pm_dc_derived_component_fields as fields, pm_dc_derived_component_suffix as suffix,
     pm_dc_derived_source_field as source_field, pm_dc_derived_source_stamp as stamp,
 };
-use crate::pmdc::{content_header, state_content_header, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, PmDcReference};
+use crate::reader::Cursor;
 use crate::sketch::PmDcTransform;
 
 pub(crate) const CLASS_ID: super::ClassId =
@@ -102,8 +104,6 @@ pub(super) fn parser(
     }
 }
 
-/// The version-dependent layout of the two records. The source property holds
-/// the stamps of its version's content header; the component holds none.
 #[derive(Clone, Copy)]
 struct Shape {
     source_stamps: usize,
@@ -162,17 +162,12 @@ fn parse_source(
             "Inventor derived source version is outside the stored-body form",
         ));
     }
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let component = cursor.reference("derived component")?;
-    cursor.finish("derived source")?;
-    Ok(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Derived {
+    parse_property(source, version, "derived source", |cursor| {
+        let component = cursor.reference("derived component")?;
+        Ok(PmDcFeaturePropertyKind::Derived {
             definition: Property::Source { component },
-        },
-    ))
+        })
+    })
 }
 
 fn parse_component(
@@ -305,10 +300,6 @@ pub(crate) fn operands<'a>(
     matches.next().is_none().then_some((source, transform))
 }
 
-/// The external-reference entry whose path leaf the feature label names.
-///
-/// The label text, or the text after its last `::`, must equal that leaf,
-/// ignoring ASCII case. Zero matches and more than one match name nothing.
 pub(crate) fn external_document<'a>(
     name: Option<&str>,
     references: impl IntoIterator<Item = (&'a str, &'a str)>,

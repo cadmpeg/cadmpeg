@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::container::{Block, BlockName, PayloadFamily, Section};
-use crate::tessellation::{section_display_faces, DisplayFace};
+use super::display_faces_of;
+use crate::tessellation::DisplayFace;
 use crate::test_support::tessellation::class_with_sources;
 use crate::test_support::tessellation::descriptor;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn record(word: u32, abc: [u32; 3], normals: &[[f32; 3]]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -59,20 +58,7 @@ fn decode(records: &[Vec<u8>]) -> Vec<DisplayFace> {
     for record in records {
         payload.extend(record);
     }
-    let block = Block {
-        offset: 0,
-        type_id: 0x41,
-        comp_sz: 0,
-        section: BlockName::Named(cadmpeg_ir::stream_name!("Contents/DisplayLists")),
-        family: PayloadFamily::Tessellation,
-        payload,
-        ps_streams: Vec::new(),
-        ps_probe_capped: false,
-    };
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&block.payload, &arena, &DecodePolicy::service()).unwrap();
-    section_display_faces(&ctx, Section::Block(&block)).expect("valid geometry")
+    display_faces_of(&payload)
 }
 
 fn set_metadata(record: &mut [u8], offset: usize, bytes: &[u8]) {

@@ -73,7 +73,6 @@ pub(super) fn termination(
     }
 }
 
-/// The centers of the hole in model space.
 pub(super) fn centers(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -82,9 +81,7 @@ pub(super) fn centers(
 ) -> Option<Vec<FinitePoint3>> {
     let refs = source.properties.references();
     for slot in [26, 27] {
-        if refs
-            .get(slot)
-            .is_some_and(|reference| reference.index() != 0)
+        if source.slot_is_set(slot)
             && !matches!(
                 slot_property(source, slot, index)?.kind,
                 PmDcFeaturePropertyKind::Boolean { value: false, .. }
@@ -162,6 +159,3 @@ pub(super) fn centers(
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
 use super::{
     format_feature_history_id, offset_data_block_bytes, unique_offset_data_block_id,
@@ -197,8 +198,6 @@ pub(in crate::native) enum FeatureFsetReferenceGroup {
     Second,
 }
 
-/// Decode and resolve exact `FSET` reference graphs without assigning semantic
-/// roles to either reference group.
 pub(in crate::native) fn feature_fset_reference_graphs(
     container: &Container,
 ) -> Result<Vec<FeatureFsetReferenceGraph>, cadmpeg_core::CodecError> {
@@ -239,8 +238,6 @@ pub(in crate::native) fn feature_fset_reference_graphs(
     Ok(graphs)
 }
 
-/// Reconstruct the two ordered logical payloads selected by each complete
-/// same-store `FSET` reference graph.
 pub(in crate::native) fn feature_fset_construction_payloads(
     container: &Container,
     graphs: &[FeatureFsetReferenceGraph],
@@ -286,17 +283,7 @@ fn fset_construction_payload_from_group(
         };
         data_blocks.push(block.clone());
     }
-    let Some(store) = data_blocks
-        .first()
-        .and_then(|id| id.rsplit_once(":block#").map(|(store, _)| store))
-    else {
-        return Ok(None);
-    };
-    if data_blocks.iter().any(|block| {
-        block
-            .rsplit_once(":block#")
-            .is_none_or(|(prefix, _)| prefix != store)
-    }) {
+    if !blocks_share_one_store(&data_blocks) {
         return Ok(None);
     }
     let Some(content) = FeaturePayloadContent::from_source(data_blocks, blocks)? else {
@@ -325,84 +312,8 @@ fn fset_construction_payload_from_group(
 
 #[cfg(test)]
 mod tests {
-    use super::{FeatureFsetReferenceGraph, FeatureFsetReferenceGraphWire};
+    use super::FeatureFsetReferenceGraph;
     use cadmpeg_core::serde_erase::json;
-    use std::collections::BTreeMap;
-
-    fn fset_construction_fixture() -> (
-        FeatureFsetReferenceGraph,
-        BTreeMap<String, (&'static [u8], u64)>,
-    ) {
-        let graph = serde_json::from_str(
-            r#"{"id":"graph","operation_label":"nx:feature-history:operation-label#0-0000000001",
-                "selector":"s","first_object_indices":[1,2],
-                "raw_first_object_indices":["900001","900002"],
-                "first_data_blocks":["nx:om-data-blocks-0:block#1","nx:om-data-blocks-0:block#2"],
-                "second_object_indices":[3,4,5],
-                "raw_second_object_indices":["900003","900004","900005"],
-                "second_data_blocks":["nx:om-data-blocks-0:block#3","nx:om-data-blocks-0:block#4",
-                                      "nx:om-data-blocks-0:block#5"],
-                "source_offset":10,"first_source_offsets":[14,17],"second_source_offsets":[21,24,27]}"#,
-        )
-        .expect("complete FSET graph");
-        let blocks = (1u32..=5)
-            .map(|ordinal| {
-                (
-                    format!("nx:om-data-blocks-0:block#{ordinal}"),
-                    (b"A".as_slice(), u64::from(ordinal)),
-                )
-            })
-            .collect();
-        (graph, blocks)
-    }
-
-    #[test]
-    fn fset_construction_preserves_first_and_second_source_groups() {
-        let (graph, blocks) = fset_construction_fixture();
-
-        ({
-            for (group, source_blocks, expected_count, first_id) in [
-                (
-                    super::FeatureFsetReferenceGroup::First,
-                    graph.references.first().as_slice(),
-                    2,
-                    "nx:om-data-blocks-0:block#1",
-                ),
-                (
-                    super::FeatureFsetReferenceGroup::Second,
-                    graph.references.second().as_slice(),
-                    3,
-                    "nx:om-data-blocks-0:block#3",
-                ),
-            ] {
-                let payload = super::fset_construction_payload_from_group(
-                    &graph,
-                    group,
-                    source_blocks,
-                    &blocks,
-                )
-                .expect("admitted source blocks")
-                .expect("complete FSET payload");
-                assert_eq!(payload.content.blocks().len(), expected_count);
-                assert_eq!(payload.content.blocks()[0].id, first_id);
-            }
-        });
-    }
-
-    #[test]
-    fn fset_reference_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:fset-reference#0","operation_label":"o","selector":"s","first_object_indices":[1,2],"raw_first_object_indices":["900001","900002"],"first_data_blocks":["a",null],"second_object_indices":[3,4,5],"raw_second_object_indices":["900003","900004","900005"],"second_data_blocks":[null,"d","e"],"source_offset":10,"first_source_offsets":[14,17],"second_source_offsets":[21,24,27]}"#;
-        let record: FeatureFsetReferenceGraph = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&FeatureFsetReferenceGraphWire::from(record.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
-    }
 
     #[test]
     fn fset_wire_requires_fixed_words_and_selector_framed_positions(

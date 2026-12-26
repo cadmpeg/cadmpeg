@@ -65,6 +65,41 @@ impl CountedOwnerTail {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ChartLimits {
+    pub(crate) ordinals: [u32; 2],
+    pub(crate) offsets: [f64; 2],
+}
+
+impl CountedOwnerTail {
+    pub(crate) fn chart_limits(&self) -> Option<[ChartLimits; 2]> {
+        let bytes = self.as_slice();
+        let edges = usize::from(bytes.first()?.checked_sub(0x80)?);
+        matches!(bytes.get(1), Some(0x41 | 0xc1 | 0x50 | 0xd0)).then_some(())?;
+        let mut view = View::over_retained(bytes.get(2 + (3 * edges).div_ceil(8)..)?);
+        let wide = match view.u8()? {
+            0x0d => false,
+            0x01 | 0x03 if view.u8()? == 0 => true,
+            _ => return None,
+        };
+        let lower = [view.f64_le()?, view.f64_le()?];
+        let upper = [view.f64_le()?, view.f64_le()?];
+        let mut ordinals = [[1; 2]; 2];
+        if wide {
+            for ordinal in ordinals.as_flattened_mut() {
+                *ordinal = view.u32_le()?;
+            }
+        }
+        (view.u8()? == 1 && view.remaining() == 6 * std::mem::size_of::<f32>()).then_some(())?;
+        let finite = |limits: [f64; 2]| limits.iter().all(|limit| limit.is_finite());
+        (finite(lower) && finite(upper)).then_some(())?;
+        Some([0, 1].map(|axis| ChartLimits {
+            ordinals: [ordinals[0][axis], ordinals[1][axis]],
+            offsets: [lower[axis], upper[axis]],
+        }))
+    }
+}
+
 impl serde::Serialize for CountedOwnerTail {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.0.serialize(serializer)

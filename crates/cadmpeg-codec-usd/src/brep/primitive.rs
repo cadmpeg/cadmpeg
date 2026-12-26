@@ -8,6 +8,7 @@
 //! profile point off the axis a circle edge, and each face that is not a disc
 //! has a seam at `θ = 0`.
 
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::BTreeMap;
 
@@ -19,7 +20,6 @@ use super::{
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
-/// The axis of a primitive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Axis {
     X,
@@ -28,7 +28,6 @@ pub(crate) enum Axis {
 }
 
 impl Axis {
-    /// The rotation that takes the local `z` axis to this axis.
     fn rotate(self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         match self {
             Self::X => [z, x, y],
@@ -38,22 +37,10 @@ impl Axis {
     }
 }
 
-/// One segment of a revolved profile.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Segment {
     Line,
-    /// An arc of the circle about the axis point at height `center`.
-    Arc {
-        center: f64,
-    },
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+    Arc { center: f64 },
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -81,7 +68,6 @@ fn frame(position: [f64; 3], axis: [f64; 3], ref_direction: [f64; 3]) -> Frame {
     }
 }
 
-/// Records under construction.
 struct Records {
     brep: Brep,
     next_face: i64,
@@ -193,9 +179,6 @@ impl Records {
     }
 }
 
-/// The solid that a profile in `(ρ, z)` sweeps about the `axis`. The profile
-/// starts and ends on the axis, and `segments` has one entry per pair of
-/// adjacent points.
 pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) -> Brep {
     let mut records = Records::new();
     let mut vertices: BTreeMap<usize, usize> = BTreeMap::new();
@@ -224,7 +207,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
         let (a, b) = (index, index + 1);
         let ([rho_a, z_a], [rho_b, z_b]) = (points[a], points[b]);
         if z_a == z_b {
-            // A disc: a plane whose normal is the profile's outward normal.
             let normal = if rho_b > rho_a { [0.0, 0.0, -1.0] } else { Z };
             let mut uses = Vec::new();
             if let Some(circle) = circles.get(&a) {
@@ -261,7 +243,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
                         profile: None,
                     }
                 } else {
-                    // The cone opens towards its larger radius.
                     let (wide, narrow) = if rho_a > rho_b { (a, b) } else { (b, a) };
                     let [rho_wide, z_wide] = points[wide];
                     let direction = if z_wide > points[narrow][1] {
@@ -312,7 +293,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
             uses.push((*circle, false));
         }
         uses.push((seam, false));
-        // A loop through a pole starts at the use that leaves it.
         if rho_b == 0.0 {
             uses.rotate_right(1);
         }
@@ -321,7 +301,6 @@ pub(crate) fn revolved(points: &[[f64; 2]], segments: &[Segment], axis: Axis) ->
     records.finish(true, axis)
 }
 
-/// A complete sphere: one face with no boundary.
 pub(crate) fn sphere(radius: f64) -> Brep {
     let mut records = Records::new();
     records.face(
@@ -376,7 +355,6 @@ fn polyhedron(points: &[[f64; 3]], faces: &[(Vec<usize>, [f64; 3])], closed: boo
     records.finish(closed, Axis::Z)
 }
 
-/// An axis-aligned cube of edge `size` centered on the origin.
 pub(crate) fn cube(size: f64) -> Brep {
     let half = size / 2.0;
     let corner =
@@ -393,9 +371,6 @@ pub(crate) fn cube(size: f64) -> Brep {
     polyhedron(&points, &faces, true)
 }
 
-/// A rectangle of `width` and `length` centered on the origin, normal to
-/// `axis`: the width runs along `x`, or `z` when the axis is `x`, and the
-/// length along `y`, or `z` when the axis is `y`.
 pub(crate) fn plane(width: f64, length: f64, axis: Axis) -> Brep {
     let (normal, along_width) = match axis {
         Axis::X => (X, Z),
@@ -409,6 +384,3 @@ pub(crate) fn plane(width: f64, length: f64, axis: Axis) -> Brep {
     let points = [at(-1.0, -1.0), at(1.0, -1.0), at(1.0, 1.0), at(-1.0, 1.0)];
     polyhedron(&points, &[(vec![0, 1, 2, 3], normal)], false)
 }
-
-#[cfg(test)]
-mod tests;

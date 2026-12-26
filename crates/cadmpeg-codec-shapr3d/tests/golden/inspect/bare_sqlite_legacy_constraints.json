@@ -1,0 +1,33 @@
+{
+  "container_kind": "flat",
+  "entries": [
+    {
+      "attributes": {},
+      "kind": "none",
+      "name": "workspace",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 81920
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "sqlite_page_count": "20",
+          "sqlite_page_size": "4096"
+        },
+        "dialect": "shapr3d:workspace"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

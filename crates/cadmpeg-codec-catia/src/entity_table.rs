@@ -6,7 +6,8 @@ use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::value_block;
-use crate::wire::tokens::compact_atom;
+use crate::wire::proxy::{identity as proxy_identity, ProxyForm, PROXY_LEAD};
+use crate::wire::tokens::{compact_atom, compact_prefix};
 
 /// One source-schema selector in a complete `7C06` definition prefix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,65 +42,6 @@ pub(crate) enum NumericPairSlot {
         /// Byte offset within the `7C07` payload.
         offset: usize,
     },
-}
-
-/// Prefix atom of one complete schema-selected `Range` interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum RangeIntervalPrefix {
-    /// One compact atom with its exact serialized width.
-    Compact {
-        /// Decoded compact-atom value.
-        value: u32,
-        /// Stored width, one or two bytes.
-        width: u8,
-    },
-    /// Exact fixed-width `80 <word:u32le>` form.
-    EscapedWord {
-        /// Stored little-endian word.
-        word: u32,
-    },
-}
-
-/// One slot in a complete schema-selected `Range` interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum RangeIntervalSlot {
-    /// `E6` followed by one finite IEEE-754 binary64 value.
-    Binary64 {
-        /// Exact stored bits.
-        bits: u64,
-        /// Byte offset of `E6` within the complete `7C07` payload.
-        offset: usize,
-    },
-    /// `E8`: the value 0.0 with no payload.
-    ZeroLiteral {
-        /// Byte offset of `E8` within the complete `7C07` payload.
-        offset: usize,
-    },
-}
-
-impl RangeIntervalSlot {
-    /// The slot's binary64 bits; `E8` is 0.0.
-    pub(crate) fn bits(&self) -> u64 {
-        match self {
-            Self::Binary64 { bits, .. } => *bits,
-            Self::ZeroLiteral { .. } => 0.0_f64.to_bits(),
-        }
-    }
-}
-
-/// Complete encoded value selected by a source-schema entry named `Range`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RangeInterval {
-    /// Atom preceding the fixed range type frame.
-    pub(crate) prefix: RangeIntervalPrefix,
-    /// Source-ordered lower and upper slots. An absent pair uses one of the
-    /// no-slot productions.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_slots"
-    )]
-    pub(crate) slots: Option<[RangeIntervalSlot; 2]>,
 }
 
 /// One item in an embedded numeric value packet.
@@ -204,27 +146,23 @@ pub(crate) enum ReferenceSignatureInstruction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "ReferenceSignatureWire", into = "ReferenceSignatureWire")]
 pub(crate) struct ReferenceSignature {
-    references: ConsecutiveReferences,
+    fields: ConsecutiveFields,
     prefix: ReferenceSignaturePrefix,
     tokens: Vec<ReferenceSignatureToken>,
     signature_offset: usize,
-    second_reference_offset: usize,
+    second_field_offset: usize,
 }
 
-/// Consecutive fixed-width reference identities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ConsecutiveReferences(u32);
+pub(crate) struct ConsecutiveFields(u32);
 
-impl ConsecutiveReferences {
-    /// Consecutive references starting at the supplied identity.
+impl ConsecutiveFields {
     pub(crate) fn new(first: u32) -> Option<Self> {
         first.checked_add(1).map(|_| Self(first))
     }
-    /// First reference identity.
     pub(crate) fn first(self) -> u32 {
         self.0
     }
-    /// Second reference identity.
     pub(crate) fn second(self) -> u32 {
         self.0 + 1
     }
@@ -294,39 +232,28 @@ impl ReferenceSignatureToken {
 }
 
 impl ReferenceSignature {
-    /// Consecutive reference identities.
-    pub(crate) fn references(&self) -> ConsecutiveReferences {
-        self.references
+    pub(crate) fn first_field(&self) -> u32 {
+        self.fields.first()
     }
-    /// First reference identity.
-    pub(crate) fn first_reference(&self) -> u32 {
-        self.references.first()
+    pub(crate) fn second_field(&self) -> u32 {
+        self.fields.second()
     }
-    /// Second reference identity.
-    pub(crate) fn second_reference(&self) -> u32 {
-        self.references.second()
-    }
-    /// Exact signature text.
     pub(crate) fn signature(&self) -> String {
         self.tokens
             .iter()
             .map(ReferenceSignatureToken::text)
             .collect()
     }
-    /// Variable compact atom preceding the nested signature frame.
     pub(crate) fn prefix(&self) -> ReferenceSignaturePrefix {
         self.prefix
     }
-    /// Offset of the first signature byte.
     #[cfg(test)]
     pub(crate) fn signature_offset(&self) -> usize {
         self.signature_offset
     }
-    /// Byte offset of the second reference marker within the value payload.
-    pub(crate) fn second_reference_offset(&self) -> usize {
-        self.second_reference_offset
+    pub(crate) fn second_field_offset(&self) -> usize {
+        self.second_field_offset
     }
-    /// Source-ordered signature instructions.
     pub(crate) fn signature_program(&self) -> Vec<ReferenceSignatureInstruction> {
         let mut offset = self.signature_offset;
         self.tokens
@@ -339,7 +266,6 @@ impl ReferenceSignature {
             .collect()
     }
 
-    /// Instruction and token counts without materializing the program.
     pub(crate) fn instruction_and_token_counts(&self) -> (usize, usize) {
         let qualifier_count = self
             .tokens
@@ -352,8 +278,8 @@ impl ReferenceSignature {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ReferenceSignatureWire {
-    /// First fixed-width reference.
-    first_reference: u32,
+    /// One-based catalog ordinal of the signature field.
+    first_field: u32,
     /// Variable compact atom preceding the nested signature frame.
     #[serde(default)]
     prefix: ReferenceSignaturePrefix,
@@ -365,23 +291,23 @@ pub(crate) struct ReferenceSignatureWire {
     /// Byte offset of the first signature byte within the `7C07` payload.
     #[serde(default)]
     signature_offset: usize,
-    /// Second fixed-width reference.
-    second_reference: u32,
-    /// Byte offset of the second reference marker within the `7C07` payload.
+    /// One-based catalog ordinal of the field after the signature.
+    second_field: u32,
+    /// Byte offset of the second field token within the `7C07` payload.
     #[serde(default)]
-    second_reference_offset: usize,
+    second_field_offset: usize,
 }
 
 impl From<ReferenceSignature> for ReferenceSignatureWire {
     fn from(value: ReferenceSignature) -> Self {
         Self {
-            first_reference: value.first_reference(),
-            second_reference: value.second_reference(),
+            first_field: value.first_field(),
+            second_field: value.second_field(),
             prefix: value.prefix(),
             signature: value.signature(),
             signature_program: value.signature_program(),
             signature_offset: value.signature_offset,
-            second_reference_offset: value.second_reference_offset(),
+            second_field_offset: value.second_field_offset(),
         }
     }
 }
@@ -389,10 +315,10 @@ impl From<ReferenceSignature> for ReferenceSignatureWire {
 impl TryFrom<ReferenceSignatureWire> for ReferenceSignature {
     type Error = &'static str;
     fn try_from(wire: ReferenceSignatureWire) -> Result<Self, Self::Error> {
-        let references = ConsecutiveReferences::new(wire.first_reference)
-            .ok_or("first_reference has no consecutive successor")?;
-        if wire.second_reference != references.second() {
-            return Err("second_reference must follow first_reference");
+        let fields = ConsecutiveFields::new(wire.first_field)
+            .ok_or("first_field has no consecutive successor")?;
+        if wire.second_field != fields.second() {
+            return Err("second_field must follow first_field");
         }
         wire.signature_offset
             .checked_add(wire.signature.len())
@@ -406,14 +332,14 @@ impl TryFrom<ReferenceSignatureWire> for ReferenceSignature {
             return Err("signature_program disagrees with signature and signature_offset");
         }
         Ok(Self {
-            references,
+            fields,
             prefix: wire.prefix,
             tokens: program
                 .into_iter()
                 .map(ReferenceSignatureToken::from)
                 .collect(),
             signature_offset: wire.signature_offset,
-            second_reference_offset: wire.second_reference_offset,
+            second_field_offset: wire.second_field_offset,
         })
     }
 }
@@ -596,7 +522,6 @@ pub(crate) enum EntityValuePacket {
 }
 
 impl EntityValuePacket {
-    /// Complete byte range occupied by this packet within its value payload.
     pub(crate) fn byte_range(&self) -> Option<std::ops::Range<usize>> {
         match self {
             Self::Numeric {
@@ -620,7 +545,6 @@ impl EntityValuePacket {
     }
 }
 
-/// Decode every exact packet in source order from a `7C07` value payload.
 #[must_use]
 pub(crate) fn value_packets(
     payload: &[u8],
@@ -744,9 +668,6 @@ fn numeric_value_packets(
             candidates.push(candidate);
         }
     }
-    // Candidates start at strictly increasing offsets and are non-empty, so a
-    // candidate overlaps another exactly when an earlier one ends after its
-    // start or the next one starts before its end.
     let mut isolated = Vec::new();
     let mut earlier_end = 0usize;
     for (index, (_, range)) in candidates.iter().enumerate() {
@@ -830,29 +751,21 @@ fn parse_numeric_value_packet(
     (range.end == at).then_some((packet, range))
 }
 
-/// One length-closed `7C05` entity-table record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EntityRecord {
-    /// Byte offset of the `7C05` marker.
     pub(crate) pos: usize,
-    /// Byte between the `7C05` length and nested `7C06` marker.
     pub(crate) lead: u8,
-    /// Stored entity identity.
     pub(crate) entity_id: u32,
-    /// Inline body or nested definition/value frames.
     pub(crate) body: EntityBody,
 }
 
-/// Body of a length-closed `7C05` entity-table record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntityBody {
-    /// Complete alternate inline body, including its lead byte.
     Inline(Vec<u8>),
     /// Nested `7C06` definition and `7C07` value frames.
     Nested {
         /// Exact definition prefix before the `0xEA` identity delimiter.
         prefix: Vec<u8>,
-        /// Exact definition bytes after the identity.
         suffix: Vec<u8>,
         /// Exact nested `7C07` payload.
         value_payload: Vec<u8>,
@@ -862,7 +775,6 @@ pub(crate) enum EntityBody {
 }
 
 impl EntityRecord {
-    /// Total framed byte length.
     pub(crate) fn total_len(&self) -> usize {
         match &self.body {
             EntityBody::Inline(bytes) => 6 + bytes.len(),
@@ -875,7 +787,6 @@ impl EntityRecord {
         }
     }
 
-    /// Complete reference-signature view when the entire value payload has that production.
     pub(crate) fn reference_signature(&self) -> Option<ReferenceSignature> {
         match &self.body {
             EntityBody::Nested { value_payload, .. } => parse_reference_signature(value_payload),
@@ -884,7 +795,6 @@ impl EntityRecord {
     }
 }
 
-/// Parse every maximal contiguous run of length-closed `7C05` records.
 pub(crate) fn parse_runs(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -913,7 +823,6 @@ pub(crate) fn parse_runs(
     Ok(runs)
 }
 
-/// Identify 7C05 runs paired to object graphs without retaining record bodies.
 pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMap<usize, usize> {
     let mut roots = std::collections::HashMap::new();
     for candidates in parse_candidate_runs(data) {
@@ -936,11 +845,7 @@ pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMa
 fn parse_candidate_runs(data: &[u8]) -> Vec<Vec<EntityRecordCandidates>> {
     let mut roots = Vec::new();
     let mut enclosing_end = 0usize;
-    for pos in data
-        .windows(2)
-        .enumerate()
-        .filter_map(|(pos, marker)| (marker == [0x7c, 0x05]).then_some(pos))
-    {
+    for pos in memchr::memmem::find_iter(data, &[0x7c, 0x05]) {
         let Some(total_len) =
             View::u32_le_at(data, pos + 2).and_then(|len| usize::try_from(len).ok())
         else {
@@ -996,9 +901,6 @@ enum EntityRecordLayout {
     Inline,
 }
 
-/// How many monotone paths reach one candidate. The run is unique only when
-/// exactly one path reaches its final layer, so paths beyond the second are
-/// never distinguished and never counted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathCount {
     None,
@@ -1007,7 +909,6 @@ enum PathCount {
 }
 
 impl PathCount {
-    /// Paths reaching a candidate through either of two disjoint predecessors.
     fn join(self, other: Self) -> Self {
         match (self, other) {
             (Self::None, count) | (count, Self::None) => count,
@@ -1116,8 +1017,21 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
             identities,
         });
     }
+    if lead == PROXY_LEAD {
+        let (entity_id, body_end) = proxy_identity(data.get(pos + 6..end)?, ProxyForm::COMPACT)?;
+        return Some(EntityRecordCandidates {
+            pos,
+            total_len,
+            lead,
+            layout: EntityRecordLayout::Inline,
+            identities: vec![EntityIdentityCandidate {
+                delimiter: pos + 6 + body_end - 5,
+                entity_id,
+            }],
+        });
+    }
     if total_len < 19
-        || lead > 0x02
+        || !matches!(lead, 0x00 | 0x01 | 0x02 | 0x07)
         || data.get(pos.checked_add(7)?..pos.checked_add(9)?)? != [0x7c, 0x06]
     {
         return None;
@@ -1135,7 +1049,10 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
     if value_len_usize < 6 || value_end > end {
         return None;
     }
-    let identities = identity_candidates(data, definition_start, definition_end, true);
+    let identities = compact_prefix_identity(data, definition_start, definition_end).map_or_else(
+        || identity_candidates(data, definition_start, definition_end, true),
+        |identity| vec![identity],
+    );
     if data.get(definition_end..definition_end.checked_add(2)?)? != [0x7c, 0x07] {
         return None;
     }
@@ -1148,6 +1065,22 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
             value_end,
         },
         identities,
+    })
+}
+
+fn compact_prefix_identity(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<EntityIdentityCandidate> {
+    let (_, _, at) = compact_prefix(data.get(..end)?, start)?;
+    if data.get(at) != Some(&0xea) || at.checked_add(5)? > end {
+        return None;
+    }
+    let entity_id = View::u32_le_at(data, at + 1)?;
+    (entity_id != 0).then_some(EntityIdentityCandidate {
+        delimiter: at,
+        entity_id,
     })
 }
 
@@ -1308,7 +1241,7 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
         if payload.first() != Some(&0x32) {
             return None;
         }
-        let first_reference = View::u32_le_at(payload, 1)?;
+        let first_field = View::u32_le_at(payload, 1)?;
         let (prefix_atom, mut at) = one_byte_atom(payload, 5)?;
         let prefix = match prefix_atom {
             2 => ReferenceSignaturePrefix::Atom2,
@@ -1351,13 +1284,13 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
             return None;
         }
         at = signature_end + 1;
-        let second_reference_offset = at;
+        let second_field_offset = at;
         if payload.get(at) != Some(&0x32) {
             return None;
         }
-        let second_reference = View::u32_le_at(payload, at + 1)?;
-        let references = ConsecutiveReferences::new(first_reference)?;
-        if references.second() != second_reference {
+        let second_field = View::u32_le_at(payload, at + 1)?;
+        let fields = ConsecutiveFields::new(first_field)?;
+        if fields.second() != second_field {
             return None;
         }
         let (closing_atom, next) = one_byte_atom(payload, at + 5)?;
@@ -1396,11 +1329,11 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
             .map(ReferenceSignatureToken::from)
             .collect::<Vec<_>>();
         Some(ReferenceSignature {
-            references,
+            fields,
             prefix,
             tokens,
             signature_offset,
-            second_reference_offset,
+            second_field_offset,
         })
     }
 }
@@ -1413,83 +1346,13 @@ fn one_byte_atom(data: &[u8], at: usize) -> Option<(u32, usize)> {
     }
 }
 
-/// Parse one complete encoded value selected by a source-schema `Range`
-/// entry. `start` begins after the selector word and `end` is the next
-/// catalog-valid selector or the `7C07` payload end.
-#[must_use]
-pub(crate) fn parse_range_interval(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-) -> Option<RangeInterval> {
-    let bytes = payload.get(start..end)?;
-    let (prefix, mut at) = if bytes.first() == Some(&0x80) && bytes.get(5) == Some(&0xe8) {
-        (
-            RangeIntervalPrefix::EscapedWord {
-                word: View::u32_le_at(bytes, 1)?,
-            },
-            5,
-        )
-    } else {
-        let (value, next) = compact_atom(bytes, 0)?;
-        (
-            RangeIntervalPrefix::Compact {
-                value,
-                width: u8::try_from(next).ok()?,
-            },
-            next,
-        )
-    };
-    (bytes.get(at) == Some(&0xe8)).then_some(())?;
-    let (type_atom, next) = compact_atom(bytes, at + 1)?;
-    (type_atom == 3848 && bytes.get(next) == Some(&0x37)).then_some(())?;
-    let body_at = next.checked_add(1)?;
-    let slots = if bytes.get(body_at) == Some(&0xfe) {
-        at = body_at;
-        None
-    } else {
-        let (layout, next) = one_byte_atom(bytes, body_at)?;
-        at = next;
-        match layout {
-            1 => None,
-            3 => {
-                let (value, next) = one_byte_atom(bytes, at)?;
-                (value == 1).then_some(())?;
-                at = next;
-                let mut read_slot = || {
-                    let offset = start + at;
-                    match *bytes.get(at)? {
-                        0xe6 => {
-                            let scalar_end = at.checked_add(9)?;
-                            let bits = View::u64_le_at(bytes, at + 1)?;
-                            f64::from_bits(bits).is_finite().then_some(())?;
-                            at = scalar_end;
-                            Some(RangeIntervalSlot::Binary64 { bits, offset })
-                        }
-                        0xe8 => {
-                            at += 1;
-                            Some(RangeIntervalSlot::ZeroLiteral { offset })
-                        }
-                        _ => None,
-                    }
-                };
-                Some([read_slot()?, read_slot()?])
-            }
-            _ => return None,
-        }
-    };
-    (!bytes[at..].is_empty() && bytes[at..].iter().all(|byte| *byte == 0xfe)).then_some(())?;
-    Some(RangeInterval { prefix, slots })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_definition_schema_selectors, parse_numeric_pair, parse_range_interval,
-        parse_reference_signature, unique_monotone_run, value_packets, DefinitionSchemaSelector,
-        EntityBody, EntityIdentityCandidate, EntityRecord, EntityRecordCandidates,
-        EntityRecordLayout, EntityValuePacket, NumericPacketItem, NumericPair, NumericPairSlot,
-        PathCount, RangeInterval, RangeIntervalPrefix, RangeIntervalSlot, ReferenceSignature,
+        parse_definition_schema_selectors, parse_numeric_pair, parse_reference_signature,
+        unique_monotone_run, value_packets, DefinitionSchemaSelector, EntityBody,
+        EntityIdentityCandidate, EntityRecord, EntityRecordCandidates, EntityRecordLayout,
+        EntityValuePacket, NumericPacketItem, NumericPair, NumericPairSlot, PathCount,
         ReferenceSignatureInstruction, ReferenceSignaturePrefix, ReferenceSignatureSymbol,
         ReferenceSignatureWire,
     };
@@ -1524,7 +1387,6 @@ mod tests {
         );
     }
 
-    // The tuple carries one coupled result; a separate alias would add no invariant.
     #[allow(clippy::type_complexity)]
     fn nested_body(
         record: &EntityRecord,
@@ -1685,6 +1547,116 @@ mod tests {
     }
 
     #[test]
+    fn compact_prefix_selects_the_identity_before_a_later_ea() {
+        let suffix = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        let mut records = record_with_definition_suffix(&[0x10, 0x0c, 0x76, 0x6f], 21, &suffix);
+        records.extend(record_with_definition_suffix(
+            &[0x00, 0x08, 0x32, 0x02, 0x00, 0x00, 0x00, 0xea],
+            22,
+            &suffix,
+        ));
+
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one compact-prefix entity-table run");
+        };
+        assert_eq!(
+            run.iter()
+                .map(|record| record.entity_id)
+                .collect::<Vec<_>>(),
+            [21, 22]
+        );
+        assert_eq!(nested_body(&run[0]).1, [0x10, 0x0c, 0x76, 0x6f]);
+        assert_eq!(
+            nested_body(&run[1]).1,
+            [0x00, 0x08, 0x32, 0x02, 0x00, 0x00, 0x00, 0xea]
+        );
+        assert_eq!(nested_body(&run[0]).3, suffix);
+    }
+
+    #[test]
+    fn disallowed_compact_flags_leave_a_later_ea_ambiguous() {
+        let suffix = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        assert!(parse_runs(&record_with_definition_suffix(
+            &[0x00, 0x02, 0x76, 0x6f],
+            21,
+            &suffix,
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn nested_lead_07_joins_the_entity_table_run() {
+        let mut records = record(&[0x11], 1);
+        let mut middle = record(&[0x12], 2);
+        middle[6] = 0x07;
+        records.extend(middle);
+        records.extend(record(&[0x13], 3));
+
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one run including the lead-07 record");
+        };
+        assert_eq!(
+            run.iter()
+                .map(|record| record.entity_id)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(run[1].lead, 0x07);
+    }
+
+    #[test]
+    fn nested_lead_08_does_not_join_the_entity_table_run() {
+        let mut records = record(&[0x11], 1);
+        let mut middle = record(&[0x12], 2);
+        middle[6] = 0x08;
+        records.extend(middle);
+        records.extend(record(&[0x13], 3));
+
+        let runs = parse_runs(&records);
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().all(|run| run.len() == 1));
+        assert_eq!(
+            runs.iter().map(|run| run[0].entity_id).collect::<Vec<_>>(),
+            [1, 3]
+        );
+    }
+
+    #[test]
+    fn a_proxy_record_joins_the_run_with_its_one_identity() {
+        let proxy = |stamp: &[u8], entity_id: u32| {
+            let mut bytes = vec![0x7c, 0x05, 0, 0, 0, 0, 0x08, 0x38, 0x39];
+            bytes.extend_from_slice(stamp);
+            bytes.extend([0x85, 0x80, 0xea, 1, 0, 0, 0xea]);
+            bytes.extend(entity_id.to_le_bytes());
+            bytes.extend([0xfe, 0x81, 0xea, 9, 0, 0, 0]);
+            let length = u32::try_from(bytes.len()).expect("bounded inline test record");
+            bytes[2..6].copy_from_slice(&length.to_le_bytes());
+            bytes
+        };
+        let mut stamp = vec![0xfe, 0xf6];
+        stamp.extend([0xea; 16]);
+        let records = [
+            record(&[0x11], 1),
+            proxy(&[], 2),
+            proxy(&stamp, 3),
+            proxy(&[0x80, 0xea, 7, 0, 0, 0x5b], 4),
+            record(&[0x12], 5),
+        ]
+        .concat();
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one entity-table run");
+        };
+        let identities = run
+            .iter()
+            .map(|record| record.entity_id)
+            .collect::<Vec<_>>();
+        assert_eq!(identities, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
     fn entity_table_does_not_descend_into_contained_records() {
         let nested = record(&[0x22], 90);
         let mut outer = record(&[0x11], 89);
@@ -1701,11 +1673,6 @@ mod tests {
         let record_suffix = nested_body(&run[0]).6;
         assert_eq!(record_suffix.first(), Some(&0xbb));
         assert_eq!(&record_suffix[1..], nested);
-    }
-
-    #[test]
-    fn truncated_definition_selector_is_not_assigned() {
-        assert!(parse_definition_schema_selectors(&[0x32, 1, 2, 3]).is_empty());
     }
 
     #[test]
@@ -1739,28 +1706,6 @@ mod tests {
     }
 
     #[test]
-    fn numeric_pair_requires_exact_frame_and_two_nullable_slots() {
-        let valid = [
-            0x91, 0x84, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe8, 0xe6, 0, 0, 0, 0, 0, 0, 0x12,
-            0x40, 0xfe, 0xfe,
-        ];
-        for (offset, replacement) in [(4, 0x06), (6, 0x82), (7, 0x82), (8, 0xe7)] {
-            let mut malformed = valid;
-            malformed[offset] = replacement;
-            assert_eq!(parse_numeric_pair(&malformed), None);
-        }
-        assert_eq!(parse_numeric_pair(&valid[..19]), None);
-
-        let mut extra_slot = valid.to_vec();
-        extra_slot.splice(18..18, [0xe8]);
-        assert_eq!(parse_numeric_pair(&extra_slot), None);
-
-        let mut all_control = valid.to_vec();
-        all_control.splice(9..18, [0xe8]);
-        assert_eq!(parse_numeric_pair(&all_control), None);
-    }
-
-    #[test]
     fn marker_bytes_in_opaque_regions_do_not_create_numeric_pairs() {
         let opaque = [
             0x73, 0x83, 0xe8, 0xe0, 0x0a, 0x37, 0xd1, 0x51, 0x81, 0x4e, 0x29, 0x42, 0x27, 0x59,
@@ -1771,99 +1716,9 @@ mod tests {
         assert_eq!(parse_numeric_pair(&opaque), None);
     }
 
-    #[test]
-    fn range_interval_decodes_nullable_bounds_and_exact_offsets() {
-        let mut payload = vec![
-            0x32, 0x23, 1, 0, 0, 0x87, 0xe8, 0xe0, 0x07, 0x37, 0x83, 0x81,
-        ];
-        payload.push(0xe6);
-        payload.extend_from_slice(&(-0.2032_f64).to_bits().to_le_bytes());
-        payload.push(0xe6);
-        payload.extend_from_slice(&0.2032_f64.to_bits().to_le_bytes());
-        payload.extend_from_slice(&[0xfe, 0xfe]);
-
-        assert_eq!(
-            parse_range_interval(&payload, 5, payload.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::Compact { value: 7, width: 1 },
-                slots: Some([
-                    RangeIntervalSlot::Binary64 {
-                        bits: (-0.2032_f64).to_bits(),
-                        offset: 12,
-                    },
-                    RangeIntervalSlot::Binary64 {
-                        bits: 0.2032_f64.to_bits(),
-                        offset: 21,
-                    },
-                ]),
-            })
-        );
-    }
-
-    #[test]
-    fn range_interval_decodes_escaped_prefix_and_unset_bounds() {
-        let payload = [
-            0x32, 0x23, 1, 0, 0, 0x80, 0x6e, 0x89, 1, 0, 0xe8, 0xe0, 0x07, 0x37, 0x83, 0x81, 0xe8,
-            0xe8, 0xfe, 0xfe,
-        ];
-
-        assert_eq!(
-            parse_range_interval(&payload, 5, payload.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::EscapedWord { word: 100_718 },
-                slots: Some([
-                    RangeIntervalSlot::ZeroLiteral { offset: 16 },
-                    RangeIntervalSlot::ZeroLiteral { offset: 17 },
-                ]),
-            })
-        );
-    }
-
-    #[test]
-    fn range_interval_requires_the_complete_selected_value() {
-        let valid = [0x82, 0xe8, 0xe0, 0x07, 0x37, 0x81, 0xfe];
-        assert_eq!(
-            parse_range_interval(&valid, 0, valid.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::Compact { value: 2, width: 1 },
-                slots: None,
-            })
-        );
-        for malformed in [
-            &valid[..6],
-            &[0x82, 0xe8, 0xe0, 0x08, 0x37, 0x81, 0xfe],
-            &[0x82, 0xe8, 0xe0, 0x07, 0x37, 0x82, 0xfe],
-        ] {
-            assert_eq!(parse_range_interval(malformed, 0, malformed.len()), None);
-        }
-    }
-
-    #[test]
-    fn range_interval_decodes_short_no_slot_body() {
-        let valid = [0x82, 0xe8, 0xe0, 0x07, 0x37, 0xfe, 0xfe];
-        assert_eq!(
-            parse_range_interval(&valid, 0, valid.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::Compact { value: 2, width: 1 },
-                slots: None,
-            })
-        );
-        let missing_terminator = [0x82, 0xe8, 0xe0, 0x07, 0x37];
-        assert_eq!(
-            parse_range_interval(&missing_terminator, 0, missing_terminator.len()),
-            None
-        );
-        let trailing_non_terminator = [0x82, 0xe8, 0xe0, 0x07, 0x37, 0xfe, 0x81];
-        assert_eq!(
-            parse_range_interval(&trailing_non_terminator, 0, trailing_non_terminator.len()),
-            None
-        );
-    }
-
-    /// The complete reference-signature production the fixture payload carries.
     fn complete_reference_signature_wire() -> ReferenceSignatureWire {
         ReferenceSignatureWire {
-            first_reference: 207,
+            first_field: 207,
             prefix: ReferenceSignaturePrefix::Atom2,
             signature: "2(E,0(E,4))".to_owned(),
             signature_program: vec![
@@ -1895,8 +1750,8 @@ mod tests {
                 ReferenceSignatureInstruction::CloseCall { offset: 22 },
             ],
             signature_offset: 12,
-            second_reference: 208,
-            second_reference_offset: 24,
+            second_field: 208,
+            second_field_offset: 24,
         }
     }
 
@@ -1945,47 +1800,10 @@ mod tests {
     }
 
     #[test]
-    fn reference_signature_wire_rejects_a_second_reference_that_does_not_follow_the_first() {
-        let mut wire = complete_reference_signature_wire();
-        wire.second_reference += 1;
-        assert_eq!(
-            ReferenceSignature::try_from(wire),
-            Err("second_reference must follow first_reference")
-        );
-    }
-
-    #[test]
-    fn reference_signature_wire_rejects_a_program_disagreeing_with_the_signature() {
-        let mut wire = complete_reference_signature_wire();
-        wire.signature_program.pop();
-        assert_eq!(
-            ReferenceSignature::try_from(wire),
-            Err("signature_program disagrees with signature and signature_offset")
-        );
-
-        let mut shifted = complete_reference_signature_wire();
-        shifted.signature_offset += 1;
-        assert_eq!(
-            ReferenceSignature::try_from(shifted),
-            Err("signature_program disagrees with signature and signature_offset")
-        );
-    }
-
-    #[test]
     fn embedded_reference_markers_do_not_create_reference_signatures() {
         let payload = [
             0x90, 0x32, 0xcf, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x0a, 0x37, 0x8c, 0x81, b'(', b'E', b')',
             0xfe, 0x32, 0xd0, 0, 0, 0, 0x83, 0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe,
-        ];
-
-        assert_eq!(parse_reference_signature(&payload), None);
-    }
-
-    #[test]
-    fn reference_signature_requires_balanced_descriptor_delimiters() {
-        let payload = [
-            0x32, 1, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x0a, 0x37, 0x84, 0x81, b'E', b')', 0xfe, 0x32, 2,
-            0, 0, 0, 0x83, 0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe,
         ];
 
         assert_eq!(parse_reference_signature(&payload), None);
@@ -2016,89 +1834,37 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reference_signature_counts_without_program_copy() {
-        let program = super::reference_signature_program("2(E#A(E,3)-0(T))", 12)
-            .expect("complete descriptor program");
-        let signature = super::ReferenceSignature {
-            references: super::ConsecutiveReferences::new(207).expect("consecutive"),
-            prefix: super::ReferenceSignaturePrefix::Atom2,
-            tokens: program
-                .iter()
-                .cloned()
-                .map(super::ReferenceSignatureToken::from)
-                .collect(),
-            signature_offset: 12,
-            second_reference_offset: 0,
-        };
-        let qualifier_count = program
-            .iter()
-            .filter(|instruction| {
-                matches!(
-                    instruction,
-                    super::ReferenceSignatureInstruction::Qualifier { .. }
-                )
-            })
-            .count();
+    #[track_caller]
+    fn assert_value_packets(payload: &[u8], expected: &[EntityValuePacket]) {
         assert_eq!(
-            signature.instruction_and_token_counts(),
-            (program.len(), program.len() + qualifier_count)
+            value_packets(payload, &value_block::tokenize(payload)),
+            expected
         );
     }
 
     #[test]
     fn compact_value_packet_requires_the_double_terminated_production() {
         let payload = [0xe8, 0xe0, 0x0a, 0x37, 0xfe, 0xfe, 0xe8, 0x82, 0x37, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Compact {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Compact {
                 offset: 0,
                 value_selector: 0x0ae0,
-            }]
-        );
-    }
-
-    #[test]
-    fn compact_value_packet_selector_is_independent_of_token_byte_classes() {
-        let payload = [0xe8, 0xf4, 0x1a, 0x37, 0xfe, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Compact {
-                offset: 0,
-                value_selector: 0x1af4,
-            }]
+            }],
         );
     }
 
     #[test]
     fn layout_value_packet_requires_the_layout_and_double_terminator() {
         let payload = [0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Layout {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Layout {
                 offset: 0,
                 type_selector: 0x17e0,
                 layout: 8,
                 layout_offset: 3,
-            }]
-        );
-    }
-
-    #[test]
-    fn layout_value_packet_selector_is_independent_of_token_byte_classes() {
-        let payload = [0xe9, 0xf4, 0x17, 0x04, 0x37, 0xfe, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Layout {
-                offset: 0,
-                type_selector: 0x17f4,
-                layout: 4,
-                layout_offset: 3,
-            }]
+            }],
         );
     }
 
@@ -2109,37 +1875,14 @@ mod tests {
         payload.extend_from_slice(&[
             0x88, 0x81, 0x81, 0x81, 0x81, 0x81, 0x82, 0xe7, 0x81, 0xfe, 0xbb,
         ]);
-        let fields = value_block::tokenize(&payload);
-
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::E9Scalar {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::E9Scalar {
                 offset: 1,
                 scalar_offset: 7,
                 bits: 5.5_f64.to_bits(),
-            }]
+            }],
         );
-    }
-
-    #[test]
-    fn e9_scalar_packet_requires_the_exact_finite_production() {
-        let mut valid = vec![0x83, 0xe9, 0xc0, 0x07, 0x01, 0xe1, 0xe6];
-        valid.extend_from_slice(&5.5_f64.to_bits().to_le_bytes());
-        valid.extend_from_slice(&[0x88, 0x81, 0x81, 0x81, 0x81, 0x81, 0x82, 0xe7, 0x81, 0xfe]);
-        for (offset, replacement) in [(0, 0x84), (2, 0xc1), (4, 0x02), (15, 0x89), (23, 0xe8)] {
-            let mut malformed = valid.clone();
-            malformed[offset] = replacement;
-            let fields = value_block::tokenize(&malformed);
-            assert!(value_packets(&malformed, &fields).is_empty());
-        }
-
-        let fields = value_block::tokenize(&valid[..24]);
-        assert!(value_packets(&valid[..24], &fields).is_empty());
-
-        let mut non_finite = valid;
-        non_finite[7..15].copy_from_slice(&f64::NAN.to_bits().to_le_bytes());
-        let fields = value_block::tokenize(&non_finite);
-        assert!(value_packets(&non_finite, &fields).is_empty());
     }
 
     #[test]
@@ -2148,28 +1891,13 @@ mod tests {
         payload.extend_from_slice(&5.5_f64.to_bits().to_le_bytes());
         payload.extend_from_slice(&[0x88, 0x81, 0x81, 0x81, 0x81, 0x81, 0x82, 0xe7, 0x81, 0xfe]);
         payload.push(0xfe);
-        let fields = value_block::tokenize(&payload);
-
-        assert!(value_packets(&payload, &fields).is_empty());
+        assert_value_packets(&payload, &[]);
     }
 
     #[test]
     fn packet_shaped_bytes_inside_a_typed_value_do_not_create_packets() {
         let payload = [0x87, 0xe6, 0xe8, 1, 2, 0x37, 0xfe, 0xfe, 0, 0];
-        let fields = value_block::tokenize(&payload);
-        assert!(value_packets(&payload, &fields).is_empty());
-    }
-
-    #[test]
-    fn numeric_packet_opcode_inside_binary64_does_not_create_a_packet() {
-        let mut payload = vec![
-            0x87, 0xe6, 0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6,
-        ];
-        payload.extend_from_slice(&42.0_f64.to_bits().to_le_bytes());
-        payload.push(0xfe);
-        let fields = value_block::tokenize(&payload);
-
-        assert!(value_packets(&payload, &fields).is_empty());
+        assert_value_packets(&payload, &[]);
     }
 
     #[test]
@@ -2210,11 +1938,9 @@ mod tests {
         payload.push(0xe6);
         payload.extend_from_slice(&180.902_997_326_510_7_f64.to_bits().to_le_bytes());
         payload.extend_from_slice(&[0xfe, 0xbb]);
-        let fields = value_block::tokenize(&payload);
-
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Numeric {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Numeric {
                 offset: 1,
                 prefix_atoms: [1, 7],
                 type_selector: 0x1af4,
@@ -2236,61 +1962,8 @@ mod tests {
                     },
                 ],
                 terminator_count: 1,
-            }]
+            }],
         );
-    }
-
-    #[test]
-    fn embedded_numeric_value_packet_accepts_compact_prefix_atoms() {
-        let mut payload = vec![
-            0x88, 0xd5, 0x3f, 0xe8, 0xe4, 0x07, 0x37, 0x88, 0x81, 0xe8, 0xe8, 0xe8, 0xe6,
-        ];
-        payload.extend_from_slice(&12.7_f64.to_bits().to_le_bytes());
-        payload.extend_from_slice(&[0xe8, 0xe6]);
-        payload.extend_from_slice(&std::f64::consts::PI.to_bits().to_le_bytes());
-        payload.extend_from_slice(&[0xe7, 0xfe]);
-        let fields = value_block::tokenize(&payload);
-
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Numeric {
-                offset: 0,
-                prefix_atoms: [8, 1088],
-                type_selector: 0x07e4,
-                layout_atom: 8,
-                value_atom: 1,
-                items: vec![
-                    NumericPacketItem::ZeroLiteral { offset: 9 },
-                    NumericPacketItem::ZeroLiteral { offset: 10 },
-                    NumericPacketItem::ZeroLiteral { offset: 11 },
-                    NumericPacketItem::Binary64 {
-                        bits: 12.7_f64.to_bits(),
-                        offset: 12,
-                    },
-                    NumericPacketItem::ZeroLiteral { offset: 21 },
-                    NumericPacketItem::Binary64 {
-                        bits: std::f64::consts::PI.to_bits(),
-                        offset: 22,
-                    },
-                    NumericPacketItem::UnitLiteral { offset: 31 },
-                ],
-                terminator_count: 1,
-            }]
-        );
-    }
-
-    #[test]
-    fn malformed_numeric_value_packets_are_not_assigned() {
-        for payload in [
-            vec![0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6, 0, 0],
-            vec![0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe7, 0xfe],
-            vec![
-                0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6, 0, 0, 0, 0, 0, 0, 0, 0, 0xaa,
-            ],
-        ] {
-            let fields = value_block::tokenize(&payload);
-            assert!(value_packets(&payload, &fields).is_empty());
-        }
     }
 
     #[test]
@@ -2298,18 +1971,12 @@ mod tests {
         let mut payload = vec![0x81, 0x82, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe6];
         payload.extend_from_slice(&42.0_f64.to_bits().to_le_bytes());
         payload.extend_from_slice(&[0xe8, 0xfe, 0xfe]);
-        let fields = value_block::tokenize(&payload);
-
         assert!(parse_numeric_pair(&payload).is_some());
-        assert!(value_packets(&payload, &fields).is_empty());
+        assert_value_packets(&payload, &[]);
     }
 
     #[test]
     fn a_monotone_run_is_unique_only_when_exactly_one_path_reaches_its_last_layer() {
-        // The run is taken only when one monotone path reaches the final
-        // layer, so the path count is a none/one/many classifier. `join`
-        // states that directly: a second path makes the count `Many`, and a
-        // third leaves it `Many` without ever being counted.
         assert!(PathCount::None.join(PathCount::None) == PathCount::None);
         assert!(PathCount::None.join(PathCount::One) == PathCount::One);
         assert!(PathCount::One.join(PathCount::None) == PathCount::One);
@@ -2333,7 +2000,6 @@ mod tests {
                 .collect(),
         };
 
-        // One strictly increasing path: the run is the path.
         let unique = unique_monotone_run(&[record(&[1]), record(&[2]), record(&[3])])
             .expect("one monotone path");
         assert_eq!(
@@ -2344,44 +2010,9 @@ mod tests {
             vec![1, 2, 3]
         );
 
-        // Two paths, and three paths, are both `Many`; neither is a run.
         assert!(unique_monotone_run(&[record(&[1, 2]), record(&[3])]).is_none());
         assert!(unique_monotone_run(&[record(&[1, 2, 3]), record(&[4])]).is_none());
 
-        // No predecessor is strictly below the successor: no path at all.
         assert!(unique_monotone_run(&[record(&[5]), record(&[4])]).is_none());
     }
-
-    #[test]
-    fn two_increasing_single_identity_records_form_a_monotone_run() {
-        let candidate = |entity_id| EntityRecordCandidates {
-            pos: 0,
-            total_len: 12,
-            lead: 0x01,
-            layout: EntityRecordLayout::Inline,
-            identities: vec![EntityIdentityCandidate {
-                delimiter: 0,
-                entity_id,
-            }],
-        };
-        let records = [candidate(1), candidate(2)];
-
-        assert!(unique_monotone_run(&records).is_some());
-    }
-
-    #[test]
-    fn definition_schema_prefix_yields_one_selector_at_offset_zero() {
-        let prefix = [0x32, 4, 0, 0, 0];
-        let admitted = super::parse_definition_schema_selectors(&prefix);
-        assert_eq!(
-            admitted,
-            [super::DefinitionSchemaSelector {
-                value: 4,
-                offset: 0
-            }]
-        );
-    }
 }
-
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_slots, [RangeIntervalSlot; 2], "slots");

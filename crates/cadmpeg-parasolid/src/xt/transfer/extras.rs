@@ -3,63 +3,35 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::records::{node_type, PrimaryRead, PrimaryRecords};
+use crate::records::{node_type, PrimaryRecords};
 
-/// One SHELL record's wireframe-edge chain.
 pub(crate) struct PrimaryWireShell {
-    /// Shell identity.
     pub(crate) shell_xmt: u32,
-    /// Owning body identity.
     pub(crate) body_xmt: u32,
-    /// Owning region identity.
     pub(crate) region_xmt: Option<u32>,
-    /// Source offset of the shell record.
     pub(crate) pos: usize,
-    /// Wireframe edges in chain order, as persisted identifier and identity.
     pub(crate) edges: Vec<(u32, u32)>,
-    /// Free vertices in chain order, as stream-local identities.
     pub(crate) vertices: Vec<u32>,
 }
 
 /// One GROUP record and the owner identities of its member records.
 pub struct PrimaryGroup {
-    /// Group node identity.
     pub(crate) node_id: u32,
-    /// Group type byte.
     pub(crate) kind: u8,
-    /// Source offset of the group record.
     pub(crate) pos: usize,
-    /// Member owner identities.
     pub(crate) members: Vec<u32>,
 }
 
 /// The primary topology material one transmit stream states beyond the face graph.
 #[derive(Default)]
 pub struct PrimaryExtras {
-    /// BODY records whose body type is wire.
     pub(crate) wire_bodies: BTreeSet<u32>,
-    /// SHELL records with a wireframe-edge chain.
     pub(crate) wire_shells: Vec<PrimaryWireShell>,
-    /// FIN-carried local curve references: FIN identity and curve record.
     pub(crate) coedge_curves: Vec<(u32, u32)>,
-    /// `SP_CURVE` identities whose `b_curve` reference is null.
     pub(crate) unserialized_pcurves: BTreeSet<u32>,
     /// GROUP records with their member owner identities.
     pub groups: Vec<PrimaryGroup>,
-    /// Solid REGION records that head no shell, with their owning BODY.
     pub(crate) faceless_solid_regions: Vec<(u32, u32)>,
-}
-
-/// Reads the wire topology and group records one transmit stream states.
-///
-/// A stream whose schema names no established base states no named field, so
-/// its wire and group material stays unread.
-#[must_use]
-pub fn primary_extras(source: &[u8]) -> PrimaryExtras {
-    let Ok(PrimaryRead::Framed(primary)) = PrimaryRecords::read_source(source) else {
-        return PrimaryExtras::default();
-    };
-    extras_from_records(&primary)
 }
 
 /// Read wire topology and groups from a framed primary stream.
@@ -67,7 +39,7 @@ pub fn primary_extras(source: &[u8]) -> PrimaryExtras {
 pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
     let mut body_types = BTreeMap::<u32, u8>::new();
     let mut edges = BTreeMap::<u32, (u32, Option<u32>)>::new();
-    let mut vertex_next = BTreeMap::<u32, Option<u32>>::new();
+    let mut vertex_nodes = BTreeMap::<u32, (Option<u32>, Option<u32>)>::new();
     let mut coedge_curves = Vec::new();
     let mut unserialized_pcurves = BTreeSet::new();
     let mut shells = Vec::<(
@@ -93,7 +65,13 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
                 edges.insert(node.index(), (node_id, node.pointer("next")));
             }
             node_type::VERTEX => {
-                vertex_next.insert(node.index(), node.pointer("next"));
+                vertex_nodes.insert(
+                    node.index(),
+                    (
+                        node.pointer("owner").filter(|owner| *owner != 1),
+                        node.pointer("next"),
+                    ),
+                );
             }
             node_type::FIN => {
                 if let Some(curve) = node.pointer("curve").filter(|curve| *curve != 1) {
@@ -175,11 +153,22 @@ pub fn extras_from_records(primary: &PrimaryRecords<'_>) -> PrimaryExtras {
             if !vertex_visited.insert(xmt) {
                 break;
             }
-            if !vertex_next.contains_key(&xmt) {
+            let Some((_, next)) = vertex_nodes.get(&xmt) else {
                 break;
-            }
+            };
             vertices.push(xmt);
-            at = vertex_next.get(&xmt).copied().flatten();
+            at = *next;
+        }
+        if vertices
+            .first()
+            .and_then(|head| vertex_nodes.get(head))
+            .is_some_and(|(owner, _)| *owner == Some(shell_xmt))
+        {
+            vertices.retain(|vertex| {
+                vertex_nodes
+                    .get(vertex)
+                    .is_some_and(|(owner, _)| *owner == Some(shell_xmt))
+            });
         }
         if chain.is_empty() && vertices.is_empty() {
             continue;

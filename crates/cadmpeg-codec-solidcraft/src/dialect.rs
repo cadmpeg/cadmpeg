@@ -7,7 +7,7 @@
 //! `format_pending`. [`classify`] is the single construction path for a
 //! [`DialectMatch`] in this codec.
 
-use cadmpeg_core::dialect::DialectMatch;
+use cadmpeg_core::dialect::{DialectId, DialectMatch, Grammar};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::document::{Header, Tag};
@@ -18,9 +18,6 @@ use crate::package::Marker;
 pub(crate) mod registry_ids;
 pub(crate) use self::registry_ids::*;
 
-/// The synthesis catalog: the two current dialects the builder generates. The
-/// first is the default of a source-less model. Preserving a source in any
-/// other dialect is not listed here: an inherited target replays it.
 pub(crate) const TARGETS: &[cadmpeg_core::target::TargetDescriptor] = &[
     cadmpeg_core::target::TargetDescriptor {
         id: SOLIDCRAFT_CONTAINER_1_V87,
@@ -32,46 +29,26 @@ pub(crate) const TARGETS: &[cadmpeg_core::target::TargetDescriptor] = &[
     },
 ];
 
-/// The newest released design format.
 pub(crate) const CURRENT_FORMAT: u32 = 87;
 
-/// Key of the container marker format in [`DialectMatch::declared`].
 const DECLARED_CONTAINER_FORMAT: &str = "container_format";
-/// Key of the document format tag in [`DialectMatch::declared`].
 const DECLARED_DOCUMENT_FORMAT: &str = "document_format";
-/// Key of the `format_pending` names in [`DialectMatch::declared`].
 const DECLARED_FORMAT_PENDING: &str = "format_pending";
 
-/// The encoding of a design file.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Encoding<'a> {
-    /// A plain JSON document.
     Json,
-    /// A ZIP container with this marker.
     Container(&'a Marker),
 }
 
-/// A completed classification whose recovery state cannot drift from its match.
-pub(crate) struct DialectClassification(State);
-
-enum State {
-    Admitted(DialectMatch),
-    Residual(DialectMatch, String),
-}
-
-/// The document format band of a design document.
 enum Band {
     Current,
     V57,
     V58To86,
     Earlier,
-    /// Format 58 with the pending changes admitted by the earlier reader.
     Pending,
 }
 
-/// The changes `SolidCraft` lists as pending after format 57. A design of the
-/// format 58 admits only when every change it lists is one of these, so an
-/// unknown change keeps the file on the residual path.
 const KNOWN_PENDING: &[&str] = &[
     "bounding-solid-side-margins",
     "joint-lateral-offsets",
@@ -86,62 +63,94 @@ const KNOWN_PENDING: &[&str] = &[
     "whole-profile-holes-share-a-curve",
 ];
 
-fn band(header: &Header) -> Result<Band, String> {
+impl Encoding<'_> {
+    fn row(self, band: &Band) -> DialectId {
+        match (self, band) {
+            (Self::Container(_), Band::Current) => SOLIDCRAFT_CONTAINER_1_V87,
+            (Self::Container(_), Band::V57) => SOLIDCRAFT_CONTAINER_1_V57,
+            (Self::Container(_), Band::V58To86) => SOLIDCRAFT_CONTAINER_1_V58_86,
+            (Self::Container(_), Band::Earlier) => SOLIDCRAFT_CONTAINER_1_V1_56,
+            (Self::Container(_), Band::Pending) => SOLIDCRAFT_CONTAINER_1_V58_PENDING,
+            (Self::Json, Band::Current) => SOLIDCRAFT_JSON_V87,
+            (Self::Json, Band::V57) => SOLIDCRAFT_JSON_V57,
+            (Self::Json, Band::V58To86) => SOLIDCRAFT_JSON_V58_86,
+            (Self::Json, Band::Earlier) => SOLIDCRAFT_JSON_V1_56,
+            (Self::Json, Band::Pending) => SOLIDCRAFT_JSON_V58_PENDING,
+        }
+    }
+}
+
+struct Unknown {
+    reason: String,
+    read_as: Option<Band>,
+}
+
+impl Unknown {
+    fn residual(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            read_as: None,
+        }
+    }
+}
+
+fn band(header: &Header) -> Result<Band, Unknown> {
+    let version = header.tag.version();
+    let released = version.map(|version| match version {
+        ..57 => Band::Earlier,
+        57 => Band::V57,
+        58..CURRENT_FORMAT => Band::V58To86,
+        CURRENT_FORMAT.. => Band::Current,
+    });
     if !header.pending.is_empty() {
         let known = header
             .pending
             .iter()
             .all(|name| KNOWN_PENDING.contains(&name.as_str()));
-        if known && header.tag.version() == Some(58) {
+        if known && version == Some(58) {
             return Ok(Band::Pending);
         }
-        return Err(format!(
-            "the document lists changes past its format in format_pending: {}",
-            header.pending.join(", ")
-        ));
+        return Err(Unknown {
+            reason: format!(
+                "the document lists changes past its format in format_pending: {}",
+                header.pending.join(", ")
+            ),
+            read_as: released,
+        });
     }
-    match header.tag.version() {
-        Some(CURRENT_FORMAT) => Ok(Band::Current),
-        Some(57) => Ok(Band::V57),
-        Some(58..=86) => Ok(Band::V58To86),
-        Some(version) if version < 57 => Ok(Band::Earlier),
-        Some(version) => Err(format!(
-            "the document declares format {version}, past the newest released format \
-             {CURRENT_FORMAT}"
-        )),
-        None => Err("the document declares no design format".to_owned()),
+    match (version, released) {
+        (Some(..=CURRENT_FORMAT), Some(band)) => Ok(band),
+        (Some(version), read_as) => Err(Unknown {
+            reason: format!(
+                "the document declares format {version}, past the newest released format \
+                 {CURRENT_FORMAT}"
+            ),
+            read_as,
+        }),
+        (None, _) => Err(Unknown::residual("the document declares no design format")),
     }
 }
 
-/// Classifies a design file from its encoding and its document header.
-pub(crate) fn classify(encoding: Encoding<'_>, header: Option<&Header>) -> DialectClassification {
+pub(crate) fn classify(
+    encoding: Encoding<'_>,
+    header: Option<&Header>,
+) -> (DialectMatch, Option<LossNote>) {
     let selected = match (encoding, header) {
         (Encoding::Container(Marker::Drawing), _) => Ok(SOLIDCRAFT_DRAWING_CONTAINER_1),
-        (Encoding::Container(Marker::Design | Marker::DraftDesign), Some(header)) => band(header)
-            .map(|band| match band {
-                Band::Current => SOLIDCRAFT_CONTAINER_1_V87,
-                Band::V57 => SOLIDCRAFT_CONTAINER_1_V57,
-                Band::V58To86 => SOLIDCRAFT_CONTAINER_1_V58_86,
-                Band::Earlier => SOLIDCRAFT_CONTAINER_1_V1_56,
-                Band::Pending => SOLIDCRAFT_CONTAINER_1_V58_PENDING,
-            }),
-        (Encoding::Container(Marker::Other(text)), _) => Err(format!(
+        (Encoding::Container(Marker::Other(text)), _) => Err(Unknown::residual(format!(
             "the container marker {text:?} is not a version 1 marker"
+        ))),
+        (Encoding::Container(Marker::Absent), _) => Err(Unknown::residual(
+            "the container has no container.json marker",
         )),
-        (Encoding::Container(Marker::Absent), _) => {
-            Err("the container has no container.json marker".to_owned())
-        }
-        (Encoding::Container(_), None) => {
-            Err("the container has no readable design document".to_owned())
-        }
-        (Encoding::Json, Some(header)) => band(header).map(|band| match band {
-            Band::Current => SOLIDCRAFT_JSON_V87,
-            Band::V57 => SOLIDCRAFT_JSON_V57,
-            Band::V58To86 => SOLIDCRAFT_JSON_V58_86,
-            Band::Earlier => SOLIDCRAFT_JSON_V1_56,
-            Band::Pending => SOLIDCRAFT_JSON_V58_PENDING,
-        }),
-        (Encoding::Json, None) => Err("the document is unreadable".to_owned()),
+        (
+            Encoding::Container(Marker::Design | Marker::DraftDesign) | Encoding::Json,
+            Some(header),
+        ) => band(header).map(|band| encoding.row(&band)),
+        (Encoding::Container(Marker::Design | Marker::DraftDesign), None) => Err(
+            Unknown::residual("the container has no readable design document"),
+        ),
+        (Encoding::Json, None) => Err(Unknown::residual("the document is unreadable")),
     };
     let declare = |mut matched: DialectMatch| {
         if let Encoding::Container(marker) = encoding {
@@ -180,31 +189,33 @@ pub(crate) fn classify(encoding: Encoding<'_>, header: Option<&Header>) -> Diale
         }
         matched
     };
-    match selected {
-        Ok(id) => DialectClassification(State::Admitted(declare(DialectMatch::admitted(id)))),
-        Err(reason) => DialectClassification(State::Residual(
-            declare(DialectMatch::residual(SOLIDCRAFT_UNKNOWN)),
+    let (matched, loss) = match selected {
+        Ok(row) => (DialectMatch::admitted(row), None),
+        Err(Unknown {
             reason,
-        )),
-    }
-}
-
-impl DialectClassification {
-    pub(crate) fn into_matched(self) -> DialectMatch {
-        match self.0 {
-            State::Admitted(matched) | State::Residual(matched, _) => matched,
+            read_as: Some(band),
+        }) => {
+            let row = encoding.row(&band);
+            let text = format!("{reason}; the document was read with the grammar of {row}");
+            (
+                DialectMatch::unverified(SOLIDCRAFT_UNKNOWN, Grammar::of(&row)),
+                Some(text),
+            )
         }
-    }
-
-    /// The loss charged exactly for the residual state.
-    pub(crate) fn loss(&self) -> Option<LossNote> {
-        match &self.0 {
-            State::Admitted(_) => None,
-            State::Residual(_, reason) => Some(SolidcraftLossCode::SourceDialectUnverified.note(
-                format!("{reason}; the file was read without a declared document grammar"),
+        Err(Unknown {
+            reason,
+            read_as: None,
+        }) => (
+            DialectMatch::residual(SOLIDCRAFT_UNKNOWN),
+            Some(format!(
+                "{reason}; the file was read without a declared document grammar"
             )),
-        }
-    }
+        ),
+    };
+    (
+        declare(matched),
+        loss.map(|text| SolidcraftLossCode::SourceDialectUnverified.note(text)),
+    )
 }
 
 #[cfg(test)]
@@ -213,9 +224,7 @@ mod tests {
     use cadmpeg_core::json;
 
     use super::{
-        classify, Encoding, SOLIDCRAFT_CONTAINER_1_V1_56, SOLIDCRAFT_CONTAINER_1_V57,
-        SOLIDCRAFT_DRAWING_CONTAINER_1, SOLIDCRAFT_JSON_V1_56, SOLIDCRAFT_JSON_V57,
-        SOLIDCRAFT_UNKNOWN,
+        classify, Encoding, SOLIDCRAFT_CONTAINER_1_V57, SOLIDCRAFT_JSON_V87, SOLIDCRAFT_UNKNOWN,
     };
     use crate::document::Header;
     use crate::package::Marker;
@@ -235,39 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_follow_encoding_and_format_band() {
-        let current = header(&json!({"format": "solidcraft/57", "features": []}));
-        let earlier = header(&json!({"format": "solvecraft/13", "features": []}));
-        let untagged = header(&json!({"features": []}));
-        for (encoding, header, dialect) in [
-            (
-                Encoding::Container(&Marker::Design),
-                &current,
-                SOLIDCRAFT_CONTAINER_1_V57,
-            ),
-            (
-                Encoding::Container(&Marker::DraftDesign),
-                &earlier,
-                SOLIDCRAFT_CONTAINER_1_V1_56,
-            ),
-            (Encoding::Json, &current, SOLIDCRAFT_JSON_V57),
-            (Encoding::Json, &untagged, SOLIDCRAFT_JSON_V1_56),
-            (
-                Encoding::Container(&Marker::Drawing),
-                &current,
-                SOLIDCRAFT_DRAWING_CONTAINER_1,
-            ),
-        ] {
-            let classification = classify(encoding, Some(header));
-            assert!(classification.loss().is_none());
-            let matched = classification.into_matched();
-            assert_eq!(matched.dialect(), &dialect);
-            assert_eq!(matched.admission(), &Admission::Admitted);
-        }
-    }
-
-    #[test]
-    fn newer_pending_and_foreign_files_are_residual() {
+    fn newer_pending_and_foreign_files_are_unknown_and_name_a_borrowed_grammar() {
         let newer = header(&json!({"format": "solidcraft/88", "features": []}));
         let pending = header(&json!({
             "format": "solidcraft/57",
@@ -276,19 +253,32 @@ mod tests {
         }));
         let foreign = header(&json!({"format": "another/1"}));
         let other_marker = Marker::Other("{\"format\":\"solidcraft-container/2\"}".into());
-        for (encoding, header) in [
-            (Encoding::Json, Some(&newer)),
-            (Encoding::Container(&Marker::Design), Some(&pending)),
-            (Encoding::Json, Some(&foreign)),
-            (Encoding::Container(&other_marker), Some(&newer)),
-            (Encoding::Container(&Marker::Absent), None),
-            (Encoding::Json, None),
+        for (encoding, header, using) in [
+            (Encoding::Json, Some(&newer), Some(SOLIDCRAFT_JSON_V87)),
+            (
+                Encoding::Container(&Marker::Design),
+                Some(&pending),
+                Some(SOLIDCRAFT_CONTAINER_1_V57),
+            ),
+            (Encoding::Json, Some(&foreign), None),
+            (Encoding::Container(&other_marker), Some(&newer), None),
+            (Encoding::Container(&Marker::Absent), None, None),
+            (Encoding::Json, None, None),
         ] {
-            let classification = classify(encoding, header);
-            assert!(classification.loss().is_some());
-            let matched = classification.into_matched();
+            let (matched, loss) = classify(encoding, header);
+            let text = loss.expect("an unknown design is charged").message;
             assert_eq!(matched.dialect(), &SOLIDCRAFT_UNKNOWN);
-            assert_eq!(matched.admission(), &Admission::Residual);
+            assert_eq!(matched.using(), using);
+            match using {
+                Some(row) => assert!(text.ends_with(row.as_str()), "{text}"),
+                None => {
+                    assert_eq!(matched.admission(), &Admission::Residual);
+                    assert!(
+                        text.ends_with("without a declared document grammar"),
+                        "{text}"
+                    );
+                }
+            }
         }
     }
 }

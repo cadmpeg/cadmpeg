@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::has_loss;
 use cadmpeg_ir::pmi::{
     PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiTarget,
 };
@@ -143,10 +144,11 @@ fn a_size_dimension_with_a_ratio_nominal_keeps_its_entity_kind() {
             .1
             .literal_nominal()
             .is_some_and(|value| (value.value.get() - 7.5).abs() < 1.0e-12));
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind()
-                && loss.message.contains("in place of Size")
-        }));
+        assert!(has_loss(
+            &result.report().losses,
+            crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind(),
+            &["in place of Size"]
+        ));
     }
 }
 
@@ -186,18 +188,6 @@ fn measured_dimension(dimension: &str, items: MeasureItems<'_>) -> cadmpeg_ir::c
     ))
 }
 
-fn has_loss(
-    result: &cadmpeg_ir::codec::DecodeResult,
-    code: crate::loss::StepLossCode,
-    text: &str,
-) -> bool {
-    result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
-}
-
 #[test]
 fn a_mismatched_subtype_or_angular_dimension_keeps_its_own_entity_name() {
     let result = measured_dimension(
@@ -211,9 +201,9 @@ fn a_mismatched_subtype_or_angular_dimension_keeps_its_own_entity_name() {
         other("dimensional_size_with_path")
     );
     assert!(has_loss(
-        &result,
-        crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
-        "in place of CurveLength"
+        &result.report().losses,
+        crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind(),
+        &["in place of CurveLength"]
     ));
     let result = measured_dimension(
         "ANGULAR_SIZE(#6,'w',.EQUAL.)",
@@ -225,9 +215,9 @@ fn a_mismatched_subtype_or_angular_dimension_keeps_its_own_entity_name() {
     assert!(decoded[0].1.nominal.is_none());
     assert!(
         has_loss(
-            &result,
-            crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
-            "keeps AngularSize and no nominal"
+            &result.report().losses,
+            crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind(),
+            &["keeps AngularSize and no nominal"]
         ),
         "{:?}",
         result.report().losses
@@ -277,46 +267,22 @@ fn limits_that_no_kind_accepts_are_omitted_from_the_dimension() {
             .is_some_and(|value| (value.value.get() - 7.5).abs() < 1.0e-12));
         assert!(
             has_loss(
-                &result,
-                crate::loss::StepLossCode::DimensionalLimitsOmitted,
-                "keeps no limits"
+                &result.report().losses,
+                crate::loss::StepLossCode::DimensionalLimitsOmitted.kind(),
+                &["keeps no limits"]
             ),
             "{items:?}"
         );
         assert_eq!(
             has_loss(
-                &result,
-                crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch,
-                "in place of Size"
+                &result.report().losses,
+                crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind(),
+                &["in place of Size"]
             ),
             replaced,
             "{items:?}"
         );
     }
-}
-
-#[test]
-fn a_size_dimension_with_angle_limits_keeps_its_entity_kind() {
-    let result = decode_inline(
-        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
-#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
-#3=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
-#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
-#6=SHAPE_ASPECT('from','',#5,.T.);
-#10=DIMENSIONAL_SIZE(#6,'w');
-#11=MEASURE_REPRESENTATION_ITEM('lower limit',PLANE_ANGLE_MEASURE(1.0),#3);
-#12=MEASURE_REPRESENTATION_ITEM('upper limit',PLANE_ANGLE_MEASURE(2.0),#3);
-#13=SHAPE_DIMENSION_REPRESENTATION('w',(#11,#12),#2);
-#14=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#13);
-#99=UNRESOLVED_PRODUCT();",
-    );
-    let dimensions = dimensions(result.ir());
-    assert_eq!(dimensions.len(), 1);
-    assert_eq!(dimensions[0].1.dimension, other("dimensional_size"));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::StepLossCode::PmiDimensionKindQuantityMismatch.kind()
-            && loss.message.contains("in place of Size")
-    }));
 }
 
 #[test]

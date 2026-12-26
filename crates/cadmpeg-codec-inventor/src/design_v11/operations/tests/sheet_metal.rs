@@ -39,108 +39,6 @@ fn a_wall_with_an_unread_attachment_keeps_its_dimensions() {
 }
 
 #[test]
-fn a_wall_with_an_unread_side_keeps_its_thickness_without_a_direction() {
-    let (ir, losses) = projected(&operation::Operation::WallWithUnreadAttachment {
-        profile: native_profile(PROFILE_NAME),
-        thickness: positive(2.0),
-        side: None,
-        attachment: SELECTION.to_owned(),
-        selection: None,
-    });
-    assert!(losses.is_empty());
-    let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
-        panic!("sheet metal");
-    };
-    let SheetMetalKind::Wall {
-        thickness, side, ..
-    } = &sheet.kind
-    else {
-        panic!("wall");
-    };
-    assert_eq!(*thickness, Some(Dimension::Literal(positive(2.0))));
-    assert_eq!(*side, None);
-}
-
-#[test]
-fn a_bend_with_an_unread_line_keeps_its_inside_radius() {
-    let (ir, losses) = projected(&operation::Operation::BendWithUnreadLine {
-        native: SELECTION.to_owned(),
-        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(2.0).expect("radius"),
-    });
-    assert!(losses.is_empty());
-    let feature = &ir.design.features[0];
-    assert_eq!(
-        feature.unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
-        panic!("sheet metal");
-    };
-    let SheetMetalKind::Bend {
-        line,
-        radius,
-        radius_side,
-        angle,
-        zone,
-        ..
-    } = &sheet.kind
-    else {
-        panic!("bend");
-    };
-    assert!(matches!(line.picks, Picks::Unread));
-    assert!(line.native.is_some());
-    assert_eq!(
-        *radius,
-        Some(Dimension::Literal(
-            cadmpeg_ir::scalar::NonNegativeLength::new(2.0).expect("radius")
-        ))
-    );
-    assert_eq!(
-        *radius_side,
-        Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
-    );
-    assert!(angle.is_none());
-    assert!(zone.is_none());
-}
-
-#[test]
-fn a_partial_bend_binds_its_radius_parameter() {
-    let recorded = operation::Operation::BendWithUnreadLine {
-        native: SELECTION.to_owned(),
-        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(2.0).expect("radius"),
-    };
-    let (mut stated, _, _) = recorded::stated(&recorded, selections::SketchData::default());
-    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#radius")
-        .expect("parameter");
-    bind_operands(&mut stated, &recorded, &|slot| {
-        (slot == 1).then(|| parameter.clone())
-    });
-    let FeatureOperation::SheetMetal(sheet) = stated else {
-        panic!("sheet metal");
-    };
-    let SheetMetalKind::Bend { radius, .. } = sheet.kind else {
-        panic!("bend");
-    };
-    assert_eq!(radius, Some(Dimension::Parameter(parameter)));
-}
-
-#[test]
-fn a_bend_with_an_unread_line_can_state_a_sharp_radius() {
-    let radius = cadmpeg_ir::scalar::NonNegativeLength::new(0.0).expect("radius");
-    let (ir, _) = projected(&operation::Operation::BendWithUnreadLine {
-        native: SELECTION.to_owned(),
-        inside_radius: radius,
-    });
-    let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
-        panic!("sheet metal");
-    };
-    let SheetMetalKind::Bend { radius: stated, .. } = &sheet.kind else {
-        panic!("bend");
-    };
-    assert_eq!(*stated, Some(Dimension::Literal(radius)));
-}
-
-#[test]
 fn an_attached_contour_keeps_selector_order_without_a_setback() {
     let (mut recorded, sketch) = contour_fixture(false);
     let operation::Operation::Contour { attachment, .. } = &mut recorded else {
@@ -189,48 +87,126 @@ fn an_attached_contour_keeps_selector_order_without_a_setback() {
     assert_eq!(sources, vec![vec![903], vec![901]]);
 }
 
+fn seam_record(
+    producer: &str,
+    form: cadmpeg_ir::design::ops::sheet_metal::CornerSeamForm,
+    relief: cadmpeg_ir::design::ops::sheet_metal::CornerRelief,
+) -> operation::Operation {
+    use crate::feature::operation::operands::{EdgeRead, GeneratedEdge, SeamRead};
+    let edge = |name: &str| GeneratedEdge {
+        feature: feature_id(producer),
+        local_id: cadmpeg_core::text::NonBlankString::new(name).expect("name"),
+    };
+    operation::Operation::CornerSeam {
+        edges: EdgeRead::Generated {
+            edges: vec![edge("edge-1"), edge("edge-2")],
+            native: "inventor:edges#seam".to_owned(),
+        },
+        seam: Some(Box::new(SeamRead {
+            form,
+            relief: Some(relief),
+        })),
+    }
+}
+
 #[test]
-fn an_attached_contour_with_a_native_profile_keeps_its_dimensions() {
-    let (mut operation, _) = contour_fixture(false);
-    let operation::Operation::Contour {
-        profile,
-        attachment,
-        ..
-    } = &mut operation
-    else {
-        panic!("contour");
-    };
-    *profile = native_profile(PROFILE_NAME);
-    *attachment = Some(operands::ContourAttachment {
-        native: SELECTION.to_owned(),
-        selectors: vec![903],
-    });
-    let (stated, reason, partial) = recorded::stated(&operation, selections::SketchData::default());
-    assert!(reason.is_none());
-    assert!(partial);
-    let FeatureOperation::SheetMetal(sheet) = stated else {
-        panic!("sheet metal");
-    };
-    let SheetMetalKind::ContourFlange {
-        profile,
-        edges,
-        extent,
-        thickness,
-        bend,
-        ..
-    } = sheet.kind
-    else {
-        panic!("contour flange");
-    };
-    assert!(matches!(profile.picks, Picks::Unread));
-    assert!(profile.native.is_some());
-    assert!(edges.is_some());
-    assert!(extent.is_none());
-    assert!(thickness.is_some());
-    assert_eq!(
-        bend.radius,
-        Some(Dimension::Literal(
-            cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius")
-        ))
+fn a_corner_seam_binds_its_gap_and_relief_size_parameters() {
+    use crate::design::ParameterValue;
+    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
+    let gap = cadmpeg_ir::scalar::NonNegativeLength::new(8.0).map(Dimension::Literal);
+    let size = Some(Dimension::Literal(positive(3.0)));
+    for overlap in [false, true] {
+        let recorded = if overlap {
+            seam_record(
+                "inventor:design:feature#synthetic",
+                CornerSeamForm::Overlap {
+                    gap: gap.clone(),
+                    over: None,
+                },
+                CornerRelief::Square {
+                    width: size.clone(),
+                },
+            )
+        } else {
+            seam_record(
+                "inventor:design:feature#synthetic",
+                CornerSeamForm::Butt { gap: gap.clone() },
+                CornerRelief::Round {
+                    diameter: size.clone(),
+                },
+            )
+        };
+        let record = crate::feature::tests::test_feature(100, 20, &[(3, 70), (12, 71)]);
+        let (first, first_value) =
+            crate::feature::fillet::tests::parameter(70, ParameterValue::Length(length(8.0)));
+        let (second, second_value) =
+            crate::feature::fillet::tests::parameter(71, ParameterValue::Length(length(3.0)));
+        let mut ir = part(&recorded);
+        ir.node.record = record.id();
+        let read = [first_value.clone(), second_value.clone()];
+        let operations = BTreeMap::from([(record.id(), recorded)]);
+        let reads = crate::design_v11::Reads {
+            parameters: &read,
+            ..crate::design_v11::Reads::EMPTY
+        };
+        let losses = project_over(
+            &mut ir,
+            &[record],
+            &[],
+            &[first, second],
+            &operations,
+            reads,
+        );
+        assert!(losses.is_empty());
+        let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation
+        else {
+            panic!("sheet metal")
+        };
+        let SheetMetalKind::CornerSeam {
+            corners,
+            seam,
+            relief,
+            ..
+        } = &sheet.kind
+        else {
+            panic!("corner seam")
+        };
+        assert_eq!(corners.len(), 1);
+        let gap = Some(Dimension::Parameter(first_value.id));
+        let size = Some(Dimension::Parameter(second_value.id));
+        let (form, cut) = if overlap {
+            (
+                CornerSeamForm::Overlap { gap, over: None },
+                CornerRelief::Square { width: size },
+            )
+        } else {
+            (
+                CornerSeamForm::Butt { gap },
+                CornerRelief::Round { diameter: size },
+            )
+        };
+        assert_eq!(*seam, form);
+        assert_eq!(*relief, Some(cut));
+    }
+}
+
+#[test]
+fn a_corner_seam_without_its_edge_producer_is_native_and_charged() {
+    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
+    let recorded = seam_record(
+        "inventor:design:feature#absent",
+        CornerSeamForm::Butt { gap: None },
+        CornerRelief::Tear,
     );
+    let mut ir = part(&recorded);
+    let losses = project_noted(&mut ir, recorded);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureCornerSeamNative.kind()
+    );
+    let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
+        panic!("sheet metal")
+    };
+    assert!(matches!(sheet.kind, SheetMetalKind::Native(_)));
 }

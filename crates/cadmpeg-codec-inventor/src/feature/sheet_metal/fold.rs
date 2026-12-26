@@ -17,23 +17,17 @@ use crate::feature::{
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 
-/// Feature-label class of an Unfold.
 pub(crate) const UNFOLD_CLASS: ClassId = ClassId(NativeBytes::new([
     0x1a, 0x40, 0x66, 0x11, 0x5a, 0x47, 0x44, 0xb3, 0x15, 0xa6, 0x2a, 0xb0, 0x03, 0xa9, 0x88, 0xa7,
 ]));
-/// Feature-label class of a Refold.
 pub(crate) const REFOLD_CLASS: ClassId = ClassId(NativeBytes::new([
     0xe9, 0xa3, 0xcc, 0x35, 0xa8, 0x4f, 0xd1, 0x5b, 0x17, 0x9f, 0xa4, 0x99, 0xab, 0x57, 0x9f, 0xa5,
 ]));
 
-/// The property count of an Unfold or Refold record.
 const PROPERTY_COUNT: usize = 8;
-/// Slots that an Unfold or Refold requires null.
 const RESERVED_SLOTS: [usize; 2] = [5, 6];
-/// The slot-7 enumeration `(type_value, value)`.
 const MODE: (i16, u16) = (5, 1);
 
-/// Whether a record unfolds or refolds bends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FoldKind {
     Unfold,
@@ -41,7 +35,6 @@ pub(crate) enum FoldKind {
 }
 
 impl FoldKind {
-    /// The fold kind of a feature-label class.
     pub(crate) fn of(class: ClassId) -> Option<Self> {
         if class == UNFOLD_CLASS {
             Some(Self::Unfold)
@@ -52,7 +45,6 @@ impl FoldKind {
         }
     }
 
-    /// The record type of the slot-7 enumeration.
     const fn mode_type(self) -> [u8; 16] {
         match self {
             Self::Unfold => UNFOLD_MODE_TYPE,
@@ -61,13 +53,8 @@ impl FoldKind {
     }
 }
 
-/// The first admission check that an Unfold or Refold fails.
-///
-/// The variants appear in the order the projection evaluates them. The kebab
-/// string of each variant is the pinned `detail` of the loss note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum FoldRefusal {
-    /// The record does not have the eight-property form.
     PropertyCount,
     /// Slot 0 is not a body selection of one body.
     Body,
@@ -87,7 +74,6 @@ pub(crate) enum FoldRefusal {
 }
 
 impl FoldRefusal {
-    /// The pinned kebab string of this refusal.
     pub(crate) const fn detail(self) -> &'static str {
         match self {
             Self::PropertyCount => "property-count",
@@ -102,18 +88,13 @@ impl FoldRefusal {
     }
 }
 
-/// The operands of an admitted Unfold or Refold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FoldOperands {
-    /// The body that slot 0 selects.
     pub(crate) body: PmDcReference,
-    /// The slot-1 face item: the stationary face.
     pub(crate) stationary: String,
-    /// The slot-2 face collection: the bend faces.
     pub(crate) bends: String,
 }
 
-/// The operands of `feature` after every admission check.
 pub(crate) fn operands<'a>(
     feature: &PmDcFeature,
     kind: FoldKind,
@@ -183,7 +164,6 @@ pub(crate) fn operands<'a>(
     })
 }
 
-/// The number of faces that a face item selects.
 fn face_count(item: &PmDcFeatureProperty) -> Option<usize> {
     match &item.kind {
         PmDcFeaturePropertyKind::FaceItem { index_references } => {
@@ -193,8 +173,6 @@ fn face_count(item: &PmDcFeatureProperty) -> Option<usize> {
     }
 }
 
-/// The operation of an admitted record. The Refold record stores no
-/// reference to an Unfold, so the Refold source stays unresolved.
 pub(crate) fn operation(kind: FoldKind, operands: FoldOperands) -> Operation {
     match kind {
         FoldKind::Unfold => Operation::Unfold {
@@ -205,7 +183,6 @@ pub(crate) fn operation(kind: FoldKind, operands: FoldOperands) -> Operation {
     }
 }
 
-/// Project one Unfold or Refold record, or name its first refused check.
 pub(in crate::feature) fn project<'a>(
     ctx: &DecodeContext<'_>,
     feature: &PmDcFeature,
@@ -221,18 +198,14 @@ pub(in crate::feature) fn project<'a>(
     Ok(Ok(operation))
 }
 
-/// The first refused check of each Unfold or Refold that stays native.
 #[derive(Debug, Default)]
 pub(in crate::feature) struct Refusals(BTreeMap<String, FoldRefusal>);
 
 impl Refusals {
-    /// Record the refusal of the fold record `source`.
     pub(in crate::feature) fn insert(&mut self, source: String, refusal: FoldRefusal) {
         self.0.entry(source).or_insert(refusal);
     }
 
-    /// One loss note for each fold record that stays native in the final
-    /// features.
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,

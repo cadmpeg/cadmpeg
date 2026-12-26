@@ -21,11 +21,12 @@ cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-protein.workspace = true
-encoding_rs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
+cadmpeg-asm = { workspace = true, features = ["test-support"] }
 cadmpeg-test-support = { workspace = true }
 flate2.workspace = true
 

@@ -25,7 +25,7 @@ fn decoded_history_reports_an_invalid_transition() {
             .map(|state| {
                 (
                     state,
-                    Some(crate::history_records::AsmHistoricalTopology::default()),
+                    Some(cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default()),
                     Vec::new(),
                 )
             })
@@ -39,18 +39,13 @@ fn decoded_history_reports_an_invalid_transition() {
         );
         assert_eq!(history.check_transitions(), Ok(()));
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let mut native = crate::native::F3dNative {
+        let mut native = cadmpeg_f3d_native::native::F3dNative {
             asm_histories: vec![history.clone()],
             ..Default::default()
         };
         let mut findings = Vec::new();
         super::super::links::validate_history_graphs(
-            &super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            ),
+            &super::validation_ctx(&ir, &native, decode),
             &mut findings,
         );
         assert!(findings.is_empty());
@@ -61,12 +56,7 @@ fn decoded_history_reports_an_invalid_transition() {
             .previous_state_id = Some(-9);
         native.asm_histories = vec![history];
         super::super::links::validate_history_graphs(
-            &super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            ),
+            &super::validation_ctx(&ir, &native, decode),
             &mut findings,
         );
         assert_eq!(findings.len(), 1);

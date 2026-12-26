@@ -26,7 +26,7 @@ fn spline_rectangle(gap: f64) -> DecodedFace<'static> {
             if i == 1 {
                 points[0][1] += gap;
             }
-            trim.pcurve = PcurveGeometry::Nurbs {
+            trim.pcurve = TrimCurve::from(PcurveGeometry::Nurbs {
                 nurbs: PcurveNurbs::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -35,7 +35,7 @@ fn spline_rectangle(gap: f64) -> DecodedFace<'static> {
                     false,
                 )
                 .expect("native spline"),
-            };
+            });
             trim.stations = [Some(0.0), Some(1.0)];
             if i == 0 {
                 trim.primary_stations[1] = Some(1.0);
@@ -55,6 +55,7 @@ fn spline_rectangle(gap: f64) -> DecodedFace<'static> {
             bounds: None,
         },
         inner: vec![],
+        failed_sites: BTreeMap::new(),
     }
 }
 

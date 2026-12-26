@@ -9,12 +9,11 @@ use crate::test_support::design_facts::{rows, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::zip_fixture::{
     f3d_with_generated_sketch_annotation, f3d_with_generated_sketch_presentation,
-    SketchAnnotationCase,
+    f3d_with_sketch_annotation_records, AnnotationRecord, SketchAnnotationCase,
 };
 use crate::F3dCodec;
 
-/// The design entity of the sketch point whose record index is `index`.
-fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> String {
+fn point_entity(ir: &Value, native: &cadmpeg_f3d_native::native::F3dNative, index: u32) -> String {
     let source = native
         .sketch_points
         .iter()
@@ -27,7 +26,6 @@ fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> St
     entity["id"].as_str().unwrap().to_owned()
 }
 
-/// The two entities and the parameter of a horizontal distance.
 fn horizontal_distance(constraint: &Value) -> Option<([Value; 2], Value)> {
     let relation = &constraint["relation"];
     let value = &relation["value"];
@@ -120,6 +118,72 @@ fn dimension_annotation_empty_metadata_keeps_ambiguous_and_refused_dimensions_wi
             == F3dLossCode::SketchDimensionNativeRetained
                 .note(String::new())
                 .code));
+    }
+}
+
+#[test]
+fn records_after_a_position_without_references_are_kept_with_the_assumption_reported() {
+    use AnnotationRecord::{Frame, Parameter, Position};
+    let payload = F3dLossCode::ParameterCompanionPayloadAssumed;
+    let interval = F3dLossCode::DimensionFrameIntervalAssumed;
+    for (order, companion, expected) in [
+        (&[Frame][..], Some(1202), None),
+        (&[Position, Frame], Some(1202), Some(payload)),
+        (&[Parameter, Frame], None, None),
+        (&[Parameter, Position, Frame], None, Some(interval)),
+        (&[Parameter, Frame, Position], None, None),
+    ] {
+        let result = decode(f3d_with_sketch_annotation_records(
+            SketchAnnotationCase::Valid,
+            1.0e-6,
+            order,
+        ));
+        assert_valid(&result);
+        let native = f3d_native(result.ir());
+        let [frame] = native.design_dimension_annotation_frames.as_slice() else {
+            panic!("one annotation frame");
+        };
+        assert_eq!(frame.companion_record_index, companion);
+        assert_eq!(frame.governing_companion_record_index, 1205);
+        assert_eq!(
+            native
+                .design_parameter_scopes
+                .iter()
+                .any(|scope| scope.record_index == 500),
+            order.contains(&Position)
+        );
+        for code in [payload, interval] {
+            let stated = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == code.kind() && loss.message.contains("DR-4471"))
+                .count();
+            assert_eq!(stated, usize::from(expected == Some(code)), "{code:?}");
+        }
+        if expected == Some(payload) {
+            let companion = native
+                .design_parameter_companions
+                .iter()
+                .find(|companion| companion.record_index() == 1202)
+                .unwrap();
+            let loss = result
+                .report()
+                .losses
+                .iter()
+                .find(|loss| loss.code == payload.kind())
+                .unwrap();
+            assert!(loss.message.contains(companion.id()));
+        }
+        let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == unplaced),
+            order.contains(&Position)
+        );
     }
 }
 

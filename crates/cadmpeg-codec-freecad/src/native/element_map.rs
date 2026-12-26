@@ -121,7 +121,6 @@ impl TryFrom<Vec<ElementMapNodeWire>> for ElementMapNodes {
     fn try_from(wire_nodes: Vec<ElementMapNodeWire>) -> Result<Self, Self::Error> {
         let mut nodes = Vec::new();
         for (position, wire) in wire_nodes.into_iter().enumerate() {
-            // Every position is below the vector's representable length.
             let expected_index = position + 1;
             if wire.index != expected_index {
                 return Err(format!(
@@ -164,7 +163,6 @@ impl From<ElementMapNodes> for Vec<ElementMapNode> {
 }
 
 impl ElementMapNodes {
-    /// Construct one root from legacy name groups, which have no child maps.
     pub(crate) fn from_root_names(
         map_id: u64,
         groups: BTreeMap<String, Vec<Vec<ElementMappedName>>>,
@@ -183,12 +181,10 @@ impl ElementMapNodes {
         }])
     }
 
-    /// Returns the owning shape map.
     pub(crate) fn root(&self) -> &ElementMapNode {
         &self.0[self.0.len() - 1]
     }
 
-    /// Add a topology binding without exposing child-map descriptors for mutation.
     pub(crate) fn bind_root_topology(&mut self, indexed_name: &str, source_index: usize, id: &str) {
         let index = self.0.len() - 1;
         for group in &mut self.0[index].groups {
@@ -206,8 +202,6 @@ impl ElementMapNodes {
         }
     }
 
-    /// Resolve the mapped native name for 1-based `(indexed_name, source_index)`
-    /// from the root map, walking child-map descriptors where present.
     pub(crate) fn resolve_name(&self, indexed_name: &str, source_index: usize) -> Option<String> {
         let root = self.0.len().checked_sub(1)?;
         self.resolve_in_node(root, indexed_name, source_index, 0)
@@ -276,7 +270,6 @@ impl ElementMapNodes {
         None
     }
 
-    /// Returns nodes in serialized order.
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, ElementMapNode> {
         self.0.iter()
     }
@@ -289,12 +282,9 @@ impl std::ops::Index<usize> for ElementMapNodes {
     }
 }
 
-/// One map node, including recursively referenced child maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ElementMapNode {
-    /// Native node identity.
     pub(crate) map_id: u64,
-    /// Ordered indexed-element groups.
     pub(crate) groups: Vec<ElementMapGroup>,
 }
 

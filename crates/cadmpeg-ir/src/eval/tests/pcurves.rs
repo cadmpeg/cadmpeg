@@ -104,6 +104,26 @@ fn analytic_pcurves_preserve_angular_parameterization() {
     assert!((polar_nurbs.v - 4.0).abs() < 1.0e-12);
 }
 
+#[track_caller]
+fn assert_point_outlives_the_tangent(hyperbolic: &PcurveGeometry) {
+    let point = crate::eval::decode::pcurve_uv(
+        crate::eval::admission::EvaluationAdmission::Standard,
+        hyperbolic,
+        1.0e-7,
+    )
+    .unwrap();
+    assert!((point.u - 1.0).abs() < 1.0e-12);
+    assert!(point.v.is_finite() && point.v > 1.0e300);
+    assert!(matches!(
+        pcurve_tangent(
+            crate::eval::admission::EvaluationAdmission::Standard,
+            hyperbolic,
+            1.0e-7
+        ),
+        Err(EvaluationFailure::NonFinite(_))
+    ));
+}
+
 #[test]
 fn hyperbola_pcurve_keeps_its_point_when_only_the_tangent_overflows() {
     let hyperbola = PcurveGeometry::Hyperbola(
@@ -116,22 +136,7 @@ fn hyperbola_pcurve_keeps_its_point_when_only_the_tangent_overflows() {
         )
         .unwrap(),
     );
-    let point = crate::eval::decode::pcurve_uv(
-        crate::eval::admission::EvaluationAdmission::Standard,
-        &hyperbola,
-        1.0e-7,
-    )
-    .unwrap();
-    assert!((point.u - 1.0).abs() < 1.0e-12);
-    assert!(point.v.is_finite() && point.v > 1.0e300);
-    assert!(matches!(
-        pcurve_tangent(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &hyperbola,
-            1.0e-7
-        ),
-        Err(EvaluationFailure::NonFinite(_))
-    ));
+    assert_point_outlives_the_tangent(&hyperbola);
 }
 
 #[test]
@@ -144,22 +149,7 @@ fn hyperbolic_pcurve_keeps_its_point_when_only_the_tangent_overflows() {
         )
         .unwrap(),
     );
-    let point = crate::eval::decode::pcurve_uv(
-        crate::eval::admission::EvaluationAdmission::Standard,
-        &hyperbolic,
-        1.0e-7,
-    )
-    .unwrap();
-    assert!((point.u - 1.0).abs() < 1.0e-12);
-    assert!(point.v.is_finite() && point.v > 1.0e300);
-    assert!(matches!(
-        pcurve_tangent(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &hyperbolic,
-            1.0e-7
-        ),
-        Err(EvaluationFailure::NonFinite(_))
-    ));
+    assert_point_outlives_the_tangent(&hyperbolic);
 }
 
 #[test]
@@ -404,8 +394,6 @@ fn signed_offset_pcurves_use_the_exact_left_normal() {
 
 #[test]
 fn evaluation_extrapolates_past_a_declared_domain_for_every_carrier() {
-    // Degree 1 over two poles on [0, 1]: the knot interval is the declared
-    // domain and the curve is the segment (0, 0) to (1, 2).
     let nurbs = PcurveGeometry::Nurbs {
         nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
             1,
@@ -425,8 +413,6 @@ fn evaluation_extrapolates_past_a_declared_domain_for_every_carrier() {
         .unwrap(),
     );
 
-    // The bare NURBS extrapolates its end span on both sides of the knot
-    // interval, so out-of-domain is not a refusal anywhere in this evaluator.
     assert_eq!(
         crate::eval::decode::pcurve_uv(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -464,9 +450,6 @@ fn evaluation_extrapolates_past_a_declared_domain_for_every_carrier() {
         Ok(Point2::new(1.0, 2.0))
     );
 
-    // The trim declares [0.25, 0.75] and reparameterizes nothing, so it
-    // answers exactly what its basis answers at every parameter, inside the
-    // interval and outside it.
     for parameter in [-1.0, 0.1, 0.25, 0.5, 0.75, 2.0] {
         assert_eq!(
             crate::eval::decode::pcurve_uv(
@@ -512,8 +495,6 @@ fn an_offset_pcurve_whose_point_overflows_reports_the_non_finite_point() {
             .unwrap(),
         )
     };
-    // The left normal of the upward line is -u, so a negative distance moves
-    // the finite basis point past the largest finite u.
     assert_eq!(
         crate::eval::decode::pcurve_uv(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -646,9 +627,6 @@ fn deeply_nested_pcurves_evaluate_on_a_small_stack_and_keep_the_depth_limit() {
         .unwrap();
 }
 
-/// A NURBS pcurve reached through trims, evaluated for its point alone under
-/// an admission without a work slice, states the point, failure and refusal
-/// that its full evaluation states.
 #[test]
 fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
     use crate::eval::admission::EvaluationAdmission;
@@ -685,7 +663,6 @@ fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
             ],
             Some(vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]),
         ),
-        // Finite points whose derivatives leave the finite range.
         nurbs(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -696,7 +673,6 @@ fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
             ],
             None,
         ),
-        // Points that leave the finite range.
         nurbs(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
@@ -795,8 +771,6 @@ fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
     }
 }
 
-/// The fused point and tangent are those of the separate evaluations under
-/// every admission and work slice, and they charge one evaluation.
 #[test]
 fn a_fused_point_and_tangent_are_the_separate_evaluations() {
     use crate::eval::admission::EvaluationAdmission;
@@ -834,7 +808,6 @@ fn a_fused_point_and_tangent_are_the_separate_evaluations() {
             ],
             Some(vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]),
         ),
-        // Finite points whose derivatives leave the finite range.
         nurbs(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -904,8 +877,6 @@ fn a_fused_point_and_tangent_are_the_separate_evaluations() {
                 separate(EvaluationAdmission::Standard, geometry, t),
                 "{case}"
             );
-            // An evaluation under a fresh slice of `budget` steps, with the
-            // steps it charged.
             let sliced =
                 |budget: usize, run: &dyn Fn(EvaluationAdmission<'_, '_>) -> [String; 2]| {
                     crate::eval::test_support::with_policy(

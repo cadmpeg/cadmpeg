@@ -36,37 +36,30 @@ use crate::report::{
 use crate::tolerance::{allowance, model_tolerance};
 use crate::value::{measured, BoxKind, Errors, Method, Point, Quantity, Scalar, SourceField, Unit};
 
-/// One edge's geometry in model space.
 pub(crate) struct EdgeGeometry<'ir> {
     pub(crate) edge: &'ir Edge,
     pub(crate) tau: f64,
     pub(crate) curve: Outcome<Arc<CurveChart<'ir>>>,
-    /// The interval from the edge's start to its end.
     pub(crate) interval: Outcome<[f64; 2]>,
     pub(crate) length: Outcome<Length>,
     pub(crate) bbox: Outcome<CurveBox>,
     pub(crate) start: Option<Point3>,
     pub(crate) end: Option<Point3>,
     pub(crate) degenerate: bool,
-    /// Whether the body placement moves the edge's points.
     pub(crate) placed: bool,
-    /// Why the body placement does not resolve.
     pub(crate) unplaced: Option<Missing>,
 }
 
 impl EdgeGeometry<'_> {
-    /// Whether the edge starts and ends at one vertex, or has no vertex.
     pub(crate) fn closed(&self) -> bool {
         closed(self.edge)
     }
 }
 
-/// Whether an edge starts and ends at one vertex, or has no vertex.
 fn closed(edge: &Edge) -> bool {
     edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end)
 }
 
-/// Whether an edge starts and ends at one vertex.
 fn single_vertex(edge: &Edge) -> bool {
     edge.ends
         .as_ref()
@@ -77,10 +70,9 @@ fn missing(reason: UnavailableReason, entity: &str, message: &str) -> MeasureFai
     MeasureFailure::unavailable(reason, Some(entity), message.to_owned())
 }
 
-/// Measure one edge placed by `body`.
-pub(crate) fn measure_edge<'ir>(
+pub(crate) fn measure_edge<'a, 'ir>(
     eval: &Eval<'_, '_>,
-    owners: &Owners<'ir>,
+    owners: &'a Owners<'a, 'ir>,
     edge: &'ir Edge,
     body: &Outcome<Placement>,
     work: Work,
@@ -237,7 +229,6 @@ pub(crate) fn measure_edge<'ir>(
     })
 }
 
-/// The ends of an edge with no 3D curve.
 struct PcurveEnds {
     placement: Placement,
     alpha: f64,
@@ -246,19 +237,15 @@ struct PcurveEnds {
     end: Point3,
 }
 
-/// The length, box and degeneracy of an edge traced by its pcurves.
 struct Trace {
     length: Length,
     bbox: CurveBox,
     degenerate: bool,
 }
 
-/// Trace an edge with no 3D curve through the pcurve uses of its first
-/// coedge that has any, mapped through that coedge's face surface. `None`
-/// when no coedge of the edge has a pcurve.
-fn pcurve_trace(
+fn pcurve_trace<'a>(
     eval: &Eval<'_, '_>,
-    owners: &Owners<'_>,
+    owners: &'a Owners<'a, '_>,
     edge: &Edge,
     ends: &PcurveEnds,
 ) -> Measure<Option<Trace>> {
@@ -455,10 +442,9 @@ fn interval(
 }
 
 impl EdgeGeometry<'_> {
-    /// The edge row.
     pub(crate) fn row(
         &self,
-        owners: &Owners<'_>,
+        owners: &Owners<'_, '_>,
         fidelity: Option<&SourceFidelity>,
     ) -> EdgeMeasures {
         let id = self.edge.id.as_str();
@@ -597,7 +583,6 @@ impl EdgeGeometry<'_> {
     }
 }
 
-/// Kind-specific curve parameters in model space.
 fn curve_parameters(chart: &CurveChart<'_>) -> EdgeParameters {
     let id = chart.id();
     let method = if chart.placement.class == crate::report::PlacementClass::Identity {

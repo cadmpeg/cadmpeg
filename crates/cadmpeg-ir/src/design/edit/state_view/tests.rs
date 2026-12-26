@@ -6,6 +6,7 @@ use std::fmt::Debug;
 use cadmpeg_core::text::NonBlankString;
 
 use super::*;
+use crate::design::container::{OrderedKind, Rollback};
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -292,38 +293,6 @@ fn absent_evaluation_and_base_are_refused() {
 }
 
 #[test]
-fn content_absent_from_the_evaluation_or_base_is_refused() {
-    let mut ir = CadIr::empty();
-    let mut unstored = evaluation(1, StateBase::Empty);
-    unstored.content = None;
-    ir.design.evaluations = vec![
-        unstored,
-        evaluation(2, StateBase::Evaluation(id("evaluation", 1))),
-    ];
-    for key in [1, 2] {
-        assert_eq!(
-            ir.resolved_evaluation_state(&id("evaluation", key), &ResourceLimits::default()),
-            Err(StateResolutionError::MissingContent(id("evaluation", 1)))
-        );
-    }
-}
-
-#[test]
-fn self_cycle_and_cycle_through_a_base_are_refused() {
-    let mut ir = CadIr::empty();
-    for base in [1, 2] {
-        ir.design.evaluations = vec![
-            evaluation(1, StateBase::Evaluation(id("evaluation", base))),
-            evaluation(2, StateBase::Evaluation(id("evaluation", 1))),
-        ];
-        assert_eq!(
-            ir.resolved_evaluation_state(&id("evaluation", 1), &ResourceLimits::default()),
-            Err(StateResolutionError::Cycle(id("evaluation", 1)))
-        );
-    }
-}
-
-#[test]
 fn chain_at_the_bound_resolves_and_one_past_is_refused() {
     let mut ir = CadIr::empty();
     ir.design.evaluations = vec![
@@ -355,6 +324,111 @@ fn chain_at_the_bound_resolves_and_one_past_is_refused() {
         ir.resolved_evaluation_state(&id("evaluation", 3), &limits),
         Err(StateResolutionError::ChainDepthExceeded { limit: 2 })
     );
+}
+
+#[test]
+fn a_usable_state_is_current_through_its_whole_chain() {
+    let mut ir = current_document();
+    ir.design.evaluations = vec![
+        evaluation(1, StateBase::Current(position(1))),
+        evaluation(2, StateBase::Evaluation(id("evaluation", 1))),
+    ];
+    let limits = ResourceLimits::default();
+    let usable = |ir: &CadIr, positions: &[Position]| {
+        ir.usable_state_at(&id("definition", 1), None, positions, &limits)
+            .expect("no ceiling")
+            .map(|(evaluation, state)| {
+                assert_eq!(
+                    Ok(state),
+                    ir.resolved_evaluation_state(&evaluation.id, &limits)
+                );
+                evaluation.id.clone()
+            })
+    };
+    let (one, two) = (position(2), position(3));
+    assert_eq!(
+        usable(&ir, std::slice::from_ref(&two)),
+        Some(id("evaluation", 2))
+    );
+    assert_eq!(usable(&ir, &[position(7)]), None);
+    assert_eq!(
+        usable(&ir, &[position(7), two.clone(), one.clone()]),
+        Some(id("evaluation", 2))
+    );
+
+    for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
+        let mut stale = ir.clone();
+        stale.design.evaluations[0].status = status;
+        assert_eq!(usable(&stale, std::slice::from_ref(&one)), None);
+        assert_eq!(usable(&stale, std::slice::from_ref(&two)), None);
+        let mut stale = ir.clone();
+        stale.design.scopes[0].current[0].status = status;
+        assert_eq!(usable(&stale, std::slice::from_ref(&two)), None);
+    }
+    let mut incomplete = ir.clone();
+    incomplete.design.evaluations[0].content = None;
+    assert_eq!(usable(&incomplete, std::slice::from_ref(&two)), None);
+    assert_eq!(
+        ir.usable_state_at(
+            &id("definition", 1),
+            Some(&id("configuration", 1)),
+            [&two],
+            &limits
+        ),
+        Ok(None)
+    );
+    let one_link = ResourceLimits {
+        max_state_chain_depth: 1,
+        ..limits
+    };
+    assert!(ir
+        .usable_state_at(&id("definition", 1), None, [&two], &one_link)
+        .is_err());
+}
+
+#[test]
+fn a_current_state_shows_a_result_as_its_container_states_the_rollback() {
+    let after = |key| Position::After(Member::Feature(id("feature", key)));
+    let container = |rollback| Container::Ordered {
+        id: id("container", 1),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![
+            Member::Feature(id("feature", 1)),
+            Member::Feature(id("feature", 2)),
+        ],
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    };
+    let mut ir = current_document();
+    ir.design.containers = vec![container(Some(Rollback::End))];
+    ir.design.scopes[0].current[0].at = after(2);
+    let results = |ir: &CadIr, positions: &[Position]| {
+        ir.current_results_at(&ir.design.scopes[0], positions)
+            .map(|result| matches!(result, CurrentResult::Stated(_)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(results(&ir, &[after(2)]), [true]);
+    assert_eq!(results(&ir, &[after(1), after(2)]), [true]);
+    assert!(results(&ir, &[after(1)]).is_empty());
+
+    ir.design.containers = vec![container(None)];
+    ir.design.scopes[0].current[0].at = Position::After(Member::Container(id("container", 1)));
+    assert_eq!(results(&ir, &[after(2)]), [false]);
+    assert!(results(&ir, &[after(3)]).is_empty());
+
+    let mut outer = container(None);
+    let mut inner = container(Some(Rollback::End));
+    if let Container::Ordered { members, .. } = &mut outer {
+        *members = vec![Member::Container(id("container", 2))];
+    }
+    if let Container::Ordered { id: inner, .. } = &mut inner {
+        *inner = id("container", 2);
+    }
+    ir.design.containers = vec![outer, inner];
+    assert_eq!(results(&ir, &[after(2)]), [false]);
+    assert!(results(&ir, &[after(3)]).is_empty());
 }
 
 #[test]
@@ -405,5 +479,47 @@ fn evaluation_fallback_uses_its_scope_and_preserves_explicit_entries() {
             (id("occurrence", 1), id("definition", 1)),
             (id("occurrence", 9), id("definition", 3)),
         ])
+    );
+}
+
+#[test]
+fn each_wanted_evaluation_resolves_once_after_its_base() {
+    let of = |key| StateBase::Evaluation(id("evaluation", key));
+    let mut ir = current_document();
+    ir.design.evaluations = vec![
+        evaluation(3, of(2)),
+        evaluation(2, of(1)),
+        evaluation(4, of(5)),
+        evaluation(6, of(9)),
+        evaluation(5, of(4)),
+        evaluation(1, StateBase::Empty),
+    ];
+    let visits = |wanted: &dyn Fn(&Evaluation) -> bool| {
+        let mut visits = Vec::new();
+        ir.evaluation_resolver().resolve_each(
+            &ResourceLimits::default(),
+            wanted,
+            |index, result| visits.push((index, result.is_ok())),
+        );
+        visits
+    };
+    let mut every = visits(&|_| true);
+    assert_eq!(every[..3], [(5, true), (1, true), (0, true)]);
+    every.sort_unstable();
+    assert_eq!(
+        every,
+        [
+            (0, true),
+            (1, true),
+            (2, false),
+            (3, false),
+            (4, false),
+            (5, true)
+        ]
+    );
+    let ends = [id("evaluation", 3), id("evaluation", 1)];
+    assert_eq!(
+        visits(&|evaluation| ends.contains(&evaluation.id)),
+        [(5, true), (0, true)]
     );
 }

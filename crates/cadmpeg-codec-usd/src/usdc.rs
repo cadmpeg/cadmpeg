@@ -18,8 +18,6 @@ use cadmpeg_core::CodecError;
 
 use crate::text::syntax::Layer;
 
-/// Reads the USDC layer `file`, and names the kinds of value it did not
-/// read.
 pub(crate) fn read<'a>(
     ctx: &DecodeContext<'a>,
     file: View<'a>,

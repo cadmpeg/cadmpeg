@@ -9,25 +9,18 @@ use cadmpeg_ir::ids::CoedgeId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::{push_edge, push_vertex};
 
 use super::{boundary, charged, id, origin, parameter_line, written_under, z_axis, Sheet, UNMOVED};
 
-/// The side length of the square face.
 const SIDE: f64 = 10.0;
 
-/// A parameter-plane distance between parameter curves that is well inside
-/// the topology tolerance of the square.
 const SMALL_GAP: f64 = 1.0e-7;
 
-/// The largest distance of a read-back boundary point from the square.
 const ON_SQUARE: f64 = 1.0e-6;
 
-/// The parameter lines of one side of the square: origin, direction and
-/// length of each.
 type SideLines = Vec<([f64; 2], [f64; 2], f64)>;
 
-/// The planar square `[0, SIDE]²` as one sheet face with one classified loop
-/// of four forward line coedges, each with the parameter lines `sides`.
 fn square(sides: [SideLines; 4]) -> CadIr {
     let mut sheet = Sheet::new(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(origin(), z_axis(), Vector3::new(1.0, 0.0, 0.0)).expect("a plane"),
@@ -39,7 +32,7 @@ fn square(sides: [SideLines; 4]) -> CadIr {
         ("d", [0.0, SIDE]),
     ];
     for (key, [x, y]) in corners {
-        sheet.vertex(key, Point3::new(x, y, 0.0));
+        push_vertex(&mut sheet.ir, key, Point3::new(x, y, 0.0));
     }
     let edges = [
         ("s0", [1.0, 0.0]),
@@ -49,7 +42,8 @@ fn square(sides: [SideLines; 4]) -> CadIr {
     ];
     for (from, (key, [dx, dy])) in edges.into_iter().enumerate() {
         let [x, y] = corners[from].1;
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(dx, dy, 0.0))
@@ -85,8 +79,6 @@ fn square(sides: [SideLines; 4]) -> CadIr {
     ir
 }
 
-/// The parameter lines of the square that meet exactly, each along its
-/// coedge.
 fn exact_sides() -> [SideLines; 4] {
     [
         vec![([0.0, 0.0], [1.0, 0.0], SIDE)],
@@ -96,8 +88,6 @@ fn exact_sides() -> [SideLines; 4] {
     ]
 }
 
-/// Assert that `sides` write the square as one face with its outer loop,
-/// and that its boundary reads back on the square.
 fn assert_square_written(sides: [SideLines; 4]) {
     let (losses, read) = written_under(square(sides), UNMOVED, &[]);
     for code in [

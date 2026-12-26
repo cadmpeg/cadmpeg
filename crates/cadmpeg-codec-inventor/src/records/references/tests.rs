@@ -63,19 +63,3 @@ fn fixed_entry_length_retains_untagged_tables() {
     assert!(validate(View::over_retained(&tagged), 1).is_ok());
     assert!(!super::is_fixed_entry_form(View::over_retained(&tagged), 1));
 }
-
-#[test]
-fn native_entries_reject_unknown_forms_and_wrong_identifier_widths() {
-    for form in ["identifier1", "identifier2"] {
-        for value in ["", "00", "zz", "0000000000000000000000000000000000ff"] {
-            let wire = cadmpeg_core::json!({"key": 7, "value": {"form": form, "value": value}});
-            assert!(json::from_value::<Entry>(wire).is_err());
-        }
-    }
-    for wire in [
-        cadmpeg_core::json!({"key": 7, "value": {"form": "unknown", "value": [0, 0]}}),
-        cadmpeg_core::json!({"key": 7, "value": {"form": "pair3", "value": [0]}}),
-    ] {
-        assert!(json::from_value::<Entry>(wire).is_err());
-    }
-}

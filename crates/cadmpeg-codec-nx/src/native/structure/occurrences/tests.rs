@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::validate_native;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::CodecBackend;
@@ -7,18 +8,6 @@ use cadmpeg_ir::native::NativeNamespace;
 use serde_json::Value;
 
 use super::{FastLoadComponentOccurrenceWire, FastLoadOccurrences};
-
-fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
-    crate::test_support::with_decode_context(|ctx| {
-        crate::NxCodec::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            ir,
-            None,
-        )
-        .expect("native validation stays within session limits")
-    })
-}
 
 fn rows(form: u8) -> Value {
     json!([
@@ -83,7 +72,7 @@ fn native_occurrence_admission_preserves_caller_resource_refusals() {
         json::from_value(json!({"fast_load_component_occurrences": rows(0)})).unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
     *ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")) = namespace;
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| policy.limits.max_recursion_depth = 0,
         |ctx| {

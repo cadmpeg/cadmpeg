@@ -22,10 +22,8 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use crate::ids::{CoedgeId, CurveId, EdgeId, ProceduralCurveId};
 use crate::scalar::FiniteReal;
-use crate::topology::{IncreasingParameterInterval, ParameterInterval, Sense};
+use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 
-/// The map from a subset's local parameter `s` onto its root source's
-/// parameter, `offset + s` or `offset - s`.
 #[derive(Clone, Copy)]
 struct RootMap {
     offset: f64,
@@ -38,7 +36,6 @@ impl RootMap {
         forward: true,
     };
 
-    /// This map followed by a subset map from `[first, last]` with `sense`.
     fn then(self, [first, last]: [f64; 2], sense: bool) -> Self {
         if sense {
             Self {
@@ -53,7 +50,6 @@ impl RootMap {
         }
     }
 
-    /// `cache`, a spline on the local parameter, on the root parameter.
     fn spline(self, cache: &NurbsCurve) -> Option<NurbsCurve> {
         let mut spline = cache.clone();
         if self.forward {
@@ -151,7 +147,6 @@ pub fn lower_subset_curves(ir: &CadIr, lower: impl Fn(&Curve) -> bool) -> Subset
             index.uses.entry(&use_curve.curve).or_default().push(i);
         }
     }
-    // Preserve first-match lookup, but update every matching construction.
     for (i, curve) in ir.geometry.curves.iter().enumerate() {
         index.curves.entry(&curve.id).or_insert(i);
         index.index_segments(i, &curve.geometry);
@@ -231,8 +226,6 @@ fn subset_owner<'ir>(
     Some((&ir.geometry.curves[*index.curves.get(owner)?], subset))
 }
 
-/// The restatement of `curve`, defined by `subset`, with every interval on it
-/// mapped, so that [`apply`] cannot fail part way.
 fn lowering(
     ir: &CadIr,
     procedural: &ProceduralCurve,
@@ -364,10 +357,7 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &mut SubsetIndex<'_>) {
     for edge in reversed {
         for &i in index.coedges.get(&edge).into_iter().flatten() {
             let coedge = &mut ir.geometry.coedges[i];
-            coedge.sense = match coedge.sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            coedge.sense = coedge.sense.reversed();
         }
     }
     for &i in index.uses.get(&curve).into_iter().flatten() {
@@ -393,7 +383,6 @@ fn apply(ir: &mut CadIr, lowering: Lowering, index: &mut SubsetIndex<'_>) {
             else {
                 continue;
             };
-            // A later cache replacement can invalidate an earlier segment entry.
             if let Some(segment) = segments.get_mut(i).filter(|segment| segment.curve == curve) {
                 segment.same_sense = !segment.same_sense;
             }

@@ -6,7 +6,6 @@
 //! [`Variant::Unknown`] represents layouts that satisfy no recognized
 //! structural pattern.
 
-/// Recognized `CATPart` storage families and fallback classifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Variant {
     /// Nested `V5_CFV2` with a complete standard FBB edge/vertex walk.
@@ -17,7 +16,7 @@ pub(crate) enum Variant {
     FbbOnly,
     /// No nested `V5_CFV2`; the outer preamble carries `a9 03` record families.
     ZeroEntity,
-    /// A nested `V5_CFV2` with no FBB spine whose topology lives in the object
+    /// A nested `V5_CFV2` with no admitted FBB spine whose topology lives in the object
     /// stream (`b5 03` grammar).
     FloatPackedInnerNoFbb,
     /// A coherent E5 (`E5 0D 03`) record stream carries the geometry.
@@ -25,12 +24,11 @@ pub(crate) enum Variant {
     /// A nested `V5_CFV2` whose directory catalogues no BREP body. The freeform
     /// route decodes the contiguous inner body before the directory.
     InnerNoDirectory,
-    /// None of the decodable families' invariants held.
+    NoGeometryStore,
     Unknown,
 }
 
 impl Variant {
-    /// A one-line human description for container notes.
     pub(crate) fn description(self) -> &'static str {
         match self {
             Variant::StandardNested => {
@@ -52,6 +50,9 @@ impl Variant {
             Variant::InnerNoDirectory => {
                 "nested V5_CFV2 with no BREP-body directory (contiguous inner body): freeform \
                  carrier decode supported"
+            }
+            Variant::NoGeometryStore => {
+                "declared containers without a geometry store: design metadata decode supported"
             }
             Variant::Unknown => "unrecognized storage layout",
         }

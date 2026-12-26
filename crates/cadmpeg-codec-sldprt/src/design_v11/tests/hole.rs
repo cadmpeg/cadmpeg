@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::put_cstring;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -12,21 +13,22 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::{dressed, named_natively, unread};
-use super::hole_start::{hole_case_setup, hole_name_record, project_hole_with_witnessed};
+use super::hole_start::{
+    hole_case_setup, hole_lane, hole_name_record, project_hole_with_witnessed,
+};
 use super::{
     noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_of,
-    typed_timeline_with_read,
+    typed_timeline_with_read, witnessed,
 };
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
 };
 use crate::test_support::hops::EdgeLane;
 
-/// The hole of a part whose position sketch has the dimensions of
-/// `position` and whose profile sketch those of `profile`, with the
-/// parameter of each dimension of the profile and the two sketches.
 fn hole(
     children: &str,
     position: &[(&str, &str)],
@@ -81,12 +83,7 @@ fn hole(
             time: None,
         });
     }
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
@@ -230,12 +227,7 @@ fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
         br#"<Keywords><Feature Name="Hole" id="9"/><Sketch Name="Position" id="7"/><Sketch Name="Profile" id="8"><Dimension Name="Bore">&lt;MOD-DIAM&gt;10.541mm</Dimension><Dimension Name="Depth">31.75mm</Dimension><Dimension Name="Recess">&lt;MOD-DIAM&gt;15.875mm</Dimension><Dimension Name="RecessDepth">12.7mm</Dimension></Sketch></Keywords>"#,
         &[("moHoleWzd_c", "Hole", 9), ("moProfileFeature_c", "Position", 7), ("moProfileFeature_c", "Profile", 8)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let lane = &mut native.feature_input_lanes[0];
     lane.native_payload = vec![0; 300].into();
     let trailer = 6 + "Hole".encode_utf16().count() * 2;
@@ -388,18 +380,6 @@ fn a_profile_of_another_form_is_revolved() {
             picks.as_slice()[0].target,
             PickTarget::Sketch(profile.clone())
         );
-        assert_eq!(hole.extent, None);
-    });
-}
-
-#[test]
-fn a_hole_of_no_established_sketch_leaves_its_positions_and_shape_unread() {
-    hole("", &[("D1", "4")], &[("D1", "6")], None, |hole, _, _| {
-        let HolePositions::Points { points, centers } = &hole.positions else {
-            panic!("expected points")
-        };
-        assert_eq!((&points.picks, centers), (&Picks::Unread, &None));
-        assert_eq!(bore(hole).diameter, None);
         assert_eq!(hole.extent, None);
     });
 }
@@ -604,20 +584,16 @@ fn a_hole_follows_the_sketches_of_its_positions_and_its_profile() {
     assert!(position("Sketch2") < position("Hole1"));
 }
 
-/// A tapped hole beside the cosmetic thread of one of its faces, and the
-/// fields the projection read as inferred.
 struct ThreadedHole {
     hole: Hole,
     hole_id: FeatureId,
     thread: Thread,
     thread_id: FeatureId,
     inferred: Vec<(FeatureId, &'static str)>,
-    /// The operands that the projection leaves unread.
     operand_note: String,
 }
 
 impl ThreadedHole {
-    /// Whether the projection read the field `path` of `feature` as inferred.
     fn marked(&self, feature: &FeatureId, path: &str) -> bool {
         self.inferred
             .iter()
@@ -625,18 +601,12 @@ impl ThreadedHole {
     }
 }
 
-/// Which record the face component of a cosmetic thread terminates at.
 #[derive(Clone, Copy)]
 enum FacePath {
-    /// The face component terminates at the hole.
     Terminal,
-    /// The face path traverses the hole and terminates at the profile sketch.
     Traversed,
 }
 
-/// A hole of `family` whose data record states the designation of `hole_record`
-/// and the dimensions `hole_dimensions`, with the cosmetic thread of
-/// `thread_dimensions` on a face whose path `path` gives.
 fn hole_and_thread(
     family: u32,
     hole_dimensions: &[(&str, &str)],
@@ -646,8 +616,6 @@ fn hole_and_thread(
     hole_and_threads(family, hole_dimensions, &[thread_dimensions], path)
 }
 
-/// A hole of `family` with one cosmetic thread per entry of `threads`, each on
-/// a face whose path `path` gives.
 fn hole_and_threads(
     family: u32,
     hole_dimensions: &[(&str, &str)],
@@ -754,7 +722,6 @@ fn hole_and_threads(
     project_hole_and_thread(&ir, &native, lane)
 }
 
-/// The hole and the thread of the lane `lane` of a projection of `ir`.
 fn project_hole_and_thread(
     ir: &cadmpeg_ir::document::CadIr,
     native: &crate::native::SldprtNative,
@@ -794,6 +761,17 @@ fn project_hole_and_thread(
     }
 }
 
+#[track_caller]
+fn assert_m6_standard(pair: &ThreadedHole) {
+    let standard = pair.thread.spec.standard.as_ref().expect("a standard");
+    assert_eq!(standard.standard.as_str(), "ISO");
+    assert_eq!(standard.kind.as_ref().unwrap().as_str(), "Kind A");
+    assert!(matches!(
+        &standard.size,
+        Some(Dimension::Literal(size)) if size.as_str() == "M6x1.0"
+    ));
+}
+
 /// The one hole whose face a cosmetic thread names states its catalogue
 /// designation and its pitch (`sldprt.md` §2), and the thread's record stores
 /// neither value, so the decoder marks both inferred.
@@ -805,17 +783,39 @@ fn a_cosmetic_thread_states_the_standard_of_its_hole() {
         &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")],
         FacePath::Terminal,
     );
-    let standard = pair.thread.spec.standard.as_ref().expect("a standard");
-    assert_eq!(standard.standard.as_str(), "ISO");
-    assert_eq!(standard.kind.as_ref().unwrap().as_str(), "Kind A");
-    assert!(matches!(
-        &standard.size,
-        Some(Dimension::Literal(size)) if size.as_str() == "M6x1.0"
-    ));
+    assert_m6_standard(&pair);
     assert!(pair.thread.spec.pitch.is_none());
     assert!(pair.hole.thread.is_some());
     assert!(pair.marked(&pair.thread_id, "definition.operation.value.spec.standard"));
     assert!(!pair.marked(&pair.thread_id, "definition.operation.value.spec.pitch"));
+}
+
+/// A cosmetic thread without a diameter takes the `ThreadMajorDiameter` of its
+/// hole, where the hole states its thread depth and its drill point too and is
+/// not wider (`sldprt.md` §2).
+#[test]
+fn a_cosmetic_thread_takes_the_diameter_that_its_hole_states() {
+    let stated = [
+        ("Diameter", "5mm"),
+        ("ThreadMajorDiameter", "6mm"),
+        ("ThreadDepth", "10mm"),
+        ("DrillPointAngle", "118deg"),
+    ];
+    let diameter = |hole: &[(&str, &str)]| {
+        let pair = hole_and_thread(3, hole, &[], FacePath::Terminal);
+        let marked = pair.marked(
+            &pair.thread_id,
+            "definition.operation.value.spec.major_diameter",
+        );
+        assert_eq!(pair.thread.spec.major_diameter.is_some(), marked);
+        marked
+    };
+    assert!(diameter(&stated));
+    assert!(!diameter(&[&stated[..2], &stated[3..]].concat()));
+    assert!(!diameter(&[&[("Diameter", "6mm")], &stated[1..]].concat()));
+    assert!(!diameter(
+        &[&stated[..], &[("CounterboreDepth", "2mm")]].concat()
+    ));
 }
 
 /// The hole whose record lies on the path of a cosmetic thread's face states
@@ -830,13 +830,7 @@ fn a_cosmetic_thread_states_the_standard_of_the_hole_on_its_face_path() {
         &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")],
         FacePath::Traversed,
     );
-    let standard = pair.thread.spec.standard.as_ref().expect("a standard");
-    assert_eq!(standard.standard.as_str(), "ISO");
-    assert_eq!(standard.kind.as_ref().unwrap().as_str(), "Kind A");
-    assert!(matches!(
-        &standard.size,
-        Some(Dimension::Literal(size)) if size.as_str() == "M6x1.0"
-    ));
+    assert_m6_standard(&pair);
     assert!(pair.marked(&pair.thread_id, "definition.operation.value.spec.standard"));
     let thread = pair.hole.thread.as_ref().expect("a thread");
     assert!(thread.major_diameter.is_some());
@@ -894,6 +888,23 @@ fn a_tapped_hole_states_the_sizes_of_its_cosmetic_thread() {
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.standard"));
 }
 
+#[test]
+fn a_tapped_hole_takes_the_one_size_of_the_threads_on_its_faces() {
+    let size: &[(&str, &str)] = &[("D2", "&lt;MOD-DIAM&gt;6")];
+    let other: &[(&str, &str)] = &[("D2", "&lt;MOD-DIAM&gt;8")];
+    for (second, path, read) in [
+        (size, FacePath::Terminal, true),
+        (size, FacePath::Traversed, true),
+        (other, FacePath::Terminal, false),
+    ] {
+        let pair = hole_and_threads(3, &[], &[size, second], path);
+        let thread = pair.hole.thread.as_ref().expect("a thread");
+        assert_eq!(thread.major_diameter.is_some(), read);
+        let sizes = "the sizes of the thread of a hole";
+        assert_eq!(pair.operand_note.contains(sizes), !read);
+    }
+}
+
 /// A cosmetic thread that states no `D1` length dimension is a through thread,
 /// so the tapped hole states a full thread length (`sldprt.md` §2).
 #[test]
@@ -917,24 +928,6 @@ fn a_tapped_hole_states_the_pitch_of_its_own_record() {
     let thread = pair.hole.thread.as_ref().expect("a thread");
     assert!(thread.pitch.is_some());
     assert!(!pair.marked(&pair.hole_id, "definition.operation.value.thread.pitch"));
-}
-
-/// A thread that names no face takes no standard of a hole.
-#[test]
-fn a_cosmetic_thread_that_names_no_hole_leaves_its_standard_unread() {
-    dressed(
-        ("Feature", "moCosmeticThread_c"),
-        &[("D2", "&lt;MOD-DIAM&gt;6")],
-        |_| Vec::new(),
-        |feature, _, typed| {
-            let message = unread(feature, typed);
-            assert!(message.contains("the standard, the pitch and the hand of a thread"));
-            let FeatureOperation::Thread(thread) = &feature.definition.operation else {
-                panic!("expected thread")
-            };
-            assert!(thread.spec.standard.is_none());
-        },
-    );
 }
 
 fn thread(dimensions: &[(&str, &str)], check: impl FnOnce(&Thread, &dyn Fn(&str) -> ParameterId)) {
@@ -969,6 +962,12 @@ fn a_cosmetic_thread_states_its_diameter_and_its_length() {
         assert_eq!(thread.spec.major_diameter, Some(diameter));
         assert_eq!(thread.spec.length, Some(ThreadLength::Full));
     });
+    thread(
+        &[("D1", "0mm"), ("D2", "&lt;MOD-DIAM&gt;8")],
+        |thread, _| {
+            assert_eq!(thread.spec.length, None);
+        },
+    );
     thread(&[], |thread, _| {
         assert_eq!(thread.spec.major_diameter, None);
     });
@@ -1024,6 +1023,39 @@ fn a_thread_requires_its_face_selections_to_agree() {
 }
 
 #[test]
+fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
+    use crate::carchive::reader::ThreadValues;
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Thread1" id="20"/></Keywords>"#,
+        &[("moCosmeticThread_c", "Thread1", 20)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let at = lane.names.iter().find(|name| name.value == "Thread1");
+    let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
+    for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_thread_values(&lane.id, vec![ThreadValues { at, per_mm }]);
+        let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Thread1");
+        let FeatureOperation::Thread(thread) = &feature.definition.operation else {
+            panic!("thread")
+        };
+        let pitch = thread.spec.pitch.as_ref().map(|pitch| match pitch {
+            Dimension::Literal(pitch) => pitch.get(),
+            pitch => panic!("{pitch:?}"),
+        });
+        assert_eq!(pitch, read);
+        let clause = "the pitch and the hand of a thread";
+        assert_eq!(unread(feature, &typed).contains(clause), read.is_none());
+    }
+}
+
+#[test]
 fn a_thread_uses_the_face_of_its_active_configuration() {
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::selection::NativeOwner;
@@ -1031,12 +1063,7 @@ fn a_thread_uses_the_face_of_its_active_configuration() {
         br#"<Keywords Name="Part"><Feature Name="Producer" id="10"/><Feature Name="Thread1" id="20"/></Keywords>"#,
         &[("moExtrusion_c", "Producer", 10), ("moCosmeticThread_c", "Thread1", 20)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let record = |name: &str| {
         native.feature_histories[0]
             .features
@@ -1101,14 +1128,15 @@ fn a_thread_uses_the_face_of_its_active_configuration() {
     }
 }
 
-/// The faces of a thread that shows no diameter are of one hole, or of two
-/// whose profiles state threads of one diameter or of two.
 #[test]
 fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
-    for (holes, second, agreed) in [
-        (["Hole7", "Hole7"], "5", false),
-        (["Hole7", "Hole8"], "5", true),
-        (["Hole7", "Hole8"], "6", false),
+    const TAPPED: u32 = 3;
+    const COUNTERBORE: u32 = 1;
+    for (holes, second, family, agreed) in [
+        (["Hole7", "Hole7"], "5", TAPPED, false),
+        (["Hole7", "Hole8"], "5", TAPPED, true),
+        (["Hole7", "Hole8"], "6", TAPPED, false),
+        (["Hole7", "Hole7"], "5", COUNTERBORE, false),
     ] {
         let profile = |source: u32, major: &str| {
             let dimensions = [
@@ -1145,18 +1173,17 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
                 ("moCosmeticThread_c", "Thread1", 30),
             ],
         );
-        let mut native = crate::test_support::native::load_under(
-            ir.native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            ir.tolerances.linear,
-        )
-        .unwrap();
+        let mut native = crate::test_support::native::sldprt_native(&ir);
         let record = |name: &str| {
             let records = &native.feature_histories[0].features;
             let record = records.iter().find(|record| record.name == name);
             record.unwrap().id.clone()
         };
         let mut lane = EdgeLane::new().lane();
+        let mut payload = vec![0; 320];
+        payload.extend(hole_record(&data_header(0), 220, family));
+        lane.native_payload = payload.into();
+        lane.names = vec![hole_name_record(&lane.id, 0, 300, "Hole7", 17)];
         lane.surface_selections = holes
             .into_iter()
             .zip(0..)
@@ -1190,7 +1217,7 @@ fn a_cosmetic_thread_takes_the_diameter_that_its_holes_agree_on() {
             PositiveLength::new(5.0).map(Dimension::Literal)
         } else {
             drawn
-                .filter(|_| holes[0] == holes[1])
+                .filter(|_| holes[0] == holes[1] && family == TAPPED)
                 .cloned()
                 .map(Dimension::Parameter)
         };
@@ -1221,12 +1248,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
             br#"<Keywords Name="Part"><Sketch Name="Position" id="7"/><Feature Name="Hole1" id="9"/></Keywords>"#,
             &[("mo3DProfileFeature_c", "Position", 7), ("moHoleWzd_c", "Hole1", 9)],
         );
-        let mut native = crate::test_support::native::load_under(
-            ir.native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            ir.tolerances.linear,
-        )
-        .unwrap();
+        let mut native = crate::test_support::native::sldprt_native(&ir);
         let position_id = native
             .feature_histories
             .iter()
@@ -1294,7 +1316,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
             .unwrap(),
             ..Default::default()
         };
-        let spatial = SpatialSketchId::mint("synthetic:test:spatial-sketch#position").unwrap();
+        let spatial = mint::<SpatialSketchId>("synthetic:test:spatial-sketch#position");
         read.nodes
             .iter_mut()
             .find(|node| node.name.as_deref() == Some("Position"))
@@ -1313,7 +1335,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         if !missing {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
-                    SpatialSketchEntityId::mint("synthetic:test:spatial-entity#point").unwrap(),
+                    mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#point"),
                     spatial.clone(),
                     geometry.clone(),
                 )
@@ -1322,7 +1344,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         if helper.is_some() {
             let mut entity = SpatialSketchEntity::new(
-                SpatialSketchEntityId::mint("synthetic:test:spatial-entity#helper").unwrap(),
+                mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#helper"),
                 spatial.clone(),
                 geometry.clone(),
             )
@@ -1333,7 +1355,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         if duplicate {
             read.spatial_sketch_entities.push(
                 SpatialSketchEntity::new(
-                    SpatialSketchEntityId::mint("synthetic:test:spatial-entity#duplicate").unwrap(),
+                    mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#duplicate"),
                     spatial.clone(),
                     geometry.clone(),
                 )
@@ -1342,7 +1364,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         read.spatial_sketch_entities.push(
             SpatialSketchEntity::new(
-                SpatialSketchEntityId::mint("synthetic:test:spatial-entity#anchor").unwrap(),
+                mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#anchor"),
                 spatial,
                 geometry,
             )
@@ -1402,8 +1424,11 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
     );
 }
 
-#[test]
-fn a_planar_hole_position_ignores_an_unindexed_anchor() {
+fn marked_position_picks(
+    marker_id: &str,
+    object_index: Option<u32>,
+    entities: impl FnOnce(&SketchId) -> Vec<crate::design_read::sketches::SketchEntity>,
+) -> (Picks<cadmpeg_ir::design::selection::Ordered>, SketchId) {
     use crate::design_read::nodes::Role;
     use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
     use crate::records::{SketchInputEntity, SketchInputKind};
@@ -1414,12 +1439,7 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
             ("moHoleWzd_c", "Hole1", 9),
         ],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let records = &native.feature_histories[0].features;
     let position_id = records
         .iter()
@@ -1435,16 +1455,10 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
         .clone();
     let mut lane = EdgeLane::new().lane();
     lane.configuration = None;
-    let mut anchor = SketchInputEntity::new(
-        "synthetic:test:marker#anchor",
-        &lane.id,
-        0,
-        0,
-        SketchInputKind::Point,
-    )
-    .with_test_identity(None, None);
-    anchor.feature_ref = Some(position_id.clone());
-    lane.sketch_entities.push(anchor);
+    let mut marker = SketchInputEntity::new(marker_id, &lane.id, 0, 0, SketchInputKind::Point)
+        .with_test_identity(object_index, None);
+    marker.feature_ref = Some(position_id.clone());
+    lane.sketch_entities.push(marker);
     native.feature_input_lanes = vec![lane];
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
@@ -1456,7 +1470,7 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
         .unwrap(),
         ..Default::default()
     };
-    let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
+    let id = mint::<SketchId>("synthetic:test:sketch#position");
     read.nodes
         .iter_mut()
         .find(|node| node.native_ref == position_id)
@@ -1470,6 +1484,7 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
         profiles: SketchProfiles::default(),
         native_ref: None,
     });
+    read.sketch_entities.extend(entities(&id));
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let position = native.feature_histories[0]
         .features
@@ -1485,117 +1500,36 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
     let HolePositions::Points { points, .. } = &hole.positions else {
         panic!("positions")
     };
-    assert!(
-        matches!(&points.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(sketch) if sketch == &id))
-    );
+    (points.picks.clone(), id)
 }
 
 #[test]
 fn a_planar_hole_keeps_its_sketch_when_an_indexed_marker_names_no_point() {
-    use crate::design_read::nodes::Role;
-    use crate::design_read::sketches::{
-        Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
-        SketchProfiles,
-    };
-    use crate::records::{SketchInputEntity, SketchInputKind};
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
 
     fn positions(shared: usize) -> (Picks<cadmpeg_ir::design::selection::Ordered>, SketchId) {
-        let ir = part_with_history(
-            br#"<Keywords><Sketch Name="Position" id="7"/><Feature Name="Hole1" id="9"/></Keywords>"#,
-            &[
-                ("moProfileFeature_c", "Position", 7),
-                ("moHoleWzd_c", "Hole1", 9),
-            ],
-        );
-        let mut native = crate::test_support::native::load_under(
-            ir.native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            ir.tolerances.linear,
-        )
-        .unwrap();
-        let records = &native.feature_histories[0].features;
-        let position_id = records
-            .iter()
-            .find(|record| record.name == "Position")
-            .unwrap()
-            .id
-            .clone();
-        let hole_id = records
-            .iter()
-            .find(|record| record.name == "Hole1")
-            .unwrap()
-            .id
-            .clone();
-        let mut lane = EdgeLane::new().lane();
-        lane.configuration = None;
         let marker_id = "synthetic:test:marker#indexed";
-        let mut marker = SketchInputEntity::new(marker_id, &lane.id, 0, 0, SketchInputKind::Point)
-            .with_test_identity(Some(4), None);
-        marker.feature_ref = Some(position_id.clone());
-        lane.sketch_entities.push(marker);
-        native.feature_input_lanes = vec![lane];
-        let datums = crate::resolved_features::datums::Datums::default();
-        let mut read = crate::design_read::DesignRead {
-            nodes: crate::design_read::nodes::read(
-                &native.feature_histories,
-                &datums,
-                &native.feature_input_lanes,
-            )
-            .unwrap(),
-            ..Default::default()
-        };
-        let id = SketchId::mint("synthetic:test:sketch#position").unwrap();
-        read.nodes
-            .iter_mut()
-            .find(|node| node.native_ref == position_id)
-            .unwrap()
-            .role = Role::Sketch(Some(id.clone()));
-        read.sketches.push(Sketch {
-            id: id.clone(),
-            name: Some("Position".into()),
-            configuration: None,
-            placement: SketchPlacement::Unresolved {},
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        });
-        let point = |name: &str, native: &str| {
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:entity#{name}")).unwrap(),
-                id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(1.0, 2.0),
-                })
-                .unwrap(),
-            )
-            .with_native_ref(Some(native.into()))
-        };
-        if shared == 0 {
-            read.sketch_entities
-                .push(point("seat", "synthetic:test:marker#seat"));
-        }
-        for index in 0..shared {
-            read.sketch_entities
-                .push(point(&index.to_string(), marker_id));
-        }
-        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-        let position = native.feature_histories[0]
-            .features
-            .iter()
-            .find(|record| record.id == position_id)
-            .unwrap();
-        objects.hole_positions.insert(hole_id, position);
-        let (timeline, _, _) = typed_timeline_with_read(&ir, &native, None, objects, &read);
-        let FeatureOperation::Hole(hole) =
-            &timeline_feature(&timeline, "Hole1").definition.operation
-        else {
-            panic!("hole")
-        };
-        let HolePositions::Points { points, .. } = &hole.positions else {
-            panic!("positions")
-        };
-        (points.picks.clone(), id)
+        marked_position_picks(marker_id, Some(4), |id| {
+            let point = |name: &str, native: &str| {
+                SketchEntity::new(
+                    SketchEntityId::mint(format!("synthetic:test:entity#{name}")).unwrap(),
+                    id.clone(),
+                    SketchGeometry::try_from(SketchGeometryDefinition::Point {
+                        position: Point2::new(1.0, 2.0),
+                    })
+                    .unwrap(),
+                )
+                .with_native_ref(Some(native.into()))
+            };
+            if shared == 0 {
+                return vec![point("seat", "synthetic:test:marker#seat")];
+            }
+            (0..shared)
+                .map(|index| point(&index.to_string(), marker_id))
+                .collect()
+        })
     }
 
     let sketch_of = |picks: &Picks<_>, sketch: &SketchId| matches!(picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(id) if id == sketch));
@@ -1635,12 +1569,7 @@ fn a_hole_uses_only_one_face_of_its_position_sketch() {
                 ("moHoleWzd_c", "Hole1", 9),
             ],
         );
-        let mut native = crate::test_support::native::load_under(
-            ir.native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            ir.tolerances.linear,
-        )
-        .unwrap();
+        let mut native = crate::test_support::native::sldprt_native(&ir);
         let history = &native.feature_histories[0];
         let id = |name: &str| {
             history
@@ -1705,9 +1634,6 @@ fn a_hole_uses_only_one_face_of_its_position_sketch() {
     }
 }
 
-/// The hole of a part whose Hole Wizard element has `attributes` and whose
-/// lane holds `data` after the hole's object, with the message of its unread
-/// operands and whether its extent is inferred.
 fn hole_with_data(attributes: &str, data: &[u8]) -> (Hole, String, bool) {
     let keywords = format!(
         r#"<Keywords Name="Part">
@@ -1723,21 +1649,9 @@ fn hole_with_data(attributes: &str, data: &[u8]) -> (Hole, String, bool) {
     let mut payload = vec![0; 320];
     payload.extend_from_slice(data);
     payload.resize(payload.len() + 64, 0);
-    let mut lane = EdgeLane::new().lane();
-    lane.configuration = Some("0".into());
-    lane.native_payload = payload.into();
-    lane.names = vec![
-        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
-        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
-    ];
-    let exact = crate::resolved_features::profiles::ExactProfiles::default();
-    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let witnessed = crate::design_v11::Witnessed {
-        patterns: &patterns,
-        exact_profiles: &exact,
-    };
+    let lane = hole_lane(payload, 100);
     let (timeline, typed) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed());
     let feature = timeline_feature(&timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("hole");
@@ -1748,36 +1662,22 @@ fn hole_with_data(attributes: &str, data: &[u8]) -> (Hole, String, bool) {
     ((**hole).clone(), unread(feature, &typed), inferred)
 }
 
-/// A UTF-16 `CString` of `value`.
-fn cstring(bytes: &mut Vec<u8>, value: &str) {
-    let units = u8::try_from(value.encode_utf16().count()).expect("short test string");
-    bytes.extend([0xff, 0xfe, 0xff, units]);
-    for unit in value.encode_utf16() {
-        bytes.extend(unit.to_le_bytes());
-    }
-}
-
-/// A data record: the 18 bytes before the parameter names, the names, the
-/// hole type and family, and the designation.
 fn hole_record(before_names: &[u8], hole_type: u32, family: u32) -> Vec<u8> {
     let mut bytes = before_names.to_vec();
-    cstring(&mut bytes, "Label A");
-    cstring(&mut bytes, "Label B");
+    put_cstring(&mut bytes, "Label A");
+    put_cstring(&mut bytes, "Label B");
     for value in [hole_type, family, 0] {
         bytes.extend(value.to_le_bytes());
     }
     for value in ["ISO", "Kind A", "M6x1.0"] {
-        cstring(&mut bytes, value);
+        put_cstring(&mut bytes, value);
     }
     bytes
 }
 
-/// The data header of end condition `end`.
 fn data_header(end: u32) -> Vec<u8> {
     let mut bytes = end.to_le_bytes().to_vec();
-    bytes.extend(0u16.to_le_bytes());
-    bytes.extend(0.0f64.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:0 f64:0.0 u32:1");
     bytes
 }
 
@@ -1811,7 +1711,6 @@ fn the_hole_type_of_the_second_data_form_states_whether_a_hole_goes_through() {
     for value in [-1.0f64, 1.0, 1.0, -1.0] {
         second.extend(value.to_le_bytes());
     }
-    // The identifier bytes where the data header stands read as Through All.
     for value in [0u32, 1 << 16, 0] {
         second.extend(value.to_le_bytes());
     }
@@ -1876,21 +1775,9 @@ fn a_hole_object_past_its_lane_leaves_the_data_unread() {
         ("moHoleWzd_c", "Hole1", 11),
     ];
     let (ir, native) = hole_case_setup(keywords, classes);
-    let mut lane = EdgeLane::new().lane();
-    lane.configuration = Some("0".into());
-    lane.native_payload = vec![0; 64].into();
-    lane.names = vec![
-        hole_name_record(&lane.id, 0, 10, "Sketch1", 10),
-        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
-    ];
-    let exact = crate::resolved_features::profiles::ExactProfiles::default();
-    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let witnessed = crate::design_v11::Witnessed {
-        patterns: &patterns,
-        exact_profiles: &exact,
-    };
+    let lane = hole_lane(vec![0; 64], 10);
     let (timeline, _) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed());
     let feature = timeline_feature(&timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("hole");

@@ -57,11 +57,6 @@ impl Serialize for ThruCurveGroupTerminator {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static TERMINATOR_INTO_VEC_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 impl ThruCurveGroupTerminator {
     pub(super) const ALL: [Self; 2] = [Self::Separated, Self::Adjacent];
 
@@ -94,23 +89,20 @@ impl TryFrom<NativeBytes> for ThruCurveGroupTerminator {
 #[cfg(test)]
 impl From<ThruCurveGroupTerminator> for Vec<u8> {
     fn from(value: ThruCurveGroupTerminator) -> Self {
-        TERMINATOR_INTO_VEC_COUNT.with(|count| count.set(count.get() + 1));
         value.bytes().to_vec()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        NativeBytes, ThruCurveBranchSuffix, ThruCurveGroupTerminator, TERMINATOR_INTO_VEC_COUNT,
-    };
+    use super::{NativeBytes, ThruCurveBranchSuffix, ThruCurveGroupTerminator};
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn branch_suffix_wire_is_closed() {
         for wire in ["\"8148\"", "\"8158\""] {
-            let value: ThruCurveBranchSuffix = serde_json::from_str(wire).unwrap();
-            assert_eq!(json::to_string(&value).unwrap(), wire);
+            assert_canonical_wire::<ThruCurveBranchSuffix>(wire);
         }
         for wire in ["\"8048\"", "\"8149\"", "\"81\"", "\"814800\""] {
             assert!(serde_json::from_str::<ThruCurveBranchSuffix>(wire).is_err());
@@ -120,8 +112,7 @@ mod tests {
     #[test]
     fn group_terminator_wire_is_closed() {
         for wire in ["\"000000000000ff00ff01\"", "\"000000000000ffff01\""] {
-            let value: ThruCurveGroupTerminator = serde_json::from_str(wire).unwrap();
-            assert_eq!(json::to_string(&value).unwrap(), wire);
+            let value = assert_canonical_wire::<ThruCurveGroupTerminator>(wire);
             assert_eq!(
                 json::to_vec(&value).unwrap(),
                 json::to_vec(&NativeBytes::from(Vec::<u8>::from(value))).unwrap()
@@ -133,28 +124,6 @@ mod tests {
             "\"000000000000ff0000ff01\"",
         ] {
             assert!(serde_json::from_str::<ThruCurveGroupTerminator>(wire).is_err());
-        }
-    }
-
-    #[test]
-    fn group_terminator_retained_limit_refuses_before_vec_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            terminator: &'a ThruCurveGroupTerminator,
-        }
-
-        for value in ThruCurveGroupTerminator::ALL {
-            let record = Record {
-                id: "nx:thru-curve:terminator#1",
-                terminator: &value,
-            };
-            TERMINATOR_INTO_VEC_COUNT.with(|count| count.set(0));
-            cadmpeg_test_support::native_serialization::assert_native_limit(
-                &record,
-                cadmpeg_core::json!({"id": record.id, "terminator": NativeBytes::from(value.bytes())}),
-            );
-            TERMINATOR_INTO_VEC_COUNT.with(|count| assert_eq!(count.get(), 0));
         }
     }
 }

@@ -17,6 +17,9 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::test_support::round_trip::{
+    assert_linear_curve_named, decode_smbh, into_source_less, set_line, write_and_decode,
+};
 use crate::test_support::smbh_blends_fixture::synthetic_g2_blend_spl_sur_smbh;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_helix_curve_smbh;
 use crate::test_support::smbh_surfaces_fixture::{
@@ -26,18 +29,88 @@ use crate::test_support::smbh_surfaces_fixture::{
     synthetic_explicit_guide_sweep_smbh, synthetic_explicit_surface_sweep_smbh,
     synthetic_framed_deformable_surface_smbh, synthetic_full_deformable_surface_smbh,
     synthetic_helix_surface_smbh, synthetic_law_driven_sweep_smbh, synthetic_loft_spl_sur_smbh,
-    synthetic_minimal_deformable_surface_smbh, synthetic_net_spl_sur_smbh,
-    synthetic_off_spl_sur_smbh, synthetic_profile_first_sweep_smbh,
+    synthetic_net_spl_sur_smbh, synthetic_off_spl_sur_smbh, synthetic_profile_first_sweep_smbh,
     synthetic_referenced_t_spl_sur_smbh, synthetic_revision_deformable_surface_with_revision_smbh,
     synthetic_revision_text_law_sweep_smbh, synthetic_rot_spl_sur_smbh,
     synthetic_ruled_spl_sur_smbh, synthetic_scaled_compound_loft_smbh, synthetic_skin_spl_sur_smbh,
     synthetic_sum_spl_sur_smbh, synthetic_surface_curve_deformable_smbh,
-    synthetic_taper_spl_sur_smbh, synthetic_text_law_driven_sweep_smbh,
+    synthetic_taper_spl_sur_smbh,
 };
 use crate::test_support::tokens_fixture::renamed_generated_subtype;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
+use cadmpeg_ir::geometry::laws::LawExpression;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::sweep_surfaces::{SweepSurfaceConstruction, SweepSurfaceLayout};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::CadIr;
+
+#[track_caller]
+fn native_sweep(ir: &CadIr, expected: &str) -> (CurveId, CurveId, SweepSurfaceConstruction) {
+    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
+        ir.geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("{expected}")
+    };
+    let Some(native) = definition_payload
+        .native()
+        .as_deref()
+        .map(SweepSurfaceConstruction::to_raw)
+    else {
+        panic!("{expected}")
+    };
+    (
+        definition_payload.profile().clone(),
+        definition_payload.spine().clone(),
+        native,
+    )
+}
+
+#[track_caller]
+fn set_lines<'a>(
+    ir: &mut CadIr,
+    curves: impl IntoIterator<Item = &'a CurveId>,
+    [y, z]: [f64; 2],
+    direction: [f64; 3],
+    missing: &str,
+) {
+    for (ordinal, curve_id) in curves.into_iter().enumerate() {
+        let x = f64_from_index(ordinal).expect("fixture index is exact in f64");
+        set_line(ir, curve_id, [x, y, z], direction, missing);
+    }
+}
+
+#[track_caller]
+fn assert_linear_curves<const N: usize>(
+    ir: &CadIr,
+    case: &str,
+    expected: [(CurveId, [f64; 2]); N],
+) {
+    for (curve_id, range) in expected {
+        assert_linear_curve_named(ir, &curve_id, range, case);
+    }
+}
+
+#[track_caller]
+fn assert_text_laws(native: &SweepSurfaceConstruction, not_law_driven: &str) {
+    let SweepSurfaceLayout::LawDriven {
+        first_law,
+        second_law,
+        ..
+    } = &native.layout
+    else {
+        panic!("{not_law_driven}")
+    };
+    assert!(matches!(
+        first_law.as_ref(),
+        LawExpression::Text { value } if value == "0.008726867790758789*X"
+    ));
+    assert!(matches!(
+        second_law.as_ref(),
+        LawExpression::Text { value } if value == "VEC(1,1,1)"
+    ));
+}
 
 #[test]
 fn generated_source_less_drops_duplicate_procedural_surface_owners() {
@@ -173,51 +246,6 @@ fn generated_source_less_writes_analytic_carriers_without_their_construction() {
             .to_string(),
         "F3D retains no construction on an analytic carrier",
     );
-}
-
-#[test]
-fn generated_minimal_deformable_surface_decodes_and_writes_source_less() {
-    use cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_minimal_deformable_surface_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("deformable surface decode");
-    let ProceduralSurfaceDefinition::Deformable(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected deformable surface")
-    };
-    let construction = &definition_payload.construction().to_raw();
-
-    let DeformableSurfaceData::Minimal { vectors, selector } = &construction.data else {
-        panic!("expected minimal deformable surface")
-    };
-    assert_eq!(vectors[2].z, 1.0);
-    assert_eq!(*selector, 0);
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .unwrap();
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
-    assert!(matches!(
-        round_trip.ir().geometry.procedural_surfaces[0].definition(),
-        ProceduralSurfaceDefinition::Deformable(..)
-    ));
 }
 
 #[test]
@@ -504,38 +532,15 @@ fn generated_full_deformable_decodes_and_writes_source_less() {
         assert_eq!(*trailing_value, 99);
         let curve = curve.clone();
         let range = [*first_parameter, *second_parameter];
-        let (mut source_less, _, _) = decoded.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
-        source_less
-            .geometry
-            .curves
-            .iter_mut()
-            .find(|candidate| candidate.id == curve)
-            .expect("full deformable curve")
-            .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                cadmpeg_ir::math::Point3::new(-1.0, 2.0, 3.0),
-                cadmpeg_ir::math::Vector3::new(3.0, -4.0, 2.0)
-                    .unit()
-                    .unwrap(),
-            )
-            .unwrap(),
-        ));
-        let mut encoded = Vec::new();
-        F3dCodec
-            .plan(EncodeInput::new(&source_less, None))
-            .and_then(|plan| plan.write_to(&mut encoded))
-            .unwrap();
-        let round = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .unwrap();
+        let mut source_less = into_source_less(decoded);
+        set_line(
+            &mut source_less,
+            &curve,
+            [-1.0, 2.0, 3.0],
+            [3.0, -4.0, 2.0],
+            "full deformable curve",
+        );
+        let round = write_and_decode(&source_less, "source-less write", "written document decode");
         let ProceduralSurfaceDefinition::Deformable(definition_payload) =
             &round.ir().geometry.procedural_surfaces[0].definition()
         else {
@@ -613,30 +618,13 @@ fn generated_t_spline_surface_resolves_shared_subtransform_source_less() {
 
 #[test]
 fn generated_explicit_formula_sweep_decodes_and_writes_full_graph() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_explicit_formula_sweep_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("explicit formula sweep decode");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected native sweep")
-    };
-    let (profile, spine, Some(native)) = (
-        definition_payload.profile(),
-        definition_payload.spine(),
-        definition_payload
-            .native()
-            .as_deref()
-            .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),
-    ) else {
-        panic!("expected native sweep")
-    };
+    let decoded = decode_smbh(
+        &synthetic_explicit_formula_sweep_smbh(),
+        "explicit formula sweep decode",
+    );
+    let (profile, spine, native) = native_sweep(decoded.ir(), "expected native sweep");
 
     let SweepSurfaceLayout::ExplicitFormula {
         mode,
@@ -659,83 +647,33 @@ fn generated_explicit_formula_sweep_decodes_and_writes_full_graph() {
         formula,
         cadmpeg_ir::geometry::laws::LawFormula::Null {}
     ));
-    let profile = profile.clone();
-    let spine = spine.clone();
-
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    for (ordinal, curve_id) in [&profile, &spine].into_iter().enumerate() {
-        source_less
-            .geometry
-            .curves
-            .iter_mut()
-            .find(|curve| curve.id == *curve_id)
-            .expect("explicit sweep curve")
-            .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                cadmpeg_ir::math::Point3::new(
-                    f64_from_index(ordinal).expect("fixture index is exact in f64"),
-                    2.0,
-                    -1.0,
-                ),
-                cadmpeg_ir::math::Vector3::new(3.0, -2.0, 4.0)
-                    .unit()
-                    .unwrap(),
-            )
-            .unwrap(),
-        ));
-    }
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less explicit formula sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less explicit formula sweep round trip");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &round_trip.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected round-trip explicit formula sweep")
-    };
-    let (profile, spine, Some(native)) = (
-        definition_payload.profile(),
-        definition_payload.spine(),
-        definition_payload
-            .native()
-            .as_deref()
-            .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),
-    ) else {
-        panic!("expected round-trip explicit formula sweep")
-    };
+    let mut source_less = into_source_less(decoded);
+    set_lines(
+        &mut source_less,
+        [&profile, &spine],
+        [2.0, -1.0],
+        [3.0, -2.0, 4.0],
+        "explicit sweep curve",
+    );
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less explicit formula sweep encode",
+        "source-less explicit formula sweep round trip",
+    );
+    let (profile, spine, native) = native_sweep(
+        round_trip.ir(),
+        "expected round-trip explicit formula sweep",
+    );
 
     assert!(matches!(
         native.layout,
         SweepSurfaceLayout::ExplicitFormula { .. }
     ));
-    for (curve_id, knots) in [
-        (profile, [-0.5, -0.5, 1.5, 1.5]),
-        (spine, [-2.0, -2.0, 3.0, 3.0]),
-    ] {
-        assert!(matches!(
-            round_trip
-                .ir()
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == *curve_id)
-                .map(|curve| &curve.geometry),
-            Some(cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-            if curve.degree() == 1 && curve.knots().as_slice() == knots
-        ));
-    }
+    assert_linear_curves(
+        round_trip.ir(),
+        "generated_explicit_formula_sweep_decodes_and_writes_full_graph",
+        [(profile, [-0.5, 1.5]), (spine, [-2.0, 3.0])],
+    );
 }
 
 #[test]
@@ -788,444 +726,174 @@ fn generated_source_less_sweep_without_its_native_graph_writes_its_cache() {
 }
 
 #[test]
-fn generated_explicit_guide_sweep_decodes_and_writes_full_graph() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+fn generated_sweeps_decode_and_write_full_graph() {
+    use cadmpeg_ir::geometry::laws::{LawExpression, LawFormula};
     use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_explicit_guide_sweep_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("explicit guide sweep decode");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected native sweep")
-    };
-    let (profile, spine, Some(native)) = (
-        definition_payload.profile(),
-        definition_payload.spine(),
-        definition_payload
-            .native()
-            .as_deref()
-            .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),
-    ) else {
-        panic!("expected native sweep")
-    };
+    #[track_caller]
+    fn run_sweep<const N: usize>(
+        case: &str,
+        label: &str,
+        smbh: Vec<u8>,
+        domain: [f64; 2],
+        direction: [f64; 3],
+        inspect: impl FnOnce(&str, &CurveId, &CurveId, &SweepSurfaceLayout) -> [(CurveId, [f64; 2]); N],
+        check_round_trip: impl FnOnce(&SweepSurfaceLayout) -> bool,
+    ) {
+        let decoded = decode_smbh(&smbh, &format!("{case}: {label} decode"));
+        let (profile, spine, native) =
+            native_sweep(decoded.ir(), &format!("{case}: expected native sweep"));
+        let bounded_curves = inspect(case, &profile, &spine, &native.layout);
+        let mut source_less = into_source_less(decoded);
+        set_lines(
+            &mut source_less,
+            bounded_curves.iter().map(|(curve_id, _)| curve_id),
+            domain,
+            direction,
+            &format!("{case}: {label} curve"),
+        );
+        let round_trip = write_and_decode(
+            &source_less,
+            &format!("{case}: source-less {label} encode"),
+            &format!("{case}: source-less {label} round trip"),
+        );
+        let (_, _, round_trip_native) =
+            native_sweep(round_trip.ir(), &format!("{case}: round-trip native sweep"));
+        assert!(
+            check_round_trip(&round_trip_native.layout),
+            "{case}: round-trip sweep layout mismatch"
+        );
+        assert_linear_curves(round_trip.ir(), case, bounded_curves);
+    }
 
-    let SweepSurfaceLayout::ExplicitGuide {
-        mode,
-        profile_range,
-        profile_frame,
-        path_range,
-        guide_curve,
-        guide_range,
-        guide_modes,
-        guide_parameters,
-        trailing_flags,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected explicit guide sweep")
-    };
-    assert_eq!(*mode, 8);
-    assert!(profile_frame.is_none());
-    assert_eq!(*guide_range, [0.0, 1.0]);
-    assert_eq!(*guide_modes, [11, 12]);
-    assert_eq!(guide_parameters[5], 0.6);
-    assert_eq!(*trailing_flags, [true, false, true]);
-    let bounded_curves = [
-        (profile.clone(), *profile_range),
-        (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
-        (guide_curve.clone(), *guide_range),
-    ];
-
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    for (ordinal, (curve_id, _)) in bounded_curves.iter().enumerate() {
-        source_less
-            .geometry
-            .curves
-            .iter_mut()
-            .find(|curve| curve.id == *curve_id)
-            .expect("explicit guide sweep curve")
-            .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                cadmpeg_ir::math::Point3::new(
-                    f64_from_index(ordinal).expect("fixture index is exact in f64"),
-                    -2.0,
-                    1.0,
+    run_sweep(
+        "generated_explicit_guide_sweep_decodes_and_writes_full_graph",
+        "explicit guide sweep",
+        synthetic_explicit_guide_sweep_smbh(),
+        [-2.0, 1.0],
+        [2.0, 4.0, -3.0],
+        |case, profile, spine, layout| {
+            let SweepSurfaceLayout::ExplicitGuide {
+                mode,
+                profile_range,
+                profile_frame,
+                path_range,
+                guide_curve,
+                guide_range,
+                guide_modes,
+                guide_parameters,
+                trailing_flags,
+                ..
+            } = layout
+            else {
+                panic!("{case}: expected explicit guide sweep");
+            };
+            assert_eq!(
+                (*mode, profile_frame.is_none(), *guide_range, *guide_modes),
+                (8, true, [0.0, 1.0], [11, 12]),
+                "{case}"
+            );
+            assert_eq!(
+                (guide_parameters[5], *trailing_flags),
+                (0.6, [true, false, true]),
+                "{case}"
+            );
+            [
+                (profile.clone(), *profile_range),
+                (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
+                (guide_curve.clone(), *guide_range),
+            ]
+        },
+        |layout| matches!(layout, SweepSurfaceLayout::ExplicitGuide { .. }),
+    );
+    run_sweep(
+        "generated_explicit_surface_sweep_decodes_and_writes_full_graph",
+        "explicit surface sweep",
+        synthetic_explicit_surface_sweep_smbh(),
+        [1.0, -2.0],
+        [4.0, 2.0, -3.0],
+        |case, profile, spine, layout| {
+            let SweepSurfaceLayout::ExplicitSurface {
+                mode,
+                profile_range,
+                path_range,
+                singularity,
+                auxiliary_curve,
+                support_flag,
+                legacy_flag,
+                ..
+            } = layout
+            else {
+                panic!("{case}: expected explicit surface sweep");
+            };
+            assert_eq!(
+                (
+                    *mode,
+                    *singularity,
+                    auxiliary_curve.is_some(),
+                    *support_flag,
+                    *legacy_flag
                 ),
-                cadmpeg_ir::math::Vector3::new(2.0, 4.0, -3.0)
-                    .unit()
-                    .unwrap(),
-            )
-            .unwrap(),
-        ));
-    }
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less explicit guide sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less explicit guide sweep round trip");
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(native),) if matches!(native.layout, SweepSurfaceLayout::ExplicitGuide { .. }))));
-    for (curve_id, range) in bounded_curves {
-        assert!(matches!(
-            round_trip
-                .ir()
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == curve_id)
-                .map(|curve| &curve.geometry),
-            Some(cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-                    if curve.degree() == 1
-                        && curve.knots().as_slice() == [range[0], range[0], range[1], range[1]]
-        ));
-    }
-}
-
-#[test]
-fn generated_explicit_surface_sweep_decodes_and_writes_full_graph() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
-
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_explicit_surface_sweep_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("explicit surface sweep decode");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected native sweep")
-    };
-    let (profile, spine, Some(native)) = (
-        definition_payload.profile(),
-        definition_payload.spine(),
-        definition_payload
-            .native()
-            .as_deref()
-            .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),
-    ) else {
-        panic!("expected native sweep")
-    };
-
-    let SweepSurfaceLayout::ExplicitSurface {
-        mode,
-        profile_range,
-        path_range,
-        singularity,
-        auxiliary_curve,
-        support_flag,
-        legacy_flag,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected explicit surface sweep")
-    };
-    assert_eq!((*mode, *singularity), (9, 1));
-    assert!(auxiliary_curve.is_some());
-    assert!(*support_flag);
-    assert_eq!(*legacy_flag, Some(false));
-    let bounded_curves = [
-        (profile.clone(), *profile_range),
-        (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
-    ];
-
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    for (ordinal, (curve_id, _)) in bounded_curves.iter().enumerate() {
-        source_less
-            .geometry
-            .curves
-            .iter_mut()
-            .find(|curve| curve.id == *curve_id)
-            .expect("explicit surface sweep curve")
-            .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                cadmpeg_ir::math::Point3::new(
-                    f64_from_index(ordinal).expect("fixture index is exact in f64"),
-                    1.0,
-                    -2.0,
-                ),
-                cadmpeg_ir::math::Vector3::new(4.0, 2.0, -3.0)
-                    .unit()
-                    .unwrap(),
-            )
-            .unwrap(),
-        ));
-    }
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less explicit surface sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less explicit surface sweep round trip");
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(native),) if matches!(native.layout, SweepSurfaceLayout::ExplicitSurface { .. }))));
-    for (curve_id, range) in bounded_curves {
-        assert!(matches!(
-            round_trip
-                .ir()
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == curve_id)
-                .map(|curve| &curve.geometry),
-            Some(cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-                    if curve.degree() == 1
-                        && curve.knots().as_slice() == [range[0], range[0], range[1], range[1]]
-        ));
-    }
-}
-
-#[test]
-fn generated_law_driven_sweep_decodes_and_writes_full_graph() {
-    use cadmpeg_ir::geometry::laws::LawExpression;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
-
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_law_driven_sweep_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("law-driven sweep decode");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected native sweep")
-    };
-    let (profile, spine, Some(native)) = (
-        definition_payload.profile(),
-        definition_payload.spine(),
-        definition_payload
-            .native()
-            .as_deref()
-            .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),
-    ) else {
-        panic!("expected native sweep")
-    };
-
-    let SweepSurfaceLayout::LawDriven {
-        mode,
-        profile_range,
-        first_law,
-        first_mode,
-        second_law,
-        formula_mode,
-        formula,
-        path_range,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected law-driven sweep")
-    };
-    assert_eq!((*mode, *first_mode, *formula_mode), (10, 21, 23));
-    assert!(matches!(first_law.as_ref(), LawExpression::Double { value } if *value == 2.5));
-    assert!(matches!(second_law.as_ref(), LawExpression::Vector { value } if value.z == 3.0));
-    assert!(matches!(
-        formula,
-        cadmpeg_ir::geometry::laws::LawFormula::Null {}
-    ));
-    let bounded_curves = [
-        (profile.clone(), *profile_range),
-        (spine.clone(), *path_range),
-    ];
-
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    for (ordinal, (curve_id, _)) in bounded_curves.iter().enumerate() {
-        source_less
-            .geometry
-            .curves
-            .iter_mut()
-            .find(|curve| curve.id == *curve_id)
-            .expect("law-driven sweep curve")
-            .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                cadmpeg_ir::math::Point3::new(
-                    f64_from_index(ordinal).expect("fixture index is exact in f64"),
-                    -1.0,
-                    2.0,
-                ),
-                cadmpeg_ir::math::Vector3::new(3.0, 4.0, -2.0)
-                    .unit()
-                    .unwrap(),
-            )
-            .unwrap(),
-        ));
-    }
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less law-driven sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less law-driven sweep round trip");
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(native),) if matches!(native.layout, SweepSurfaceLayout::LawDriven { .. }))));
-    for (curve_id, range) in bounded_curves {
-        assert!(matches!(
-            round_trip
-                .ir()
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == curve_id)
-                .map(|curve| &curve.geometry),
-            Some(cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-                    if curve.degree() == 1
-                        && curve.knots().as_slice() == [range[0], range[0], range[1], range[1]]
-        ));
-    }
-}
-
-#[test]
-fn generated_text_law_driven_sweep_preserves_expression_tokens() {
-    use cadmpeg_ir::geometry::laws::LawExpression;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
-
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_text_law_driven_sweep_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("text-law sweep decode");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected native sweep")
-    };
-    let (Some(native),) = (definition_payload
-        .native()
-        .as_deref()
-        .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),)
-    else {
-        panic!("expected native sweep")
-    };
-
-    let SweepSurfaceLayout::LawDriven {
-        first_law,
-        second_law,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected law-driven sweep")
-    };
-    assert!(matches!(
-        first_law.as_ref(),
-        LawExpression::Text { value } if value == "0.008726867790758789*X"
-    ));
-    assert!(matches!(
-        second_law.as_ref(),
-        LawExpression::Text { value } if value == "VEC(1,1,1)"
-    ));
-
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("text-law sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("text-law sweep round trip");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &round_trip.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected round-tripped native sweep")
-    };
-    let (Some(native),) = (definition_payload
-        .native()
-        .as_deref()
-        .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),)
-    else {
-        panic!("expected round-tripped native sweep")
-    };
-
-    let SweepSurfaceLayout::LawDriven {
-        first_law,
-        second_law,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected round-tripped law-driven sweep")
-    };
-    assert!(matches!(
-        first_law.as_ref(),
-        LawExpression::Text { value } if value == "0.008726867790758789*X"
-    ));
-    assert!(matches!(
-        second_law.as_ref(),
-        LawExpression::Text { value } if value == "VEC(1,1,1)"
-    ));
+                (9, 1, true, true, Some(false)),
+                "{case}"
+            );
+            [
+                (profile.clone(), *profile_range),
+                (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
+            ]
+        },
+        |layout| matches!(layout, SweepSurfaceLayout::ExplicitSurface { .. }),
+    );
+    run_sweep(
+        "generated_law_driven_sweep_decodes_and_writes_full_graph",
+        "law-driven sweep",
+        synthetic_law_driven_sweep_smbh(),
+        [-1.0, 2.0],
+        [3.0, 4.0, -2.0],
+        |case, profile, spine, layout| {
+            let SweepSurfaceLayout::LawDriven {
+                mode,
+                profile_range,
+                first_law,
+                first_mode,
+                second_law,
+                formula_mode,
+                formula,
+                path_range,
+                ..
+            } = layout
+            else {
+                panic!("{case}: expected law-driven sweep");
+            };
+            assert_eq!((*mode, *first_mode, *formula_mode), (10, 21, 23), "{case}");
+            assert!(
+                matches!(first_law.as_ref(), LawExpression::Double { value } if *value == 2.5),
+                "{case}"
+            );
+            assert!(
+                matches!(second_law.as_ref(), LawExpression::Vector { value } if value.z == 3.0),
+                "{case}"
+            );
+            assert!(matches!(formula, LawFormula::Null {}), "{case}");
+            [
+                (profile.clone(), *profile_range),
+                (spine.clone(), *path_range),
+            ]
+        },
+        |layout| matches!(layout, SweepSurfaceLayout::LawDriven { .. }),
+    );
 }
 
 #[test]
 fn generated_revision_text_law_sweep_decodes_and_round_trips() {
     use cadmpeg_ir::geometry::laws::LawExpression;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_revision_text_law_sweep_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("revision text-law sweep decode");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected native revision sweep")
-    };
-    let (Some(native),) = (definition_payload
-        .native()
-        .as_deref()
-        .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),)
-    else {
-        panic!("expected native revision sweep")
-    };
+    let decoded = decode_smbh(
+        &synthetic_revision_text_law_sweep_smbh(),
+        "revision text-law sweep decode",
+    );
+    let (_, _, native) = native_sweep(decoded.ir(), "expected native revision sweep");
 
     assert_eq!(
         native
@@ -1263,35 +931,13 @@ fn generated_revision_text_law_sweep_decodes_and_round_trips() {
         [LawExpression::TransformVec { .. }]
     ));
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("revision text-law sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("revision text-law sweep round trip");
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) =
-        &round_trip.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected round-tripped revision sweep")
-    };
-    let (Some(native),) = (definition_payload
-        .native()
-        .as_deref()
-        .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),)
-    else {
-        panic!("expected round-tripped revision sweep")
-    };
+    let source_less = into_source_less(decoded);
+    let round_trip = write_and_decode(
+        &source_less,
+        "revision text-law sweep encode",
+        "revision text-law sweep round trip",
+    );
+    let (_, _, native) = native_sweep(round_trip.ir(), "expected round-tripped revision sweep");
 
     assert_eq!(
         native
@@ -1303,43 +949,18 @@ fn generated_revision_text_law_sweep_decodes_and_round_trips() {
             .get(),
         23100
     );
-    assert!(matches!(
-        native.layout,
-        SweepSurfaceLayout::LawDriven {
-            first_law: ref first,
-            second_law: ref second,
-            ..
-        } if matches!(first.as_ref(), LawExpression::Text { value } if value == "0.008726867790758789*X")
-            && matches!(second.as_ref(), LawExpression::Text { value } if value == "VEC(1,1,1)")
-    ));
+    assert_text_laws(&native, "expected revision law-driven sweep");
 }
 
 #[test]
 fn generated_cacheless_revision_text_law_sweep_preserves_parameterization() {
-    use cadmpeg_ir::geometry::laws::LawExpression;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
-
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_cacheless_revision_text_law_sweep_smbh(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("cacheless revision text-law sweep decode");
+    let decoded = decode_smbh(
+        &synthetic_cacheless_revision_text_law_sweep_smbh(),
+        "cacheless revision text-law sweep decode",
+    );
     let procedural = &decoded.ir().geometry.procedural_surfaces[0];
     assert_eq!(procedural.cache_fit_tolerance(), None);
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) = procedural.definition() else {
-        panic!("expected cacheless native revision sweep")
-    };
-    let (Some(native),) = (definition_payload
-        .native()
-        .as_deref()
-        .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),)
-    else {
-        panic!("expected cacheless native revision sweep")
-    };
+    let (_, _, native) = native_sweep(decoded.ir(), "expected cacheless native revision sweep");
 
     let form = native
         .cache
@@ -1352,52 +973,20 @@ fn generated_cacheless_revision_text_law_sweep_preserves_parameterization() {
         form.cache.parameterization(),
         Some(&expected_revision_surface_tail_parameterization())
     );
-    let SweepSurfaceLayout::LawDriven {
-        first_law,
-        second_law,
-        ..
-    } = &native.layout
-    else {
-        panic!("expected cacheless law-driven sweep")
-    };
-    assert!(matches!(
-        first_law.as_ref(),
-        LawExpression::Text { value } if value == "0.008726867790758789*X"
-    ));
-    assert!(matches!(
-        second_law.as_ref(),
-        LawExpression::Text { value } if value == "VEC(1,1,1)"
-    ));
+    assert_text_laws(&native, "expected cacheless law-driven sweep");
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("cacheless revision text-law sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("cacheless revision text-law sweep round trip");
+    let source_less = into_source_less(decoded);
+    let round_trip = write_and_decode(
+        &source_less,
+        "cacheless revision text-law sweep encode",
+        "cacheless revision text-law sweep round trip",
+    );
     let procedural = &round_trip.ir().geometry.procedural_surfaces[0];
     assert_eq!(procedural.cache_fit_tolerance(), None);
-    let ProceduralSurfaceDefinition::Sweep(definition_payload) = procedural.definition() else {
-        panic!("expected round-tripped cacheless native revision sweep")
-    };
-    let (Some(native),) = (definition_payload
-        .native()
-        .as_deref()
-        .map(cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceConstruction::to_raw),)
-    else {
-        panic!("expected round-tripped cacheless native revision sweep")
-    };
+    let (_, _, native) = native_sweep(
+        round_trip.ir(),
+        "expected round-tripped cacheless native revision sweep",
+    );
 
     assert!(native
         .cache

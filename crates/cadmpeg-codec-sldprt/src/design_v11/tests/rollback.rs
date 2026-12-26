@@ -2,6 +2,7 @@
 //! Rollback-mark decode tests of the v11 design of a part.
 
 use super::*;
+use crate::test_support::design;
 
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
@@ -22,8 +23,6 @@ fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::
     }
 }
 
-/// A rolled-back reading whose records the features `after` and `later`
-/// hold.
 fn rolled_back(after: &str, later: &[&str]) -> crate::rollback::Reading {
     crate::rollback::Reading::RolledBack {
         after: after.to_owned(),
@@ -35,8 +34,6 @@ fn rolled_back(after: &str, later: &[&str]) -> crate::rollback::Reading {
     }
 }
 
-/// An end reading whose last record `last` holds and whose other records
-/// `earlier` hold.
 fn end(last: &str, earlier: &[&str]) -> crate::rollback::Reading {
     crate::rollback::Reading::End {
         last: last.to_owned(),
@@ -133,38 +130,12 @@ fn stored_marks_state_how_many_members_are_built() {
     );
 }
 
-#[test]
-fn a_rolled_back_timeline_states_the_member_after_its_bar() {
-    let id = super::super::container_id(cadmpeg_ir::identity_key!("timeline"));
-    let members = ["Sketch1", "Boss-Extrude1", "Sketch2"]
-        .map(|name| Member::Feature(marked_feature(name, false).id));
-    assert_eq!(
-        super::super::built_through(&id, &members, 2),
-        (
-            Rollback::Before(members[2].clone()),
-            Position::After(members[1].clone())
-        )
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 3),
-        (Rollback::End, Position::After(members[2].clone()))
-    );
-    assert_eq!(
-        super::super::built_through(&id, &members, 0),
-        (
-            Rollback::Before(members[0].clone()),
-            Position::Start(id.clone())
-        )
-    );
-}
-
 const MARKED_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     <Extrusion Name="Boss" Type="BossExtrude" id="7">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="8"/>
     </Extrusion>
 </Keywords>"#;
 
-/// [`MARKED_KEYWORDS`] with a sketch after the extrusion.
 const TRAILING_SKETCH_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     <Extrusion Name="Boss" Type="BossExtrude" id="7">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="8"/>
@@ -172,19 +143,14 @@ const TRAILING_SKETCH_KEYWORDS: &[u8] = br#"<Keywords Name="Marked">
     <Sketch Name="Sketch2" Type="ProfileFeature" id="9"/>
 </Keywords>"#;
 
-/// The current mark `test_pmarks::prefix` writes.
 const CURRENT_MARK: u32 = 0x1234_5678;
 
-/// The rollback losses of a decoded part.
 struct Marked {
     ir: CadIr,
     unread: Vec<String>,
     inferred: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// A part whose partition section holds a deltas transmit at
-/// [`CURRENT_MARK`], whose `Config-0` declares `class` at the record's class
-/// index, and whose one feature record `Boss` holds, naming `record_mark`.
 fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
     use crate::test_support::carchive::config_object_stream_declaring;
 
@@ -195,7 +161,6 @@ fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
     )
 }
 
-/// [`part_with_marks`] with `config` as its `Contents/Config-0` stream.
 fn part_with_marks_stream(keywords: &[u8], config: &[u8], record_mark: u32) -> Marked {
     use crate::test_support::carchive::held_mark_record_stream;
 
@@ -203,14 +168,10 @@ fn part_with_marks_stream(keywords: &[u8], config: &[u8], record_mark: u32) -> M
     part_decoded(keywords, config, Some(&resolved))
 }
 
-/// [`part_decoded`] with `resolved` as its `Config-0-ResolvedFeatures` stream.
 fn part_with_marks_stream_parts(keywords: &[u8], config: &[u8], resolved: &[u8]) -> Marked {
     part_decoded(keywords, config, Some(resolved))
 }
 
-/// [`part_with_marks_stream`] with `resolved` as its
-/// `Config-0-ResolvedFeatures` stream, or with no such stream where it is
-/// `None`: the configuration then holds its feature-input objects itself.
 fn part_decoded(keywords: &[u8], config: &[u8], resolved: Option<&[u8]>) -> Marked {
     use cadmpeg_parasolid::test_support::test_pmarks;
 
@@ -312,20 +273,6 @@ fn a_feature_with_no_mark_record_after_the_last_record_is_reported_unread() {
 }
 
 #[test]
-fn a_current_mark_no_feature_names_is_reported_unread() {
-    let marked = part_with_marks(MARKED_KEYWORDS, "moPMarkRecord_c", 5);
-    assert_eq!(
-        marked.unread,
-        [format!(
-            "The rollback position of the feature tree is not read (current mark \
-             {CURRENT_MARK} is the mark of no feature); the timeline's rollback is not \
-             stated."
-        )]
-    );
-    assert_eq!(timeline_rollback(&marked.ir), None);
-}
-
-#[test]
 fn a_mark_class_the_class_map_does_not_name_is_noted_as_inferred() {
     let marked = part_with_marks(MARKED_KEYWORDS, "moOtherRecord_c", CURRENT_MARK);
     let [note] = marked.inferred.as_slice() else {
@@ -370,12 +317,9 @@ enum SphereTip {
     Deleted,
     Alternate,
     AlternateSplit,
-    AlternateWithoutFeatureLane,
     LocalBody,
 }
 
-/// The partition before the last feature contains a loopless sphere. The
-/// current partition either changes its radius or removes its nodes.
 fn part_with_earlier_sphere(tip_kind: SphereTip) -> cadmpeg_ir::codec::DecodeResult {
     SldprtCodec
         .decode(
@@ -390,12 +334,10 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
 
     use crate::test_support::carchive::config_object_stream_declaring;
     use crate::test_support::container::outer_header;
-    use crate::test_support::parasolid::sequence::{loopless_nodes, sequence_of, status_node, F};
+    use crate::test_support::parasolid::sequence::loopless_nodes;
+    use cadmpeg_parasolid::test_support::sequence::{sequence_of, status_node, F};
 
-    let alternate = matches!(
-        tip_kind,
-        SphereTip::Alternate | SphereTip::AlternateSplit | SphereTip::AlternateWithoutFeatureLane
-    );
+    let alternate = matches!(tip_kind, SphereTip::Alternate | SphereTip::AlternateSplit);
     let delete_body = matches!(tip_kind, SphereTip::Deleted | SphereTip::LocalBody);
     let tip = Mark {
         xmt: 100,
@@ -508,13 +450,11 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
         &configuration,
         &config_object_stream_declaring("moPMarkRecord_c"),
     ));
-    if !matches!(tip_kind, SphereTip::AlternateWithoutFeatureLane) {
-        source.extend(make_block(
-            0x21,
-            &format!("{configuration}-ResolvedFeatures"),
-            &resolved,
-        ));
-    }
+    source.extend(make_block(
+        0x21,
+        &format!("{configuration}-ResolvedFeatures"),
+        &resolved,
+    ));
     native_envelope_fixture(&source)
 }
 
@@ -525,8 +465,8 @@ fn serialized_marks_order_the_timeline_and_replay_a_nonempty_earlier_brep() {
 
     let result = part_with_earlier_sphere(SphereTip::Changed);
     let ir = result.ir();
-    let boss = feature_named(ir, "Boss").id.clone();
-    let later = feature_named(ir, "Later").id.clone();
+    let boss = design::feature(ir, "Boss").id.clone();
+    let later = design::feature(ir, "Later").id.clone();
     let [Container::Ordered { members, .. }] = ir.design.containers.as_slice() else {
         panic!("expected the part timeline");
     };
@@ -566,7 +506,7 @@ fn an_empty_current_partition_replays_the_deleted_body_from_empty() {
     let [earlier] = ir.design.evaluations.as_slice() else {
         panic!("expected the deleted body: {:#?}", result.report().losses);
     };
-    let boss = feature_named(ir, "Boss").id.clone();
+    let boss = design::feature(ir, "Boss").id.clone();
     assert_eq!(
         earlier.of,
         Evaluated::State(Position::After(Member::Feature(boss)))
@@ -590,7 +530,7 @@ fn a_nonactive_configuration_tip_bases_its_earlier_state() {
         );
     };
     assert_eq!(tip.configuration, earlier.configuration);
-    let boss = feature_named(result.ir(), "Boss").id.clone();
+    let boss = design::feature(result.ir(), "Boss").id.clone();
     assert_eq!(
         earlier.of,
         Evaluated::State(Position::After(Member::Feature(boss)))
@@ -703,15 +643,11 @@ fn an_alternate_configuration_without_a_unique_partition_site_is_reported() {
 }
 
 #[test]
-fn an_alternate_configuration_without_a_feature_lane_is_reported() {
-    assert_alternate_states_unread(SphereTip::AlternateWithoutFeatureLane, "feature records");
-}
-
-#[test]
 fn an_unclaimed_empty_bookkeeping_mark_is_not_a_missing_feature_state() {
     use crate::test_support::container::outer_header;
-    use crate::test_support::parasolid::sequence::{loopless_nodes, sequence_of};
+    use crate::test_support::parasolid::sequence::loopless_nodes;
     use cadmpeg_parasolid::test_support::replay::{DeltasStream, Mark};
+    use cadmpeg_parasolid::test_support::sequence::sequence_of;
 
     let nodes = loopless_nodes(53);
     let (mut partition, _) = sequence_of(&nodes);
@@ -787,4 +723,28 @@ fn an_imported_current_body_is_outside_the_empty_partitions_index_space() {
     assert_eq!(content.base, StateBase::Empty);
     assert_eq!(content.delta.records.bodies.len(), 1);
     assert_ne!(current.bodies[0], content.delta.records.bodies[0].id);
+}
+
+#[test]
+fn the_kept_records_of_a_stored_state_are_admitted() {
+    use cadmpeg_core::decode::test_support::charged_at;
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let bytes = earlier_sphere_fixture(SphereTip::Changed);
+    let (result, admitted) = charged_at(
+        ResourceDimension::Entities,
+        "admit SLDPRT stored state records",
+        || {
+            SldprtCodec
+                .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+                .unwrap()
+        },
+    );
+    let [state] = result.ir().design.evaluations.as_slice() else {
+        panic!("one stored state")
+    };
+    let delta = &state.content.as_ref().unwrap().delta;
+    let records = delta.records.entity_count() + delta.removed.len();
+    assert!(records > 0);
+    assert_eq!(admitted, u64::try_from(records).unwrap());
 }

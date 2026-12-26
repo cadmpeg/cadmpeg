@@ -8,13 +8,12 @@ const TOLERANCE: f64 = 1.0e-12;
 fn rational_edge_bound(
     weight: f64,
     range: Option<[f64; 2]>,
-) -> Option<crate::history_records::AsmHistoricalEnvelope> {
+) -> Option<cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope> {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId};
     use cadmpeg_ir::scalar::NonZeroReal;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-    use std::collections::HashMap;
 
     let points = [
         (Point3::new(0.0, 0.0, 0.0), 1.0),
@@ -46,8 +45,8 @@ fn rational_edge_bound(
         ends: None,
         tolerance: None,
     };
-    let curves = HashMap::from([(&curve.id, Some(&curve))]);
-    super::edge_envelope(&edge, &curves, &mut HashMap::new(), None)
+    let curves = super::FastMap::from_iter([(&curve.id, Some(&curve))]);
+    super::edge_envelope(&edge, &curves, &mut super::FastMap::default(), None)
 }
 
 #[test]
@@ -139,15 +138,8 @@ fn an_unwrapped_circular_interval_keeps_its_partial_arc_bound() {
     assert!((bounds.high.y - 0.5).abs() <= TOLERANCE);
 }
 
-#[test]
-fn an_empty_or_nonfinite_envelope_is_unavailable() {
-    assert!(envelope(3, []).is_none());
-    assert!(envelope(3, [Point3::new(f64::NAN, 0.0, 0.0)]).is_none());
-}
-
-#[test]
-fn a_cone_envelope_includes_an_enclosed_pole() {
-    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+fn widening_cone() -> cadmpeg_ir::geometry::analytic::ConeSurface {
+    cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -155,7 +147,12 @@ fn a_cone_envelope_includes_an_enclosed_pole() {
         1.0,
         PI / 4.0,
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn a_cone_envelope_includes_an_enclosed_pole() {
+    let cone = widening_cone();
     let boundary = envelope(
         4,
         [Point3::new(-1.0, -1.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
@@ -168,15 +165,7 @@ fn a_cone_envelope_includes_an_enclosed_pole() {
 
 #[test]
 fn a_cone_patch_in_one_radial_half_plane_excludes_the_pole() {
-    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-        PI / 4.0,
-    )
-    .unwrap();
+    let cone = widening_cone();
     let boundary = envelope(5, [Point3::new(0.5, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)]).unwrap();
     assert_eq!(
         super::cone_envelope(boundary.clone(), &cone),

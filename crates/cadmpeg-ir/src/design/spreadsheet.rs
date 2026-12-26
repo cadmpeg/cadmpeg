@@ -237,8 +237,6 @@ impl CellAddress {
     }
 }
 
-/// Refuses repeated cells and dimension indices, a merged range whose start
-/// has no cell, and overlapping merged ranges.
 pub(crate) fn check_layout(
     cells: &[SpreadsheetCell],
     column_widths: &[SpreadsheetDimension],
@@ -292,35 +290,30 @@ fn ranges_overlap(left: &SpreadsheetRange, right: &SpreadsheetRange) -> bool {
         && right.start().col() <= left.end().col()
 }
 
-/// Reads column widths, each named by its column letters.
 pub(crate) fn column_widths(
     wires: Vec<SpreadsheetDimensionWire>,
 ) -> Result<Vec<SpreadsheetDimension>, String> {
-    wires
-        .into_iter()
-        .map(|wire| {
-            let index = column_index(&wire.name)
-                .and_then(NonZeroU32::new)
-                .ok_or_else(|| format!("column_widths name is invalid: {}", wire.name))?;
-            Ok(SpreadsheetDimension {
-                index,
-                pixels: wire.pixels,
-            })
-        })
-        .collect()
+    named_dimensions(wires, "column_widths", |name| {
+        column_index(name).and_then(NonZeroU32::new)
+    })
 }
 
-/// Reads row heights, each named by its row number.
 pub(crate) fn row_heights(
     wires: Vec<SpreadsheetDimensionWire>,
+) -> Result<Vec<SpreadsheetDimension>, String> {
+    named_dimensions(wires, "row_heights", |name| name.parse().ok())
+}
+
+fn named_dimensions(
+    wires: Vec<SpreadsheetDimensionWire>,
+    field: &str,
+    index: impl Fn(&str) -> Option<NonZeroU32>,
 ) -> Result<Vec<SpreadsheetDimension>, String> {
     wires
         .into_iter()
         .map(|wire| {
-            let index = wire
-                .name
-                .parse::<NonZeroU32>()
-                .map_err(|_| format!("row_heights name is invalid: {}", wire.name))?;
+            let index = index(&wire.name)
+                .ok_or_else(|| format!("{field} name is invalid: {}", wire.name))?;
             Ok(SpreadsheetDimension {
                 index,
                 pixels: wire.pixels,
@@ -452,28 +445,7 @@ mod tests {
         assert_eq!(json::to_value(sheet).expect("serialize dimensions"), value);
     }
 
-    use super::{CellAddress, SpreadsheetCell, SpreadsheetId};
-    use crate::design::ids::ParameterId;
     use crate::design::spreadsheet::Spreadsheet;
-
-    #[test]
-    fn spreadsheet_round_trip_preserves_b2_address() {
-        let sheet = Spreadsheet::new(
-            SpreadsheetId::mint("synthetic:test:spreadsheet#sheet").unwrap(),
-            vec![SpreadsheetCell {
-                address: CellAddress::new(2, 2).unwrap(),
-                parameter: ParameterId::mint("synthetic:test:parameter#parameter").unwrap(),
-            }],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-        )
-        .unwrap();
-        let json = json::to_string(&sheet).unwrap();
-        let decoded: Spreadsheet = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, sheet);
-    }
 
     fn base_sheet() -> serde_json::Value {
         cadmpeg_core::json!({

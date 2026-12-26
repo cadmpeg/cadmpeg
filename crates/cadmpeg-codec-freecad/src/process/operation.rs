@@ -36,7 +36,6 @@ use super::tool::{degrees, is_controller, nonnegative, positive, preset_id};
 use super::{blank_technology, chosen, modifier, native_name, selection, suppressed, Inputs};
 use crate::native::{id_key, ObjectRecord};
 
-/// What an operation's class makes its properties mean.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cut {
     Profile,
@@ -97,8 +96,6 @@ impl Cut {
         }
     }
 
-    /// Whether the operation goes down by one step until the last, which is
-    /// what remains.
     fn steps_down(self) -> bool {
         matches!(
             self,
@@ -119,9 +116,6 @@ pub(super) fn operation_id(object: &ObjectRecord) -> Result<OperationId, CodecEr
         .map_err(CodecError::malformed)
 }
 
-/// Reads one operation. `inputs` holds the operations whose path it takes,
-/// and is `None` for an operation that machines. A modifier that has lost its
-/// inputs is an unclassified operation.
 pub(super) fn read<'a>(
     ir: &mut CadIr,
     parameters: &mut Parameters<'a>,
@@ -233,7 +227,6 @@ pub(super) fn read<'a>(
     Ok(())
 }
 
-/// The properties that operations of every class share.
 fn common(fields: &mut Fields<'_, '_>, operation: &mut Operation) -> Result<(), CodecError> {
     if let Some(controller) = fields
         .parameters
@@ -296,7 +289,6 @@ fn cut_mode(option: &str) -> Option<CutMode> {
     }
 }
 
-/// Whether the operation cuts one level. Its step then places no level.
 fn layers(fields: &mut Fields<'_, '_>, technology: &mut Technology) -> bool {
     let multiple = match fields.option("LayerMode") {
         Some("Single-pass") => false,
@@ -313,7 +305,6 @@ fn layers(fields: &mut Fields<'_, '_>, technology: &mut Technology) -> bool {
     !multiple
 }
 
-/// The picked geometry, the typed-in points, and the start point.
 fn geometry(
     fields: &mut Fields<'_, '_>,
     workpieces: &Workpieces<'_>,
@@ -340,7 +331,7 @@ fn geometry(
             let object = target
                 .as_ref()
                 .filter(|target| target.document().is_none())
-                .and_then(|target| graph.object(target.object()?));
+                .and_then(|target| graph.names.object(target.object()?));
             let (Some(target), Some(object)) = (target, object) else {
                 lost = true;
                 continue;
@@ -421,7 +412,7 @@ fn geometry(
             .iter()
             .map(|name| {
                 let (object, sub) = name.rsplit_once('.')?;
-                selection::entry(graph, workpieces, graph.named(object)?, sub)
+                selection::entry(graph, workpieces, graph.names.named(object)?, sub)
             })
             .collect::<Option<Vec<_>>>();
         let stated = entries.and_then(selection::source);
@@ -460,8 +451,6 @@ fn geometry(
     }
 }
 
-/// The side of the contour the tool runs on, where `FreeCAD` closes the
-/// contour it offsets. An open edge takes the side it lies on in its model.
 fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
     let open = fields.property("Base").is_some_and(|base| {
         base.links()
@@ -502,7 +491,6 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
             .property("NumPasses")
             .and_then(source::integer)
             .is_some_and(|passes| passes > 1);
-    // The application makes one pass where the step is 0.
     if passes && (fields.driven("Stepover") || fields.number("Stepover") != Some(0.0)) {
         let count = fields.count("NumPasses", 1);
         let step = fields.dimension("Stepover", positive);
@@ -545,14 +533,12 @@ fn adaptive(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     }
 }
 
-/// A chamfer of the stored width, which the tool's cutting edge cuts
-/// `ExtraDepth` above its tip.
 fn deburr(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
     let graph = &fields.parameters.graph;
     let angle = graph
         .link(fields.object, "ToolController")
         .and_then(|controller| graph.link(controller, "Tool"))
-        .and_then(|bit| graph.property(bit, "CuttingEdgeAngle"))
+        .and_then(|bit| graph.names.property(bit, "CuttingEdgeAngle"))
         .and_then(source::number);
     if angle.is_some_and(|angle| angle > 0.0 && angle < 180.0) {
         let width = fields.dimension("Width", nonnegative);

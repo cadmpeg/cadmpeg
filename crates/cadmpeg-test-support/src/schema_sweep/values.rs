@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use super::generate::{value_at, value_at_mut, Known, Sample, Search};
+use super::generate::{Known, Sample, Search};
 use super::schema::{
     definition, enum_names, is_definition, is_name_enum, reference, types, Edge, Schema,
 };
@@ -20,12 +20,10 @@ use super::{Read, SchemaSweepReport, SEARCH_BUDGET};
 use crate::spelling::first_difference;
 use crate::spelling::write_repeating;
 use crate::unknown_keys::{normalise, Step};
+use crate::unknown_keys::{value_at, value_at_mut};
 
-/// The pairs of candidate members one array tries for a sample that holds
-/// two of them.
 const PAIR_TRIES: usize = 24;
 
-/// Probes repeated keys in typed JSON-object maps.
 pub(super) fn probe_maps(
     schema: &Schema<'_>,
     samples: &BTreeMap<String, Sample>,
@@ -118,8 +116,6 @@ pub(super) fn probe_maps(
     }
 }
 
-/// Reads the sample of every data-free enum definition with its name stated
-/// as `{"<name>": null}`.
 pub(super) fn probe_names(
     schema: &Schema<'_>,
     samples: &BTreeMap<String, Sample>,
@@ -151,8 +147,6 @@ pub(super) fn probe_names(
     }
 }
 
-/// Reads every array position that states each member once with its first
-/// two members swapped.
 pub(super) fn probe_orders(
     schema: &Schema<'_>,
     samples: &BTreeMap<String, Sample>,
@@ -252,9 +246,6 @@ pub(super) fn probe_orders(
     }
 }
 
-/// An accepted document whose array at the returned path holds two members,
-/// in the order the readers write them: an instance that holds two, or an
-/// instance whose array is replaced by two candidate members.
 fn two_members(
     schema: &Schema<'_>,
     location: &str,
@@ -305,9 +296,6 @@ fn two_members(
     None
 }
 
-/// The members an array at `location` can hold: those its instances hold,
-/// and others of its member type; for a pair, each instance's pair under
-/// other keys of its key type.
 fn candidates(
     schema: &Schema<'_>,
     location: &str,
@@ -343,8 +331,6 @@ fn candidates(
     found
 }
 
-/// Values of the node at `location` beside `held`: those known for it,
-/// every name of a data-free enum, and the integer after each held one.
 fn others(schema: &Schema<'_>, location: &str, held: &[Value], known: &Known) -> Vec<Value> {
     let node = schema.node(location);
     let at = reference(node).map_or_else(|| location.to_owned(), definition);

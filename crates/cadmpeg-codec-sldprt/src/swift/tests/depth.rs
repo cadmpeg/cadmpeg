@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::feature_index;
 use super::{entity, reference};
 use crate::swift::{Entity, FeatureIndex, RelatedObject, Walk, WalkCaps, WalkDepths, MAX_DEPTH};
 use std::collections::BTreeMap;
@@ -21,8 +22,6 @@ fn chain() -> Vec<(String, Entity)> {
         .collect()
 }
 
-/// The chain with `F{leaf}` replaced by a cylinder whose axis is +Z through
-/// (2, 0, 0) with radius 1.
 fn chain_with_cylinder_at(leaf: usize) -> Vec<(String, Entity)> {
     let mut features = chain();
     let mut axis = entity("GdtAxis");
@@ -45,15 +44,6 @@ fn chain_with_cylinder_at(leaf: usize) -> Vec<(String, Entity)> {
     });
     features.get_mut(leaf).expect("leaf in the chain").1 = cylinder;
     features
-}
-
-fn feature_index(features: &[(String, Entity)]) -> FeatureIndex<'_> {
-    FeatureIndex::new(
-        features
-            .iter()
-            .map(|(id, entity)| (id.as_str(), entity))
-            .collect(),
-    )
 }
 
 const DEPTH_CAPPED: WalkCaps = WalkCaps { depth: 1, work: 0 };

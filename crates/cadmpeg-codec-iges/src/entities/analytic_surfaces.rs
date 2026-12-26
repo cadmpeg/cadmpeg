@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pointer-defined analytic surface projection.
 
-use super::geometry::{
-    resolve_transform, source_object, ProjectionOutcome, TransformResolutionError,
-};
+use super::geometry::{entry_transform, source_object, ProjectionOutcome};
 use super::pointer;
 use super::{push_entity_loss, push_entity_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
@@ -109,7 +107,6 @@ enum AnalyticDirectionError {
 }
 
 impl AnalyticDirectionError {
-    /// The direction entity that has no Directory Entry in the projection.
     fn needs(&self) -> Option<u32> {
         match self {
             Self::Pointed {
@@ -120,10 +117,6 @@ impl AnalyticDirectionError {
         }
     }
 
-    /// The cause of the give-up of the surface: a direction that the
-    /// surface's placement collapses is a form the decoder does not decode,
-    /// and a pointer or Direction Entity that breaks the format is
-    /// unreadable.
     fn cause(&self) -> Cause {
         match self {
             Self::MissingPointer(_) | Self::Pointed { .. } => Cause::Unreadable,
@@ -265,24 +258,6 @@ fn reference_frame(
     OrthonormalFrame3::from_units(axis, reference).ok_or(frame_message)
 }
 
-fn surface_transform(
-    entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    global: &ProjectedGlobal,
-    ctx: &DecodeContext<'_>,
-) -> Result<Transform, TransformResolutionError> {
-    resolve_transform(
-        entry.transform,
-        entries,
-        records,
-        global.length_factor_mm(),
-        global.real_precision(),
-        &mut BTreeSet::new(),
-        ctx,
-    )
-}
-
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -310,20 +285,21 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match surface_transform(entry, &entries, &records, global, ctx) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_entity_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    push_entity_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(location_index) = pointer(record, 1) else {
             push_entity_loss(
                 &mut losses,
@@ -695,12 +671,16 @@ pub(super) fn project(
                     continue;
                 };
                 let (major_radius, minor_radius) = (major_radius * factor, minor_radius * factor);
-                if minor_radius <= 0.0 || minor_radius >= major_radius {
+                if major_radius <= 0.0
+                    || minor_radius <= 0.0
+                    || !major_radius.is_finite()
+                    || !minor_radius.is_finite()
+                {
                     push_entity_loss(
                         &mut losses,
                         entry,
                         Cause::Unreadable,
-                        format_args!("torus radii do not satisfy 0 < minor < major"),
+                        format_args!("torus radii are not positive and finite"),
                     );
                     continue;
                 }

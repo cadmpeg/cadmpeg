@@ -21,12 +21,7 @@ fn typed(value: Value) -> Value {
 fn snapshot_without_final_rollback_preserves_design() {
     let legacy = fixture("hole");
     let snapshot = json!({"schemaVersion":1,"entityIds":[],"entities":[],"createdBy":{},"variables":{},"sketchPlanes":{}});
-    let bytes = members(&legacy, |members| {
-        members.insert(
-            "partstudios/studio/featurescript.json".into(),
-            serde_json::to_vec(&json!({"result":typed(snapshot)})).unwrap(),
-        );
-    });
+    let bytes = with_snapshot(&legacy, snapshot);
     let before = wire(&decode(&legacy));
     let after = wire(&decode(&bytes));
     assert_eq!(before["design"], after["design"]);
@@ -39,12 +34,7 @@ fn invalid_snapshot_falls_back_with_named_loss() {
         Value::Null,
         json!({"schemaVersion":2,"entityIds":[],"entities":[],"createdBy":{},"variables":{},"sketchPlanes":{}}),
     ] {
-        let bytes = members(&legacy, |members| {
-            members.insert(
-                "partstudios/studio/featurescript.json".into(),
-                serde_json::to_vec(&json!({"result":typed(snapshot)})).unwrap(),
-            );
-        });
+        let bytes = with_snapshot(&legacy, snapshot);
         let result = decode(&bytes);
         assert!(result
             .report()

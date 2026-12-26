@@ -12,21 +12,16 @@ use cadmpeg_ir::units::UnitVector3;
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
 
-/// A curve object that links no other object, in its own frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReadCurve {
     Vertex(FinitePoint3),
-    /// The ends are distinct.
     Line {
         start: FinitePoint3,
         end: FinitePoint3,
     },
-    /// An arc about the z axis from the first angle to the second, which
-    /// differ.
     Circle {
         radius: PositiveLength,
         angles: [Angle; 2],
-        /// The properties that store the angles.
         names: [&'static str; 2],
     },
     Ellipse {
@@ -35,7 +30,6 @@ pub(crate) enum ReadCurve {
     },
     Polyline {
         points: Vec<FinitePoint3>,
-        /// `Close`, where it is stored.
         closed: Option<bool>,
     },
     RegularPolygon {
@@ -113,16 +107,13 @@ pub(super) fn read(
     Ok(is_curve.then_some(read))
 }
 
-/// The rise of a helix object.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ReadRise {
     Helix {
         pitch: PositiveLength,
         height: PositiveLength,
-        /// The cone angle, where it is stored.
         angle: Option<Angle>,
         left_handed: bool,
-        /// `Style` is 1. `None` where it is not stored.
         corrected: Option<bool>,
     },
     Spiral {
@@ -131,13 +122,10 @@ pub(super) enum ReadRise {
     },
 }
 
-/// A `Part::Helix` or a `Part::Spiral`, about its frame's z axis.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadHelix {
     pub(super) radius: PositiveLength,
     pub(super) rise: ReadRise,
-    /// The turns of each segment. Zero is one segment for the whole curve, and
-    /// `None` where `SegmentLength` is not stored.
     pub(super) segment: Option<NonNegativeReal>,
 }
 
@@ -211,12 +199,10 @@ pub(super) fn read_helix(
     }))
 }
 
-/// A `Part::Section`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadSection {
     pub(super) base: ReadSelection,
     pub(super) tool: ReadSelection,
-    /// `None` where `Approximation` is not stored.
     pub(super) approximate: Option<bool>,
 }
 
@@ -237,7 +223,6 @@ pub(super) fn read_section(
     }))
 }
 
-/// What a projection on a surface makes of the projected curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadProjectionMode {
     All,
@@ -245,7 +230,6 @@ pub(super) enum ReadProjectionMode {
     Edges,
 }
 
-/// A `Part::ProjectOnSurface`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadProjection {
     pub(super) sources: ReadSelection,

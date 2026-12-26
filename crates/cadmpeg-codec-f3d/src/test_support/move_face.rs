@@ -3,6 +3,7 @@ use crate::layout::{
     move_face_typed_marker_one_prologue as typed_one,
     move_face_typed_marker_zero_prologue as typed_zero,
 };
+use crate::test_support::typed_local_reference;
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 use std::io::{Cursor, Write};
 
@@ -42,8 +43,6 @@ impl Default for MoveFaceFrame {
 pub(crate) struct MoveFaceFixture {
     pub(crate) references: Vec<u32>,
     pub(crate) marker_one: bool,
-    /// The two marked prologue references and the ordered table use the
-    /// inline-typed spelling, with these transform and group type GUIDs.
     pub(crate) typed: Option<(&'static str, &'static str)>,
     pub(crate) group_mark: Option<u32>,
     pub(crate) group_role: Option<u64>,
@@ -75,13 +74,8 @@ impl Default for MoveFaceFixture {
     }
 }
 
-/// A 51-byte inline-typed local reference.
 fn push_typed_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(bytes, u64::from(target), guid);
 }
 
 impl MoveFaceFixture {
@@ -127,8 +121,6 @@ impl MoveFaceFixture {
         lp_utf16(&mut bytes, "MoveFace");
         bytes.extend_from_slice(&1_u32.to_le_bytes());
         if self.typed.is_some() {
-            // The typed scope tail: three 51-byte references around the
-            // previous history state and the ordinal and scalar lane.
             bytes.extend_from_slice(&[0; 15]);
             push_typed_reference(&mut bytes, 18, OTHER_GUID);
             bytes.extend_from_slice(&6_u32.to_le_bytes());
@@ -206,7 +198,7 @@ impl MoveFaceFixture {
             super::push_reference_u64(&mut bytes, 17);
         }
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         super::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
             .unwrap();

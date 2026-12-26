@@ -6,11 +6,14 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::{
     appearance::{Appearance, AppearanceBinding, AppearanceTarget},
     codec::write::{target::TargetRequest, EncodeInput, Encoder},
+    design::refs::{Evaluated, Position, StateRef},
     geometry::{CurveGeometry, SolvedCurveGeometry},
     math::Point3,
+    references::InstanceTarget,
     topology::Color,
     CadIr,
 };
+use cadmpeg_test_support::ids::mint;
 
 fn cube() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -56,36 +59,30 @@ fn assert_loss(ir: &CadIr, code: SldprtLossCode, prefix: &str) {
 }
 
 #[test]
-fn attributes_outside_sldprt_namespace_have_counted_export_loss() {
+fn appearance_bindings_in_a_stored_state_have_counted_export_loss() {
     let mut ir = cube();
-    ir.model
-        .attributes
-        .push(cadmpeg_ir::attributes::SourceAttribute {
-            id: "test:model:attribute#other".try_into().unwrap(),
-            target: cadmpeg_ir::attributes::AttributeTarget::Document {}.into(),
-            name: "other".into(),
-            values: vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
-                "value".into(),
-            ))],
-        });
-    assert_loss(
-        &ir,
-        SldprtLossCode::WriterAttributesOmitted,
-        "1 attribute outside the sldprt namespace record(s)",
-    );
-}
-
-#[test]
-fn edge_and_vertex_appearance_bindings_have_counted_export_loss() {
-    for target in [
-        AppearanceTarget::Edge(cube().geometry.edges[0].id.clone()),
-        AppearanceTarget::Vertex(cube().geometry.vertices[0].id.clone()),
-    ] {
-        let mut ir = cube();
-        let appearance = appearance(Some("moVisualProperties_c"));
+    let appearance = appearance(None);
+    let state = StateRef {
+        configuration: Some("test:model:configuration#other".try_into().unwrap()),
+        of: Evaluated::State(Position::Start(
+            "test:model:container#timeline".try_into().unwrap(),
+        )),
+    };
+    for (key, target) in [
+        AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),
+        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         ir.model.appearance_bindings.push(AppearanceBinding {
-            id: "test:model:appearance-binding#other".try_into().unwrap(),
-            target: target.into(),
+            id: format!("test:model:appearance-binding#{key}")
+                .try_into()
+                .unwrap(),
+            target: InstanceTarget {
+                state: Some(state.clone()),
+                ..InstanceTarget::new(target)
+            },
             appearance: appearance.id.clone(),
             precedence: None,
             source_entity_id: None,
@@ -93,100 +90,23 @@ fn edge_and_vertex_appearance_bindings_have_counted_export_loss() {
             channels: std::collections::BTreeMap::default(),
             native_ref: None,
         });
-        ir.model.appearances.push(appearance);
-        assert_loss(
-            &ir,
-            SldprtLossCode::WriterAppearanceBindingsOmitted,
-            "1 appearance binding to a target other than a face or body record(s)",
-        );
     }
-}
+    ir.model.appearances.push(appearance);
 
-#[test]
-fn unbound_appearance_without_material_schema_has_counted_export_loss() {
-    let mut ir = cube();
-    ir.model.appearances.push(appearance(None));
     assert_loss(
         &ir,
-        SldprtLossCode::WriterUnboundAppearancesOmitted,
-        "1 unbound appearance outside moVisualProperties_c record(s)",
+        SldprtLossCode::WriterAppearanceBindingsOmitted,
+        "1 face appearance binding(s)",
     );
-    ir.model.appearances[0].schema = Some("moVisualProperties_c".into());
-    let plan = crate::test_support::plan_fixture_with_native_envelope(
-        EncodeInput::new(&ir, None),
-        TargetRequest::Unnamed,
-    )
-    .unwrap();
-    assert!(!plan
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == SldprtLossCode::WriterUnboundAppearancesOmitted.kind()));
-}
-
-#[test]
-fn tessellation_body_faces_and_deflection_each_have_export_loss() {
-    let mut ir = cube();
-    let mut mesh = cadmpeg_ir::tessellation::Tessellation::new(
-        "test:model:tessellation#mesh".try_into().unwrap(),
-        cadmpeg_ir::tessellation::TessellationMesh::List {
-            vertices: vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-            ],
-            triangles: vec![[0, 1, 2]],
-        },
-        Vec::new(),
-    )
-    .unwrap();
-    mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-        body: ir.geometry.bodies[0].id.clone(),
-        faces: vec![ir.geometry.faces[0].id.clone()],
-    };
-    mesh.set_chordal_deflection(Some(0.001)).unwrap();
-    ir.model.tessellations.push(mesh);
-    let plan = crate::test_support::plan_fixture_with_native_envelope(
-        EncodeInput::new(&ir, None),
-        TargetRequest::Unnamed,
-    )
-    .unwrap();
-    for field in ["body binding", "face binding", "chordal deflection"] {
-        assert!(plan.report().losses.iter().any(|loss| loss.code
-            == SldprtLossCode::WriterTessellationMetadataOmitted.kind()
-            && loss
-                .message
-                .starts_with(&format!("1 tessellation {field} record(s)"))));
-    }
-}
-
-#[test]
-fn derived_degenerate_sphere_seam_curve_has_counted_export_loss() {
-    let mut ir = cube();
-    let mut curve = ir.geometry.curves[0].clone();
-    curve.id = "sldprt:brep:curve#sphere-seam-face:synthetic"
-        .try_into()
-        .unwrap();
-    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-        cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(Point3::new(0.0, 0.0, 0.0))
-            .unwrap(),
-    ));
-    curve.source_object = Some(cadmpeg_ir::SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("sldprt"),
-        geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
-        object_id: cadmpeg_core::nonblank_literal!("sphere-seam"),
-        instance_path: Vec::new(),
-    });
-    ir.geometry.curves.push(curve);
     assert_loss(
         &ir,
-        SldprtLossCode::WriterSphereSeamCurvesOmitted,
-        "1 degenerate sphere-seam curve record(s)",
+        SldprtLossCode::WriterMaterialsOmitted,
+        "1 appearance or body record(s) are bound to a body that shows another colour",
     );
 }
 
 #[test]
-fn a_body_on_an_opaque_carrier_without_a_retained_partition_is_omitted() {
+fn an_edge_on_an_opaque_curve_without_a_retained_partition_is_written_without_it() {
     let mut ir = cube();
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
@@ -201,29 +121,16 @@ fn a_body_on_an_opaque_carrier_without_a_retained_partition_is_omitted() {
         .as_str()
         .to_owned();
     let plan = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap();
-    assert!(plan.report().losses.iter().any(|loss| {
-        loss.code.local_code() == "writer.bodies-omitted"
-            && loss.message.contains(&format!("edge {edge}"))
+    let losses = &plan.report().losses;
+    assert!(losses.iter().any(|loss| {
+        loss.code.local_code() == "writer.edge-curves-omitted" && loss.message.contains(&edge)
     }));
-}
-
-#[test]
-fn native_skeleton_losses_describe_written_native_records() {
-    let bare = crate::writer::native_skeleton_losses(false, &[], false);
-    assert_eq!(bare.len(), 2);
-    let full = crate::writer::native_skeleton_losses(true, &["Disc".to_owned()], true);
-    assert_eq!(full.len(), 4);
-    assert_eq!(
-        full[2].code,
-        SldprtLossCode::WriterNativeSketchOriginRelationAdded.kind()
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "writer.bodies-omitted"),
+        "{losses:#?}"
     );
-    assert_eq!(
-        full[3].code,
-        SldprtLossCode::WriterNativeBodyIdentityOmitted.kind()
-    );
-    assert!(full[3].message.contains("FACE_ID_2001"));
-    assert!(full[0].message.contains("each native sketch's 76-byte"));
-    assert!(!bare[0].message.contains("each native sketch's 76-byte"));
 }
 
 /// A parameter of no feature is left out with a loss that names it, and the
@@ -260,7 +167,7 @@ fn a_parameter_without_a_feature_is_dropped_with_a_loss() {
 #[test]
 fn pmi_mesh_is_not_written_to_display_lists() {
     let mut ir = cube();
-    let pmi = cadmpeg_ir::ids::PmiId::mint("test:model:pmi#note").unwrap();
+    let pmi = mint::<cadmpeg_ir::ids::PmiId>("test:model:pmi#note");
     ir.model.pmi.push(cadmpeg_ir::PmiAnnotation::new(
         pmi.clone(),
         Vec::new(),

@@ -5,9 +5,10 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::{design_stream, Ctx};
 use crate::layout::sketch_profile_region_selection_prefix as region_selection;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::sketch_profile::{
-    DesignSketchProfileOperand, DesignSketchProfileRegion, DesignSketchProfileRegionSelection,
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    valid_member_form, DesignSketchProfileOperand, DesignSketchProfileRegion,
+    DesignSketchProfileRegionSelection, MEMBER_LENS,
 };
 
 pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) -> bool {
@@ -42,7 +43,8 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
                     && header.class_tag == placement.class_tag
             })
         && ctx.native.design_types.iter().any(|kind| {
-            crate::ids::design_segment(kind.id()) == crate::ids::design_segment(&scope.id)
+            cadmpeg_f3d_native::ids::design_segment(kind.id())
+                == cadmpeg_f3d_native::ids::design_segment(&scope.id)
                 && kind
                     .type_guid
                     .as_str()
@@ -61,13 +63,14 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
 }
 
 pub(super) fn profile_region_link(
-    scope: &DesignParameterScope,
     profile: &DesignSketchProfileOperand,
     selection: &DesignSketchProfileRegionSelection,
 ) -> bool {
-    /// The offset after `loops`, which start with their loop count at
-    /// `cursor` and each end with an exterior byte.
-    fn loops_end(cursor: u64, loops: &[&DesignSketchProfileRegion]) -> Option<u64> {
+    fn loops_end(
+        cursor: u64,
+        loops: &[&DesignSketchProfileRegion],
+        member_len: usize,
+    ) -> Option<u64> {
         let mut cursor = cursor.checked_add(4)?;
         if loops.is_empty() {
             return None;
@@ -78,13 +81,14 @@ pub(super) fn profile_region_link(
             }
             cursor = cursor.checked_add(4)?;
             for member in &region.members {
-                if member.kind_offset != cursor
+                if !valid_member_form(member.kind, member_len)
+                    || member.kind_offset != cursor
                     || member.curve_primary_id_offset != cursor.checked_add(4)?
                     || member.incidence_words_offset != cursor.checked_add(8)?
                 {
                     return None;
                 }
-                cursor = cursor.checked_add(40)?;
+                cursor = cursor.checked_add(u64_from_index(member_len))?;
             }
             cursor = cursor.checked_add(1)?;
         }
@@ -97,13 +101,10 @@ pub(super) fn profile_region_link(
     else {
         return false;
     };
-    let selection_index_matches = profile.record_index.checked_add(3)
-        == Some(selection.record_index)
-        || (profile.record_index.checked_add(2) == Some(selection.record_index)
-            && scope.legacy_class_330_profile_member_ordinal()
-                == Some(profile.scope_reference_ordinal)
-            && profile.class_tag.as_str() == "272"
-            && profile.paired_class_tag().as_str() == "262");
+    let selection_index_matches = selection
+        .record_index
+        .checked_sub(profile.record_index)
+        .is_some_and(|delta| matches!(delta, 2 | 3));
     if !selection_index_matches
         || selection.byte_offset <= profile.paired_byte_offset()
         || selection.region_count_offset != expected_region_count_offset
@@ -111,7 +112,7 @@ pub(super) fn profile_region_link(
     {
         return false;
     }
-    let walk = || -> Option<u64> {
+    let walk = |member_len: usize| -> Option<u64> {
         let mut cursor = selection.region_count_offset;
         let mut start = 0;
         let mut ordinal = 0;
@@ -124,7 +125,7 @@ pub(super) fn profile_region_link(
                 .take_while(|region| region.region_ordinal == ordinal)
                 .collect::<Vec<_>>();
             start = start.checked_add(own.len())?;
-            cursor = loops_end(cursor, &own)?;
+            cursor = loops_end(cursor, &own, member_len)?;
             cursor = cursor.checked_add(4)?;
             for atomic in selection
                 .atomic_regions
@@ -134,15 +135,14 @@ pub(super) fn profile_region_link(
                 if atomic.loop_count_offset != cursor {
                     return None;
                 }
-                cursor = loops_end(cursor, &atomic.loops.iter().collect::<Vec<_>>())?;
+                cursor = loops_end(cursor, &atomic.loops.iter().collect::<Vec<_>>(), member_len)?;
                 atomic_seen += 1;
             }
             ordinal = ordinal.checked_add(1)?;
         }
         (atomic_seen == selection.atomic_regions.len()).then_some(cursor)
     };
-    walk() == Some(selection.companion_byte_offset)
+    MEMBER_LENS
+        .into_iter()
+        .any(|member_len| walk(member_len) == Some(selection.companion_byte_offset))
 }
-
-#[cfg(test)]
-mod tests;

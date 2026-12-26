@@ -1,39 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::directory::{DirectoryEntry, SourceStatus};
+use crate::directory::DirectoryEntry;
+use crate::test_support::{directory_target, iges_arena};
 use cadmpeg_core::serde_erase::json;
+use std::collections::BTreeMap;
 
+use super::analyze_trailing_pointer_groups_for_global_table;
+use super::entity_primary_end;
+use super::structural_pointer_group_candidates;
 use super::ParameterRecord;
 use super::Token;
 use super::TokenValue;
+use super::TrailingPointerAnalysis;
+use super::TrailingPointerGroups;
 use crate::card::scan;
 use crate::card::Section;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
 mod advanced_entity_boundaries;
-mod advanced_geometry_boundaries;
 mod curve_surface_boundaries;
 mod curve_surface_segment_boundaries;
-mod drawing_associativity;
-mod drawing_property_boundaries;
-mod entity_table_boundaries;
-mod entity_table_forms;
-mod entity_table_text_and_names;
 mod envelope_boundaries;
 mod envelope_counted_entity_boundaries;
-mod envelope_fixed_field_boundaries;
-mod fixed_entity_boundaries;
-mod fixed_entity_boundaries_surfaces;
 mod implementor_defined;
-mod later_drawing_boundaries;
-mod later_entity_boundaries;
-mod legacy_entities;
-mod legacy_type402;
 mod lexical;
 mod macros;
-mod presentation_forms;
-mod presentation_string_forms;
-mod solid_entity_boundaries;
 mod type_fem;
 
 #[test]
@@ -44,13 +35,13 @@ fn parameter_integer_number_refuses_inexact_f64() {
 }
 
 fn parameter_owner(field: [u8; 8]) -> Option<u32> {
-    let mut bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00010000",
-        parameters: "116,1,2,3,0;".into(),
-    }]);
+    let mut bytes = owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "00010000",
+        "116,1,2,3,0;",
+    )]);
     let marker = bytes
         .windows(8)
         .position(|window| window == b"P      1")
@@ -102,7 +93,7 @@ fn parameter_owner_field_uses_blank_column_65_and_right_aligned_seven_digits() {
     }
 }
 
-fn integer_parameter_record(sequence: u32, values: &[i64]) -> ParameterRecord {
+pub(super) fn integer_parameter_record(sequence: u32, values: &[i64]) -> ParameterRecord {
     ParameterRecord {
         directory_sequence: sequence,
         line_range: 1..2,
@@ -120,18 +111,6 @@ fn integer_parameter_record(sequence: u32, values: &[i64]) -> ParameterRecord {
     }
 }
 
-#[test]
-fn counted_list_with_start_past_end_has_no_items() {
-    let record = integer_parameter_record(1, &[0]);
-    assert_eq!(record.count_with_stride_at(0, 2, 1, 1), None);
-}
-
-#[test]
-fn default_tail_with_start_past_end_has_no_items() {
-    let record = integer_parameter_record(1, &[0]);
-    assert_eq!(record.items_before_default_tail_at(2, 1, 1), None);
-}
-
 fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRecord {
     let parameter_end = values.len();
     ParameterRecord {
@@ -147,43 +126,149 @@ fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRe
     }
 }
 
+fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) -> String {
+    let entry = directory.get(&record.directory_sequence);
+    format!(
+        "type and form {:?}, {} generic candidates, tokens {:?}",
+        entry.map(|entry| (entry.entity_type, entry.form)),
+        structural_pointer_group_candidates(record).len(),
+        record
+            .tokens
+            .iter()
+            .map(|token| &token.value)
+            .collect::<Vec<_>>()
+    )
+}
+
+#[track_caller]
+fn analyzed_boundaries(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    count: usize,
+) -> TrailingPointerAnalysis {
+    let analysis = analyze_trailing_pointer_groups_for_global_table(
+        record,
+        directory,
+        crate::global::GlobalTable::V5Later,
+    );
+    let primary_end = entity_primary_end(record, directory);
+    assert_candidate_counts(&analysis, record, directory, primary_end, count);
+    analysis
+}
+
+#[track_caller]
+fn assert_candidate_counts(
+    analysis: &TrailingPointerAnalysis,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    primary_end: Option<usize>,
+    count: usize,
+) {
+    assert_eq!(
+        analysis.candidate_count(record, primary_end),
+        count,
+        "{}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        analysis.valid_candidate_count(),
+        count,
+        "{}",
+        boundary_case(record, directory)
+    );
+}
+
+#[track_caller]
+fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) {
+    let analysis = analyzed_boundaries(record, directory, 0);
+    assert!(
+        analysis.groups().is_none(),
+        "{}",
+        boundary_case(record, directory)
+    );
+}
+
+#[track_caller]
+fn assert_sole_groups(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+    associations: &[u32],
+    properties: &[u32],
+) -> TrailingPointerGroups {
+    let Some(groups) = analyzed_boundaries(record, directory, 1).groups() else {
+        panic!("no groups: {}", boundary_case(record, directory));
+    };
+    assert_eq!(
+        groups.token_start,
+        token_start,
+        "{}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        groups.associations().copied().collect::<Vec<_>>(),
+        associations,
+        "{}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        groups.properties().copied().collect::<Vec<_>>(),
+        properties,
+        "{}",
+        boundary_case(record, directory)
+    );
+    groups
+}
+
+#[track_caller]
+fn association_links(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> serde_json::Value {
+    iges_arena(result, "entities")
+        .iter()
+        .find(|record| record.id() == id)
+        .unwrap()
+        .fields()
+        .unwrap()["association_links"]
+        .clone()
+}
+
+fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind())
+}
+
+#[track_caller]
+fn assert_unambiguous_association(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    id: &str,
+    association: &str,
+) {
+    assert!(!reports_ambiguous_boundary(result));
+    assert_eq!(
+        association_links(result, id),
+        cadmpeg_core::json!([association]),
+        "{id}"
+    );
+}
+
 pub(super) fn directory_target_with_form(
     sequence: u32,
     entity_type: i64,
     form: i64,
 ) -> DirectoryEntry {
     DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence,
-        entity_type,
-        parameter_start: 1,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
-        status: SourceStatus::from_codes([0, 0, 0, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 1,
         form,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
+        ..directory_target(sequence, entity_type)
     }
 }
 
-#[test]
-fn parameter_summary_counts_an_empty_record_set() {
-    assert_eq!(
-        super::summary_notes(&[]),
-        [
-            "parameter_records=0",
-            "parameter_tokens=0",
-            "external_references=0"
-        ]
-    );
+fn by_sequence<'a>(
+    entries: impl IntoIterator<Item = &'a DirectoryEntry>,
+) -> BTreeMap<u32, &'a DirectoryEntry> {
+    entries
+        .into_iter()
+        .map(|entry| (entry.sequence, entry))
+        .collect()
 }

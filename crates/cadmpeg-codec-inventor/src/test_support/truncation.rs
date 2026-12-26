@@ -8,7 +8,6 @@
 
 use cadmpeg_core::CodecError;
 
-/// The diagnostic a truncated read produces, without an unwrap on the route.
 pub(crate) fn displayed_truncation<T: std::fmt::Debug>(result: Result<T, CodecError>) -> String {
     match result {
         Ok(value) => format!("the read succeeded with {value:?}"),
@@ -16,8 +15,6 @@ pub(crate) fn displayed_truncation<T: std::fmt::Debug>(result: Result<T, CodecEr
     }
 }
 
-/// The truncation a read reports, as its variant, field and offset,
-/// without an unwrap on the route.
 pub(crate) fn located_truncation<T: std::fmt::Debug>(result: Result<T, CodecError>) -> String {
     match result {
         Ok(value) => format!("the read succeeded with {value:?}"),
@@ -26,5 +23,26 @@ pub(crate) fn located_truncation<T: std::fmt::Debug>(result: Result<T, CodecErro
             operation,
         }) => format!("Truncated {operation} at offset {}", location.offset),
         Err(error) => error.to_string(),
+    }
+}
+
+/// Asserts that each case, a field with its [`displayed_truncation`], reports
+/// that field at offset 0 of space 0.
+#[track_caller]
+pub(crate) fn assert_displayed_truncations<const N: usize>(cases: [(&str, String); N]) {
+    for (field, text) in cases {
+        assert_eq!(
+            text,
+            format!("truncated input during {field} at space 0 offset 0")
+        );
+    }
+}
+
+/// Asserts that each case, a field with its [`located_truncation`], reports
+/// that field at offset 0.
+#[track_caller]
+pub(crate) fn assert_located_truncations<const N: usize>(cases: [(&str, String); N]) {
+    for (field, text) in cases {
+        assert_eq!(text, format!("Truncated {field} at offset 0"));
     }
 }

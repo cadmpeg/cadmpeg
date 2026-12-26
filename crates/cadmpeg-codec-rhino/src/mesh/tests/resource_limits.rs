@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    buffer, chunk, compressed_mesh, mesh_with_vertex_buffer_method, v5_double_userdata_descriptor,
-    with_expand, with_expand_policy,
+    buffer, chunk, compressed_mesh, decode_record, mesh_with_vertex_buffer_method,
+    v5_double_userdata_descriptor, with_expand_policy,
 };
 use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::curves::GeometryError;
+use crate::decode::with_expand_bytes;
 use crate::loss::Diagnostics;
-use crate::mesh::{decode, read_buffer, MeshBudget, MeshBufferSpec, MeshDecodeOptions, MeshId};
-use crate::settings::MillimeterScale;
+use crate::mesh::{read_buffer, MeshBudget, MeshBufferSpec};
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 
@@ -67,7 +67,7 @@ fn mesh_expansion_refusal_reaches_full_decode_with_other_geometry() {
 #[test]
 fn document_mesh_cap_fails_the_buffer_before_copy_and_preserves_usage() {
     let bytes = buffer(&[1, 2, 3, 4], 0);
-    with_expand(&bytes, |expand| {
+    with_expand_bytes(&bytes, |expand| {
         let mut budget = MeshBudget::with_limit(7);
         let mut first = BoundedReader::new(&bytes, 0, bytes.len()).unwrap();
         read_buffer(
@@ -149,27 +149,13 @@ fn truncated_v5_double_userdata_retains_valid_float_mesh() {
     }
     bytes.extend(chunk(&body));
     let descriptor = v5_double_userdata_descriptor(payload_end..bytes.len());
-    let mesh = with_expand(&bytes, |expand| {
-        decode(
-            expand,
-            &bytes,
-            0..payload_end,
-            ArchiveVersion::V5,
-            MeshDecodeOptions {
-                writer_version: None,
-                association: None,
-                id: MeshId::Ready(
-                    cadmpeg_ir::tessellation::TessellationId::mint(
-                        "synthetic:test:tessellation#truncated-double",
-                    )
-                    .unwrap(),
-                ),
-                scale: MillimeterScale::IDENTITY,
-                userdata: std::slice::from_ref(&descriptor),
-            },
-            &mut MeshBudget::new(),
-        )
-    })
+    let mesh = decode_record(
+        &bytes,
+        payload_end,
+        ArchiveVersion::V5,
+        "synthetic:test:tessellation#truncated-double",
+        std::slice::from_ref(&descriptor),
+    )
     .unwrap();
     assert_eq!(mesh.tessellation.vertices().len(), 3);
     assert!(mesh.warnings.iter().any(|warning| warning

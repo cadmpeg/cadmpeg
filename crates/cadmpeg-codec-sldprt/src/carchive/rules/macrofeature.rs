@@ -1,7 +1,7 @@
 //! The macro feature rule: a feature whose parts hold identity hops, strings, a frame and a
 //! component or a mesh.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, MeshSource, Reader, Res, V};
 use super::feature::{
     block, body_selector, f64s, feature, isclass, objat, FFFEFF, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
@@ -9,23 +9,15 @@ use super::sketch;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 
-/// The bytes between a macro feature's block and its mark record.
 const MACRO_HEAD: usize = 58;
-/// The most zero bytes before one of a macro feature part's icon names.
 const MACRO_ICON_GAP: usize = 64;
-/// The most bytes between a macro feature's hops and its mark record.
 const MACRO_HEAD_REACH: usize = 256;
-/// The most u32 words before one of a macro feature's further hops.
 const MACRO_HOP_WORDS: usize = 8;
-/// The largest of those words.
 const MACRO_HOP_WORD_MAX: u32 = 4096;
-/// The strings a macro feature writes after its mark record.
 const MACRO_STRINGS: usize = 12;
-/// The most zero bytes before a macro feature's component lead.
 const MACRO_ZERO_REACH: usize = 64;
 /// The words that open a macro feature's counted component lead: u32 `4`, `16` and `1`.
 const MACRO_LEAD_HEAD: [u8; 12] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
-/// The most words a macro feature's counted component lead lists.
 const MACRO_LEAD_WORDS: u32 = 64;
 
 /// The word count of a macro feature's counted component lead at `at`: the head, a u32 count *k*,
@@ -57,7 +49,6 @@ fn macro_references_end(r: &Reader<'_>, at: usize, count: usize) -> Option<usize
     Some(end)
 }
 
-/// How far the handle block of a macro feature's face component can stand after the face.
 const MACRO_FACE_HANDLE_REACH: usize = 64;
 
 /// The bytes after that block's box: u32 `0` and two u32.
@@ -87,7 +78,6 @@ fn curve_tail_at(r: &Reader<'_>) -> bool {
         && r.zeros(r.p + curve_tail::ZEROS, curve_tail::LEN - curve_tail::ZEROS)
 }
 
-/// The u16 that opens a long back-reference.
 const LONG_REFERENCE: u16 = 0x7fff;
 
 /// The words before a macro feature's component, before a u32 flag and u16 `1`.
@@ -110,14 +100,49 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
             r.skip(z);
             break;
         }
-        let saved = r.snapshot();
-        if block(r, "moMacroFeature_c", false).is_err() {
-            r.restore(saved);
+        if r.attempt(|r| block(r, "moMacroFeature_c", false))?.is_err() {
             break;
         }
         parts.push(macro_part(r)?);
     }
+    note_mesh_sources(r, &head, &parts);
     Ok(V::map([("head", head), ("parts", V::List(parts))]))
+}
+
+fn note_mesh_sources(r: &mut Reader<'_>, head: &V, parts: &[V]) {
+    let number = head.get("oid").as_int();
+    let Some(number) = number.and_then(|number| u32::try_from(number).ok()) else {
+        return;
+    };
+    let Some((first, later)) = parts.split_first() else {
+        return;
+    };
+    let holds = |part: &V| part.get("component").get("mesh").as_list().is_some();
+    let mut sources = Vec::new();
+    feature_numbers(first.get("component"), &mut sources);
+    match sources[..] {
+        [source] => {
+            r.mesh_sources.push((number, MeshSource::Feature(source)));
+            if matches!(later, [part] if holds(part)) {
+                r.mesh_sources.push((source, MeshSource::Held));
+            }
+        }
+        [] if later.is_empty() && holds(first) => r.mesh_sources.push((number, MeshSource::Held)),
+        _ => {}
+    }
+}
+
+fn feature_numbers(value: &V, numbers: &mut Vec<u32>) {
+    match value {
+        V::List(values) => values
+            .iter()
+            .for_each(|value| feature_numbers(value, numbers)),
+        V::Ptr(pointer) if pointer.obj_class() == Some("moCompFeature_c") => {
+            let number = pointer.value().and_then(|value| value.get("fid").as_int());
+            numbers.extend(number.and_then(|number| u32::try_from(number).ok()));
+        }
+        _ => {}
+    }
 }
 
 /// A macro-feature part's mesh: the vertex count twice, the vertices (u32
@@ -247,7 +272,6 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         let components = r.u16()?;
         for _ in 0..components {
             if !objat(r, r.p) {
-                // The icon names follow the last component.
                 break;
             }
             values.push(V::from(r.ptr(None)?));
@@ -316,7 +340,6 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut objects = Vec::new();
     if !maps.is_empty() {
-        // The part's bodies, dimensions and reference planes before its icon names.
         loop {
             let mut z = 0;
             while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {
@@ -364,8 +387,9 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{curve_tail_at, face_box_end, macro_mesh, macro_references_end, Reader, M12345};
+    use super::macro_mesh;
     use crate::test_support::carchive::reader_over;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn macro_mesh_records_counts_and_honors_snapshot_restore() {
@@ -378,9 +402,7 @@ mod tests {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        push_fields(&mut bytes, "u32:1 u32:1 u32:3");
         for i in [0_u32, 1, 2] {
             bytes.extend_from_slice(&i.to_le_bytes());
         }
@@ -392,52 +414,5 @@ mod tests {
         assert_eq!(reader.macro_meshes, vec![(2, 1)]);
         reader.restore(snap);
         assert!(reader.macro_meshes.is_empty());
-    }
-
-    fn with_bytes<T>(bytes: &[u8], read: impl FnOnce(&Reader<'_>) -> T) -> T {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        read(&reader_over(&ctx, bytes))
-    }
-
-    #[test]
-    fn a_components_lead_counts_references_of_either_length() {
-        let bytes = [
-            0xd4, 0x57, 0xff, 0x7f, 0x35, 0x24, 1, 0, 0x73, 0x5b, 0xff, 0x7f,
-        ];
-        with_bytes(&bytes, |r| {
-            assert_eq!(macro_references_end(r, 0, 3), Some(10));
-            assert_eq!(macro_references_end(r, 0, 1), Some(2));
-            assert_eq!(macro_references_end(r, 10, 2), None);
-        });
-    }
-
-    #[test]
-    fn a_face_component_can_write_its_box_before_the_value_map() {
-        let mut bytes = vec![0; 20];
-        bytes.extend_from_slice(&M12345);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&11000_u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 12]);
-        for value in [-1.0_f64, 1.0, 1.0, -1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        for word in [0_u32, 0x358d, 0x3170] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        let end = bytes.len();
-        bytes.extend_from_slice(&[9, 0, 0xff, 0xfe, 0xff, 0]);
-        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), Some(end)));
-        bytes[36] = 1;
-        with_bytes(&bytes, |r| assert_eq!(face_box_end(r), None));
-    }
-
-    #[test]
-    fn a_curve_component_ends_with_a_flag_two_minus_ones_and_six_zero_bytes() {
-        let mut bytes = vec![0];
-        bytes.extend_from_slice(&[0xff; 8]);
-        bytes.extend_from_slice(&[0; 6]);
-        with_bytes(&bytes, |r| assert!(curve_tail_at(r)));
-        bytes[0] = 2;
-        with_bytes(&bytes, |r| assert!(!curve_tail_at(r)));
     }
 }

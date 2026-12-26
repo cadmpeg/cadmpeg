@@ -3,10 +3,10 @@ use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::replace_face_fixed_prefix as layout;
 use crate::layout::replace_face_flagged_prefix as flagged;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::surface_ops::DesignReplaceFaceOperation;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignReplaceFaceOperation;
 
 fn reference_run<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
     let count = view.u32_le()?;

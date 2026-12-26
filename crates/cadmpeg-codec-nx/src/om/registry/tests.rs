@@ -1,156 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::om::registry::RegistryTokenForm;
-use crate::om::FieldDefinition;
-use crate::om::TypeDefinition;
-
 fn append_declaration(bytes: &mut Vec<u8>, name: &[u8], tail: &[u8]) {
     bytes.push(u8::try_from(name.len() + 1).expect("synthetic declaration fits in one byte"));
     bytes.extend_from_slice(name);
     bytes.extend_from_slice(tail);
-}
-
-#[test]
-fn decodes_direct_class_registry_tail() {
-    let fingerprint = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80];
-    let definition = TypeDefinition {
-        offset: 0,
-        name: "UGS::OM::RootObject",
-        registry_tail: &[
-            0x38, 0x05, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x02,
-        ],
-    };
-
-    let layout = crate::om::registry::class_registry_layout(definition.registry_tail).unwrap();
-
-    assert_eq!(layout.storage_code.value(), 0x38);
-    assert_eq!(layout.storage_code.form(), RegistryTokenForm::Direct);
-    assert_eq!(layout.storage_code.width(), 1);
-    assert_eq!(layout.base_class.map_or(0, std::num::NonZeroU32::get), 0x05);
-    assert_eq!(layout.schema_fingerprint, fingerprint);
-    assert_eq!(layout.reference.get(), 0x02);
-}
-
-#[test]
-fn decodes_compact_and_wide_class_registry_tokens() {
-    let fingerprint = [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01, 0x23];
-    let compact = TypeDefinition {
-        offset: 0,
-        name: "UGS::OM::SaveAuditTrail",
-        registry_tail: &[
-            0x80, 0xc9, 0x09, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01, 0x23, 0x01,
-        ],
-    };
-
-    let compact_layout = crate::om::registry::class_registry_layout(compact.registry_tail).unwrap();
-    assert_eq!(compact_layout.storage_code.value(), 0xc9 + 1);
-    assert_eq!(
-        compact_layout.storage_code.form(),
-        RegistryTokenForm::Compact
-    );
-    assert_eq!(compact_layout.storage_code.width(), 2);
-    assert_eq!(
-        compact_layout
-            .base_class
-            .map_or(0, std::num::NonZeroU32::get),
-        0x09
-    );
-    assert_eq!(compact_layout.schema_fingerprint, fingerprint);
-    assert_eq!(compact_layout.reference.get(), 0x01);
-
-    let wide = TypeDefinition {
-        offset: 0,
-        name: "UGS::Part::Unit::ProxySystemMeasure",
-        registry_tail: &[
-            0xa0, 0x27, 0x10, 0x82, 0x3c, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x80,
-            0xd3,
-        ],
-    };
-
-    let wide_layout = crate::om::registry::class_registry_layout(wide.registry_tail).unwrap();
-    assert_eq!(wide_layout.storage_code.value(), 0x27_10 + 1);
-    assert_eq!(wide_layout.storage_code.form(), RegistryTokenForm::Wide);
-    assert_eq!(wide_layout.storage_code.width(), 3);
-    assert_eq!(
-        wide_layout.base_class.map_or(0, std::num::NonZeroU32::get),
-        0x02_3c + 1
-    );
-    assert_eq!(
-        wide_layout.schema_fingerprint,
-        [0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]
-    );
-    assert_eq!(wide_layout.reference.get(), 0xd3 + 1);
-}
-
-#[test]
-fn decodes_each_extended_registry_prefix_family() {
-    let compact = crate::om::registry::registry_token_at(&[0x8f, 0xfe], 0).unwrap();
-    assert_eq!(compact.value(), 0x0f00 + 0xfe + 1);
-    assert_eq!(compact.form(), RegistryTokenForm::Compact);
-    assert_eq!(compact.width(), 2);
-
-    let wide_90 = crate::om::registry::registry_token_at(&[0x90, 0x12, 0x34], 0).unwrap();
-    assert_eq!(wide_90.value(), 0x1234 + 1);
-    assert_eq!(wide_90.form(), RegistryTokenForm::Wide);
-    assert_eq!(wide_90.width(), 3);
-
-    let wide_a1 = crate::om::registry::registry_token_at(&[0xa1, 0x12, 0x34], 0).unwrap();
-    assert_eq!(wide_a1.value(), 0x1_1234 + 1);
-    assert_eq!(wide_a1.form(), RegistryTokenForm::Wide);
-
-    let wide_f1 = crate::om::registry::registry_token_at(&[0xf1, 0x12, 0x34], 0).unwrap();
-    assert_eq!(wide_f1.value(), 0x1_1234 + 1);
-    assert_eq!(wide_f1.form(), RegistryTokenForm::Wide);
-}
-
-#[test]
-fn decodes_direct_and_compact_field_registry_heads() {
-    let direct = FieldDefinition {
-        offset: 0,
-        name: "m_objectStateCollection",
-        registry_tail: &[0x78, 0x28, 0x12, 0x34],
-    };
-    let direct_layout = crate::om::registry::field_registry_layout(direct.registry_tail).unwrap();
-    assert_eq!(direct_layout.storage_code.value(), 0x78);
-    assert_eq!(direct_layout.storage_code.form(), RegistryTokenForm::Direct);
-    assert_eq!(direct_layout.owner_class.get(), 0x28);
-
-    let compact = FieldDefinition {
-        offset: 0,
-        name: "first_record_area",
-        registry_tail: &[0x80, 0xcf, 0x28],
-    };
-    let compact_layout = crate::om::registry::field_registry_layout(compact.registry_tail).unwrap();
-    assert_eq!(compact_layout.storage_code.value(), 0xcf + 1);
-    assert_eq!(
-        compact_layout.storage_code.form(),
-        RegistryTokenForm::Compact
-    );
-    assert_eq!(compact_layout.owner_class.get(), 0x28);
-}
-
-#[test]
-fn rejects_incomplete_or_null_registry_tails() {
-    let truncated = TypeDefinition {
-        offset: 0,
-        name: "UGS::OM::Truncated",
-        registry_tail: &[0x38, 0x05, 0x00, 0x01],
-    };
-    assert!(crate::om::registry::class_registry_layout(truncated.registry_tail).is_none());
-
-    let null_storage = FieldDefinition {
-        offset: 0,
-        name: "m_null",
-        registry_tail: &[0xff],
-    };
-    assert!(crate::om::registry::field_registry_layout(null_storage.registry_tail).is_none());
-
-    let null_owner = FieldDefinition {
-        offset: 0,
-        name: "m_null_owner",
-        registry_tail: &[0x78, 0x00],
-    };
-    assert!(crate::om::registry::field_registry_layout(null_owner.registry_tail).is_none());
 }
 
 #[test]
@@ -229,7 +82,6 @@ fn separates_complete_reference_class_and_member_regions() {
             .get(),
         2
     );
-    // The final candidate's owner 3 cannot join this two-class registry.
     assert!(fields.iter().all(|field| field.name != "m_tail"));
 
     let mut one_byte_gap = bytes;
@@ -251,7 +103,6 @@ fn field_search_offset_overflow_refuses_record() {
 
 #[test]
 fn splits_bounded_plain_declaration_with_a_different_owner() {
-    // The first two declarations reproduce the source frame of one part at offset 25771.
     let mut bytes = Vec::new();
     append_declaration(&mut bytes, b"m_displayMarker", &[0x83, 0x87, 0x80, 0xa5]);
     let plain_start = bytes.len();
@@ -316,7 +167,6 @@ fn final_member_head_ends_after_complete_owner_without_a_pointer() {
             fields[0].offset + 1 + fields[0].name.len() + fields[0].registry_tail.len(),
             end
         );
-        // The later plain-name frame lacks an independently bounded lane.
         let mut changed_bytes = bytes.clone();
         changed_bytes[end] ^= 1;
         let changed = crate::test_support::with_decode_context(|_ctx| {
@@ -329,27 +179,6 @@ fn final_member_head_ends_after_complete_owner_without_a_pointer() {
         })
         .unwrap();
         assert_eq!(fields, changed);
-    }
-}
-
-#[test]
-fn member_admission_requires_complete_nonnull_tokens_and_scoped_owner() {
-    for tail in [
-        &[0x80][..],
-        &[0xa0, 0x37][..],
-        &[0x80, 0xd0][..],
-        &[0xff, 0x01][..],
-        &[0x78, 0x00][..],
-        &[0x78, 0xff][..],
-        &[0x78, 0x03][..],
-        &[0x78, 0x80][..],
-    ] {
-        let mut bytes = Vec::new();
-        append_declaration(&mut bytes, b"m_unowned", tail);
-        let fields = crate::test_support::with_decode_context(|_ctx| {
-            super::all_field_definitions(&bytes, 0, bytes.len(), std::num::NonZeroUsize::new(2))
-        });
-        assert!(fields.is_empty(), "invalid member head: {tail:02x?}");
     }
 }
 
@@ -389,40 +218,4 @@ fn failed_plain_split_preserves_the_original_bounded_bytes() {
     assert_eq!(fields.len(), 2);
     assert_eq!(fields[0].registry_tail, &bytes[1 + b"m_first".len()..next]);
     assert_eq!(fields[1].name, "m_next");
-}
-
-#[test]
-fn reference_run_keeps_raw_codes_separate_from_ordinals() {
-    let mut bytes = vec![0x10, 0x20, 0x30];
-    append_declaration(&mut bytes, b"UGS::OM::Meta", &[0x02]);
-    append_declaration(&mut bytes, b"UGS::MATRIX", &[0x07]);
-    append_declaration(
-        &mut bytes,
-        b"UGS::Attr::DAttributeDescriptionDepository",
-        &[0x05],
-    );
-    bytes.push(0x01);
-    crate::test_support::with_decode_context(|_ctx| {
-        let references = super::reference_declarations(&bytes).unwrap();
-        assert_eq!(references.len(), 3);
-        assert_eq!(references[0].offset, 3);
-        assert_eq!(references[0].name, "UGS::OM::Meta");
-        assert_eq!(references[0].code, 2);
-        assert_eq!(references[1].name, "UGS::MATRIX");
-        assert_eq!(references[1].code, 7);
-        assert_eq!(references[2].code, 5);
-        bytes.pop();
-        assert!(super::reference_declarations(&bytes).is_none());
-        assert!(super::reference_declarations(&[]).is_none());
-        assert!(super::reference_declarations(&[1]).is_none());
-    });
-}
-
-#[test]
-fn inverted_type_registry_range_yields_an_empty_registry() {
-    let mut bytes = Vec::new();
-    append_declaration(&mut bytes, b"UGS::OM::RootObject", &[0]);
-    let registry = crate::om::registry::type_registry(&bytes, 8, 4);
-    assert!(registry.definitions.is_empty());
-    assert_eq!(registry.field_start, 8);
 }

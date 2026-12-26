@@ -1,12 +1,13 @@
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(crate) fn bind_occurrences(scopes: &mut [DesignParameterScope], paths: &LocalOccurrencePaths) {
     for scope in scopes.iter_mut() {
         let Some(captured) = &mut scope.captured_positions else {
             continue;
         };
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
         let bindings = captured
             .paths
             .iter()

@@ -12,9 +12,6 @@ use crate::test_support::base_envelope::{fixtures, RESULT_KEY, SOURCE_INDEX};
 use crate::test_support::history_carrier::introducing_carrier_bytes;
 use crate::test_support::test_fixtures::base_envelope_fixture;
 use crate::InventorCodec;
-/// Decodes the Base fixture over a closed synthetic chain whose current
-/// model holds no body: the state that first lists the source index holds
-/// the sphere solid with `key`, and the state before it holds none.
 fn decode_over_chain(key: i64) -> CadIr {
     let (design, base) = fixtures();
     let carrier = introducing_carrier_bytes(RefWidth::Eight, 4, i64::from(SOURCE_INDEX), key);

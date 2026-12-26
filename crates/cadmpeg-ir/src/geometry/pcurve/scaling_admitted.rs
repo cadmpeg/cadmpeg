@@ -125,7 +125,7 @@ fn scale_in_place(
             )?)
         }
         PcurveGeometry::Nurbs { nurbs } => {
-            match &mut nurbs.poles {
+            match &mut std::sync::Arc::make_mut(&mut nurbs.inner).poles {
                 PcurveNurbsPoles::Polynomial { points } => {
                     for point in points {
                         scale_pole(point, scales)?;

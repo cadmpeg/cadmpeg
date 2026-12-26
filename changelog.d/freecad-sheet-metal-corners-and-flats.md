@@ -1,0 +1,1 @@
+Formats: a round or square FreeCAD sheet metal corner relief decodes as a corner relief, and a flat pattern as a flat pattern with its own timeline, where the stored shape agrees with the settings. Each other one stays native with a loss that names the reason. CADIR has a new sheet metal kind, `corner_relief`, for a relief that does not close the walls to a seam.

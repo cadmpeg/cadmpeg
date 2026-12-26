@@ -2,17 +2,9 @@
 
 use crate::design::parameter::Tolerance;
 use crate::design::units::{Quantity, ValueKind};
-use crate::pmi::{FitZone, LimitsAndFits};
+use crate::pmi::FitZone;
+use crate::test_support::designation;
 use crate::validate::design::fixture::{assert_finding, design_findings, document, parameter};
-
-fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
-    LimitsAndFits {
-        form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
-        zone,
-        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-        source: None,
-    }
-}
 
 fn fit(fit: FitZone, mate: Option<FitZone>) -> Tolerance {
     Tolerance::Fit {
@@ -37,7 +29,7 @@ fn a_parameter_fit_and_its_mate_state_the_other_zone() {
         assert!(
             !findings
                 .iter()
-                .any(|finding| finding.message.contains("the same zone")),
+                .any(|finding| finding.rule.as_str() == "design.parameter-fit-mate-state-same-zone"),
             "{findings:#?}"
         );
     }
@@ -46,6 +38,6 @@ fn a_parameter_fit_and_its_mate_state_the_other_zone() {
         let mut bore = parameter("bore", ValueKind::Quantity(Quantity::LENGTH));
         bore.tolerance = Some(fit(zone, Some(zone)));
         ir.design.parameters.push(bore);
-        assert_finding(&ir, "parameter's fit and its mate state the same zone");
+        assert_finding(&ir, "design.parameter-fit-mate-state-same-zone");
     }
 }

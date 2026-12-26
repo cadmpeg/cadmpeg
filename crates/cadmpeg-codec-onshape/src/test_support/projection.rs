@@ -13,18 +13,24 @@ pub(crate) fn changed(edit: impl FnMut(&mut Value)) -> Vec<u8> {
 }
 
 pub(crate) fn changed_fixture(fixture: &[u8], mut edit: impl FnMut(&mut Value)) -> Vec<u8> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
+    rewritten(fixture, |name, bytes| {
+        if name.ends_with("features.json") {
+            let mut response = json::from_slice(bytes).unwrap();
+            edit(&mut response);
+            *bytes = json::to_vec(&response).unwrap();
+        }
+    })
+}
+
+pub(crate) fn rewritten(archive: &[u8], mut edit: impl FnMut(&str, &mut Vec<u8>)) -> Vec<u8> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..archive.len() {
         let mut member = archive.by_index(i).unwrap();
         let name = member.name().unwrap().into_owned();
         let mut bytes = Vec::new();
         member.read_to_end(&mut bytes).unwrap();
-        if name.ends_with("features.json") {
-            let mut response = json::from_slice(&bytes).unwrap();
-            edit(&mut response);
-            bytes = json::to_vec(&response).unwrap();
-        }
+        edit(&name, &mut bytes);
         output
             .start_file(name.as_str(), zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -37,8 +43,6 @@ pub(crate) fn selected(response: &mut Value) -> &mut Value {
     &mut response["features"][1]["parameters"][2]["queries"][0]
 }
 
-/// `fixture` with `variables` placed before its features. Every later feature moves down by
-/// as many rollback positions, so the body details captured at those rollbacks move with it.
 pub(crate) fn with_variables(
     fixture: &[u8],
     variables: &[Value],

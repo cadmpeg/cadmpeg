@@ -16,7 +16,7 @@ pub(crate) struct TextRecordCase {
 }
 
 impl TextRecordCase {
-    pub(crate) fn decode(&self) -> crate::records::sketch_geometry::SketchText {
+    pub(crate) fn decode(&self) -> cadmpeg_f3d_native::records::sketch_geometry::SketchText {
         crate::design::decode::sketch::decode_sketch_text_record(
             self.source_hex.as_ref(),
             "Design/BulkStream.dat",
@@ -38,7 +38,7 @@ pub(crate) fn text_fixture_records() -> Vec<TextRecordCase> {
     .unwrap()
 }
 
-pub(crate) fn neutral_text_record() -> crate::records::sketch_geometry::SketchText {
+pub(crate) fn neutral_text_record() -> cadmpeg_f3d_native::records::sketch_geometry::SketchText {
     let mut bytes = Vec::new();
     super::lp_ascii(&mut bytes, "376");
     bytes.extend_from_slice(&20u64.to_le_bytes());

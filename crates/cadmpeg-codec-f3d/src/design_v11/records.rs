@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 
@@ -12,53 +13,58 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::AsmHistory;
-use crate::ids::{document_prefix, native_stream};
-use crate::native::F3dNative;
-use crate::records::bodies::{BodyVisibility, DesignBodyBinding};
-use crate::records::canvas::DesignCanvasImage;
-use crate::records::configuration::DesignConfiguration;
-use crate::records::decal::DesignDecalImage;
-use crate::records::dimension_locus_arenas::{
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::states::{
+    effective_scope_previous_history_state_id, histories_of_scope, pair_holders, HistoryLinks,
+};
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::bodies::{BodyVisibility, DesignBodyBinding};
+use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
+use cadmpeg_f3d_native::records::configuration::DesignConfiguration;
+use cadmpeg_f3d_native::records::decal::DesignDecalImage;
+use cadmpeg_f3d_native::records::dimension_locus_arenas::{
     DesignDimensionLocusPairs, DesignDimensionNullLocusPairs,
 };
-use crate::records::dimensions::{
-    DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
-    DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
+use cadmpeg_f3d_native::records::dimensions::{
+    DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionPresentationFrame,
+    DesignDimensionRecipeRecord,
 };
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::joint_motion::DesignJointMotion;
-use crate::records::feature::new_component::DesignNewComponent;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
-use crate::records::feature::timeline_group::DesignTimelineGroup;
-use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
-use crate::records::inline_mesh::DesignInlineMesh;
-use crate::records::mesh::DesignMeshFeature;
-use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion;
+use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
+use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
+use cadmpeg_f3d_native::records::mesh::DesignMeshFeature;
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner,
+};
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
+use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
 };
-use crate::records::sketch_links::PersistentDesignLink;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::sketch_relations::SketchRelation;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::sketch_links::PersistentDesignLink;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::{
+    DesignEdgeIdentityOperand, DesignEdgeOperand,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
-/// Compact history metadata and referenced predecessor body slots for
-/// `state_picks::tail_slots` lookups once full `Vec<AsmHistory>` is dropped.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BodySlotIndex {
     populated: bool,
@@ -68,56 +74,14 @@ pub(crate) struct BodySlotIndex {
 #[derive(Clone, Debug)]
 pub(super) struct IndexedHistoryBodySlots {
     pub(super) id: String,
-    by_state_id: FastMap<i64, Option<usize>>,
+    pub(super) links: HistoryLinks,
     pub(super) states: Vec<IndexedStateBodySlots>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct IndexedStateBodySlots {
-    pub(super) state_id: i64,
-    pub(super) previous_state_id: Option<i64>,
     pub(super) inserted: Vec<i64>,
     pub(super) bodies: Option<Vec<i64>>,
-}
-
-impl IndexedHistoryBodySlots {
-    pub(super) fn unique_state(&self, state_id: i64) -> Option<usize> {
-        self.by_state_id.get(&state_id).copied().flatten()
-    }
-
-    fn reaches(&self, start_idx: usize, previous_state_id: i64) -> bool {
-        let mut current = start_idx;
-        for _ in 0..=self.states.len() {
-            if self.states[current].state_id == previous_state_id {
-                return true;
-            }
-            let Some(prev_id) = self.states[current].previous_state_id else {
-                return false;
-            };
-            let Some(prev_idx) = self.unique_state(prev_id) else {
-                return false;
-            };
-            current = prev_idx;
-        }
-        false
-    }
-
-    pub(super) fn state_pair(
-        &self,
-        state_id: i64,
-        previous_state_id: i64,
-        require_direct: bool,
-    ) -> Option<(usize, usize)> {
-        let state_idx = self.unique_state(state_id)?;
-        if require_direct && self.states[state_idx].previous_state_id != Some(previous_state_id) {
-            return None;
-        }
-        let prev_idx = self.unique_state(previous_state_id)?;
-        if !require_direct && !self.reaches(state_idx, previous_state_id) {
-            return None;
-        }
-        Some((state_idx, prev_idx))
-    }
 }
 
 impl BodySlotIndex {
@@ -125,8 +89,6 @@ impl BodySlotIndex {
         self.populated
     }
 
-    /// Merge histories from `other`, mapping each history identity with
-    /// `map_id` and replacing any empty-state placeholder for the same id.
     pub(crate) fn merge_mapped(&mut self, other: &Self, mut map_id: impl FnMut(&str) -> String) {
         if !other.populated {
             return;
@@ -145,73 +107,38 @@ impl BodySlotIndex {
         }
     }
 
-    pub(super) fn effective_scope_previous_history_state_id(
+    pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
+        bound: Option<&String>,
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
             let state_id = scope.history_state_id()?;
-            let mut matches = self.histories.iter().filter_map(|history| {
-                let idx = history.unique_state(state_id)?;
-                Some(&history.states[idx])
+            let mut holders = self.histories.iter().filter(|history| {
+                bound.is_none_or(|id| *id == history.id) && history.links.state(state_id).is_some()
             });
-            let state = matches.next()?;
-            matches
+            let holder = holders.next()?;
+            holders
                 .next()
                 .is_none()
-                .then_some(state.previous_state_id)
-                .flatten()
+                .then(|| holder.links.previous(state_id))?
         })
-    }
-
-    pub(super) fn unique_history_state_pair_index(
-        &self,
-        state_id: i64,
-        previous_state_id: i64,
-    ) -> Option<(usize, usize, usize)> {
-        for require_direct in [true, false] {
-            let mut matches = self
-                .histories
-                .iter()
-                .enumerate()
-                .filter_map(|(h_idx, history)| {
-                    history
-                        .state_pair(state_id, previous_state_id, require_direct)
-                        .map(|(state_idx, prev_idx)| (h_idx, state_idx, prev_idx))
-                });
-            if let Some(first) = matches.next() {
-                return matches.next().is_none().then_some(first);
-            }
-        }
-        None
     }
 
     pub(super) fn unique_history_state_pair(
         &self,
         state_id: i64,
         previous_state_id: i64,
-    ) -> Option<(&IndexedHistoryBodySlots, usize, usize)> {
-        let (h_idx, state_idx, prev_idx) =
-            self.unique_history_state_pair_index(state_id, previous_state_id)?;
-        Some((&self.histories[h_idx], state_idx, prev_idx))
-    }
-
-    pub(super) fn unique_history_with_states(
-        &self,
-        state_id: i64,
-        previous_state_id: i64,
-    ) -> Option<usize> {
-        let mut matches = self
-            .histories
-            .iter()
-            .enumerate()
-            .filter(|(_, history)| {
-                history.unique_state(state_id).is_some()
-                    && history.unique_state(previous_state_id).is_some()
-            })
-            .map(|(h_idx, _)| h_idx);
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+    ) -> Option<(usize, usize, usize)> {
+        let histories = self.histories.iter().map(|history| &history.links);
+        let holders = pair_holders(histories.enumerate(), state_id, previous_state_id);
+        let &[index] = holders.as_slice() else {
+            return None;
+        };
+        let (state, previous) = self.histories[index]
+            .links
+            .pair(state_id, previous_state_id)?;
+        Some((index, state, previous))
     }
 
     pub(super) fn build(
@@ -221,63 +148,22 @@ impl BodySlotIndex {
         tail_nodes: Option<&[TailBodyNodes]>,
     ) -> Self {
         let build_history = |history: &AsmHistory| {
-            let states = history.states();
-            let mut nodes: FastMap<i64, Option<i64>> = FastMap::with_capacity_and_hasher(
-                states.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            let mut by_state_id: FastMap<i64, Option<usize>> = FastMap::with_capacity_and_hasher(
-                states.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            for (idx, state) in states.iter().enumerate() {
-                nodes
-                    .entry(state.node_index)
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(state.state_id));
-                by_state_id
-                    .entry(state.state_id)
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(idx));
-            }
-            let mut indexed_states = Vec::with_capacity(states.len());
-            for state in states {
-                let linked = state
-                    .next_ref
-                    .and_then(|node_index| nodes.get(&node_index).copied().flatten());
-                let derived = state
-                    .transition
-                    .as_ref()
-                    .and_then(|transition| transition.previous_state_id);
-                let previous_state_id = match (derived, linked) {
-                    (Some(derived), Some(linked)) if derived != linked => None,
-                    (Some(derived), _) => Some(derived),
-                    (None, Some(linked)) => Some(linked),
-                    (None, None) => None,
-                };
-                let inserted = state
+            let states = history.states().iter().map(|state| IndexedStateBodySlots {
+                inserted: state
                     .transition
                     .as_ref()
                     .map(|transition| transition.topology.bodies.inserted.clone())
-                    .unwrap_or_default();
-                indexed_states.push(IndexedStateBodySlots {
-                    state_id: state.state_id,
-                    previous_state_id,
-                    inserted,
-                    bodies: None,
-                });
-            }
+                    .unwrap_or_default(),
+                bodies: None,
+            });
             IndexedHistoryBodySlots {
                 id: history.id.clone(),
-                by_state_id,
-                states: indexed_states,
+                links: HistoryLinks::new(history),
+                states: states.collect(),
             }
         };
-        let indexed = if cadmpeg_core::parallelism() > 1 && histories.len() > 1 {
-            crate::scoped::ordered(histories.len(), |index| build_history(&histories[index]))
-        } else {
-            histories.iter().map(build_history).collect()
-        };
+        let indexed = Schedule::at_once(cadmpeg_core::parallelism())
+            .map(histories.len(), |index| build_history(&histories[index]));
         let mut out = Self {
             populated: true,
             histories: indexed,
@@ -387,11 +273,13 @@ impl BodySlotIndex {
             if !may_query_tails {
                 continue;
             }
-            let Some(previous) = out.effective_scope_previous_history_state_id(scope) else {
-                continue;
-            };
             for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
-                let Some((_, prev_idx)) = indexed_history.state_pair(state_id, previous, false)
+                let links = &indexed_history.links;
+                let previous = scope
+                    .previous_history_state_id()
+                    .or_else(|| links.previous(state_id));
+                let Some((_, prev_idx)) =
+                    previous.and_then(|previous| links.pair(state_id, previous))
                 else {
                     continue;
                 };
@@ -399,21 +287,21 @@ impl BodySlotIndex {
                     let history = &histories[h_idx];
                     indexed_history.states[prev_idx].bodies = history
                         .topology(&history.states()[prev_idx])
-                        .map(|topology| topology.bodies.clone());
+                        .map(|topology| topology.bodies.to_vec());
                 }
             }
         }
         if !creator_state_ids.is_empty() {
             for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
                 for &state_id in &creator_state_ids {
-                    let Some(state_idx) = indexed_history.unique_state(state_id) else {
+                    let Some(state_idx) = indexed_history.links.state(state_id) else {
                         continue;
                     };
                     if indexed_history.states[state_idx].bodies.is_none() {
                         let history = &histories[h_idx];
                         indexed_history.states[state_idx].bodies = history
                             .topology(&history.states()[state_idx])
-                            .map(|topology| topology.bodies.clone());
+                            .map(|topology| topology.bodies.to_vec());
                     }
                 }
             }
@@ -425,28 +313,25 @@ impl BodySlotIndex {
 fn scope_needs_combine_history(scope: &DesignParameterScope) -> bool {
     scope.combine_operation().is_some_and(|combine| {
         combine.keep_tools
-            && combine.operation == crate::records::feature::combine::BooleanKind::Join
+            && combine.operation == cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join
     })
 }
 
 fn scope_needs_move_face_history(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.payload(),
-        crate::records::feature::scope::DesignScopePayload::MoveFace(Some(stored))
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::MoveFace(Some(stored))
             if stored.preserves_orientation()
     ) || matches!(
         scope.payload(),
-        crate::records::feature::scope::DesignScopePayload::OffsetFaces(Some(_))
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::OffsetFaces(Some(_))
     )
 }
 
-/// The native arena that holds the ASM histories.
 pub(super) const HISTORIES: &str = "asm_histories";
 
 macro_rules! declare_records {
-    ($($field:ident: $record:ty, |$held:ident| $id:expr;)*) => {
-        /// The records that the design layer reads, each arena in the order of
-        /// its ids.
+    ($($field:ident: $record:ty, $loader:ident, |$held:ident| $id:expr;)*) => {
         #[derive(Default)]
         pub(crate) struct Records {
             $(pub(super) $field: Vec<$record>,)*
@@ -456,14 +341,9 @@ macro_rules! declare_records {
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
             pub(crate) body_slots: BodySlotIndex,
-            /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
-            /// The native ids of the ASM history states that hold a body.
-            /// The records of a merged archive name those of the root document.
             pub(crate) body_states: BTreeSet<String>,
-            /// The component-path carriers of the document. A merged archive
-            /// states none.
-            pub(crate) component_paths: Vec<crate::records::component_path::DesignComponentPath>,
+            pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
 
         impl Records {
@@ -473,33 +353,33 @@ macro_rules! declare_records {
                     | "design_configurations" | HISTORIES)
             }
 
-            /// The records of a merged archive.
             pub(crate) fn load(
                 ctx: &DecodeContext<'_>,
                 namespace: &NativeNamespace,
             ) -> Result<Self, CodecError> {
-                let histories: Vec<AsmHistory> = namespace.arena_as_for_decode(ctx, HISTORIES)?;
+                let histories: Vec<AsmHistory> = cadmpeg_f3d_native::native::load_asm_histories(ctx, namespace)?;
                 let body_states = histories
                     .iter()
-                    .filter(|history| crate::ids::document_prefix(&history.id).is_empty())
+                    .filter(|history| cadmpeg_f3d_native::ids::document_prefix(&history.id).is_empty())
                     .flat_map(AsmHistory::body_states)
                     .map(str::to_owned)
                     .collect();
                 let mut records = Self {
-                    $($field: namespace.arena_as_for_decode(ctx, stringify!($field))?,)*
-                    design_parameter_scopes: namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
-                    design_dimension_locus_pairs: namespace
-                        .arena_as_for_decode::<DesignDimensionLocusPair>(
-                            ctx,
-                            "design_dimension_locus_pairs",
-                        )?
-                        .try_into()
-                        .map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)?,
+                    $($field: cadmpeg_f3d_native::native::$loader(ctx, namespace)?,)*
+                    design_parameter_scopes: cadmpeg_f3d_native::native::load_design_parameter_scopes(ctx, namespace)?,
+                    design_dimension_locus_pairs: cadmpeg_f3d_native::native::load_design_dimension_locus_pairs(
+                        ctx,
+                        namespace,
+                    )?
+                    .try_into()
+                    .map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)?,
                     design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs::from_entries(
-                        namespace.arena_as_for_decode(ctx, "design_dimension_null_locus_pairs")?,
+                        cadmpeg_f3d_native::native::load_design_dimension_null_locus_pairs(ctx, namespace)?,
                     )?,
-                    design_configurations: namespace
-                        .arena_as_for_decode(ctx, "design_configurations")?,
+                    design_configurations: cadmpeg_f3d_native::native::load_design_configurations(
+                        ctx,
+                        namespace,
+                    )?,
                     stored_histories: namespace
                         .arenas()
                         .iter()
@@ -544,52 +424,51 @@ macro_rules! declare_records {
 }
 
 declare_records! {
-    construction_recipes: ConstructionRecipe, |record| &record.id;
-    persistent_design_links: PersistentDesignLink, |record| &record.id;
-    design_feature_timelines: DesignFeatureTimeline, |record| record.id();
-    design_new_components: DesignNewComponent, |record| &record.id;
-    design_timeline_groups: DesignTimelineGroup, |record| &record.id;
-    design_types: SegmentType, |record| record.id();
-    design_parameter_owners: DesignParameterOwner, |record| record.id();
-    design_parameters: DesignParameter, |record| &record.id;
-    design_dimension_annotation_frames: DesignDimensionAnnotationFrame, |record| &record.id;
-    design_dimension_presentation_frames: DesignDimensionPresentationFrame, |record| &record.id;
-    design_construction_operand_groups: DesignConstructionOperandGroup, |record| &record.id;
-    design_face_operands: DesignFaceOperand, |record| &record.id;
-    design_body_recipe_operands: DesignBodyRecipeOperand, |record| &record.id;
-    design_face_source_groups: DesignFaceSourceGroup, |record| &record.id;
-    design_entity_selection_operands: DesignEntitySelectionOperand, |record| &record.id;
-    design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
-    design_edge_identity_operands: DesignEdgeIdentityOperand, |record| &record.id;
-    design_edge_operands: DesignEdgeOperand, |record| &record.id;
-    design_edge_treatment_vertex_operands: DesignEdgeTreatmentVertexOperand, |record| &record.id;
-    design_fillet_radius_groups: DesignFilletRadiusGroup, |record| &record.id;
-    design_surface_trim_operations: DesignSurfaceTrimOperation, |record| &record.id;
-    design_placement_constructions: DesignPlacementConstruction, |record| &record.id;
-    design_sketch_placements: DesignSketchPlacement, |record| &record.id;
-    sketch_curve_identities: SketchCurveIdentity, |record| &record.id;
-    sketch_points: SketchPoint, |record| &record.id;
-    sketch_texts: SketchText, |record| &record.id;
-    sketch_surfaces: SketchSurface, |record| &record.id;
-    sketch_relations: SketchRelation, |record| &record.id;
-    sketch_derivations: SketchDerivation, |record| &record.id;
-    design_parameter_companions: DesignParameterCompanion, |record| record.id();
-    design_dimension_locus_groups: DesignDimensionLocusGroup, |record| &record.id;
-    design_dimension_recipe_records: DesignDimensionRecipeRecord, |record| &record.id;
-    design_sheet_metal_settings: DesignSheetMetalSettings, |record| record.id();
-    design_body_bindings: DesignBodyBinding, |record| record.id();
-    design_joint_motions: DesignJointMotion, |record| &record.id;
-    design_canvas_images: DesignCanvasImage, |record| &record.id;
-    design_decal_images: DesignDecalImage, |record| &record.id;
-    design_mesh_features: DesignMeshFeature, |record| &record.id;
-    design_inline_meshes: DesignInlineMesh, |record| &record.id;
-    design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
-    design_component_naming_spaces: DesignComponentNamingSpace, |record| &record.id;
-    xref_references: XrefReference, |record| &record.id;
-    body_visibilities: BodyVisibility, |record| record.id();
+    construction_recipes: ConstructionRecipe, load_construction_recipes, |record| &record.id;
+    persistent_design_links: PersistentDesignLink, load_persistent_design_links, |record| &record.id;
+    design_feature_timelines: DesignFeatureTimeline, load_design_feature_timelines, |record| record.id();
+    design_new_components: DesignNewComponent, load_design_new_components, |record| &record.id;
+    design_timeline_groups: DesignTimelineGroup, load_design_timeline_groups, |record| &record.id;
+    design_types: SegmentType, load_design_types, |record| record.id();
+    design_parameter_owners: DesignParameterOwner, load_design_parameter_owners, |record| record.id();
+    design_parameters: DesignParameter, load_design_parameters, |record| &record.id;
+    design_dimension_annotation_frames: DesignDimensionAnnotationFrame, load_design_dimension_annotation_frames, |record| &record.id;
+    design_dimension_presentation_frames: DesignDimensionPresentationFrame, load_design_dimension_presentation_frames, |record| &record.id;
+    design_construction_operand_groups: DesignConstructionOperandGroup, load_design_construction_operand_groups, |record| &record.id;
+    design_face_operands: DesignFaceOperand, load_design_face_operands, |record| &record.id;
+    design_body_recipe_operands: DesignBodyRecipeOperand, load_design_body_recipe_operands, |record| &record.id;
+    design_face_source_groups: DesignFaceSourceGroup, load_design_face_source_groups, |record| &record.id;
+    design_entity_selection_operands: DesignEntitySelectionOperand, load_design_entity_selection_operands, |record| &record.id;
+    design_profile_curve_selections: DesignProfileCurveSelection, load_design_profile_curve_selections, |record| &record.id;
+    design_edge_identity_operands: DesignEdgeIdentityOperand, load_design_edge_identity_operands, |record| &record.id;
+    design_edge_operands: DesignEdgeOperand, load_design_edge_operands, |record| &record.id;
+    design_edge_treatment_vertex_operands: DesignEdgeTreatmentVertexOperand, load_design_edge_treatment_vertex_operands, |record| &record.id;
+    design_fillet_radius_groups: DesignFilletRadiusGroup, load_design_fillet_radius_groups, |record| &record.id;
+    design_surface_trim_operations: DesignSurfaceTrimOperation, load_design_surface_trim_operations, |record| &record.id;
+    design_placement_constructions: DesignPlacementConstruction, load_design_placement_constructions, |record| &record.id;
+    design_sketch_placements: DesignSketchPlacement, load_design_sketch_placements, |record| &record.id;
+    sketch_curve_identities: SketchCurveIdentity, load_sketch_curve_identities, |record| &record.id;
+    sketch_points: SketchPoint, load_sketch_points, |record| &record.id;
+    sketch_texts: SketchText, load_sketch_texts, |record| &record.id;
+    sketch_surfaces: SketchSurface, load_sketch_surfaces, |record| &record.id;
+    sketch_relations: SketchRelation, load_sketch_relations, |record| &record.id;
+    sketch_derivations: SketchDerivation, load_sketch_derivations, |record| &record.id;
+    design_parameter_companions: DesignParameterCompanion, load_design_parameter_companions, |record| record.id();
+    design_dimension_locus_groups: DesignDimensionLocusGroup, load_design_dimension_locus_groups, |record| &record.id;
+    design_dimension_recipe_records: DesignDimensionRecipeRecord, load_design_dimension_recipe_records, |record| &record.id;
+    design_sheet_metal_settings: DesignSheetMetalSettings, load_design_sheet_metal_settings, |record| record.id();
+    design_body_bindings: DesignBodyBinding, load_design_body_bindings, |record| record.id();
+    design_joint_motions: DesignJointMotion, load_design_joint_motions, |record| &record.id;
+    design_canvas_images: DesignCanvasImage, load_design_canvas_images, |record| &record.id;
+    design_decal_images: DesignDecalImage, load_design_decal_images, |record| &record.id;
+    design_mesh_features: DesignMeshFeature, load_design_mesh_features, |record| &record.id;
+    design_inline_meshes: DesignInlineMesh, load_design_inline_meshes, |record| &record.id;
+    design_component_occurrences: DesignComponentOccurrence, load_design_component_occurrences, |record| &record.id;
+    design_component_naming_spaces: DesignComponentNamingSpace, load_design_component_naming_spaces, |record| &record.id;
+    xref_references: XrefReference, load_xref_references, |record| &record.id;
+    body_visibilities: BodyVisibility, load_body_visibilities, |record| record.id();
 }
 
-/// The records of an arena by the document that holds them.
 struct ByDocument<'a, T>(HashMap<&'a str, Vec<&'a [T]>>);
 
 impl<'a, T: Clone> ByDocument<'a, T> {
@@ -605,7 +484,6 @@ impl<'a, T: Clone> ByDocument<'a, T> {
         Self(runs)
     }
 
-    /// The records of `document`, in the order of the arena.
     fn of(&self, document: &str) -> Cow<'a, [T]> {
         match self.0.get(document).map(Vec::as_slice) {
             None => Cow::Borrowed(&[]),
@@ -616,17 +494,18 @@ impl<'a, T: Clone> ByDocument<'a, T> {
 }
 
 impl Records {
-    pub(super) fn effective_scope_previous_history_state_id(
+    pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
+        scope_histories: &HashMap<String, String>,
     ) -> Option<i64> {
         if self.body_slots.is_populated() {
             self.body_slots
-                .effective_scope_previous_history_state_id(scope)
+                .previous_state(scope, scope_histories.get(&scope.id))
         } else {
-            crate::history_records::states::effective_scope_previous_history_state_id(
+            effective_scope_previous_history_state_id(
                 scope,
-                &self.histories,
+                histories_of_scope(&scope.id, scope_histories, &self.histories),
             )
         }
     }
@@ -643,55 +522,39 @@ impl Records {
             },
         );
         for scope in &self.design_parameter_scopes {
-            let is_combine = scope_needs_combine_history(scope);
-            let is_move_face = scope_needs_move_face_history(scope);
-            if !is_combine && !is_move_face {
+            if !scope_needs_combine_history(scope) && !scope_needs_move_face_history(scope) {
                 continue;
             }
-            let Some(state_id) = scope.history_state_id() else {
+            let bound = scope_histories.get(&scope.id);
+            let states = scope
+                .history_state_id()
+                .zip(self.body_slots.previous_state(scope, bound));
+            let Some((state_id, previous_state_id)) = states else {
                 continue;
             };
-            let Some(previous_state_id) = self
-                .body_slots
-                .effective_scope_previous_history_state_id(scope)
-            else {
-                continue;
+            let index = if let Some(bound) = bound {
+                by_id
+                    .get(bound.as_str())
+                    .copied()
+                    .flatten()
+                    .filter(|&index| {
+                        self.body_slots.histories[index]
+                            .links
+                            .pair(state_id, previous_state_id)
+                            .is_some()
+                    })
+            } else {
+                self.body_slots
+                    .unique_history_state_pair(state_id, previous_state_id)
+                    .map(|(index, _, _)| index)
             };
-            if let Some(bound) = scope_histories.get(&scope.id) {
-                let Some(Some(h_idx)) = by_id.get(bound.as_str()).copied() else {
-                    continue;
-                };
-                let indexed = &self.body_slots.histories[h_idx];
-                if indexed.unique_state(state_id).is_some()
-                    && indexed.unique_state(previous_state_id).is_some()
-                {
-                    keep[h_idx] = true;
-                }
-                continue;
-            }
-            if is_combine {
-                if let Some((h_idx, _, _)) = self
-                    .body_slots
-                    .unique_history_state_pair_index(state_id, previous_state_id)
-                {
-                    keep[h_idx] = true;
-                }
-            }
-            if is_move_face {
-                if let Some(h_idx) = self
-                    .body_slots
-                    .unique_history_with_states(state_id, previous_state_id)
-                {
-                    keep[h_idx] = true;
-                }
+            if let Some(index) = index {
+                keep[index] = true;
             }
         }
         keep
     }
 
-    /// Index tail-relevant history metadata and retain only the `AsmHistory`
-    /// streams referenced by `MoveFace`, `OffsetFaces`, or kept-tools Join
-    /// `Combine` scopes when `scope_histories` is given.
     pub(crate) fn compact_histories(
         &mut self,
         tail_nodes: &[TailBodyNodes],
@@ -736,10 +599,6 @@ impl Records {
         self.histories.retain(|_| iter.next().unwrap_or(false));
     }
 
-    /// The sketches of the records, whose planar sketches hold no profile.
-    /// The sketches of each document are read alone, at the linear tolerance
-    /// of the document: the one `members` states by its prefix, or else
-    /// `linear_tolerance`.
     pub(super) fn sketches(
         &self,
         ctx: &DecodeContext<'_>,
@@ -812,12 +671,12 @@ impl Records {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::combine::{
+    use cadmpeg_f3d_native::records::feature::combine::{
         BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
         DesignCombineOperation, DesignCombineTools,
     };
-    use crate::records::feature::direct_face::DesignMoveOperation;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveOperation;
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -829,7 +688,7 @@ mod tests {
             false,
             vec![
                 (
-                    crate::history_records::AsmDeltaState {
+                    cadmpeg_f3d_native::history_records::AsmDeltaState {
                         id: format!("{id}:state#{prev_id}"),
                         parent: id.into(),
                         byte_offset: 0,
@@ -849,7 +708,7 @@ mod tests {
                     Vec::new(),
                 ),
                 (
-                    crate::history_records::AsmDeltaState {
+                    cadmpeg_f3d_native::history_records::AsmDeltaState {
                         id: format!("{id}:state#{state_id}"),
                         parent: id.into(),
                         byte_offset: 100,
@@ -872,6 +731,47 @@ mod tests {
         )
     }
 
+    fn move_face_scope(
+        record_index: u32,
+        state_id: i64,
+        previous_state_id: i64,
+    ) -> DesignParameterScope {
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
+            DesignFeatureKind::MoveFace,
+            record_index,
+        )
+        .unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(state_id);
+                draft.previous_history_state_id = Some(previous_state_id);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() else {
+            panic!("move_face scope");
+        };
+        *slot = Some(DesignMoveOperation::default());
+        scope
+    }
+
+    #[test]
+    fn a_history_that_links_the_states_of_a_scope_in_reverse_is_not_retained() {
+        for (state_id, previous_state_id, retained) in [(11, 10, 1), (10, 11, 0)] {
+            let history = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+            let scope = move_face_scope(1, state_id, previous_state_id);
+            let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+            let mut records = Records {
+                design_parameter_scopes: vec![scope],
+                histories: vec![history],
+                ..Default::default()
+            };
+            records.compact_histories(&[], Some(&scope_histories));
+            assert_eq!(records.histories.len(), retained);
+        }
+    }
+
     #[test]
     fn selective_compact_histories_retains_only_referenced_histories() {
         let h_move = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
@@ -880,28 +780,14 @@ mod tests {
         let h_ambiguous_a = make_history("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
         let h_ambiguous_b = make_history("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
 
-        let mut move_scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#1",
-            DesignFeatureKind::MoveFace,
-            1,
-        );
-        move_scope
-            .try_edit(|draft| {
-                draft.history_state_id = Some(11);
-                draft.previous_history_state_id = Some(10);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let DesignScopePayloadMut::MoveFace(slot) = move_scope.payload_mut() else {
-            panic!("move_face scope");
-        };
-        *slot = Some(DesignMoveOperation::default());
+        let move_scope = move_face_scope(1, 11, 10);
 
-        let mut combine_scope = DesignParameterScope::empty(
+        let mut combine_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
             DesignFeatureKind::Combine,
             2,
-        );
+        )
+        .unwrap();
         combine_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(21);
@@ -934,11 +820,12 @@ mod tests {
             consumed_body_nodes: Vec::new(),
         });
 
-        let mut extrude_scope = DesignParameterScope::empty(
+        let mut extrude_scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#3",
             DesignFeatureKind::Extrude,
             3,
-        );
+        )
+        .unwrap();
         extrude_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(31);
@@ -947,22 +834,7 @@ mod tests {
             })
             .unwrap();
 
-        let mut ambiguous_move = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#4",
-            DesignFeatureKind::MoveFace,
-            4,
-        );
-        ambiguous_move
-            .try_edit(|draft| {
-                draft.history_state_id = Some(41);
-                draft.previous_history_state_id = Some(40);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let DesignScopePayloadMut::MoveFace(slot) = ambiguous_move.payload_mut() else {
-            panic!("ambiguous move_face scope");
-        };
-        *slot = Some(DesignMoveOperation::default());
+        let ambiguous_move = move_face_scope(4, 41, 40);
 
         let mut records = Records {
             design_parameter_scopes: vec![
@@ -992,10 +864,10 @@ mod tests {
         assert_eq!(records.histories[1].id, h_combine.id);
         assert!(records
             .body_slots
-            .unique_history_with_states(41, 40)
+            .unique_history_state_pair(41, 40)
             .is_none());
         assert_eq!(
-            records.effective_scope_previous_history_state_id(&ambiguous_move),
+            records.previous_state(&ambiguous_move, &scope_histories),
             Some(40)
         );
     }

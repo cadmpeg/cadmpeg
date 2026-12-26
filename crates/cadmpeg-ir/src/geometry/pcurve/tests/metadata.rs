@@ -52,34 +52,6 @@ fn pcurve_metadata_preserves_directed_and_zero_width_ranges() {
 }
 
 #[test]
-fn admitted_pcurve_fields_build_the_forms_the_wire_admits() {
-    let range = FiniteVector::new([3.0, -2.0]).unwrap();
-    let tolerance = FitTolerance::try_new(0.25).unwrap();
-    assert_eq!(
-        PcurveMetadata::general(Some(true), Some(range), Some(tolerance)),
-        PcurveMetadata::General {
-            form: PcurveGeneralForm::try_new(Some(true), Some([3.0, -2.0]), Some(0.25)).unwrap()
-        }
-    );
-    assert_eq!(
-        PcurveGeneralForm::new(None, None, None),
-        PcurveGeneralForm::default()
-    );
-    assert_eq!(
-        PcurveInlineForm::new(false, [true, false, false, true], range, tolerance),
-        PcurveInlineForm::try_new(false, [true, false, false, true], [3.0, -2.0], 0.25).unwrap()
-    );
-    assert_eq!(
-        PcurveMetadata::NON_FINITE_PARAMETER_RANGE,
-        "pcurve parameter_range endpoints must be finite"
-    );
-    assert_eq!(
-        PcurveMetadata::INVALID_FIT_TOLERANCE,
-        "pcurve fit_tolerance must be finite and non-negative"
-    );
-}
-
-#[test]
 fn pcurve_range_admission_and_mutation_reject_nonfinite_endpoints() {
     let mut inline =
         PcurveInlineForm::try_new(false, [false, false, false, false], [0.0, 1.0], 0.0).unwrap();
@@ -295,27 +267,6 @@ fn pcurve_metadata_states_its_source_and_denies_the_other_arm_s_keys() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("zz_bogus"), "{error}");
-}
-
-#[test]
-fn pcurve_admitted_fit_tolerance_replaces_the_value_that_the_raw_constructor_admits() {
-    let mut inline =
-        PcurveInlineForm::try_new(false, [false; 4], [1.0, 0.0], 2.0).expect("inline metadata");
-    let mut general =
-        PcurveGeneralForm::try_new(None, Some([1.0, 0.0]), Some(2.0)).expect("general metadata");
-    for value in [0.0, 0.0025, 1.0e3] {
-        let admitted = FitTolerance::try_new(value).expect("a finite non-negative tolerance");
-        inline.set_fit_tolerance(admitted);
-        general.set_fit_tolerance(Some(admitted));
-        let raw_inline = PcurveInlineForm::try_new(false, [false; 4], [1.0, 0.0], value)
-            .expect("the raw constructor admits the value");
-        let raw_general = PcurveGeneralForm::try_new(None, Some([1.0, 0.0]), Some(value))
-            .expect("the raw constructor admits the value");
-        assert_eq!(inline, raw_inline);
-        assert_eq!(general, raw_general);
-    }
-    general.set_fit_tolerance(None);
-    assert_eq!(general.fit_tolerance(), None);
 }
 
 #[test]

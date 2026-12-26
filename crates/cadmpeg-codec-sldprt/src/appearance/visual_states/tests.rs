@@ -7,6 +7,8 @@ use crate::layout::visual_component_body_prefix as prefix;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -46,7 +48,7 @@ fn choice(rank: u8, rgb: Option<[u8; 3]>) -> Choice {
 
 #[test]
 fn higher_scope_and_conflicting_equal_scope_remain_unresolved_in_both_orders() {
-    let face = FaceId::mint("sldprt:brep:face#17").unwrap();
+    let face = mint::<FaceId>("sldprt:brep:face#17");
     for inputs in [
         [choice(1, Some([240, 240, 240])), choice(3, None)],
         [choice(3, None), choice(1, Some([240, 240, 240]))],
@@ -112,7 +114,7 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
     let ir = cadmpeg_ir::CadIr::empty();
     let read = crate::design_read::DesignRead {
         nodes: vec![crate::design_read::nodes::Node {
-            id: cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#47").unwrap(),
+            id: mint::<cadmpeg_ir::design::ids::FeatureId>("sldprt:model:feature#47"),
             name: Some("Corner".into()),
             suppressed: false,
             native_ref: "history:corner".into(),
@@ -147,9 +149,6 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
     assert!(run(&histories, &lanes, 0x6523_4178).is_none());
 }
 
-/// Face 17 merged a face of feature 47 with a face of feature 48; face 23 is
-/// a face of feature 47 alone. Each feature's colour binds its faces, and a
-/// face of two features whose colours differ takes neither.
 #[test]
 fn a_face_of_merged_faces_is_a_face_of_each_feature_whose_list_it_carries() {
     use crate::brep::attrib::NativeIdentity;
@@ -321,15 +320,12 @@ fn display_key_names_one_active_configuration_whatever_display_state_it_states()
     ] {
         assert!(state_bodies(&configurations, &[key]).is_none());
     }
-    // The keys of several display states name one configuration.
     assert_eq!(
         state_bodies(&configurations, &["<Variant_A>_Bright", "<Variant_A>_Dim"])
             .unwrap()
             .len(),
         1
     );
-    // A key that names no configuration adds none, and two configurations
-    // supply no unique scope.
     assert_eq!(
         state_bodies(&configurations, &["<Variant_A>_Bright", "Dim"])
             .unwrap()
@@ -346,9 +342,6 @@ fn display_key_names_one_active_configuration_whatever_display_state_it_states()
     assert!(state_bodies(&configurations, &["missing-separator"]).is_none());
 }
 
-/// The record of a face-scope appearance: the identity object that ends before
-/// its first byte, the words between them, then the 36-byte prefix of its
-/// definition.
 fn face_record_with_tail(
     producer: u32,
     timestamp: u32,
@@ -357,9 +350,7 @@ fn face_record_with_tail(
     packed: u32,
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(0x8041_u16.to_le_bytes());
-    bytes.extend(0x0044_u16.to_le_bytes());
+    push_fields(&mut bytes, "u16:0 u16:0x8041 u16:0x0044");
     bytes.extend(producer.to_le_bytes());
     bytes.extend(timestamp.to_le_bytes());
     for word in own.iter().chain(tail) {
@@ -382,13 +373,12 @@ fn record_start(bytes: &[u8]) -> usize {
     bytes.len() - 36
 }
 
-/// The face row `owner` with the stored colour `colour`.
 fn topology_face(owner: u32, colour: Option<[u8; 3]>) -> cadmpeg_ir::topology::Face {
     use cadmpeg_ir::topology::{FaceLoops, Sense};
     cadmpeg_ir::topology::Face {
         id: FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap(),
-        shell: cadmpeg_ir::ids::ShellId::mint("sldprt:brep:shell#1").unwrap(),
-        surface: cadmpeg_ir::ids::SurfaceId::mint("sldprt:brep:surf#1").unwrap(),
+        shell: mint::<cadmpeg_ir::ids::ShellId>("sldprt:brep:shell#1"),
+        surface: mint::<cadmpeg_ir::ids::SurfaceId>("sldprt:brep:surf#1"),
         sense: Sense::Forward,
         loops: FaceLoops::Unspecified { loops: Vec::new() },
         name: None,
@@ -449,8 +439,6 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
-    // Path fields after the identity's own word extend the list; the list
-    // still carries that word, so the face is named either way.
     let later = [NativeIdentity {
         target: face(17),
         values: vec![74, 37, 0x5856_43d3, 0, 2, 0, 1],
@@ -464,8 +452,6 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&bytes, &BTreeMap::new(), &later, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
-    // The whole run names no face; the longest shorter run of the own words
-    // that names one does.
     let shorter = [NativeIdentity {
         target: face(17),
         values: vec![74, 37, 0x5856_43d3, 0, 2],
@@ -475,7 +461,6 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&three, &BTreeMap::new(), &shorter, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
-    // A list that carries none of the words of any run of them names no face.
     let disjoint = [
         NativeIdentity {
             target: face(17),
@@ -549,7 +534,7 @@ fn face_scope_record_needs_one_face_and_the_class_its_declaration_gives() {
 #[test]
 fn face_scope_record_states_the_colour_the_face_stores() {
     use crate::brep::attrib::NativeIdentity;
-    let owning = FaceId::mint("sldprt:brep:face#17").unwrap();
+    let owning = mint::<FaceId>("sldprt:brep:face#17");
     let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ed_e9e4);
     let faces = [NativeIdentity {
         target: owning.clone(),
@@ -587,7 +572,6 @@ fn face_scope_record_names_the_face_its_words_name_before_a_trailing_word() {
     ir.geometry
         .faces
         .push(topology_face(17, Some([0xff, 0xff, 0xff])));
-    // One and two words between the own words and the record name no own word.
     for tail in [&[0_u32][..], &[0, 0]] {
         let bytes = face_record_with_tail(37, 0x5856_43d3, &[2], tail, 0x00ff_ffff);
         assert_eq!(
@@ -600,7 +584,6 @@ fn face_scope_record_names_the_face_its_words_name_before_a_trailing_word() {
             face(17).as_str()
         );
     }
-    // The tail of a run of two words names the face its first word names.
     let bytes = face_record_with_tail(37, 0x5856_43d3, &[2, 7], &[0], 0x00ff_ffff);
     assert_eq!(
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
@@ -616,9 +599,6 @@ fn face_scope_record_whose_run_carries_no_word_names_no_face() {
     ir.geometry
         .faces
         .push(topology_face(17, Some([0xff, 0xff, 0xff])));
-    // The one face that carries the producer and the timestamp stores another
-    // surface word, and the identity object writes no own word: the producer
-    // and the timestamp alone name no face.
     let bytes = face_record(37, 0x5856_43d3, &[], 0x00ff_ffff);
     let faces = [NativeIdentity {
         target: face(17),
@@ -628,7 +608,6 @@ fn face_scope_record_whose_run_carries_no_word_names_no_face() {
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff)
             .contains("no single current face")
     );
-    // The same face names the record where the list carries its own word.
     let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ff_ffff);
     let faces = [NativeIdentity {
         target: face(17),

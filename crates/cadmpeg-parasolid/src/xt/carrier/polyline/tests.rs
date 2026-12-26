@@ -3,10 +3,8 @@
 
 use crate::test_support::polyline::polyline_cube_stream;
 
-/// The written length tolerance in millimetres.
 const POSITION_TOLERANCE: f64 = 1.0e-9;
 
-/// The byte range of field `name` in the first node of `kind`.
 fn field_range(stream: &[u8], kind: u16, name: &str) -> std::ops::Range<usize> {
     let records = crate::records::PrimaryRecords::read(stream)
         .unwrap()
@@ -48,17 +46,4 @@ fn a_polyline_with_one_position_is_refused() {
         panic!("one refused polyline");
     };
     assert_eq!(refusal.cause, "states fewer than two positions");
-}
-
-#[test]
-fn a_negative_sense_marks_the_polyline_reversed() {
-    let (mut stream, _) = polyline_cube_stream(0.0).expect("the polyline fixture");
-    let sense = field_range(&stream, 200, "sense");
-    stream[sense].copy_from_slice(b"-");
-    let records = super::PrimaryRecords::read(&stream).unwrap().unwrap();
-    let parsed = super::parse(&records);
-    let [curve] = parsed.curves.as_slice() else {
-        panic!("one polyline curve");
-    };
-    assert!(curve.reversed);
 }

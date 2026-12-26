@@ -10,7 +10,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const EPS_CONE_NET_POINT: f64 = 1.0e-9;
 
-/// A cone whose section has two radii and whose height changes the section.
 fn elliptical() -> ConeSurface {
     ConeSurface::try_new(
         Point3::new(1.0, 2.0, 3.0),
@@ -23,12 +22,6 @@ fn elliptical() -> ConeSurface {
     .expect("finite elliptical cone")
 }
 
-/// The net point at `(u, v)` lies on the cone, and the height the net states
-/// is the height the cone's chart recovers for it.
-///
-/// The net's `u` parameter runs over four quarter arcs and is not the section
-/// angle, so the comparison projects the written point back to the cone's
-/// chart instead of comparing equal parameters.
 fn assert_on_cone(cone: &ConeSurface, net: &NurbsSurface, u: f64, v: f64) {
     let source = SolvedSurfaceGeometry::Cone(*cone);
     let written = nurbs_surface_point(EvaluationAdmission::Standard, net, u, v)
@@ -55,7 +48,6 @@ fn assert_on_cone(cone: &ConeSurface, net: &NurbsSurface, u: f64, v: f64) {
     );
 }
 
-/// The net is the elliptical cone over its height band, as a point set.
 #[test]
 fn the_net_is_the_elliptical_cone_over_its_height_band() {
     let cone = elliptical();
@@ -76,13 +68,10 @@ fn the_net_is_the_elliptical_cone_over_its_height_band() {
     }
 }
 
-/// A band that lies beyond the apex is the same surface with the opposite
-/// parameter normal, and says so.
 #[test]
 fn a_band_beyond_the_apex_states_the_reversed_normal() {
     use cadmpeg_ir::math::portable::Portable;
     let cone = elliptical();
-    // The apex is where the section radius vanishes: -radius / tan(half_angle).
     let apex = -10.0 / 0.3_f64.portable_tan();
     let extent = ConeNetExtent {
         heights: [apex - 20.0, apex - 5.0],
@@ -94,8 +83,6 @@ fn a_band_beyond_the_apex_states_the_reversed_normal() {
     assert_on_cone(&cone, &net, 1.0, v);
 }
 
-/// A band that ends at the apex keeps a row of equal poles there and keeps
-/// the normal of the side it lies on.
 #[test]
 fn a_band_that_reaches_the_apex_ends_its_net_there() {
     use cadmpeg_ir::math::portable::Portable;
@@ -113,7 +100,6 @@ fn a_band_that_reaches_the_apex_ends_its_net_there() {
             net.normal_reversed() == reversed,
             "the band keeps the normal of its side"
         );
-        // Every pole of the apex row coincides, so every `u` states the apex.
         for step in 0..=8 {
             let u = f64::from(step) * std::f64::consts::FRAC_PI_4;
             let written = nurbs_surface_point(EvaluationAdmission::Standard, &net, u, apex)
@@ -167,9 +153,6 @@ fn a_band_that_crosses_the_apex_and_a_circular_cone_have_no_net() {
     assert!(!is_elliptical_cone(&cylinder));
 }
 
-/// The written knot vectors state the specification's values: the `u` knots
-/// are the section angle of the first pole in radians with the quarter-turn
-/// multiplicities 3, 2, 2, 2, 3, and the `v` knots are the band heights.
 #[test]
 fn the_net_states_its_knot_values_in_radians_and_height() {
     let cone = elliptical();

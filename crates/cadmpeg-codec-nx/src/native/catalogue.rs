@@ -47,12 +47,14 @@ use super::display_jt::{
     DisplayJtVertexTextureCoordinates,
 };
 use super::features::{
-    FeatureBodyReference, FeatureBooleanOperation, FeatureInputBlock, FeatureOperationBodyWrite,
-    FeatureOperationCommonFrame, FeatureOperationLabel, FeatureOperationObjectReference,
-    FeatureOperationStateJournalUse, FeatureOperationTerminalFrame, FeatureParameterBinding,
+    FeatureBodyReference, FeatureBooleanOperation, FeatureInputBlock,
+    FeatureInputBlockIdentityGroup, FeatureOperationBodyWrite, FeatureOperationCommonFrame,
+    FeatureOperationLabel, FeatureOperationObjectReference, FeatureOperationStateJournalUse,
+    FeatureOperationTerminalFrame, FeatureParameterBinding, FeatureParameterUse,
     FeaturePayloadString, FeatureSketchDatumCsysDependency, FeatureSketchFixedPoint,
     FeatureSketchNamedPointBlockUse, FeatureSketchPayloadFixedPair, FeatureSketchPayloadMixedPair,
-    FeatureSketchPrecedingNamedPointUse, FeatureSketchRecord, OffsetStoreNamedPoint,
+    FeatureSketchPointUse, FeatureSketchPrecedingNamedPointUse, FeatureSketchRecord,
+    OffsetStoreNamedPoint,
 };
 use super::model::NativeModel;
 use super::om::{
@@ -63,14 +65,15 @@ use super::om::{
     OmOperationStateMessage, OmRecordArea, StoreHeader,
 };
 use super::parasolid::{
-    ParasolidAttributeDefinition, ParasolidBlendBoundRecord, ParasolidBlendSurfaceRecord,
-    ParasolidChartRecord, ParasolidDeltasPartitionPrefix, ParasolidDeltasRecord,
-    ParasolidDeltasResidualSpan, ParasolidDeltasTransmitHeader, ParasolidEntity51NumericUse,
-    ParasolidEntity51Record, ParasolidEntity51StringUse, ParasolidEntity51StructuredUse,
-    ParasolidEntity52IntegerRecord, ParasolidEntity53DoubleRecord, ParasolidEntity54StringRecord,
-    ParasolidEntity57AxisRecord, ParasolidEntity58TagRecord, ParasolidEntity62UnicodeRecord,
-    ParasolidEntityVectorRecord, ParasolidGroupRecord, ParasolidOffsetSurfaceRecord,
-    ParasolidSupportUvRecord, ParasolidSurfaceCurveRecord, ParasolidTermUseRecord,
+    ParasolidAttributeClassUse, ParasolidAttributeDefinition, ParasolidBlendBoundRecord,
+    ParasolidBlendSurfaceRecord, ParasolidChartRecord, ParasolidDeltasPartitionPrefix,
+    ParasolidDeltasRecord, ParasolidDeltasResidualSpan, ParasolidDeltasTransmitHeader,
+    ParasolidEntity51NumericUse, ParasolidEntity51Record, ParasolidEntity51StringUse,
+    ParasolidEntity51StructuredUse, ParasolidEntity52IntegerRecord, ParasolidEntity53DoubleRecord,
+    ParasolidEntity54StringRecord, ParasolidEntity57AxisRecord, ParasolidEntity58TagRecord,
+    ParasolidEntity62UnicodeRecord, ParasolidEntityVectorRecord, ParasolidGroupRecord,
+    ParasolidIntersectionRecord, ParasolidOffsetSurfaceRecord, ParasolidSupportUvRecord,
+    ParasolidSurfaceCurveRecord, ParasolidTermUseRecord, ParasolidTopologyAttributeClassUse,
     ParasolidTopologyAttributeListReference, ParasolidTrimmedCurveRecord,
 };
 use super::segments::{
@@ -90,7 +93,6 @@ impl ContainerNoted for AssemblyPlacement {
     }
 }
 
-/// Serialize a record family into its arena when non-empty.
 fn emit_arena<T: Serialize>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[T],
@@ -138,7 +140,6 @@ fn emit_configurations(
     emit_arena(ctx, &records, row, ns)
 }
 
-/// The annotation key of the native record `id`.
 fn native_key(id: &str) -> Result<AnnotationKey, CodecError> {
     Identity::new(id)
         .map(AnnotationKey::from)
@@ -169,9 +170,6 @@ trait StreamNoted {
     fn stream_note(&self) -> (&str, u32, u64);
 }
 
-/// Emit the standard container-stream note for every record in a family: one
-/// `nx:container` note at the record's source offset with the phase's optional tag,
-/// plus the row's exactness.
 fn note_container<T: ContainerNoted>(
     records: &[T],
     catalogue_row: &CatalogueRow,
@@ -188,9 +186,6 @@ fn note_container<T: ContainerNoted>(
     Ok(())
 }
 
-/// Emit the standard per-stream note for every record in a family: one note in
-/// the record's own `nx:s{ordinal}` stream at its inflated offset tagged with
-/// the phase's optional tag, plus the row's exactness.
 fn note_per_stream<T: StreamNoted>(
     records: &[T],
     catalogue_row: &CatalogueRow,
@@ -760,6 +755,37 @@ impl StreamNoted for ParasolidTopologyAttributeListReference {
     }
 }
 
+impl StreamNoted for ParasolidIntersectionRecord {
+    fn stream_note(&self) -> (&str, u32, u64) {
+        (&self.id, self.stream_ordinal, self.inflated_offset)
+    }
+}
+impl StreamNoted for ParasolidAttributeClassUse {
+    fn stream_note(&self) -> (&str, u32, u64) {
+        (&self.id, self.stream_ordinal, self.inflated_offset)
+    }
+}
+impl StreamNoted for ParasolidTopologyAttributeClassUse {
+    fn stream_note(&self) -> (&str, u32, u64) {
+        (&self.id, self.stream_ordinal, self.inflated_offset)
+    }
+}
+impl ContainerNoted for FeatureSketchPointUse {
+    fn container_note(&self) -> (Cow<'_, str>, u64) {
+        (Cow::Borrowed(&self.id), self.references[0].source_offset)
+    }
+}
+impl ContainerNoted for FeatureInputBlockIdentityGroup {
+    fn container_note(&self) -> (Cow<'_, str>, u64) {
+        (Cow::Borrowed(&self.id), self.members[0].source_offset)
+    }
+}
+impl ContainerNoted for FeatureParameterUse {
+    fn container_note(&self) -> (Cow<'_, str>, u64) {
+        (Cow::Borrowed(&self.id), self.bindings[0].source_offset)
+    }
+}
+
 fn note_display_jt_display_jt_indices(
     m: &NativeModel,
     _catalogue_row: &CatalogueRow,
@@ -820,132 +846,6 @@ fn note_display_jt_display_jt_documents(
     Ok(())
 }
 
-fn note_parasolid_parasolid_intersection_records(
-    m: &NativeModel,
-    _catalogue_row: &CatalogueRow,
-    _tag: Option<&'static str>,
-    a: &mut AnnotationBuilder,
-) -> Result<(), CodecError> {
-    for record in &m.parasolid.intersection_records {
-        let source_stream =
-            StreamHandle::new(cadmpeg_ir::stream_name!("nx:s").with_suffix(record.stream_ordinal));
-        let key = native_key(&record.id)?;
-        a.note(
-            &key,
-            &source_stream,
-            record.inflated_offset,
-            Some("INTERSECTION"),
-        );
-        a.exactness(key, Exactness::ByteExact);
-    }
-    Ok(())
-}
-
-fn note_parasolid_parasolid_attribute_class_uses(
-    m: &NativeModel,
-    _catalogue_row: &CatalogueRow,
-    _tag: Option<&'static str>,
-    a: &mut AnnotationBuilder,
-) -> Result<(), CodecError> {
-    for class_use in &m.parasolid.attribute_class_uses {
-        let source_stream = StreamHandle::new(
-            cadmpeg_ir::stream_name!("nx:s").with_suffix(class_use.stream_ordinal),
-        );
-        let key = native_key(&class_use.id)?;
-        a.note(
-            &key,
-            &source_stream,
-            class_use.inflated_offset,
-            Some("ATTRIBUTE_CLASS_USE"),
-        );
-        a.exactness(key, Exactness::Derived);
-    }
-    Ok(())
-}
-
-fn note_parasolid_parasolid_topology_attribute_class_uses(
-    m: &NativeModel,
-    _catalogue_row: &CatalogueRow,
-    _tag: Option<&'static str>,
-    a: &mut AnnotationBuilder,
-) -> Result<(), CodecError> {
-    for class_use in &m.parasolid.topology_attribute_class_uses {
-        let source_stream = StreamHandle::new(
-            cadmpeg_ir::stream_name!("nx:s").with_suffix(class_use.stream_ordinal),
-        );
-        let key = native_key(&class_use.id)?;
-        a.note(
-            &key,
-            &source_stream,
-            class_use.inflated_offset,
-            Some("TOPOLOGY_ATTRIBUTE_CLASS_USE"),
-        );
-        a.exactness(key, Exactness::Derived);
-    }
-    Ok(())
-}
-
-fn note_features_feature_sketch_point_uses(
-    m: &NativeModel,
-    _catalogue_row: &CatalogueRow,
-    _tag: Option<&'static str>,
-    a: &mut AnnotationBuilder,
-) -> Result<(), CodecError> {
-    let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    for point_use in &m.features.feature_sketch_point_uses {
-        let key = native_key(&point_use.id)?;
-        a.note(
-            &key,
-            &annotation_stream,
-            point_use.references[0].source_offset,
-            Some("SKETCH_POINT_USE"),
-        );
-        a.exactness(key, Exactness::Derived);
-    }
-    Ok(())
-}
-
-fn note_features_feature_input_block_identity_groups(
-    m: &NativeModel,
-    _catalogue_row: &CatalogueRow,
-    _tag: Option<&'static str>,
-    a: &mut AnnotationBuilder,
-) -> Result<(), CodecError> {
-    let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    for group in &m.features.feature_input_block_identity_groups {
-        let key = native_key(&group.id)?;
-        a.note(
-            &key,
-            &annotation_stream,
-            group.members[0].source_offset,
-            Some("FEATURE_INPUT_BLOCK_IDENTITY_GROUP"),
-        );
-        a.exactness(key, Exactness::ByteExact);
-    }
-    Ok(())
-}
-
-fn note_features_feature_parameter_uses(
-    m: &NativeModel,
-    _catalogue_row: &CatalogueRow,
-    _tag: Option<&'static str>,
-    a: &mut AnnotationBuilder,
-) -> Result<(), CodecError> {
-    let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    for parameter_use in &m.features.feature_parameter_uses {
-        let key = native_key(&parameter_use.id)?;
-        a.note(
-            &key,
-            &annotation_stream,
-            parameter_use.bindings[0].source_offset,
-            Some("FEATURE_PARAMETER_USE"),
-        );
-        a.exactness(key, Exactness::Derived);
-    }
-    Ok(())
-}
-
-/// One row per native record family, note-bearing rows in emission order.
 pub(crate) const CATALOGUE: &[CatalogueRow] = &[
     CatalogueRow {
         arena: "display_jt_indices",
@@ -1460,8 +1360,8 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         arena: "parasolid_intersection_records",
         exactness: Exactness::ByteExact,
         phase: Phase::GroupA {
-            tag: None,
-            note: note_parasolid_parasolid_intersection_records,
+            tag: Some("INTERSECTION"),
+            note: |m, r, tag, a| note_per_stream(&m.parasolid.intersection_records, r, tag, a),
         },
         emit: |ctx, m, r, ns| emit_arena(ctx, &m.parasolid.intersection_records, r, ns),
         len: |m| m.parasolid.intersection_records.len(),
@@ -1652,8 +1552,8 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         arena: "parasolid_attribute_class_uses",
         exactness: Exactness::Derived,
         phase: Phase::GroupA {
-            tag: None,
-            note: note_parasolid_parasolid_attribute_class_uses,
+            tag: Some("ATTRIBUTE_CLASS_USE"),
+            note: |m, r, tag, a| note_per_stream(&m.parasolid.attribute_class_uses, r, tag, a),
         },
         emit: |ctx, m, r, ns| emit_arena(ctx, &m.parasolid.attribute_class_uses, r, ns),
         len: |m| m.parasolid.attribute_class_uses.len(),
@@ -1686,8 +1586,10 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         arena: "parasolid_topology_attribute_class_uses",
         exactness: Exactness::Derived,
         phase: Phase::GroupA {
-            tag: None,
-            note: note_parasolid_parasolid_topology_attribute_class_uses,
+            tag: Some("TOPOLOGY_ATTRIBUTE_CLASS_USE"),
+            note: |m, r, tag, a| {
+                note_per_stream(&m.parasolid.topology_attribute_class_uses, r, tag, a)
+            },
         },
         emit: |ctx, m, r, ns| emit_arena(ctx, &m.parasolid.topology_attribute_class_uses, r, ns),
         len: |m| m.parasolid.topology_attribute_class_uses.len(),
@@ -1764,8 +1666,8 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         arena: "feature_sketch_point_uses",
         exactness: Exactness::Derived,
         phase: Phase::GroupA {
-            tag: None,
-            note: note_features_feature_sketch_point_uses,
+            tag: Some("SKETCH_POINT_USE"),
+            note: |m, r, tag, a| note_container(&m.features.feature_sketch_point_uses, r, tag, a),
         },
         emit: |ctx, m, r, ns| emit_arena(ctx, &m.features.feature_sketch_point_uses, r, ns),
         len: |m| m.features.feature_sketch_point_uses.len(),
@@ -1800,8 +1702,10 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         arena: "feature_input_block_identity_groups",
         exactness: Exactness::ByteExact,
         phase: Phase::GroupA {
-            tag: None,
-            note: note_features_feature_input_block_identity_groups,
+            tag: Some("FEATURE_INPUT_BLOCK_IDENTITY_GROUP"),
+            note: |m, r, tag, a| {
+                note_container(&m.features.feature_input_block_identity_groups, r, tag, a)
+            },
         },
         emit: |ctx, m, r, ns| {
             emit_arena(ctx, &m.features.feature_input_block_identity_groups, r, ns)
@@ -2331,8 +2235,8 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
         arena: "feature_parameter_uses",
         exactness: Exactness::Derived,
         phase: Phase::GroupB {
-            tag: None,
-            note: note_features_feature_parameter_uses,
+            tag: Some("FEATURE_PARAMETER_USE"),
+            note: |m, r, tag, a| note_container(&m.features.feature_parameter_uses, r, tag, a),
         },
         emit: |ctx, m, r, ns| emit_arena(ctx, &m.features.feature_parameter_uses, r, ns),
         len: |m| m.features.feature_parameter_uses.len(),
@@ -3854,7 +3758,6 @@ pub(crate) const CATALOGUE: &[CatalogueRow] = &[
     },
 ];
 
-/// Executable catalogue over the frozen NX family table.
 pub(super) const NATIVE_CATALOGUE: Catalogue<
     'static,
     NativeModel,
@@ -3872,7 +3775,7 @@ mod tests {
             &crate::test_support::test_streams::parasolid_entity_records_stream(),
         );
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &bytes,
             |_| {},
             |ctx| {

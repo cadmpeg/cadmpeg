@@ -10,13 +10,11 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::test_support::native_fixture::{f3d_native_mut, update_f3d_native};
-use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
+use crate::test_support::native_fixture::f3d_native_mut;
 
 #[test]
 fn generated_source_less_drops_act_without_segment_metadata() {
-    use crate::records::act::ActEntity;
+    use cadmpeg_f3d_native::records::act::ActEntity;
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let mut native = f3d_native_mut(&mut source_less);
@@ -24,14 +22,14 @@ fn generated_source_less_drops_act_without_segment_metadata() {
         "f3d:generated:act-entity#7".into(),
         7,
         "0_985".into(),
-        Some(crate::records::act::ActTableRow::new(0).unwrap()),
-        crate::records::act::ActChannelGroup::try_new(
+        Some(cadmpeg_f3d_native::records::act::ActTableRow::new(0).unwrap()),
+        cadmpeg_f3d_native::records::act::ActChannelGroup::try_new(
             100,
             Some(200),
             "261".to_owned().try_into().unwrap(),
             std::collections::BTreeMap::from([(
                 "Appearance".into(),
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: "11111111-2222-3333-4444-555555555555"
                         .to_owned()
                         .try_into()
@@ -54,36 +52,11 @@ fn generated_source_less_drops_act_without_segment_metadata() {
 }
 
 #[test]
-fn generated_f3d_regenerates_on_act_binding_divergence() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
-        native.act_entities[0]
-            .set_channel_guid(
-                "Appearance",
-                String::from("dddddddd-1111-2222-3333-eeeeeeeeeeee")
-                    .try_into()
-                    .unwrap(),
-            )
-            .unwrap();
-    });
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
-}
-
-#[test]
 fn generated_f3d_regenerates_on_act_record_index_edit_without_metastream_edit() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
-        native.act_component_links[0].record_index += 1;
-    });
-
-    crate::test_support::assert_patch_declined(
-        &edited,
-        Some(&fidelity),
+    super::assert_protein_native_edit_declined(
         "ACT component-link edit changes fields",
+        |native| {
+            native.act_component_links[0].record_index += 1;
+        },
     );
 }

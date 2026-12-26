@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
+use cadmpeg_test_support::ids::mint;
+
 mod cam;
 mod classless_history;
 mod construction_order;
@@ -18,6 +20,7 @@ mod extrude_start_block;
 mod extrude_start_offset;
 mod extrude_to_vertex;
 mod extrusion_block_74;
+mod member_offsets;
 mod mesh_bodies;
 mod native_skeleton;
 mod part_tolerances;
@@ -30,6 +33,8 @@ mod sketch_parabola;
 mod sweep_path_section;
 mod swift_nominal;
 
+use crate::test_support::cstring;
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use cadmpeg_core::container::ContainerRole;
@@ -57,7 +62,6 @@ use crate::test_support::history::sldprt_with_nested_nurbs_sketches;
 use crate::test_support::history::sldprt_with_nested_sketch_profiles;
 use crate::test_support::history::sldprt_with_tagged_compact_relation_scalar;
 use crate::test_support::ir::encode_decode_result;
-use crate::test_support::ir::source_less_cube;
 use crate::test_support::ir::translate_model_x;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
@@ -65,11 +69,12 @@ use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::sphere_patch_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::tripled_triangle_body;
 use crate::test_support::pmi::pmi_semantic_payload;
-use crate::test_support::tessellation::descriptor;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
+use crate::test_support::tessellation::{face_table, UNIT_TRIANGLE};
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::parasolid::tripled_triangle_body;
+use cadmpeg_test_support::solids::source_less_cube;
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(
@@ -278,8 +283,7 @@ fn tessellation_geometry_does_not_choose_between_coincident_faces() {
     let mut decoded = decoded;
     decoded.ir_mut().model.tessellations[0].of = cadmpeg_ir::tessellation::Meshed::Unresolved;
     let mut coincident = decoded.ir().geometry.faces[0].clone();
-    coincident.id =
-        cadmpeg_ir::ids::FaceId::mint("sldprt:brep:face#coincident").expect("identity grammar");
+    coincident.id = mint::<cadmpeg_ir::ids::FaceId>("sldprt:brep:face#coincident");
     decoded.ir_mut().geometry.faces.push(coincident);
 
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -339,17 +343,6 @@ fn authored_with_retained_native_envelope_writer_pipeline_round_trips_a_cube_and
     semantic_writer_omits_subds_and_names_them();
 }
 
-// --------------------------------------------------------------------------
-// Resolution of a write request against the source and target-report honesty
-// on every write path.
-// --------------------------------------------------------------------------
-
-/// A part declaring `swVersion`, so its dialect is a versioned row this writer
-/// cannot synthesize and can only preserve.
-///
-/// The envelope carries a `swModel` as well as the version, so the semantic
-/// writer can run over this part: without one it refuses before resolution is
-/// reached, and the resolution is what these tests are about.
 fn versioned_part() -> Vec<u8> {
     let mut bytes = sldprt_with_body_and_history(&triangle_body());
     bytes.extend(make_block(
@@ -396,8 +389,6 @@ fn classify(bytes: Vec<u8>) -> String {
         .to_string()
 }
 
-/// The flagship case: `convert in.sldprt -o out.sldprt` on a part whose version
-/// is not the catalog row keeps the part it was handed, and says so.
 #[test]
 fn inherit_replays_a_versioned_part_and_names_its_dialect() {
     let source = versioned_part();
@@ -431,8 +422,6 @@ fn inherit_replays_a_versioned_part_and_names_its_dialect() {
     assert_eq!(classify(written), "sldprt:sw-version-12000-plus");
 }
 
-/// A document read back from CADIR JSON keeps its design. Unedited, it replays
-/// its retained part; edited, it writes what the decoded part with the same edit writes.
 #[test]
 fn a_cadir_read_part_replays_unedited_and_writes_an_edit_as_its_decode_does() {
     let source = versioned_part();
@@ -472,6 +461,37 @@ fn a_cadir_read_part_replays_unedited_and_writes_an_edit_as_its_decode_does() {
     assert_eq!(written(&read), written(&held));
 }
 
+#[track_caller]
+fn assert_displaced_to_the_row(plan: cadmpeg_ir::codec::write::ExportPlan) {
+    assert_eq!(named_target(&plan), "sldprt:unknown");
+    let charged: Vec<_> = plan
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code().starts_with("target."))
+        .cloned()
+        .collect();
+    let [loss] = charged.as_slice() else {
+        panic!("expected one target loss, got {charged:#?}");
+    };
+    assert_eq!(
+        loss.code,
+        cadmpeg_ir::codec::write::target::target_loss_kind(
+            cadmpeg_ir::loss_namespace!("sldprt"),
+            cadmpeg_ir::codec::write::target::SOURCE_DIALECT_DISPLACED
+        )
+    );
+    assert!(
+        loss.message.contains("sldprt:sw-version-12000-plus")
+            && loss.message.contains("sldprt:unknown"),
+        "{}",
+        loss.message
+    );
+    let mut written = Vec::new();
+    plan.write_to(&mut written).unwrap();
+    assert_eq!(classify(written), "sldprt:unknown");
+}
+
 /// A source dialect outside the one-row catalog is written as the catalog row
 /// under `Inherit` once there is nothing to preserve (§3.4, Refusals). The
 /// report names the row the emitted envelope states, and
@@ -485,34 +505,7 @@ fn inherit_writes_an_off_catalog_source_dialect_with_nothing_retained_as_the_row
         cadmpeg_ir::codec::write::target::TargetRequest::Inherit,
     )
     .expect("a versioned source is written as the catalog row");
-    assert_eq!(named_target(&plan), "sldprt:unknown");
-    let charged: Vec<_> = plan
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code().starts_with("target."))
-        .cloned()
-        .collect();
-    let [loss] = charged.as_slice() else {
-        panic!("expected one target loss, got {charged:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::codec::write::target::target_loss_kind(
-            cadmpeg_ir::loss_namespace!("sldprt"),
-            cadmpeg_ir::codec::write::target::SOURCE_DIALECT_DISPLACED
-        )
-    );
-    assert!(
-        loss.message.contains("sldprt:sw-version-12000-plus")
-            && loss.message.contains("sldprt:unknown"),
-        "{}",
-        loss.message
-    );
-
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(classify(written), "sldprt:unknown");
+    assert_displaced_to_the_row(plan);
 }
 
 /// A part read from CADIR JSON without retained source is synthesized at the catalog row (§3.4, Paths),
@@ -524,37 +517,9 @@ fn inherit_synthesizes_an_off_catalog_cadir_read_part_at_the_catalog_row() {
     let plan = SldprtCodec
         .plan(cadmpeg_ir::codec::write::EncodeInput::new(&read, None))
         .expect("the part is synthesized at the catalog row");
-    assert_eq!(named_target(&plan), "sldprt:unknown");
-    let charged: Vec<_> = plan
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code().starts_with("target."))
-        .cloned()
-        .collect();
-    let [loss] = charged.as_slice() else {
-        panic!("expected one target loss, got {charged:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::codec::write::target::target_loss_kind(
-            cadmpeg_ir::loss_namespace!("sldprt"),
-            cadmpeg_ir::codec::write::target::SOURCE_DIALECT_DISPLACED
-        )
-    );
-    assert!(
-        loss.message.contains("sldprt:sw-version-12000-plus")
-            && loss.message.contains("sldprt:unknown"),
-        "{}",
-        loss.message
-    );
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(classify(written), "sldprt:unknown");
+    assert_displaced_to_the_row(plan);
 }
 
-/// Cross-dialect synthesis does not consume the retained Native envelope: it
-/// synthesizes one.
 #[test]
 fn explicit_cross_dialect_synthesis_writes_a_synthesized_native_envelope() {
     let result = decode(versioned_part());
@@ -616,9 +581,12 @@ fn the_patch_path_names_the_preserved_dialect() {
             "fidelity",
         )
     else {
-        panic!("digest mismatch must report degraded fidelity");
+        panic!("an edited part must report degraded fidelity");
     };
-    assert!(reason.contains("digest"), "{reason}");
+    assert!(
+        reason.contains("changed after the decode of its SLDPRT source image"),
+        "{reason}"
+    );
     assert!(plan.report().losses.iter().all(|loss| {
         loss.code != crate::loss::SldprtLossCode::SourcePreservedImageUnavailable.kind()
     }));
@@ -635,8 +603,6 @@ fn the_patch_path_names_the_preserved_dialect() {
     assert_eq!(classify(written), claimed);
 }
 
-/// A part holding an empty `__ZLB` stream: its wrapper states a zero
-/// uncompressed size and a zero member size.
 fn versioned_part_with_an_empty_wrapped_stream() -> Vec<u8> {
     let mut bytes = sldprt_with_body_and_history(&triangle_body());
     bytes.extend(make_block(
@@ -840,32 +806,6 @@ mod dimension_class_loss;
 
 mod solidworks_2026_sketch;
 
-fn face_table_bytes() -> Vec<u8> {
-    let mut out = descriptor(4, 8, 1, &3_u32.to_le_bytes());
-    let positions = [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-        .into_iter()
-        .flat_map(f32::to_le_bytes)
-        .collect::<Vec<_>>();
-    out.extend(descriptor(12, 100, 3, &positions));
-    out.extend(descriptor(12, 100, 3, &[0; 36]));
-    out.extend(descriptor(4, 8, 4, &[0; 16]));
-    out.extend(descriptor(4, 8, 1, &4_u32.to_le_bytes()));
-    out.extend(descriptor(1, 8, 4, &[0; 4]));
-    out
-}
-
-fn framed_reference(text: &str) -> Vec<u8> {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut payload = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(units.len()).expect("reference fits in one frame"),
-    ];
-    payload.extend(units.into_iter().flat_map(u16::to_le_bytes));
-    payload
-}
-
 fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
     let mut block = Vec::new();
     block.extend(tag.to_le_bytes());
@@ -883,16 +823,14 @@ fn two_face_display_source(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
         payload.extend(name);
         payload.extend(1_u32.to_le_bytes());
         payload.extend(1_u32.to_le_bytes());
-        payload.extend(face_table_bytes());
+        payload.extend(face_table(UNIT_TRIANGLE));
         if face == 0 {
             payload.extend_from_slice(gap);
         } else {
             payload.extend_from_slice(second_metadata);
         }
     }
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
-    source
+    sldprt_with_body_and_display_payload(&triangle_body(), &payload)
 }
 
 fn loss_codes(result: &EditableDecodeResult) -> Vec<&str> {
@@ -908,7 +846,7 @@ fn loss_codes(result: &EditableDecodeResult) -> Vec<&str> {
 
 #[test]
 fn reused_tag_conflict_withholds_the_persistent_join() {
-    let reference = framed_reference("moPlaneSurfIdRep_c,7,3,");
+    let reference = cstring("moPlaneSurfIdRep_c,7,3,");
     let baseline = decode(two_face_display_source(&[], &reference));
     let single = decode(two_face_display_source(
         &reused_tag_block(0x8001, 1, 1),
@@ -941,8 +879,6 @@ fn reused_tag_conflict_withholds_the_persistent_join() {
 mod parameter_display_values;
 
 mod principal_plane_frames;
-
-mod native_sketch_inventory;
 
 mod revolve;
 

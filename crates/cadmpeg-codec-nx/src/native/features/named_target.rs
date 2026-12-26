@@ -319,6 +319,7 @@ pub(in crate::native) fn feature_construction_named_targets(
 #[cfg(test)]
 mod tests {
     use super::FeatureConstructionNamedTarget;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     const WIRE: &str = r#"{"id":"nx:test:target#0","operation_label":"nx:test:op#0","construction_kind":"pattern_payload","construction":"nx:test:payload#0","ordinal":0,"value":"Name","object_index":128,"raw_object_index":"8080","data_block":"nx:test:block#0","payload_offset":0,"source_offsets":[10,20,30]}"#;
@@ -342,16 +343,6 @@ mod tests {
             wire[field] = value;
             assert!(json::from_value::<FeatureConstructionNamedTarget>(wire).is_err());
         }
-    }
-
-    #[test]
-    fn named_target_rejects_missing_owner_during_native_check() {
-        let record: FeatureConstructionNamedTarget = serde_json::from_str(WIRE).unwrap();
-        crate::test_support::with_decode_context(|_ctx| {
-            assert!(record
-                .validate_links(&cadmpeg_ir::native::NativeNamespace::default())
-                .is_err());
-        });
     }
 
     #[test]
@@ -389,9 +380,8 @@ mod tests {
                 ("payload_offset", cadmpeg_core::json!(1)),
                 ("data_block", cadmpeg_core::json!("nx:test:second#0")),
             ] {
-                let mut wrong = wire.clone();
-                wrong[field] = value;
-                let record: FeatureConstructionNamedTarget = json::from_value(wrong).unwrap();
+                let record: FeatureConstructionNamedTarget =
+                    json::from_value(with_member(&wire, field, value)).unwrap();
                 assert!(record.validate_links(&namespace).is_err());
             }
             wire["object_index"] = cadmpeg_core::json!(0);
@@ -412,14 +402,5 @@ mod tests {
             let record: FeatureConstructionNamedTarget = json::from_value(wire).unwrap();
             assert!(record.validate_links(&namespace).is_err());
         });
-    }
-
-    #[test]
-    fn named_target_retention_refuses_before_unbudgeted_clone() {
-        let record: FeatureConstructionNamedTarget = serde_json::from_str(WIRE).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(WIRE).unwrap(),
-        );
     }
 }

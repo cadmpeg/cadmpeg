@@ -6,66 +6,74 @@
 //! source order; the first row the grammar does not admit ends the table and
 //! is recorded as its stop.
 
+pub(crate) mod features;
+
 use cadmpeg_core::decode::View;
 
-/// Named field that opens the component table.
+use features::ComponentFeatures;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Components {
+    Table(MemberTable),
+    Features(ComponentFeatures),
+}
+
+impl Components {
+    pub(crate) fn members(&self) -> &[Member] {
+        match self {
+            Self::Table(table) => &table.members,
+            Self::Features(features) => &features.members,
+        }
+    }
+
+    pub(crate) fn table(&self) -> Option<&MemberTable> {
+        match self {
+            Self::Table(table) => Some(table),
+            Self::Features(_) => None,
+        }
+    }
+}
+
 const MEMBERS_FIELD: &[u8] = b"\xe0\x00members\0";
 
-/// `NeuAsmSld.members` rows in source order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MemberTable {
-    /// Byte offset of the `members` field header.
     pub(crate) offset: usize,
-    /// Row count declared by the array header.
     pub(crate) declared: u32,
-    /// Rows the grammar admitted, in source order.
     pub(crate) members: Vec<Member>,
-    /// The first row the grammar did not admit, or a row count that differs
-    /// from `declared`.
     pub(crate) stop: Option<MemberTableStop>,
 }
 
-/// Where and why a component table ended before its declared rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MemberTableStop {
     pub(crate) offset: usize,
     pub(crate) reason: &'static str,
-    /// Why the row that starts at `offset` does not read, or `None` where
-    /// the table closes with a row count other than the declared one.
     pub(crate) row: Option<RowFault>,
 }
 
-/// Why a component row does not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowFault {
     /// The bytes break the row grammar: a fixed token differs, a field runs
     /// past the section, a repeat token opens a run, or a name is not UTF-8.
     Broken,
-    /// The row holds a value form with no reading here: a frame-slot token
-    /// outside the slot table, a `tha_ref` that is not null, or a name that
-    /// is empty or holds a control character.
     Unread,
 }
 
+use crate::psb::{complete_compact, expect};
 use RowFault::{Broken, Unread};
 
-/// One component placed by the assembly.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Member {
-    /// Byte offset of the row's first byte.
     pub(crate) offset: usize,
-    /// Component identifier within the assembly.
     pub(crate) id: u32,
     pub(crate) kind: MemberKind,
-    /// Child model name.
     pub(crate) name: String,
     pub(crate) family_name: String,
-    /// `e1`, `e2`, `e3`, then `origin`: the child x, y, and z axes and its
-    /// origin in assembly coordinates.
-    pub(crate) frame: [f64; 12],
+    pub(crate) frame: Option<[f64; 12]>,
+    pub(crate) suppressed: Option<bool>,
+    pub(crate) config_name: Option<String>,
 }
 
-/// The `type` field of a component row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberKind {
     Assembly,
@@ -82,7 +90,6 @@ impl MemberKind {
         }
     }
 
-    /// Model file extension of the child.
     pub(crate) fn extension(self) -> Option<&'static str> {
         match self {
             Self::Assembly => Some("asm"),
@@ -93,7 +100,6 @@ impl MemberKind {
 }
 
 impl MemberTable {
-    /// The same table with every offset moved by `base`.
     pub(crate) fn at(mut self, base: usize) -> Option<Self> {
         self.offset = self.offset.checked_add(base)?;
         for member in &mut self.members {
@@ -106,19 +112,53 @@ impl MemberTable {
     }
 }
 
-/// Read the unique `members` table in `payload`.
-///
-/// `None` means `payload` holds no `members` field, more than one, or an
-/// array header that does not frame one.
+const COMPONENT_ATTRIBUTE_REF_TYPE: u32 = 0x027b;
+
+fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
+    use cadmpeg_core::bytes::find_from;
+    const MARKER: &[u8] = b"\xe3ConfigName\0\xe2\x33";
+    let mut names = std::collections::BTreeMap::new();
+    let mut from = 0usize;
+    while let Some(at) = find_from(payload, MARKER, from) {
+        let start = at + MARKER.len();
+        let Some(length) = payload
+            .get(start..)
+            .and_then(|rest| rest.iter().position(|&byte| byte == 0))
+        else {
+            break;
+        };
+        let value = &payload[start..start + length];
+        let after = start + length + 1;
+        let Some((id, after_id)) = crate::psb::complete_compact_int(payload, after) else {
+            from = at + 1;
+            continue;
+        };
+        let Some((ref_type, end)) = crate::psb::complete_compact_int(payload, after_id) else {
+            from = after_id.max(at + 1);
+            continue;
+        };
+        if ref_type == COMPONENT_ATTRIBUTE_REF_TYPE {
+            if let Ok(text) = std::str::from_utf8(value) {
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    names.insert(id, text.to_owned());
+                }
+            }
+        }
+        from = end.max(at + 1);
+    }
+    names
+}
+
 pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
-    let start = unique_field(payload)?;
+    let start = crate::psb::exactly_one_match(payload, MEMBERS_FIELD)?;
     let mut view = View::over_retained(payload);
     view.seek(start.checked_add(MEMBERS_FIELD.len())?)?;
     expect(&mut view, &[0xf1, 0xf8])?;
-    let declared = compact(&mut view)?;
+    let declared = complete_compact(&mut view)?;
     expect(&mut view, &[0xf7])?;
-    let element = compact(&mut view)?;
+    let element = complete_compact(&mut view)?;
     expect(&mut view, &[0xfb, 0xe3])?;
+    let configs = config_names(payload);
     let mut table = MemberTable {
         offset: start,
         declared,
@@ -131,10 +171,12 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     let mut row_start = view.position();
     let mut terminator = match schema_row(&mut view, element) {
         Ok((member, terminator)) => {
-            table.members.push(Member {
+            let mut member = Member {
                 offset: row_start,
                 ..member
-            });
+            };
+            member.config_name = configs.get(&member.id).cloned();
+            table.members.push(member);
             terminator
         }
         Err(fault) => {
@@ -155,10 +197,12 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
         row_start = view.position();
         match positional_row(&mut view, element) {
             Ok((member, next)) => {
-                table.members.push(Member {
+                let mut member = Member {
                     offset: row_start,
                     ..member
-                });
+                };
+                member.config_name = configs.get(&member.id).cloned();
+                table.members.push(member);
                 terminator = next;
             }
             Err(fault) => {
@@ -186,12 +230,9 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     Some(table)
 }
 
-/// Terminator after a row that another row follows.
 const ROW_CONTINUES: u8 = 0xe3;
-/// Terminator after the final row.
 const TABLE_ENDS: u8 = 0xf4;
 
-/// The offset of each `members` field in `payload`.
 pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ {
     let mut next = cadmpeg_core::bytes::find(payload, MEMBERS_FIELD);
     std::iter::from_fn(move || {
@@ -201,26 +242,8 @@ pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ 
     })
 }
 
-fn unique_field(payload: &[u8]) -> Option<usize> {
-    let first = cadmpeg_core::bytes::find(payload, MEMBERS_FIELD)?;
-    cadmpeg_core::bytes::find_from(payload, MEMBERS_FIELD, first + 1)
-        .is_none()
-        .then_some(first)
-}
-
-fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
-    (view.take(bytes.len())? == bytes).then_some(())
-}
-
-/// [`expect`] inside a row, where a differing token breaks the grammar.
 fn token(view: &mut View<'_>, bytes: &[u8]) -> Result<(), RowFault> {
     expect(view, bytes).ok_or(Broken)
-}
-
-fn compact(view: &mut View<'_>) -> Option<u32> {
-    let (value, end) = crate::psb::complete_compact_int(view.window(), view.position())?;
-    view.seek(end)?;
-    Some(value)
 }
 
 /// A NUL-terminated UTF-8 model name. A name without its NUL in the section,
@@ -254,8 +277,6 @@ fn named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<(), RowFault> {
     token(view, &[0])
 }
 
-/// Consume the `e0 <kind> <field>\0` header of a named field when the row
-/// stores it; `false` where the bytes are another field or the next record.
 fn optional_named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<bool, RowFault> {
     let unread = view.unread();
     let len = 3 + field.len();
@@ -270,19 +291,16 @@ fn optional_named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<bool, R
     Ok(matches)
 }
 
-/// Consume the first row's trailing `f1 f7 <element>` when present. Saved
-/// assemblies in the wild omit it and end the row after the origin frame.
 fn element_repeat(view: &mut View<'_>, element: u32) -> Result<(), RowFault> {
     if view.unread().starts_with(&[0xf1, 0xf7]) {
         view.skip(2).ok_or(Broken)?;
-        if compact(view).ok_or(Broken)? != element {
+        if complete_compact(view).ok_or(Broken)? != element {
             return Err(Broken);
         }
     }
     Ok(())
 }
 
-/// The null `tha_ref`; any other value has no reading here.
 fn null_reference(view: &mut View<'_>) -> Result<(), RowFault> {
     match view.u8() {
         Some(NULL_REFERENCE) => Ok(()),
@@ -293,14 +311,13 @@ fn null_reference(view: &mut View<'_>) -> Result<(), RowFault> {
 
 fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFault> {
     named(view, 0x01, b"id")?;
-    let id = compact(view).ok_or(Broken)?;
+    let id = complete_compact(view).ok_or(Broken)?;
     named(view, 0x01, b"type")?;
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     named(view, 0x0a, b"name")?;
     let child = name(view)?;
     named(view, 0x0a, b"family_name")?;
     let family_name = name(view)?;
-    // Saved assemblies omit `tha_ref`; the spec form stores the null value.
     if optional_named(view, 0x00, b"tha_ref")? {
         null_reference(view)?;
     }
@@ -322,18 +339,19 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
             kind,
             name: child,
             family_name,
-            frame,
+            frame: Some(frame),
+            suppressed: None,
+            config_name: None,
         },
         terminator,
     ))
 }
 
 fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFault> {
-    let id = compact(view).ok_or(Broken)?;
+    let id = complete_compact(view).ok_or(Broken)?;
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     let child = name(view)?;
     let family_name = name(view)?;
-    // The spec form stores the null `tha_ref` byte; saved assemblies omit it.
     if view.unread().first() == Some(&NULL_REFERENCE) {
         view.skip(1).ok_or(Broken)?;
     }
@@ -348,13 +366,14 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
             kind,
             name: child,
             family_name,
-            frame,
+            frame: Some(frame),
+            suppressed: None,
+            config_name: None,
         },
         terminator,
     ))
 }
 
-/// The null `tha_ref` value.
 const NULL_REFERENCE: u8 = 0xe1;
 
 /// Fill `slots` from consecutive member-frame scalar tokens.
@@ -385,35 +404,30 @@ fn frame_slots(view: &mut View<'_>, slots: &mut [f64]) -> Result<(), RowFault> {
     Ok(())
 }
 
-/// Whether the slot table states the token that `head` opens and `rest`
-/// continues. A token cut short by the end of `rest` counts as stated.
 fn stated_slot(head: u8, rest: &[u8]) -> bool {
     match head {
         0x00..=0x02 => rest
             .first()
             .is_none_or(|selector| constant_bits(*selector).is_some()),
-        0x19..=0x4a => (head - if head < 0x32 { 0x19 } else { 0x32 }) % 5 != 3,
-        0xa4 => false,
+        0x19..=0x4a => true,
         0xee => rest.get(2).is_none_or(|byte| *byte == 0xff),
-        0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xec | 0xed => true,
+        0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xeb | 0xec | 0xed => true,
         _ => false,
     }
 }
 
-/// The largest double below one.
 const ONE_BELOW: u64 = 0x3fef_ffff_ffff_ffff;
 
-/// IEEE bits of a constant selector in the member-frame lane.
 fn constant_bits(selector: u8) -> Option<u64> {
     match selector {
         0x04 => Some(ONE_BELOW),
+        0x0c => Some(0.1_f64.to_bits()),
         0x0f => Some(1.0_f64.to_bits()),
         0x10 => Some((-1.0_f64).to_bits()),
         _ => None,
     }
 }
 
-/// Decode one member-frame scalar whose first byte `head` was already read.
 pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
     let mut raw = [0_u8; 8];
     match head {
@@ -425,11 +439,16 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
         0x19..=0x4a => grouped(head, view, &mut raw)?,
+        0xa4 => {
+            raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
+            raw[2..].copy_from_slice(view.take(6)?);
+        }
         0x4b..=0xdf => {
             raw[..2].copy_from_slice(&crate::scalar::dict_head(head)?.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
         }
         0xea => raw[..3].copy_from_slice(view.take(3)?),
+        0xeb => raw[..4].copy_from_slice(view.take(4)?),
         0xec => raw[..7].copy_from_slice(view.take(7)?),
         0xed => raw.copy_from_slice(view.take(8)?),
         0xee => {
@@ -463,6 +482,7 @@ fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
             raw[2..].fill(fill);
         }
         2 => raw[1..3].copy_from_slice(view.take(2)?),
+        3 => raw[1..4].copy_from_slice(view.take(3)?),
         4 => raw[1..7].copy_from_slice(view.take(6)?),
         _ => return None,
     }

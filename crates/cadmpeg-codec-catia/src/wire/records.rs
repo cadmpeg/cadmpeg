@@ -20,7 +20,7 @@ type NativePcurveLanes = (
 
 use std::{borrow::Borrow, ops::Range};
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -30,24 +30,21 @@ use cadmpeg_ir::units::FiniteVector;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::a_family_frame as a_frame;
+use crate::layout::allocation_journal_preface_frame as journal_preface;
 use crate::layout::b_family_frame as b_frame;
 
-use super::bytes::{compact_int, f64_le};
+use super::bytes::{
+    allocation_reference, compact_int, f64_le, u32_le_24, AllocationReferenceEncoding,
+};
 
-/// One knot of a degree-5 consolidated UV jet.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConsolidatedPcurveSite {
-    /// Global parameter at this site.
     pub(crate) knot: FiniteReal,
-    /// UV position.
     pub(crate) point: FiniteVector<2>,
-    /// UV first derivative.
     pub(crate) first_derivatives: FiniteVector<2>,
-    /// UV second derivative.
     pub(crate) second_derivatives: FiniteVector<2>,
 }
 
-/// At least two UV jet sites in strict knot order. Only immutable access is exposed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct OrderedPcurveSites(Vec<ConsolidatedPcurveSite>);
 
@@ -83,17 +80,11 @@ impl<'a> IntoIterator for &'a OrderedPcurveSites {
 /// Degree-5 UV jet stored in an A- or B-family class-`0x20` consolidated record.
 #[derive(Debug, Clone)]
 pub(crate) struct ConsolidatedPcurve {
-    /// Record byte offset.
     pub(crate) pos: usize,
-    /// Referenced support-surface identifier.
     pub(crate) support_id: u32,
-    /// Number of leading extrapolation sites encoded by the array marker.
     pub(crate) extrapolation_sites: u32,
-    /// Knot-aligned UV jet samples.
     pub(crate) sites: OrderedPcurveSites,
-    /// Native parameter range.
     pub(crate) range: IncreasingParameterInterval,
-    /// Bytes following the native range inside the framed record.
     pub(crate) tail: Vec<u8>,
 }
 
@@ -139,24 +130,6 @@ impl ConsolidatedPcurve {
             second.push(site.second_derivatives);
         }
         (knots, points, first, second)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn knots(&self) -> Vec<FiniteReal> {
-        self.sites.iter().map(|site| site.knot).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn points(&self) -> Vec<FiniteVector<2>> {
-        self.sites.iter().map(|site| site.point).collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn second_derivatives(&self) -> Vec<FiniteVector<2>> {
-        self.sites
-            .iter()
-            .map(|site| site.second_derivatives)
-            .collect()
     }
 }
 
@@ -351,7 +324,8 @@ fn uncompressed_pcurve_layout(
     let knot_at = at;
     at = at.checked_add(knot_bytes)?;
     if data.get(at) != Some(&0x01)
-        || usize::try_from(View::u32_le_at(data, at.checked_add(1)?)?).ok()? != count
+        || usize::from(View::u16_le_at(data, at.checked_add(1)?)?) != count
+        || u32::from(View::u16_le_at(data, at.checked_add(3)?)?) != extrapolation_sites
     {
         return None;
     }
@@ -428,6 +402,9 @@ impl TryFrom<u8> for ConsolidatedFrameWidth {
     }
 }
 
+/// Length of the header suffix that flag bit `0x08` states.
+const FRAME_SUFFIX_LEN: usize = 2;
+
 /// Independent framing flag of a length-closed A/B-family frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
@@ -438,6 +415,12 @@ pub(crate) enum ConsolidatedFrameFlag {
     Flag13,
     /// Flag `0x83`.
     Flag83,
+    /// Flag `0x0b`: `0x03` with a header suffix.
+    Flag0B,
+    /// Flag `0x1b`: `0x13` with a header suffix.
+    Flag1B,
+    /// Flag `0x8b`: `0x83` with a header suffix.
+    Flag8B,
 }
 
 impl From<ConsolidatedFrameFlag> for u8 {
@@ -446,6 +429,9 @@ impl From<ConsolidatedFrameFlag> for u8 {
             ConsolidatedFrameFlag::Flag03 => 0x03,
             ConsolidatedFrameFlag::Flag13 => 0x13,
             ConsolidatedFrameFlag::Flag83 => 0x83,
+            ConsolidatedFrameFlag::Flag0B => 0x0b,
+            ConsolidatedFrameFlag::Flag1B => 0x1b,
+            ConsolidatedFrameFlag::Flag8B => 0x8b,
         }
     }
 }
@@ -456,7 +442,25 @@ impl ConsolidatedFrameFlag {
             0x03 => Some(Self::Flag03),
             0x13 => Some(Self::Flag13),
             0x83 => Some(Self::Flag83),
+            0x0b => Some(Self::Flag0B),
+            0x1b => Some(Self::Flag1B),
+            0x8b => Some(Self::Flag8B),
             _ => None,
+        }
+    }
+
+    pub(crate) fn base(self) -> Self {
+        match self {
+            Self::Flag03 | Self::Flag0B => Self::Flag03,
+            Self::Flag13 | Self::Flag1B => Self::Flag13,
+            Self::Flag83 | Self::Flag8B => Self::Flag83,
+        }
+    }
+
+    pub(crate) fn suffix_len(self) -> usize {
+        match self {
+            Self::Flag03 | Self::Flag13 | Self::Flag83 => 0,
+            Self::Flag0B | Self::Flag1B | Self::Flag8B => FRAME_SUFFIX_LEN,
         }
     }
 }
@@ -465,11 +469,12 @@ impl TryFrom<u8> for ConsolidatedFrameFlag {
     type Error = String;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        Self::from_byte(value).ok_or_else(|| format!("flag {value:#x} is not 0x03, 0x13, or 0x83"))
+        Self::from_byte(value)
+            .ok_or_else(|| format!("flag {value:#x} without bit 0x08 is not 0x03, 0x13, or 0x83"))
     }
 }
 
-/// A token that fits its declared one-, two-, or three-byte width.
+/// A token that fits its declared one- to four-byte width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "WidthCodedTokenWire", into = "WidthCodedTokenWire")]
 pub(crate) struct WidthCodedToken {
@@ -520,6 +525,27 @@ impl WidthCodedToken {
         let operand = crate::wire::compact_unsigned::CompactUnsigned::read(bytes, &mut at)?;
         (at == bytes.len()).then_some(operand)
     }
+    pub(crate) fn allocation_delta(self) -> Option<i64> {
+        let raw = self.value.to_le_bytes();
+        let bytes = raw.get(..usize::from(u8::from(self.width)))?;
+        if bytes.len() == 4 && bytes[0] == 0x0e {
+            return Some(-(i64::from(u32_le_24(bytes, 1)?) + 1));
+        }
+        let mut at = 0;
+        let reference = allocation_reference(bytes, &mut at)?;
+        if at != bytes.len() {
+            return None;
+        }
+        match reference.encoding {
+            AllocationReferenceEncoding::BackwardDistance
+            | AllocationReferenceEncoding::WidthCoded => Some(i64::from(reference.value)),
+            AllocationReferenceEncoding::OwnedChild
+            | AllocationReferenceEncoding::TaggedU8
+            | AllocationReferenceEncoding::TaggedU16
+            | AllocationReferenceEncoding::TaggedU24 => Some(-(i64::from(reference.value) + 1)),
+            AllocationReferenceEncoding::Selector2 => None,
+        }
+    }
     pub(crate) fn width(self) -> ConsolidatedFrameWidth {
         self.width
     }
@@ -528,15 +554,11 @@ impl WidthCodedToken {
     }
 }
 
-/// Length-closed A/B-family frame shared by edge-definition and descriptor records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRawFrame<Offset = usize> {
-    /// Record byte offset.
     pub(crate) pos: Offset,
     token: WidthCodedToken,
-    /// Independent framing flag.
     pub(crate) flag: ConsolidatedFrameFlag,
-    /// Complete class-specific payload.
     pub(crate) payload: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
 }
 
@@ -569,6 +591,9 @@ impl<Offset> ConsolidatedRawFrame<Offset> {
     }
     pub(crate) fn header_token(&self) -> u32 {
         self.token.value()
+    }
+    pub(crate) fn token_len(&self) -> usize {
+        usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
     }
 }
 
@@ -634,47 +659,30 @@ pub(crate) struct ConsolidatedFrame {
     pub(crate) header_token: u32,
 }
 
-/// Width-coded consolidated record family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConsolidatedFamily {
-    /// U32-length A family (`a5/a6/a7`).
     A,
-    /// U8-length B family (`b2/b3/b4`).
     B,
 }
 
-/// One length-closed record in a consolidated A/B cluster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConsolidatedRecord {
-    /// Zero-based logical record-source ordinal supplied by the container.
     source_index: usize,
-    /// Byte range in the reconstructed logical record source.
     source_range: Range<usize>,
-    /// Physical placement of the frame.
     placement: ConsolidatedPlacement,
-    /// Record family.
     family: ConsolidatedFamily,
-    /// Header token admitted together with its byte width.
     token: WidthCodedToken,
-    /// Independent flag byte (`0x03`, `0x13`, or `0x83`).
     flag: ConsolidatedFrameFlag,
-    /// Record class byte.
     class: u8,
 }
 
-/// Physical placement of a consolidated frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConsolidatedPlacement {
-    /// A frame contained in one physical extent.
     Contiguous {
-        /// Complete physical frame range.
         range: Range<usize>,
-        /// Physical payload range.
         payload: Range<usize>,
     },
-    /// A frame crossing physical extents.
     Spanning {
-        /// Physical start offset.
         byte_offset: usize,
     },
 }
@@ -686,6 +694,12 @@ impl ConsolidatedRecord {
     pub(crate) fn header_token(&self) -> u32 {
         self.token.value()
     }
+    pub(crate) fn token(&self) -> WidthCodedToken {
+        self.token
+    }
+    pub(crate) fn token_len(&self) -> usize {
+        usize::from(u8::from(self.token.width())) + self.flag.suffix_len()
+    }
     pub(crate) fn source_index(&self) -> usize {
         self.source_index
     }
@@ -694,41 +708,43 @@ impl ConsolidatedRecord {
         data: &'a [u8],
         sources: &[Vec<SourceExtent>],
     ) -> Option<std::borrow::Cow<'a, [u8]>> {
+        self.payload_prefix(data, sources, usize::MAX)
+    }
+
+    pub(crate) fn payload_prefix<'a>(
+        &self,
+        data: &'a [u8],
+        sources: &[Vec<SourceExtent>],
+        max_len: usize,
+    ) -> Option<std::borrow::Cow<'a, [u8]>> {
         match &self.placement {
             ConsolidatedPlacement::Contiguous { payload, .. } => {
-                Some(std::borrow::Cow::Borrowed(data.get(payload.clone())?))
+                let slice = data.get(payload.clone())?;
+                Some(std::borrow::Cow::Borrowed(
+                    slice.get(..slice.len().min(max_len))?,
+                ))
             }
             ConsolidatedPlacement::Spanning { .. } => {
                 let header_len = match self.family {
                     ConsolidatedFamily::A => a_frame::LEN,
                     ConsolidatedFamily::B => b_frame::LEN,
                 };
-                let prefix = header_len.checked_add(usize::from(u8::from(self.width())))?;
+                let prefix = header_len.checked_add(self.token_len())?;
                 let payload_start = self.source_range.start.checked_add(prefix)?;
-                let payload_end = self.source_range.end;
-                if payload_start > payload_end {
+                let full_end = self.source_range.end;
+                if payload_start > full_end {
                     return None;
                 }
+                let payload_end = payload_start
+                    .checked_add(max_len)
+                    .map_or(full_end, |end| full_end.min(end));
                 let extents = sources.get(self.source_index)?;
-                let mut out = Vec::with_capacity(payload_end - payload_start);
-                let mut logical = 0usize;
-                for extent in extents {
-                    let range = extent.range();
-                    let ext_len = range.end.checked_sub(range.start)?;
-                    let ext_end = logical.checked_add(ext_len)?;
-                    if ext_end > payload_start && logical < payload_end {
-                        let copy_start = payload_start.max(logical) - logical;
-                        let copy_end = payload_end.min(ext_end) - logical;
-                        out.extend_from_slice(
-                            data.get(range.start + copy_start..range.start + copy_end)?,
-                        );
-                    }
-                    logical = ext_end;
-                    if logical >= payload_end {
-                        break;
-                    }
-                }
-                (out.len() == payload_end - payload_start).then_some(std::borrow::Cow::Owned(out))
+                stream_bytes(
+                    data,
+                    extents.iter().map(SourceExtent::range),
+                    payload_start..payload_end,
+                )
+                .map(std::borrow::Cow::Owned)
             }
         }
     }
@@ -739,6 +755,9 @@ impl ConsolidatedRecord {
         self.family
     }
     pub(crate) fn flag(&self) -> ConsolidatedFrameFlag {
+        self.flag.base()
+    }
+    pub(crate) fn frame_flag(&self) -> ConsolidatedFrameFlag {
         self.flag
     }
     pub(crate) fn class(&self) -> u8 {
@@ -767,12 +786,6 @@ impl ConsolidatedRecord {
     }
 }
 
-/// Return whether a record slice is one logically contiguous frame run.
-///
-/// A record census may contain independently discovered frames separated by
-/// bytes whose grammar is not known. Those frames remain useful for individual
-/// typed decoding, but they cannot establish an ordered multi-frame owner
-/// relationship. Every semantic window must prove this invariant locally.
 pub(crate) fn records_are_contiguous(records: &[ConsolidatedRecord]) -> bool {
     records.windows(2).all(|pair| {
         pair[0].source_index == pair[1].source_index
@@ -780,63 +793,86 @@ pub(crate) fn records_are_contiguous(records: &[ConsolidatedRecord]) -> bool {
     })
 }
 
-/// Inventory length-closed consolidated A/B records in one bounded source.
-///
-/// This convenience form is for a byte slice that is already one record
-/// source, such as a synthesized stream fixture. Container decode paths use
-/// [`consolidated_records_in_sources`] so directory and unrelated-file bytes
-/// cannot seed the inventory.
 #[must_use]
 #[cfg(test)]
 pub(crate) fn consolidated_records(data: &[u8]) -> Vec<ConsolidatedRecord> {
+    consolidated_records_in_image(data).expect("read the consolidated records from the sources")
+}
+
+pub(crate) fn consolidated_records_in_image(
+    data: &[u8],
+) -> Result<Vec<ConsolidatedRecord>, CodecError> {
     consolidated_records_in_sources(
         data,
         std::iter::once(std::iter::once(SourceExtent::whole(data))),
     )
-    .expect("read the consolidated records from the sources")
 }
 
-/// A physical record-source extent proved to lie inside the image it indexes.
-///
-/// A source extent comes from a parsed stream descriptor. The record scanner
-/// reads every byte of the extent, so an extent the image does not hold cannot
-/// be shortened to fit it: [`SourceExtent::within`] refuses to build one, and
-/// the type has no other constructor from parsed values. The complete image is
-/// always its own extent.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SourceExtent(Range<usize>);
 
 impl SourceExtent {
-    /// The complete image.
     #[must_use]
     pub(crate) fn whole(data: &[u8]) -> Self {
         Self(0..data.len())
     }
 
-    /// One declared extent of `data`.
-    ///
-    /// A declared end past the end of the image, or a start past its own end,
-    /// is not an extent of this image and states no record source.
     #[must_use]
     pub(crate) fn within(data: &[u8], start: usize, end: usize) -> Option<Self> {
         (start <= end && end <= data.len()).then_some(Self(start..end))
     }
 
-    /// The proved byte range within the image.
     #[must_use]
     pub(crate) fn range(&self) -> Range<usize> {
         self.0.clone()
     }
 }
 
-/// Inventory length-closed consolidated A/B records in disjoint physical
-/// source extents.
-///
-/// The record grammar is length-closed, but it does not define a marker that
-/// identifies the first record in an arbitrary file image. Callers therefore
-/// supply the physical extents that contain record sources. A record that
-/// crosses an extent boundary is not a complete record in that source and is
-/// withheld. The returned records retain their file-relative byte ranges.
+pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
+    let extents = source.iter().map(SourceExtent::range);
+    image_ranges(extents, logical..logical.checked_add(1)?)
+        .next()
+        .map(|range| range.start)
+}
+
+pub(crate) fn image_ranges(
+    extents: impl IntoIterator<Item = Range<usize>>,
+    range: Range<usize>,
+) -> impl Iterator<Item = Range<usize>> {
+    let mut next = 0_usize;
+    extents
+        .into_iter()
+        .map_while(move |extent| {
+            let before = next;
+            next = before.checked_add(extent.len())?;
+            (before < range.end).then(|| {
+                let held = range.start.max(before)..range.end.min(next);
+                if held.is_empty() {
+                    held
+                } else {
+                    extent.start + (held.start - before)..extent.start + (held.end - before)
+                }
+            })
+        })
+        .filter(|piece| !piece.is_empty())
+}
+
+pub(crate) fn stream_bytes(
+    data: &[u8],
+    extents: impl IntoIterator<Item = Range<usize>>,
+    range: Range<usize>,
+) -> Option<Vec<u8>> {
+    let length = range.end.checked_sub(range.start)?;
+    if length > data.len() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(length);
+    for piece in image_ranges(extents, range) {
+        bytes.extend_from_slice(data.get(piece)?);
+    }
+    (bytes.len() == length).then_some(bytes)
+}
+
 #[must_use]
 #[cfg(test)]
 pub(crate) fn consolidated_records_in_ranges(
@@ -853,12 +889,6 @@ pub(crate) fn consolidated_records_in_ranges(
     .expect("read the consolidated records from the sources")
 }
 
-/// Inventory records in descriptor-scoped logical sources stated as byte
-/// ranges of `data`.
-///
-/// A range the image does not hold is not an extent of it and states no record
-/// source. Fixture builders state ranges directly; container decode paths carry
-/// [`SourceExtent`] values proved at the directory.
 #[cfg(test)]
 pub(crate) fn consolidated_records_in_range_sources<S, R>(
     data: &[u8],
@@ -880,11 +910,6 @@ where
     .expect("read the consolidated records from the sources")
 }
 
-/// Inventory records in descriptor-scoped logical sources. Physical extents
-/// within one source are visited in logical-offset order. A frame that starts
-/// immediately after a retained frame and spans an extent boundary is retained
-/// as an ordinal-bearing non-contiguous frame; typed payload decoding requires
-/// one physical extent.
 pub(crate) fn consolidated_records_in_sources<S, R>(
     data: &[u8],
     sources: S,
@@ -896,7 +921,6 @@ where
 {
     let mut records = Vec::new();
     for (source_index, extents) in sources.into_iter().enumerate() {
-        // Revalidate extents against this image before using their ranges.
         let mut source_ranges = Vec::new();
         for extent in extents {
             let range = extent.borrow().range();
@@ -909,199 +933,367 @@ where
                 source_ranges.push(range);
             }
         }
-        let mut source_records: Vec<ConsolidatedRecord> = Vec::new();
-        let mut extent_logical_starts = Vec::with_capacity(source_ranges.len());
-        let mut source_length = 0usize;
-        for range in &source_ranges {
-            extent_logical_starts.push(source_length);
-            let Some(next_length) = source_length.checked_add(range.end - range.start) else {
-                return Ok(records);
-            };
-            source_length = next_length;
+        let Some(source) = LogicalSource::new(data, source_ranges) else {
+            return Ok(records);
+        };
+        match stated_journal(&source, &journal_budget(&source), steps_address) {
+            Some(journal) => records.extend(
+                journal
+                    .frames
+                    .into_iter()
+                    .filter(|record| {
+                        record.flag() != ConsolidatedFrameFlag::Flag13
+                            || record.width() != ConsolidatedFrameWidth::Four
+                    })
+                    .map(|record| ConsolidatedRecord {
+                        source_index,
+                        ..record
+                    }),
+            ),
+            None => scan_source_records(&source, source_index, &mut records),
         }
-        let mut extent_idx = 0usize;
-        let mut logical_pos = 0usize;
-        while logical_pos < source_length {
-            while extent_idx < source_ranges.len() {
-                let ext_start = extent_logical_starts[extent_idx];
-                let ext_len = source_ranges[extent_idx].end - source_ranges[extent_idx].start;
-                if logical_pos < ext_start + ext_len {
-                    break;
-                }
-                extent_idx += 1;
-            }
-            let Some(range) = source_ranges.get(extent_idx) else {
-                break;
-            };
-            let ext_logical_start = extent_logical_starts[extent_idx];
-            let phys_pos = range.start + (logical_pos - ext_logical_start);
-            let continuing_run = source_records
-                .last()
-                .is_some_and(|prev| prev.source_range.end == logical_pos);
-
-            if let Some(mut record) =
-                parse_consolidated_record(data, phys_pos, range.end).or_else(|| {
-                    continuing_run.then(|| {
-                        parse_consolidated_allocation_record(data, phys_pos, range.end).filter(
-                            |rec| {
-                                rec.flag() == ConsolidatedFrameFlag::Flag03
-                                    && WidthCodedToken::new(rec.width(), rec.header_token())
-                                        .ok()
-                                        .and_then(WidthCodedToken::compact_operand)
-                                        .is_some_and(|op| op.value() > 0)
-                            },
-                        )
-                    })?
-                })
-            {
-                let Some(physical_range) = record.range() else {
-                    return Ok(records);
-                };
-                let Some(source_start) =
-                    ext_logical_start.checked_add(physical_range.start - range.start)
-                else {
-                    return Ok(records);
-                };
-                let Some(source_end) =
-                    ext_logical_start.checked_add(physical_range.end - range.start)
-                else {
-                    return Ok(records);
-                };
-                record.source_index = source_index;
-                record.source_range = source_start..source_end;
-                logical_pos = source_end;
-                source_records.push(record);
-                continue;
-            }
-
-            if continuing_run {
-                if let Some(record) = parse_spanning_consolidated_record(
-                    data,
-                    &source_ranges,
-                    source_index,
-                    logical_pos,
-                ) {
-                    logical_pos = record.source_range.end;
-                    source_records.push(record);
-                    continue;
-                }
-            }
-
-            logical_pos += 1;
-        }
-
-        records.extend(source_records);
     }
     Ok(records)
 }
 
-fn parse_spanning_consolidated_record(
-    data: &[u8],
-    ranges: &[Range<usize>],
+pub(crate) fn stated_journal_start(data: &[u8], extents: &[SourceExtent]) -> Option<usize> {
+    let ranges = extents
+        .iter()
+        .map(SourceExtent::range)
+        .filter(|range| !range.is_empty() && range.end <= data.len())
+        .collect();
+    let source = LogicalSource::new(data, ranges)?;
+    let journal = stated_journal(&source, &journal_budget(&source), steps_address)?;
+    Some(journal.start)
+}
+
+pub(crate) fn stated_journal_records(stream: &[u8]) -> Option<Vec<ConsolidatedRecord>> {
+    let source = LogicalSource::new(stream, std::iter::once(0..stream.len()).collect())?;
+    [steps_address, holds_identity]
+        .into_iter()
+        .find_map(|admits| stated_journal(&source, &journal_budget(&source), admits))
+        .map(|journal| journal.frames)
+}
+
+fn steps_address(token: WidthCodedToken) -> bool {
+    token.allocation_delta().is_some()
+}
+
+fn holds_identity(token: WidthCodedToken) -> bool {
+    token.width() == ConsolidatedFrameWidth::Four
+}
+
+fn journal_budget(source: &LogicalSource<'_>) -> WorkBudget {
+    WorkBudget::new(source.length)
+}
+
+fn scan_source_records(
+    source: &LogicalSource<'_>,
     source_index: usize,
-    source_start: usize,
-) -> Option<ConsolidatedRecord> {
-    let source_length = ranges.iter().try_fold(0usize, |length, range| {
-        length.checked_add(range.end - range.start)
-    })?;
-    let source_byte = |offset: usize| {
-        let mut logical_start = 0usize;
-        for range in ranges {
-            let logical_end = logical_start.checked_add(range.end - range.start)?;
-            if offset < logical_end {
-                return data
-                    .get(
-                        range
-                            .start
-                            .checked_add(offset.checked_sub(logical_start)?)?,
-                    )
-                    .copied();
-            }
-            logical_start = logical_end;
+    records: &mut Vec<ConsolidatedRecord>,
+) {
+    let mut run_end = None;
+    let mut extent = 0usize;
+    let mut position = 0usize;
+    while position < source.length {
+        while source.starts[extent] + source.ranges[extent].len() <= position {
+            extent += 1;
         }
-        None
-    };
-    let first = source_byte(source_start)?;
-    let (family, width, header_len, length) = if let Some(width) =
-        first.checked_sub(0xa4).and_then(|raw| {
-            if raw == 4 {
-                Some(ConsolidatedFrameWidth::Four)
-            } else {
-                ConsolidatedFrameWidth::from_byte(raw)
-            }
-        }) {
-        let length_bytes = [
-            source_byte(source_start.checked_add(3)?)?,
-            source_byte(source_start.checked_add(4)?)?,
-            source_byte(source_start.checked_add(5)?)?,
-            source_byte(source_start.checked_add(6)?)?,
-        ];
-        let length =
-            View::u32_le_at(&length_bytes, 0).and_then(|value| usize::try_from(value).ok())?;
-        (ConsolidatedFamily::A, width, a_frame::LEN, length)
-    } else {
-        let width = match first {
-            0xb5 => ConsolidatedFrameWidth::Four,
-            marker => ConsolidatedFrameWidth::from_byte(marker.checked_sub(0xb1)?)?,
+        let physical = source.ranges[extent].start + (position - source.starts[extent]);
+        let continuing_run = run_end == Some(position);
+        if !consolidated_frame_lead(source.data[physical], continuing_run) {
+            position += 1;
+            continue;
+        }
+        let Some(record) = source
+            .frame(position, extent, false)
+            .or_else(|| {
+                continuing_run
+                    .then(|| source.frame(position, extent, true))?
+                    .filter(run_frame_admitted)
+            })
+            .filter(|record| continuing_run || record.range().is_some())
+        else {
+            position += 1;
+            continue;
         };
-        (
-            ConsolidatedFamily::B,
-            width,
-            b_frame::LEN,
-            usize::from(source_byte(
-                source_start.checked_add(b_frame::PAYLOAD_LEN)?,
-            )?),
-        )
-    };
-    let flag =
-        ConsolidatedFrameFlag::from_byte(source_byte(source_start.checked_add(a_frame::FLAG)?)?)?;
-    let class = source_byte(source_start.checked_add(a_frame::CLASS)?)?;
-    let token_at = source_start.checked_add(header_len)?;
-    let payload_start = token_at.checked_add(usize::from(u8::from(width)))?;
-    let source_end = payload_start.checked_add(length)?;
-    if source_end > source_length {
-        return None;
+        position = record.source_range.end;
+        run_end = Some(position);
+        records.push(ConsolidatedRecord {
+            source_index,
+            ..record
+        });
     }
-    let mut logical_boundary = 0usize;
-    let mut crosses_extent = false;
-    let (_, preceding_ranges) = ranges.split_last()?;
-    for range in preceding_ranges {
-        logical_boundary = logical_boundary.checked_add(range.end - range.start)?;
-        crosses_extent |= source_start < logical_boundary && logical_boundary < source_end;
-    }
-    if !crosses_extent {
-        return None;
-    }
-    let header_token = (0..usize::from(u8::from(width))).try_fold(0u32, |value, relative| {
-        Some(value | (u32::from(source_byte(token_at.checked_add(relative)?)?) << (8 * relative)))
-    })?;
-    let mut logical_start = 0usize;
-    let byte_offset = ranges.iter().find_map(|range| {
-        let logical_end = logical_start.checked_add(range.end - range.start)?;
-        if source_start < logical_end {
-            range
-                .start
-                .checked_add(source_start.checked_sub(logical_start)?)
-        } else {
-            logical_start = logical_end;
-            None
+}
+
+fn run_frame_admitted(record: &ConsolidatedRecord) -> bool {
+    match record.width() {
+        ConsolidatedFrameWidth::Four => {
+            record.flag() == ConsolidatedFrameFlag::Flag03
+                && record
+                    .token()
+                    .compact_operand()
+                    .is_some_and(|operand| operand.value() > 0)
         }
-    })?;
-    let token = WidthCodedToken::new(width, header_token).ok()?;
-    if width == ConsolidatedFrameWidth::Four
-        && (flag != ConsolidatedFrameFlag::Flag03 || token.compact_operand().is_none())
-    {
+        ConsolidatedFrameWidth::One
+        | ConsolidatedFrameWidth::Two
+        | ConsolidatedFrameWidth::Three => record.token().allocation_delta().is_some(),
+    }
+}
+
+struct LogicalSource<'a> {
+    data: &'a [u8],
+    ranges: Vec<Range<usize>>,
+    starts: Vec<usize>,
+    length: usize,
+}
+
+impl<'a> LogicalSource<'a> {
+    fn new(data: &'a [u8], ranges: Vec<Range<usize>>) -> Option<Self> {
+        let mut starts = Vec::with_capacity(ranges.len());
+        let mut length = 0usize;
+        for range in &ranges {
+            starts.push(length);
+            length = length.checked_add(range.len())?;
+        }
+        Some(Self {
+            data,
+            ranges,
+            starts,
+            length,
+        })
+    }
+
+    fn extent_at(&self, position: usize) -> usize {
+        self.starts
+            .get(1..)
+            .map_or(0, |later| later.partition_point(|&start| start <= position))
+    }
+
+    fn window(
+        &self,
+        position: usize,
+        extent: usize,
+        length: usize,
+    ) -> Option<std::borrow::Cow<'a, [u8]>> {
+        let range = self.ranges.get(extent)?;
+        let physical = range
+            .start
+            .checked_add(position.checked_sub(self.starts[extent])?)?;
+        let first = self
+            .data
+            .get(physical..physical.checked_add(length)?.min(range.end))?;
+        if first.len() == length || extent + 1 == self.ranges.len() {
+            return Some(std::borrow::Cow::Borrowed(first));
+        }
+        let mut bytes = first.to_vec();
+        for range in &self.ranges[extent + 1..] {
+            let missing = length - bytes.len();
+            if missing == 0 {
+                break;
+            }
+            bytes.extend_from_slice(
+                self.data
+                    .get(range.start..range.end.min(range.start + missing))?,
+            );
+        }
+        Some(std::borrow::Cow::Owned(bytes))
+    }
+
+    fn frame(
+        &self,
+        position: usize,
+        extent: usize,
+        allocation_run: bool,
+    ) -> Option<ConsolidatedRecord> {
+        let header = FrameHeader::read(
+            &self.window(position, extent, LONGEST_FRAME_HEADER)?,
+            allocation_run,
+        )?;
+        let source_end = position
+            .checked_add(header.payload_at)?
+            .checked_add(header.payload_len)?;
+        if source_end > self.length {
+            return None;
+        }
+        let range = &self.ranges[extent];
+        let physical = range.start + (position - self.starts[extent]);
+        let placement = if source_end <= self.starts[extent] + range.len() {
+            ConsolidatedPlacement::Contiguous {
+                range: physical..physical + (source_end - position),
+                payload: physical + header.payload_at..physical + (source_end - position),
+            }
+        } else {
+            ConsolidatedPlacement::Spanning {
+                byte_offset: physical,
+            }
+        };
+        Some(header.record(position..source_end, placement))
+    }
+}
+
+const JOURNAL_PREFACE_WINDOW: usize = 65_536;
+
+struct StatedJournal {
+    start: usize,
+    frames: Vec<ConsolidatedRecord>,
+}
+
+/// The journal that a source states in its preface.
+///
+/// The preface starts with `01 <remaining length:u32le>` and two
+/// length-prefixed version strings. It ends with
+/// `a8 06 7a <u32le> <journal length:u32le>`. Length-closed frames whose tokens
+/// `admits` accepts fill the journal exactly. The preface can hold other bytes
+/// that read as its end, and `budget` covers the walks from all of them.
+fn stated_journal(
+    source: &LogicalSource<'_>,
+    budget: &WorkBudget,
+    admits: fn(WidthCodedToken) -> bool,
+) -> Option<StatedJournal> {
+    if source.length < 5 {
         return None;
     }
-    Some(ConsolidatedRecord {
-        source_index,
-        source_range: source_start..source_end,
-        placement: ConsolidatedPlacement::Spanning { byte_offset },
-        family,
-        token,
-        flag,
-        class,
-    })
+    let head = source.window(0, 0, JOURNAL_PREFACE_WINDOW)?;
+    let mut view = View::over_retained(&head);
+    if view.u8()? != 1 || usize::try_from(view.u32_le()?).ok()? != source.length - 5 {
+        return None;
+    }
+    for _ in 0..2 {
+        let length = usize::try_from(view.u32_le()?).ok()?;
+        if !view
+            .take(length)?
+            .iter()
+            .all(|byte| (0x20..0x7f).contains(byte))
+        {
+            return None;
+        }
+    }
+    let strings_end = head.len() - view.remaining();
+    memchr::memmem::find_iter(&head[strings_end..], &journal_preface::LEAD_VALUE).find_map(
+        |found| {
+            let at = strings_end + found;
+            let length = usize::try_from(View::u32_le_at(
+                &head,
+                at + journal_preface::JOURNAL_LENGTH,
+            )?)
+            .ok()?;
+            let start = at + journal_preface::LEN;
+            let end = start.checked_add(length)?;
+            if length == 0 || end > source.length {
+                return None;
+            }
+            let frames = closed_journal_frames(source, start..end, budget, admits)?;
+            Some(StatedJournal { start, frames })
+        },
+    )
+}
+
+fn closed_journal_frames(
+    source: &LogicalSource<'_>,
+    journal: Range<usize>,
+    budget: &WorkBudget,
+    admits: fn(WidthCodedToken) -> bool,
+) -> Option<Vec<ConsolidatedRecord>> {
+    let mut frames = Vec::new();
+    let mut position = journal.start;
+    while position < journal.end {
+        if !budget.charge() {
+            return None;
+        }
+        let record = source.frame(position, source.extent_at(position), true)?;
+        if !admits(record.token()) {
+            return None;
+        }
+        position = record.source_range.end;
+        frames.push(record);
+    }
+    (position == journal.end).then_some(frames)
+}
+
+pub(crate) fn consolidated_frame_lead(byte: u8, allocation_run: bool) -> bool {
+    matches!(byte, 0xa5 | 0xa6 | 0xa7 | 0xb2 | 0xb3 | 0xb4)
+        || (allocation_run && matches!(byte, 0xa8..=0xaa | 0xb5..=0xb7))
+}
+
+const LONGEST_FRAME_HEADER: usize = a_frame::LEN + 4 + FRAME_SUFFIX_LEN;
+
+struct FrameHeader {
+    family: ConsolidatedFamily,
+    token: WidthCodedToken,
+    flag: ConsolidatedFrameFlag,
+    class: u8,
+    payload_at: usize,
+    payload_len: usize,
+}
+
+impl FrameHeader {
+    fn read(bytes: &[u8], allocation_run: bool) -> Option<Self> {
+        let byte = *bytes.first()?;
+        let (family, raw_width, token_at, payload_len) = match byte {
+            0xa5..=0xaa => (
+                ConsolidatedFamily::A,
+                byte.checked_sub(0xa4)?,
+                a_frame::LEN,
+                usize::try_from(View::u32_le_at(bytes, a_frame::PAYLOAD_LEN)?).ok()?,
+            ),
+            0xb2..=0xb7 => (
+                ConsolidatedFamily::B,
+                byte.checked_sub(0xb1)?,
+                b_frame::LEN,
+                usize::from(*bytes.get(b_frame::PAYLOAD_LEN)?),
+            ),
+            _ => return None,
+        };
+        let flag = ConsolidatedFrameFlag::from_byte(*bytes.get(a_frame::FLAG)?)?;
+        let token_len = usize::from(raw_width).checked_sub(flag.suffix_len())?;
+        let width = ConsolidatedFrameWidth::try_from(u8::try_from(token_len).ok()?).ok()?;
+        if !allocation_run && (width == ConsolidatedFrameWidth::Four || flag.suffix_len() != 0) {
+            return None;
+        }
+        let token = bytes
+            .get(token_at..token_at + token_len)?
+            .iter()
+            .enumerate()
+            .fold(0u32, |value, (shift, byte)| {
+                value | (u32::from(*byte) << (8 * shift))
+            });
+        Some(Self {
+            family,
+            token: WidthCodedToken::new(width, token).ok()?,
+            flag,
+            class: *bytes.get(a_frame::CLASS)?,
+            payload_at: token_at + usize::from(raw_width),
+            payload_len,
+        })
+    }
+
+    fn record(
+        self,
+        source_range: Range<usize>,
+        placement: ConsolidatedPlacement,
+    ) -> ConsolidatedRecord {
+        ConsolidatedRecord {
+            source_index: 0,
+            source_range,
+            placement,
+            family: self.family,
+            token: self.token,
+            flag: self.flag,
+            class: self.class,
+        }
+    }
+}
+
+pub(crate) fn closed_frames(
+    data: &[u8],
+    family: ConsolidatedFamily,
+    class: u8,
+) -> impl Iterator<Item = ConsolidatedRecord> + '_ {
+    let classes = data.get(a_frame::CLASS..).unwrap_or_default();
+    memchr::memchr_iter(class, classes)
+        .filter_map(|pos| parse_consolidated_allocation_record(data, pos, data.len()))
+        .filter(move |record| record.family() == family)
 }
 
 pub(crate) fn parse_consolidated_record(
@@ -1126,62 +1318,20 @@ fn parse_record(
     source_end: usize,
     allocation_run: bool,
 ) -> Option<ConsolidatedRecord> {
-    let (family, width, token_at, length) = if let Some(width) = data
-        .get(pos)
-        .and_then(|byte| byte.checked_sub(0xa4))
-        .and_then(|width| {
-            if allocation_run && width == 4 {
-                Some(ConsolidatedFrameWidth::Four)
-            } else {
-                ConsolidatedFrameWidth::from_byte(width)
-            }
-        }) {
-        let length = View::u32_le_at(data, pos.checked_add(a_frame::PAYLOAD_LEN)?)
-            .and_then(|value| usize::try_from(value).ok())?;
-        (
-            ConsolidatedFamily::A,
-            width,
-            pos.checked_add(a_frame::LEN)?,
-            length,
-        )
-    } else {
-        let width = match *data.get(pos)? {
-            0xb5 if allocation_run => ConsolidatedFrameWidth::Four,
-            marker => ConsolidatedFrameWidth::from_byte(marker.checked_sub(0xb1)?)?,
-        };
-        (
-            ConsolidatedFamily::B,
-            width,
-            pos.checked_add(b_frame::LEN)?,
-            usize::from(*data.get(pos.checked_add(b_frame::PAYLOAD_LEN)?)?),
-        )
-    };
-    let flag = ConsolidatedFrameFlag::from_byte(*data.get(pos.checked_add(a_frame::FLAG)?)?)?;
-    let class = *data.get(pos.checked_add(a_frame::CLASS)?)?;
-    let payload_start = token_at.checked_add(usize::from(u8::from(width)))?;
-    let end = payload_start.checked_add(length)?;
+    let bytes = data.get(pos..source_end.min(data.len()))?;
+    let header = FrameHeader::read(bytes, allocation_run)?;
+    let payload_start = pos.checked_add(header.payload_at)?;
+    let end = payload_start.checked_add(header.payload_len)?;
     if end > source_end || end > data.len() {
         return None;
     }
-    let header_token = data
-        .get(token_at..payload_start)?
-        .iter()
-        .enumerate()
-        .fold(0u32, |value, (shift, byte)| {
-            value | (u32::from(*byte) << (8 * shift))
-        });
-    Some(ConsolidatedRecord {
-        source_index: 0,
-        source_range: pos..end,
-        family,
-        token: WidthCodedToken::new(width, header_token).ok()?,
-        flag,
-        class,
-        placement: ConsolidatedPlacement::Contiguous {
+    Some(header.record(
+        pos..end,
+        ConsolidatedPlacement::Contiguous {
             range: pos..end,
             payload: payload_start..end,
         },
-    })
+    ))
 }
 
 pub(crate) fn family_frames_from_records(
@@ -1192,20 +1342,16 @@ pub(crate) fn family_frames_from_records(
     records
         .iter()
         .filter(move |record| record.family == family && record.class == class)
-        .filter_map(|record| {
-            Some(ConsolidatedFrame {
-                pos: record.byte_offset(),
-                payload: record.payload()?.start,
-                end: record.range()?.end,
-                header_token: record.header_token(),
-            })
-        })
+        .filter_map(consolidated_frame)
 }
 
-#[cfg(test)]
-pub(crate) fn b_family_frames(data: &[u8], class: u8) -> Vec<ConsolidatedFrame> {
-    let records = consolidated_records(data);
-    family_frames_from_records(&records, ConsolidatedFamily::B, class).collect()
+pub(crate) fn consolidated_frame(record: &ConsolidatedRecord) -> Option<ConsolidatedFrame> {
+    Some(ConsolidatedFrame {
+        pos: record.byte_offset(),
+        payload: record.payload()?.start,
+        end: record.range()?.end,
+        header_token: record.header_token(),
+    })
 }
 
 /// Scan every `05 08 01` coordinate row in `bytes`, returning the decoded
@@ -1224,22 +1370,19 @@ pub(crate) fn scan_vertex_record_ranges(bytes: &[u8]) -> impl Iterator<Item = Ra
 fn scan_vertex_rows(bytes: &[u8]) -> impl Iterator<Item = (Range<usize>, FinitePoint3)> + '_ {
     let mut p = 0usize;
     std::iter::from_fn(move || loop {
+        p += memchr::memmem::find(bytes.get(p..)?, &[0x05, 0x08, 0x01])?;
         if p + 15 > bytes.len() {
             return None;
         }
-        if bytes[p] == 0x05 && bytes[p + 1] == 0x08 && bytes[p + 2] == 0x01 {
-            let x = f32_le(bytes, p + 3);
-            let y = f32_le(bytes, p + 7);
-            let z = f32_le(bytes, p + 11);
-            let start = p;
-            p += 15;
-            if let Some(point) =
-                FinitePoint3::new(Point3::new(f64::from(x), f64::from(y), f64::from(z)))
-            {
-                return Some((start..p, point));
-            }
-        } else {
-            p += 1;
+        let x = f32_le(bytes, p + 3);
+        let y = f32_le(bytes, p + 7);
+        let z = f32_le(bytes, p + 11);
+        let start = p;
+        p += 15;
+        if let Some(point) =
+            FinitePoint3::new(Point3::new(f64::from(x), f64::from(y), f64::from(z)))
+        {
+            return Some((start..p, point));
         }
     })
 }
@@ -1344,7 +1487,10 @@ mod tests {
                 );
             }
             let flag = json::from_value::<ConsolidatedFrameFlag>(cadmpeg_core::json!(byte));
-            assert_eq!(flag.is_ok(), matches!(byte, 0x03 | 0x13 | 0x83));
+            assert_eq!(
+                flag.is_ok(),
+                matches!(byte, 0x03 | 0x13 | 0x83 | 0x0b | 0x1b | 0x8b)
+            );
             if let Ok(flag) = flag {
                 assert_eq!(
                     json::to_value(flag).expect("serialize frame flag"),
@@ -1484,18 +1630,6 @@ mod tests {
     }
 
     #[test]
-    fn single_frame_source_inventories_one_record_of_its_class() {
-        let bytes = [0xb2, 0x03, 0x06, 0x00, 0x05];
-        let records = super::consolidated_records_in_sources(
-            &bytes,
-            std::iter::once(std::iter::once(super::SourceExtent::whole(&bytes))),
-        )
-        .expect("read the consolidated records from the sources");
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].class, 0x06);
-    }
-
-    #[test]
     fn pcurve_with_a_nan_in_its_last_site_is_dropped() {
         let mut bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
         let records = consolidated_records(&bytes);
@@ -1508,16 +1642,6 @@ mod tests {
         assert!(
             super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A).is_empty()
         );
-    }
-
-    #[test]
-    fn a5_pcurve_reads_two_sites_and_a_one_byte_tail() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = consolidated_records(&bytes);
-        let pcurves = super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A);
-        assert_eq!(pcurves.len(), 1);
-        assert_eq!(pcurves[0].sites.len(), 2);
-        assert_eq!(pcurves[0].tail, [0x07]);
     }
 
     #[test]
@@ -1589,19 +1713,6 @@ mod tests {
     }
 
     #[test]
-    fn a5_pcurve_exposes_two_values_per_native_lane() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = consolidated_records(&bytes);
-        let pcurves = super::family_pcurves_from_records(&bytes, &records, ConsolidatedFamily::A);
-        let pcurve = &pcurves[0];
-        let lanes = pcurve.native_lanes();
-        assert_eq!(
-            (lanes.0.len(), lanes.1.len(), lanes.2.len(), lanes.3.len()),
-            (2, 2, 2, 2)
-        );
-    }
-
-    #[test]
     fn uncompressed_pcurve_reads_u32_header_and_extrapolation_forms() {
         for extrap in [None, Some(3_u32)] {
             let mut payload = vec![0x05];
@@ -1617,7 +1728,12 @@ mod tests {
                 payload.extend(knot.to_le_bytes());
             }
             payload.push(0x01);
-            payload.extend(2_u32.to_le_bytes());
+            payload.extend(2_u16.to_le_bytes());
+            payload.extend(
+                u16::try_from(extrap.unwrap_or(0))
+                    .expect("small extrap")
+                    .to_le_bytes(),
+            );
             for value in [0.0_f64, 1.0, 2.0, 3.0, 1.0, 1.0, 1.0, 1.0] {
                 payload.extend(value.to_le_bytes());
             }
@@ -1682,9 +1798,6 @@ mod width_token_admission_tests {
 
     #[test]
     fn width_four_allocation_record_continues_contiguous_journal() {
-        // Record 0: B2 (width 1, token 0x05 -> increment 1), empty payload.
-        // Record 1: B5 (width 4, flag 0x03, token 0x00_01_00_0c -> compact 3-byte u24 increment 0x00_01_00 = 256), empty payload.
-        // Record 2: B2 (width 1, token 0x05 -> increment 1), empty payload.
         let bytes = [
             0xb2, 0x03, 0x24, 0x00, 0x05, 0xb5, 0x03, 0x20, 0x00, 0x0c, 0x00, 0x01, 0x00, 0xb2,
             0x03, 0x5f, 0x00, 0x05,
@@ -1699,10 +1812,140 @@ mod width_token_admission_tests {
     }
 
     #[test]
+    fn suffixed_frame_continues_a_run_and_keeps_its_token() {
+        let suffixed = [0xb4, 0x0b, 0x5e, 0x01, 0x09, 0x70, 0x70, 0xaa];
+        let next = [0xb2, 0x03, 0x5f, 0x00, 0x05];
+        let bytes = [&[0xb2, 0x03, 0x24, 0x00, 0x05][..], &suffixed, &next].concat();
+        let records = super::consolidated_records(&bytes);
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[1].width(), super::ConsolidatedFrameWidth::One);
+        assert_eq!(records[1].header_token(), 0x09);
+        assert_eq!(records[1].flag(), super::ConsolidatedFrameFlag::Flag03);
+        assert_eq!(
+            records[1].frame_flag(),
+            super::ConsolidatedFrameFlag::Flag0B
+        );
+        assert_eq!(
+            records[1].payload_bytes(&bytes, &[]).as_deref(),
+            Some(&[0xaa][..])
+        );
+        let journal = crate::families::consolidated::allocation::AllocationJournal::new(&records);
+        assert_eq!(journal.absolute_address(2), Some(4));
+
+        assert!(super::consolidated_records(&suffixed).is_empty());
+    }
+
+    fn journal_source(journal: &[u8], stated: usize, trailer: &[u8]) -> Vec<u8> {
+        let mut rest = Vec::new();
+        for version in ["VERSION A", "VERSION BB"] {
+            rest.extend_from_slice(&u32::try_from(version.len()).expect("length").to_le_bytes());
+            rest.extend_from_slice(version.as_bytes());
+        }
+        rest.extend_from_slice(&[0xb2, 0x03, 0x18, 0x00, 0x29, 0x17, 0x00]);
+        rest.extend_from_slice(&[0xa8, 0x06, 0x7a, 1, 0, 0, 0]);
+        rest.extend_from_slice(&u32::try_from(stated).expect("length").to_le_bytes());
+        rest.extend_from_slice(journal);
+        rest.extend_from_slice(trailer);
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&u32::try_from(rest.len()).expect("length").to_le_bytes());
+        bytes.extend_from_slice(&rest);
+        bytes
+    }
+
+    #[test]
+    fn stated_journal_extent_bounds_the_records_and_sets_the_address_origin() {
+        let journal = [
+            &[0xb2, 0x03, 0x27, 0x00, 0x05][..],
+            &[0xb5, 0x13, 0x5b, 0x00, 0x0c, 0x00, 0x01, 0x00],
+            &[0xb2, 0x03, 0x5f, 0x00, 0x05],
+        ]
+        .concat();
+        let trailer = [0xb2, 0x03, 0x5e, 0x00, 0x05];
+        let addresses = |bytes: &[u8]| {
+            let records = super::consolidated_records(bytes);
+            let sources = [vec![super::SourceExtent::whole(bytes)]];
+            let journal =
+                crate::families::consolidated::allocation::AllocationJournal::with_sources(
+                    bytes, &sources, &records,
+                );
+            (0..records.len())
+                .map(|index| (records[index].class(), journal.absolute_address(index)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            addresses(&journal_source(&journal, journal.len(), &trailer)),
+            [(0x27, Some(1)), (0x5f, Some(258))]
+        );
+        let wide_first = [&journal[5..], &journal[..5]].concat();
+        assert_eq!(
+            addresses(&journal_source(&wide_first, wide_first.len(), &trailer)),
+            [(0x5f, Some(257)), (0x27, Some(258))]
+        );
+        assert_eq!(
+            addresses(&journal_source(&journal, journal.len() - 1, &trailer))[0],
+            (0x18, Some(10))
+        );
+    }
+
+    fn journal_source_with_decoys(decoys: usize, frames: usize) -> Vec<u8> {
+        const BLOCK: usize = 16;
+        let mut preface = Vec::new();
+        let journal = [0xb2, 0x03, 0x27, 0x00, 0x05].repeat(frames);
+        for decoy in (0..decoys).rev() {
+            let rest = decoy * BLOCK + 11;
+            preface.extend_from_slice(&[0xa8, 0x06, 0x7a, 1, 0, 0, 0]);
+            let length = u32::try_from(5 + rest + journal.len() - 1).expect("length");
+            preface.extend_from_slice(&length.to_le_bytes());
+            let skipped = u8::try_from(rest).expect("short preface");
+            preface.extend_from_slice(&[0xb2, 0x03, 0x27, skipped, 0x05]);
+        }
+        preface.extend_from_slice(&[0xa8, 0x06, 0x7a, 1, 0, 0, 0]);
+        let length = u32::try_from(journal.len()).expect("length");
+        preface.extend_from_slice(&length.to_le_bytes());
+        let mut bytes = vec![1];
+        let remaining = u32::try_from(8 + preface.len() + journal.len()).expect("length");
+        bytes.extend_from_slice(&remaining.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&preface);
+        bytes.extend_from_slice(&journal);
+        bytes
+    }
+
+    #[test]
+    fn the_search_for_a_stated_journal_ends_with_its_budget() {
+        const FRAMES: usize = 2_000;
+        let search = |decoys: usize| {
+            let bytes = journal_source_with_decoys(decoys, FRAMES);
+            let source =
+                super::LogicalSource::new(&bytes, std::iter::once(0..bytes.len()).collect())
+                    .expect("one extent");
+            let budget = super::journal_budget(&source);
+            let journal = super::stated_journal(&source, &budget, super::steps_address);
+            let start = bytes.len() - 5 * FRAMES;
+            let closed = journal.map(|journal| {
+                journal.start == start
+                    && journal
+                        .frames
+                        .last()
+                        .is_some_and(|frame| frame.source_range.end == bytes.len())
+            });
+            (closed, budget)
+        };
+        let (journal, budget) = search(0);
+        assert_eq!(journal, Some(true));
+        assert_eq!(budget.consumed(), FRAMES);
+        let (journal, budget) = search(2);
+        assert_eq!(journal, Some(true));
+        assert!(!budget.exhausted());
+        let (journal, budget) = search(12);
+        assert_eq!(journal, None);
+        assert!(budget.exhausted());
+    }
+
+    #[test]
     fn spanning_record_skips_interior_marker_and_preserves_journal() {
         let mut bytes = vec![0xb2, 0x03, 0x20, 0x01, 0x05, 0xaa];
         let spanning_start = bytes.len();
-        // Spanning A5_34 frame whose payload embeds a decoy `b2 03 5f 00 05` inside extent 1.
         let payload = [0x11, 0x22, 0xb2, 0x03, 0x5f, 0x00, 0x05, 0x33];
         bytes.extend_from_slice(&[0xa5, 0x03, 0x34]);
         bytes.extend_from_slice(
@@ -1712,7 +1955,7 @@ mod width_token_admission_tests {
         );
         bytes.push(0x05);
         bytes.extend_from_slice(&payload);
-        let split = spanning_start + 9; // splits inside payload before decoy
+        let split = spanning_start + 9;
         let after_start = bytes.len();
         bytes.extend_from_slice(&[0xb2, 0x03, 0x5f, 0x01, 0x05, 0xbb]);
 

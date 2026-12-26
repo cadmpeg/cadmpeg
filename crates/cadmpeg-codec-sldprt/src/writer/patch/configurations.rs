@@ -20,11 +20,9 @@ use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
-use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::scalars::FeatureObjects;
 use crate::writer::patch_active_configuration_xml;
 
-/// The value of `parameter` that `own` states: the cache, else the value of
-/// a literal.
 fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Option<ParameterValue> {
     own.value.clone().or_else(|| match &own.expression {
         Some(Expression::Neutral(Neutral(node))) => {
@@ -35,8 +33,6 @@ fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Optio
     })
 }
 
-/// The value of `parameter` in `configuration`, where no other parameter
-/// decides it.
 fn value_in(
     parameter: &DesignParameter,
     configuration: &DesignConfiguration,
@@ -49,7 +45,6 @@ fn value_in(
 }
 
 impl Patcher<'_> {
-    /// The names, parameter values and active configurations that differ.
     pub(super) fn configurations(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (&self.read.design, &self.stored.design);
         let configurations = read
@@ -88,7 +83,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::ConfigurationName(before.id.clone()),
-                    format!("design.configurations[{}].name", before.id),
+                    ("configurations", before.id.as_str(), ".name"),
                     written,
                 )?;
             }
@@ -119,15 +114,17 @@ impl Patcher<'_> {
             };
             self.settle(
                 Edit::ActiveConfiguration(before.definition.clone()),
-                format!("design.scopes[{}].active_configuration", before.definition),
+                (
+                    "scopes",
+                    before.definition.as_str(),
+                    ".active_configuration",
+                ),
                 written,
             )?;
         }
         Ok(())
     }
 
-    /// The parameter values that differ in the configuration at `at`: those
-    /// it states, and those of the base that an edit changes.
     fn configuration_values(
         &mut self,
         at: usize,
@@ -183,9 +180,10 @@ impl Patcher<'_> {
             }
             self.settle(
                 Edit::ConfigurationValue(before.id.clone(), stored.id.clone()),
-                format!(
-                    "design.configurations[{}].overrides.parameters.{}",
-                    before.id, stored.id
+                (
+                    "configurations",
+                    before.id.as_str(),
+                    &format!(".overrides.parameters.{}", stored.id),
                 ),
                 written,
             )?;
@@ -224,8 +222,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Whether each document XML of the source takes `name` for its active
-    /// configuration.
     fn document_names_active(&self, name: &str) -> Result<(), Unwritable> {
         for section in self.image.scan.sections() {
             patch_active_configuration_xml(self.ctx, section.payload(), name)??;
@@ -233,8 +229,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `value` to the scalar that states `parameter` in the lane of
-    /// `configuration`.
     fn write_configuration_value(
         native: &mut crate::native::SldprtNative,
         place: Option<(usize, usize)>,
@@ -249,7 +243,6 @@ impl Patcher<'_> {
         Ok(write_scalar(native, lane, scalar, number)?)
     }
 
-    /// Index unambiguous scalars by parameter for one configuration lane.
     fn configuration_scalars(&self, lane_index: usize) -> HashMap<ParameterId, (usize, usize)> {
         let read = &self.source;
         let lane = &self.native.feature_input_lanes[lane_index];
@@ -258,23 +251,15 @@ impl Patcher<'_> {
             .iter()
             .map(|name| (name.id.as_str(), name.value.as_str()))
             .collect::<HashMap<_, _>>();
-        let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = self
-            .native
-            .feature_histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter_map(|feature| object_names.of(feature).map(|name| (name.offset, feature)))
-            .collect::<Vec<_>>();
-        starts.sort_by_key(|(offset, _)| *offset);
+        let objects = FeatureObjects::new(&self.native.feature_histories, lane);
+        let starts = objects.in_order();
         let mut candidates = HashMap::new();
         for (at, scalar) in lane.scalars.iter().enumerate() {
-            let next = starts.partition_point(|(offset, _)| *offset < scalar.offset);
-            if next == 0
-                || starts
-                    .get(next)
-                    .is_some_and(|(offset, _)| *offset == scalar.offset)
-            {
+            let Ok(offset) = usize::try_from(scalar.offset) else {
+                continue;
+            };
+            let next = objects.before(offset).len();
+            if next == 0 || starts.get(next).is_some_and(|(start, _)| *start == offset) {
                 continue;
             }
             let Some(&name) = names.get(scalar.name.as_str()) else {
@@ -321,7 +306,6 @@ impl Patcher<'_> {
             .collect()
     }
 
-    /// Makes `active` the active configuration of the scope at `at`.
     fn write_active_configuration(
         &mut self,
         at: usize,

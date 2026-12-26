@@ -10,20 +10,17 @@ use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection,
 };
-use super::PropertyRecord;
+use super::{DesignReferenceGraph, PropertyRecord};
 
-/// How far one side of the revolution travels.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadAngular {
     Angle(PositiveAngle),
     ThroughAll,
     ToFirst,
     ToLast,
-    /// The `UpToFace` selection.
     ToFace(ReadSelection),
 }
 
-/// The extent the angle properties state.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadRevolveExtent {
     OneSided(ReadAngular),
@@ -34,11 +31,9 @@ pub(super) enum ReadRevolveExtent {
     Symmetric(ReadAngular),
 }
 
-/// Slack on a full turn, for angles a degree conversion rounds.
 const FULL_TURN_TOLERANCE: f64 = 1.0e-12;
 
 impl ReadRevolveExtent {
-    /// Whether the angles of the extent together are at most a full turn.
     fn within_turn(&self) -> bool {
         let angle = |angular: &ReadAngular| match angular {
             ReadAngular::Angle(angle) => angle.get(),
@@ -55,26 +50,20 @@ impl ReadRevolveExtent {
     }
 }
 
-/// Which body is the first fuse operand, where `FuseOrder` is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadFuseOrder {
     BaseFirst,
     FeatureFirst,
 }
 
-/// One revolution or groove.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadRevolve {
-    /// `None` when the profile link names nothing.
     pub(super) profile: Option<ReadProfile>,
     pub(super) origin: FinitePoint3,
-    /// The axis direction after `Reversed`, where that property is stored.
     pub(super) direction: UnitVector3,
-    /// The axis-link selection, where one link names it.
     pub(super) reference: Option<ReadSelection>,
     pub(super) extent: ReadRevolveExtent,
     pub(super) solid: bool,
-    /// Face-maker class, where a part revolution states one.
     pub(super) face_maker: Option<String>,
     pub(super) fuse_order: Option<ReadFuseOrder>,
     pub(super) allow_multi: ReadMultiFace,
@@ -87,6 +76,7 @@ pub(super) fn read(
     owner: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
+    references: DesignReferenceGraph<'_>,
 ) -> Result<Option<ReadRevolve>, CodecError> {
     let stored_class = if kind == "Part::Revolution" {
         match super::property(properties, "FaceMakerClass") {
@@ -165,9 +155,10 @@ pub(super) fn read(
     if !extent.within_turn() {
         return Ok(None);
     }
-    if kind.starts_with("PartDesign::")
-        && required!(super::bool_selector(ctx, properties, "Reversed", false)?)
-    {
+    let stored = (origin.get(), direction);
+    let reversed = kind.starts_with("PartDesign::")
+        && required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+    if reversed {
         direction = direction.reversed();
     }
     let axis_link = super::property(properties, "AxisLink");
@@ -183,7 +174,11 @@ pub(super) fn read(
                 if super::singular_reference_link(property).is_none() {
                     return Ok(None);
                 }
-                Some(links.selection(property))
+                let mut pick = super::axis_line::stored_pick(ctx, property, references, stored)?;
+                if reversed {
+                    pick.reverse();
+                }
+                Some(super::axis_line::picked(links.selection(property), pick))
             } else {
                 None
             }

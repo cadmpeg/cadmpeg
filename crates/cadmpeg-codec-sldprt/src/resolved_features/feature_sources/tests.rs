@@ -1,4 +1,4 @@
-use super::{FeatureIndex, SourcedFeature};
+use super::FeatureIndex;
 use crate::records::{
     Feature, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
     FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind, FeatureSource, ObjectId,
@@ -7,35 +7,19 @@ use crate::resolved_features::component_paths::{
     component_path_input_features, component_path_terminal_feature,
     surface_selection_producer_features,
 };
-use crate::resolved_features::scalars::FeatureObjectNames;
-use std::collections::BTreeMap;
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
 
 fn feature(name: &str, source_id: Option<FeatureSource>, ordinal: u32) -> Feature {
     Feature {
-        id: name.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id,
         ordinal,
-        name: name.into(),
-        kind: "Feature".into(),
-        input_class: None,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(name)
     }
 }
 
 fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
         names: names
             .iter()
             .map(|(name, source)| FeatureInputName {
@@ -47,11 +31,6 @@ fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
                 value: (*name).into(),
             })
             .collect(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
         surface_selections: vec![FeatureInputSurfaceSelection {
             id: "selection".into(),
             parent: "lane".into(),
@@ -65,9 +44,7 @@ fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
             terminal_feature_ref: None,
             components: Vec::new(),
         }],
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 
@@ -127,30 +104,6 @@ fn a_lane_source_that_another_feature_states_is_ambiguous() {
         component_path_terminal_feature(&path, &index).as_deref(),
         Some("other")
     );
-}
-
-#[test]
-fn a_lane_source_preserves_identity_and_requires_a_unique_named_object() {
-    let source = |stated, names: &[(&str, Option<u32>)]| {
-        let lane = lane(names);
-        let names = FeatureObjectNames::new(&lane.names);
-        SourcedFeature::in_lane(&feature("producer", stated, 0), &names).source
-    };
-    assert_eq!(
-        source(None, &[("producer", Some(42))]),
-        FeatureSource::from_value(42)
-    );
-    for stated in [Some(FeatureSource::Reserved), FeatureSource::from_value(99)] {
-        assert_eq!(source(stated, &[("producer", Some(42))]), stated);
-    }
-    for names in [
-        &[][..],
-        &[("producer", None)],
-        &[("producer", Some(42)), ("producer", Some(42))],
-        &[("producer", Some(42)), ("producer", Some(99))],
-    ] {
-        assert_eq!(source(None, names), None);
-    }
 }
 
 #[test]

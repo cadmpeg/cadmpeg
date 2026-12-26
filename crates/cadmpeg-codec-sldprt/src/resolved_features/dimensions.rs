@@ -1,14 +1,13 @@
 //! Dimensioned sketch geometry and radial circle records.
 
 use super::grid::GridCoordinate;
+use cadmpeg_core::decode::unique_index;
 
-use super::endpoints::{
-    compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc_angles,
-};
+use super::endpoints::{compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc};
 use super::grid::quantize;
 use super::markers::{
     current_geometry_locus_arc_handle_point, inline_arc_coordinates, marker_native_code,
-    sketch_marker_prefix_at,
+    sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::relation_geometry::{
     declared_entity_handle_circular_marker, declared_entity_handle_has_resolved_pair,
@@ -23,7 +22,7 @@ use super::transforms::{
     marker_transforms_with_frame_fallback,
 };
 use super::typed_relations::marker_curve_endpoint_markers;
-use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE};
+use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD};
 use crate::design_read::nodes::Node;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
@@ -37,7 +36,7 @@ use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::Length;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
@@ -63,7 +62,6 @@ struct DimensionedRelationCarrier<'a> {
     marker: &'a SketchInputEntity,
     geometry: DimensionedCarrierGeometry,
     construction: Option<bool>,
-    /// Whether a radial record or an explicit center gave [`Self::construction`].
     construction_read: bool,
 }
 
@@ -104,10 +102,6 @@ fn native_dimensioned_circle_construction_state(
     )
 }
 
-/// Resolve the construction state carried by a native radial-circle record
-/// for one dimension center.  The radial record's role is authoritative; a
-/// center/radius match alone is not enough because an ordinary circle and a
-/// construction circle can share the same solved center and radius.
 fn indexed_construction_state(
     lanes: &[FeatureInputLane],
     records: &[LaneRecords],
@@ -149,8 +143,6 @@ fn radial_construction_center(
         .map(cadmpeg_ir::units::FiniteVector::get)
 }
 
-/// Fold the construction states of one lane's radial records whose witness
-/// lies at `radius` from the center; `None` when two states disagree.
 fn fold_radial_construction_state<'a>(
     state: &mut Option<bool>,
     [cu, cv]: [f64; 2],
@@ -312,8 +304,6 @@ fn dimensioned_arc_native_geometry(
             _ => return None,
         }
     } else {
-        // The endpoint search does not establish a bounded arc. Keep the
-        // existing exact radial-witness fallback.
         if unique_native_radial_witness(lane, marker, expected_radius) {
             let center = marker
                 .coordinates_m
@@ -349,13 +339,6 @@ fn dimensioned_arc_native_geometry(
     }))
 }
 
-/// Resolve the duplicate-link arc carrier used by a declared entity handle.
-///
-/// The coordinate-less handle is a reference identity, not a second curve.
-/// Exactly two identical links to one earlier arc marker select that marker;
-/// the link local identifier and feature scope must agree.  The arc still
-/// needs the normal endpoint or radial-witness validation, so a duplicate
-/// link cannot turn an arbitrary relation handle into a circular carrier.
 fn unique_linked_declared_entity_handle_arc_carrier<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -587,8 +570,6 @@ fn indexed_relation_carrier<'a>(
                 return None;
             }
         } else {
-            // A declared handle blocks point-based guessing. An explicit native
-            // line-or-circle or arc marker remains a direct geometry carrier.
             return None;
         }
     } else {
@@ -682,7 +663,6 @@ fn indexed_relation_carrier<'a>(
     })
 }
 
-/// A dimensioned arc's sketch geometry beside the radius it was built from.
 struct DimensionedArcGeometry {
     geometry: SketchGeometry,
     radius: f64,
@@ -707,33 +687,11 @@ fn transformed_dimensioned_arc(
             ))
         };
         let center = transform_point(arc.center)?;
-        let mut start = transform_point(arc.start)?;
-        let mut end = transform_point(arc.end)?;
+        let start = transform_point(arc.start)?;
+        let end = transform_point(arc.end)?;
         let radius = (start.u - center.u).hypot(start.v - center.v);
-        let end_radius = (end.u - center.u).hypot(end.v - center.v);
-        let start_angle = (start.v - center.v).atan2(start.u - center.u);
-        let end_angle = (end.v - center.v).atan2(end.u - center.u);
-        let (start_angle, end_angle, reversed) = minor_arc_angles(start_angle, end_angle);
-        if reversed {
-            std::mem::swap(&mut start, &mut end);
-        }
-        let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
-        (radius.is_finite()
-            && radius > quantum
-            && same_dimension_length(radius, end_radius)
-            && sweep > SKETCH_ANGLE_TOLERANCE
-            && sweep <= std::f64::consts::PI + SKETCH_ANGLE_TOLERANCE)
-            .then_some((
-                SketchGeometry::try_from(SketchGeometryDefinition::Arc {
-                    center,
-                    radius: Length::new(radius)?,
-                    start_angle: Angle::new(start_angle)?,
-                    end_angle: Angle::new(end_angle)?,
-                })
-                .ok()?,
-                radius,
-                reversed,
-            ))
+        let (geometry, reversed) = minor_arc(start, end, center, quantum, same_dimension_length)?;
+        Some((geometry, radius, reversed))
     })();
     let (geometry, radius, reversed) = geometry?;
     let mut endpoint_refs = Vec::new();
@@ -751,7 +709,6 @@ fn transformed_dimensioned_arc(
     })
 }
 
-/// Materialize dimensioned circular sketch geometry omitted by a selected-profile stream.
 pub(crate) fn project_dimensioned_sketch_geometry(
     entities: &mut Vec<SketchEntity>,
     sketches: &[crate::design_read::sketches::Sketch],
@@ -807,21 +764,9 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             let Some(parameter) = relation_parameter(relation) else {
                 continue;
             };
-            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-                parameter.value.as_ref()
-            else {
+            let Some(radius) = parameter.radius() else {
                 continue;
             };
-            let radius = match parameter.display {
-                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
-                    value.get() * 0.5
-                }
-                None => continue,
-            };
-            if !(radius.is_finite() && radius > 0.0) {
-                continue;
-            }
             let Some(carrier) = indexed_relation_carrier(
                 lanes,
                 &records,
@@ -864,10 +809,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         transforms.insert(*feature, transform);
     }
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for relation in &lane.relation_instances {
             if relation.family != FeatureInputRelationFamily::CircleDiameter {
                 continue;
@@ -882,21 +824,11 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let parameter = relation_parameter(relation);
-            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-                parameter.and_then(|parameter| parameter.value.as_ref())
+            let Some(radius) =
+                parameter.and_then(crate::design_read::parameters::Parameter::radius)
             else {
                 continue;
             };
-            let radius = match parameter.and_then(|parameter| parameter.display) {
-                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
-                    value.get() * 0.5
-                }
-                None => continue,
-            };
-            if !(radius.is_finite() && radius > 0.0) {
-                continue;
-            }
             let carrier = indexed_relation_carrier(
                 lanes,
                 &records,
@@ -1009,14 +941,6 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     Ok(())
 }
 
-/// Materialize a circle dimension when its point operand already has one
-/// neutral point witness in the owning sketch.
-///
-/// Some selected profile streams omit the circle carrier but retain the
-/// dimension's point marker. The point marker is a center witness for this
-/// relation family, not sufficient geometry by itself. Use it only after the
-/// relation-point projector has established one same-sketch neutral point;
-/// ambiguous or missing witnesses remain native.
 pub(crate) fn project_relation_point_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
     nodes: &[Node],
@@ -1046,10 +970,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
     }
 
     for lane in lanes {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         for relation in &lane.relation_instances {
             if relation.family != FeatureInputRelationFamily::CircleDiameter {
                 continue;
@@ -1066,7 +987,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             let Some(parameter) = parameters_by_id.get(parameter_id) else {
                 continue;
             };
-            let Some(radius) = radial_dimension_radius(parameter) else {
+            let Some(radius) = parameter.radius() else {
                 continue;
             };
             let marker_id = if let Some(reference) = operand.entity_ref.as_deref() {
@@ -1221,15 +1142,9 @@ fn compact_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
         && payload.get(offset + 60..offset + 64) == Some(&0u32.to_le_bytes())
         && payload.get(offset + 72..offset + 76) == Some(&1i32.to_le_bytes())
         && payload.get(offset + 76..offset + 78) == Some(&8u16.to_le_bytes())
-        && payload.get(offset + 78..offset + 94)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
-        && offset
-            .checked_add(104)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 104);
     if !(ordinary || construction)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
@@ -1250,7 +1165,6 @@ pub(super) fn compact_legacy_radial_circle_index(payload: &[u8], offset: usize) 
 }
 
 fn radial_circle_records(payload: &[u8]) -> Vec<(usize, usize, bool)> {
-    // Three five-byte prefix comparisons precede every fixed-layout probe.
     let mut records = Vec::new();
     let Some(scan_len) = payload.len().checked_sub(LEGACY_SKETCH_MARKER.len() - 1) else {
         return records;
@@ -1287,11 +1201,7 @@ fn extended_terminal_repeated_radial_circle_index(payload: &[u8], offset: usize)
         || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 72..offset + 76) != Some(&(-1i32).to_le_bytes())
-        || payload.get(offset + 78..offset + 94)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 94..offset + 104) != Some(&[0; 10])
         || sketch_marker_prefix_at(payload, offset.checked_add(104)?)
     {
@@ -1356,27 +1266,6 @@ pub(super) fn extended_radial_circle_index(payload: &[u8], offset: usize) -> Opt
     supported.then_some(usize::from(index))
 }
 
-fn radial_dimension_radius(parameter: &crate::design_read::parameters::Parameter) -> Option<f64> {
-    let crate::design_read::parameters::ParameterValue::Length(value) = parameter.value.as_ref()?
-    else {
-        return None;
-    };
-    let radius = match parameter.display {
-        Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-        Some(crate::design_read::parameters::DimensionDisplay::Diameter) => value.get() * 0.5,
-        None => return None,
-    };
-    (radius.is_finite() && radius > 0.0).then_some(radius)
-}
-
-/// Remove a native circular marker after its exact circle-dimension relation
-/// has materialized the same geometry.
-///
-/// A direct circular operand is an identity carrier for the dimensioned circle,
-/// not an additional sketch entity. Remove only a native entity that carries
-/// that marker and only when the relation projector left a typed circle linked
-/// to the relation. This keeps unresolved, indirect, and non-circular markers
-/// native.
 fn reconcile_direct_circle_dimension_carriers(
     entities: &mut Vec<SketchEntity>,
     sketch: Option<&mut Sketch>,
@@ -1395,7 +1284,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         };
         let markers_by_id = markers_by_id.get_or_insert_with(|| {
-            unique_by_key(
+            unique_index(
                 inputs
                     .markers(feature)
                     .iter()
@@ -1410,7 +1299,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         }
         let typed_circles = typed_circles.get_or_insert_with(|| {
-            unique_by_key(entities.iter().filter_map(|entity| {
+            unique_index(entities.iter().filter_map(|entity| {
                 let carrier = (
                     entity.native_ref.as_deref()?,
                     entity.geometry_ref.as_deref()?,
@@ -1497,20 +1386,6 @@ fn reconcile_direct_circle_dimension_carriers(
     entities.retain(|entity| !removed.contains_key(entity.id()));
 }
 
-/// Map each key to its only item, or to `None` when the key repeats.
-fn unique_by_key<K: Eq + std::hash::Hash, T>(
-    items: impl Iterator<Item = (K, T)>,
-) -> HashMap<K, Option<T>> {
-    let mut unique = HashMap::new();
-    for (key, item) in items {
-        unique
-            .entry(key)
-            .and_modify(|only| *only = None)
-            .or_insert(Some(item));
-    }
-    unique
-}
-
 fn marker_circle_carrier_reference(lane_key: &str, offset: usize) -> String {
     format!("sldprt:feature-input:sketch-entity#{lane_key}:{offset}")
 }
@@ -1589,15 +1464,12 @@ fn copy_marker_circle_sketch_id(
     })
 }
 
-/// One lane's sketch markers owned by one feature, in stream order.
 struct FeatureLaneMarkers<'a> {
     position: usize,
     lane: &'a FeatureInputLane,
     markers: Vec<&'a SketchInputEntity>,
 }
 
-/// The parameters and lane records the marker circle projection reads for
-/// each sketch feature, gathered once in parameter, lane and stream order.
 struct MarkerCircleInputs<'a> {
     radial_dimensions: HashMap<
         &'a cadmpeg_ir::design::ids::FeatureId,
@@ -1616,9 +1488,7 @@ impl<'a> MarkerCircleInputs<'a> {
     ) -> Self {
         let mut radial_dimensions = HashMap::<_, Vec<_>>::new();
         for parameter in parameters {
-            if let (Some(owner), Some(radius)) =
-                (parameter.owner.as_ref(), radial_dimension_radius(parameter))
-            {
+            if let (Some(owner), Some(radius)) = (parameter.owner.as_ref(), parameter.radius()) {
                 radial_dimensions
                     .entry(owner)
                     .or_default()
@@ -1683,7 +1553,6 @@ impl<'a> MarkerCircleInputs<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Radial records of the last lane with this id.
     fn lane_radial_records(&self, lane: &str) -> &[(usize, usize, bool)] {
         self.radial_records_by_lane
             .get(lane)
@@ -1718,7 +1587,6 @@ impl<'a> MarkerCircleInputs<'a> {
     }
 }
 
-/// The first sketch with this id.
 fn sketch_at<'s>(
     sketches: &'s mut [Sketch],
     positions: &HashMap<cadmpeg_ir::design::ids::SketchId, usize>,
@@ -1727,8 +1595,6 @@ fn sketch_at<'s>(
     sketches.get_mut(*positions.get(id)?)
 }
 
-/// Materialize marker-only circles whose radial witnesses have exact radial
-/// dimensions, including repeated circles constrained to the same radius.
 pub(crate) fn project_marker_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
     sketches: &mut [Sketch],
@@ -1825,7 +1691,6 @@ pub(crate) fn project_marker_dimensioned_circles(
             }))
             .collect::<Vec<_>>();
             roster.sort_unstable_by_key(|(left, _)| left.offset());
-            // Only this suffix can have exactly one witness per dimension.
             if let Some(center_index) = roster
                 .len()
                 .checked_sub(radial_dimensions.len())
@@ -1917,10 +1782,7 @@ pub(crate) fn project_marker_dimensioned_circles(
             let Some((start, end)) = range else {
                 continue;
             };
-            let lane_key = lane
-                .id
-                .rsplit_once('#')
-                .map_or(lane.id.as_str(), |(_, key)| key);
+            let lane_key = lane.key();
             for record in inputs.lane_radial_records(lane.id.as_str()) {
                 if record.0 < start || record.0 > end {
                     continue;
@@ -1993,10 +1855,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                 transformed.push(geometry);
             }
             if transformed.len() == pairs.len() {
-                let lane_key = lane
-                    .id
-                    .rsplit_once('#')
-                    .map_or(lane.id.as_str(), |(_, key)| key);
+                let lane_key = lane.key();
                 let carrier_ref = marker_circle_carrier_reference(lane_key, *offset);
                 let mut pair_radial_object_indices = HashSet::new();
                 for (_, radial) in pairs {
@@ -2164,10 +2023,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                     let mut carrier_refs = HashSet::new();
                     let mut center_refs = HashSet::new();
                     for (lane, offset, _, _, marker, ..) in &resolved {
-                        let lane_key = lane
-                            .id
-                            .rsplit_once('#')
-                            .map_or(lane.id.as_str(), |(_, key)| key);
+                        let lane_key = lane.key();
                         let reference = marker_circle_carrier_reference(lane_key, *offset);
                         carrier_refs.insert(reference);
                         center_refs.insert(marker.id());

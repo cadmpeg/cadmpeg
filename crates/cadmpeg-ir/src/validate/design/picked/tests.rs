@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::super::fixture::{self, design_findings};
+use super::super::fixture::{self, apart, design_findings};
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
@@ -44,7 +44,6 @@ use crate::topology::{BodyKind, EdgeCarrier};
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
 
-/// A pick of `entity`, told apart from the other picks by `key`.
 fn pick(key: u32, entity: EntityRef) -> Picked {
     Picked {
         target: PickTarget::Entity(TopoName::Generated {
@@ -63,7 +62,6 @@ fn pick(key: u32, entity: EntityRef) -> Picked {
     }
 }
 
-/// A selection in the current state of `entities`.
 fn current<O: MemberOrder>(entities: Vec<EntityRef>) -> Selection<O> {
     let picks = entities
         .into_iter()
@@ -111,18 +109,30 @@ fn nonnegative(value: f64) -> Dimension<NonNegativeLength> {
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
 }
 
-/// Gives the fixture's extrude the operation `make` builds from the fixture.
 fn with(ir: &mut CadIr, make: impl FnOnce(&CadIr) -> FeatureOperation) {
     let operation = make(ir);
     ir.design.features[0].definition.operation = operation;
 }
 
-/// The position of a vertex.
+#[track_caller]
+fn assert_rule_splits(
+    ir: &mut CadIr,
+    rule: &str,
+    admitted: impl FnOnce(&CadIr) -> FeatureOperation,
+    refused: impl FnOnce(&CadIr) -> FeatureOperation,
+) {
+    with(ir, admitted);
+    assert!(ruled(ir, rule).is_empty());
+    with(ir, refused);
+    assert_eq!(ruled(ir, rule).len(), 1);
+}
+
 fn place(ir: &CadIr, vertex: &VertexId) -> Point3 {
     let point = &ir
         .geometry
@@ -135,17 +145,14 @@ fn place(ir: &CadIr, vertex: &VertexId) -> Point3 {
     point.unwrap().position().get()
 }
 
-/// The height of a vertex.
 fn height(ir: &CadIr, vertex: &VertexId) -> f64 {
     place(ir, vertex).z
 }
 
-/// The edges of the cube's bottom face: those with both ends at height 0.
 fn bottom_edges(ir: &CadIr) -> Vec<usize> {
     level_edges(ir, 0.0)
 }
 
-/// The edges with both ends at height `z`.
 fn level_edges(ir: &CadIr, z: f64) -> Vec<usize> {
     let edges = ir.geometry.edges.iter().enumerate();
     edges
@@ -154,12 +161,10 @@ fn level_edges(ir: &CadIr, z: f64) -> Vec<usize> {
         .collect()
 }
 
-/// The cube's bottom face: the face that uses the bottom edges.
 fn bottom(ir: &CadIr) -> usize {
     level(ir, 0.0)
 }
 
-/// The face of the cube at height `z`: the face that uses the edges there.
 fn level(ir: &CadIr, z: f64) -> usize {
     let edges: BTreeSet<_> = level_edges(ir, z)
         .into_iter()
@@ -181,7 +186,6 @@ fn level(ir: &CadIr, z: f64) -> usize {
     faces.position(|face| face.id == record.face).unwrap()
 }
 
-/// Makes `geometry` the surface of face `index`.
 fn set_surface(ir: &mut CadIr, index: usize, geometry: SolvedSurfaceGeometry) {
     let surface = ir.geometry.faces[index].surface.clone();
     let record = ir
@@ -193,8 +197,6 @@ fn set_surface(ir: &mut CadIr, index: usize, geometry: SolvedSurfaceGeometry) {
     record.geometry = SurfaceGeometry::Solved(geometry);
 }
 
-/// Makes the bottom face's surface the cylinder of radius 5 about the
-/// vertical axis through the cube's middle.
 fn curve_bottom(ir: &mut CadIr) {
     let cylinder = CylinderSurface::try_new(
         Point3::new(5.0, 5.0, 0.0),
@@ -206,8 +208,6 @@ fn curve_bottom(ir: &mut CadIr) {
     set_surface(ir, bottom(ir), SolvedSurfaceGeometry::Cylinder(cylinder));
 }
 
-/// Makes the surface of face `index` the sphere of `radius` about the
-/// cube's middle.
 fn sphere_face(ir: &mut CadIr, index: usize, radius: f64) {
     let sphere = SphereSurface::try_new(
         Point3::new(5.0, 5.0, 5.0),
@@ -223,7 +223,6 @@ fn set_kind(ir: &mut CadIr, kind: BodyKind) {
     ir.geometry.bodies[0].kind = kind;
 }
 
-/// The messages of the findings of `rule`.
 fn ruled(ir: &CadIr, rule: &str) -> Vec<String> {
     design_findings(ir)
         .into_iter()
@@ -232,7 +231,6 @@ fn ruled(ir: &CadIr, rule: &str) -> Vec<String> {
         .collect()
 }
 
-/// The vertex edge 0 starts at, and the indices of the edges that end at it.
 fn corner(ir: &CadIr) -> (EntityRef, Vec<usize>) {
     let vertex = ir.geometry.edges[0].start().unwrap().clone();
     let edges = ir
@@ -244,16 +242,6 @@ fn corner(ir: &CadIr) -> (EntityRef, Vec<usize>) {
         .map(|(index, _)| index)
         .collect();
     (EntityRef::Vertex(vertex), edges)
-}
-
-/// An edge that touches no end of edge 0.
-fn apart(ir: &CadIr) -> usize {
-    let ends: BTreeSet<_> = ir.geometry.edges[0].vertices().collect();
-    ir.geometry
-        .edges
-        .iter()
-        .position(|edge| edge.vertices().all(|end| !ends.contains(end)))
-        .unwrap()
 }
 
 #[test]
@@ -273,14 +261,10 @@ fn a_fixed_face_is_planar_and_a_bend_pick_is_not() {
     assert!(ruled(&ir, "design.bend-pick-planar-face").is_empty());
 }
 
-/// An extruded hole entering the bottom face, its circle centered at
-/// (5, 5, `z`).
 fn hole(ir: &CadIr, z: f64) -> FeatureOperation {
     bore(ir, point(5.0, 5.0, z))
 }
 
-/// An extruded hole entering the bottom face, its circle centered at
-/// `center`.
 fn bore(ir: &CadIr, center: Construction<kinds::Point>) -> FeatureOperation {
     sheet(SheetMetalKind::ExtrudedHole {
         bore: StampOutline::Circle {
@@ -298,10 +282,7 @@ fn bore(ir: &CadIr, center: Construction<kinds::Point>) -> FeatureOperation {
 fn a_circle_outline_center_lies_on_the_entry_plane() {
     let rule = "design.circle-outline-center-off-entry-plane";
     let mut ir = fixture::document();
-    with(&mut ir, |ir| hole(ir, 0.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| hole(ir, 1.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| hole(ir, 0.0), |ir| hole(ir, 1.0));
 }
 
 #[test]
@@ -309,13 +290,9 @@ fn a_circle_outline_center_is_read_in_its_entry_face_s_frame() {
     let rule = "design.circle-outline-center-off-entry-plane";
     let mut ir = fixture::document();
     turn_body(&mut ir);
-    with(&mut ir, |ir| hole(ir, 100.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| hole(ir, 0.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| hole(ir, 100.0), |ir| hole(ir, 0.0));
 }
 
-/// A stiffening rib on the bottom face, at (`x`, 5, 3).
 fn rib(ir: &CadIr, x: f64) -> FeatureOperation {
     sheet(SheetMetalKind::Stamp {
         entry: None,
@@ -348,12 +325,8 @@ fn a_stiffening_rib_point_is_read_in_its_bend_face_s_frame() {
     let rule = "design.stiffening-rib-point-off-bend";
     let mut ir = fixture::document();
     curve_bottom(&mut ir);
-    // The turn carries the cylinder's axis to (-2, 5), 5 from (3, 5, 3).
     turn_body(&mut ir);
-    with(&mut ir, |ir| rib(ir, 3.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| rib(ir, 10.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| rib(ir, 3.0), |ir| rib(ir, 10.0));
 }
 
 #[test]
@@ -453,10 +426,12 @@ fn a_corner_setback_edge_ends_at_the_corner_vertex() {
     let rule = "design.edge-setback-edge-not-incident";
     let mut ir = fixture::document();
     let (_, at) = corner(&ir);
-    with(&mut ir, |ir| corner_at(ir, &at));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| corner_at(ir, &[at[0], apart(ir)]));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| corner_at(ir, &at),
+        |ir| corner_at(ir, &[at[0], apart(ir)]),
+    );
 }
 
 #[test]
@@ -474,13 +449,14 @@ fn a_vertex_chamfer_edges_meet_at_one_vertex() {
     let rule = "design.chamfer-vertex-edges-meet-no-vertex";
     let mut ir = fixture::document();
     let (_, at) = corner(&ir);
-    with(&mut ir, |ir| vertex_chamfer(ir, &at));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| vertex_chamfer(ir, &[at[0], at[1], apart(ir)]));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| vertex_chamfer(ir, &at),
+        |ir| vertex_chamfer(ir, &[at[0], at[1], apart(ir)]),
+    );
 }
 
-/// A flange on edge 0, set back 4 and `second` from its ends.
 fn flange(ir: &CadIr, second: f64) -> FeatureOperation {
     sheet(SheetMetalKind::Flange(Flange {
         edges: current(vec![edge(ir, 0)]),
@@ -494,6 +470,7 @@ fn flange(ir: &CadIr, second: f64) -> FeatureOperation {
         rule: None,
         height_datum: None,
         position: None,
+        corner: None,
         outline: None,
     }))
 }
@@ -502,10 +479,7 @@ fn flange(ir: &CadIr, second: f64) -> FeatureOperation {
 fn flange_setbacks_from_the_ends_fit_the_edge() {
     let rule = "design.from-ends-setbacks-exceed-edge";
     let mut ir = fixture::document();
-    with(&mut ir, |ir| flange(ir, 6.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| flange(ir, 7.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| flange(ir, 6.0), |ir| flange(ir, 7.0));
 }
 
 #[test]
@@ -513,10 +487,7 @@ fn flange_setbacks_fit_the_edge_of_a_placed_body() {
     let rule = "design.from-ends-setbacks-exceed-edge";
     let mut ir = fixture::document();
     turn_body(&mut ir);
-    with(&mut ir, |ir| flange(ir, 6.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| flange(ir, 7.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| flange(ir, 6.0), |ir| flange(ir, 7.0));
 }
 
 fn bend() -> BendSpec {
@@ -575,7 +546,6 @@ fn edges(ir: &CadIr, edges: &[usize]) -> Vec<EntityRef> {
     edges.iter().map(|index| edge(ir, *index)).collect()
 }
 
-/// A vertex at which `degree` ends of `edges` meet.
 fn meeting(ir: &CadIr, edges: &[usize], degree: usize) -> EntityRef {
     let mut degrees = BTreeMap::new();
     for index in edges {
@@ -590,8 +560,6 @@ fn meeting(ir: &CadIr, edges: &[usize], degree: usize) -> EntityRef {
     EntityRef::Vertex(vertex)
 }
 
-/// Makes the curve of edge `index` the circle of radius 5 about the vertical
-/// axis through the cube's middle.
 fn round_edge(ir: &mut CadIr, index: usize) {
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
         ir.geometry.edges[index].carrier.clone()
@@ -613,8 +581,6 @@ fn round_edge(ir: &mut CadIr, index: usize) {
     record.unwrap().geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
 }
 
-/// Makes the curve of edge `index` the NURBS curve of degree one between
-/// its ends.
 fn free_edge(ir: &mut CadIr, index: usize) {
     let edge = &ir.geometry.edges[index];
     let ends: Vec<Point3> = edge.vertices().map(|end| place(ir, end)).collect();
@@ -636,13 +602,10 @@ fn free_edge(ir: &mut CadIr, index: usize) {
     record.unwrap().geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
 }
 
-/// Places the cube's body by the affine map of `rows`.
 fn place_body(ir: &mut CadIr, rows: [[f64; 4]; 3]) {
     ir.geometry.bodies[0].transform = Some(Transform::affine(rows).unwrap());
 }
 
-/// Places the cube's body by a quarter turn about the vertical, a shift of 3
-/// along x, and a rise of 100: a rigid map.
 fn turn_body(ir: &mut CadIr) {
     place_body(
         ir,
@@ -716,10 +679,12 @@ fn a_variable_fillet_chain_starts_at_an_end_of_its_chain() {
     let mut ir = fixture::document();
     let around = bottom_edges(&ir);
     let three = &around[..3];
-    with(&mut ir, |ir| fillet(ir, three, meeting(ir, three, 1)));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| fillet(ir, three, meeting(ir, three, 2)));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| fillet(ir, three, meeting(ir, three, 1)),
+        |ir| fillet(ir, three, meeting(ir, three, 2)),
+    );
     with(&mut ir, |ir| fillet(ir, &around, meeting(ir, &around, 2)));
     assert!(ruled(&ir, rule).is_empty());
 }
@@ -759,16 +724,16 @@ fn a_patch_support_face_meets_its_boundary_curve() {
     let top = level_edges(&ir, 10.0)[0];
     with(&mut ir, |ir| supported(ir, bottom_edges(ir)[0], bottom(ir)));
     assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| supported(ir, top, level(ir, 10.0)));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| supported(ir, top, bottom(ir)));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| supported(ir, top, level(ir, 10.0)),
+        |ir| supported(ir, top, bottom(ir)),
+    );
     round_edge(&mut ir, top);
     assert!(ruled(&ir, rule).is_empty());
 }
 
-/// The cube with a patch whose curve is a top edge, supported by the bottom
-/// face, and the index of that face.
 fn top_on_floor() -> (CadIr, usize) {
     let mut ir = fixture::document();
     let top = level_edges(&ir, 10.0)[0];
@@ -790,8 +755,6 @@ fn top_on_floor() -> (CadIr, usize) {
 fn a_patch_support_on_a_sphere_meets_its_boundary_curve() {
     let rule = "design.patch-support-face-off-curve";
     let (mut ir, floor) = top_on_floor();
-    // A top edge comes within 50^0.5 of the cube's middle at its midpoint,
-    // and its ends lie 75^0.5 from it.
     sphere_face(&mut ir, floor, 50.0_f64.sqrt());
     assert!(ruled(&ir, rule).is_empty());
     sphere_face(&mut ir, floor, 1.0);
@@ -833,10 +796,12 @@ fn a_patch_loop_is_one_closed_chain() {
     let rule = "design.patch-loop-not-closed-chain";
     let mut ir = fixture::document();
     let around = bottom_edges(&ir);
-    with(&mut ir, |ir| looped(ir, &around));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| looped(ir, &around[..3]));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| looped(ir, &around),
+        |ir| looped(ir, &around[..3]),
+    );
 }
 
 #[test]
@@ -879,10 +844,7 @@ fn a_guide_path_is_one_connected_chain() {
     let (_, star) = corner(&ir);
     with(&mut ir, |ir| loft(ir, &around[..3]));
     assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| loft(ir, &around));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| loft(ir, &star));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| loft(ir, &around), |ir| loft(ir, &star));
     with(&mut ir, |ir| loft(ir, &[0, apart(ir)]));
     assert_eq!(ruled(&ir, rule).len(), 1);
 
@@ -973,8 +935,6 @@ fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
     assert!(found[0].contains("picks edge "), "{found:?}");
 }
 
-/// A sweep along the edges `path` of the cube, limited at its start by
-/// `start`.
 fn spine_sweep(ir: &CadIr, path: &[usize], start: EntityRef) -> FeatureOperation {
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(current(vec![face(ir, bottom(ir))])),
@@ -1043,7 +1003,6 @@ fn a_spine_limit_lies_on_a_free_form_or_placed_spine() {
         spine_sweep(ir, &three, face(ir, level(ir, 10.0)))
     });
     assert_eq!(ruled(&ir, rule).len(), 1);
-    // A rigid placement moves the spine and the face together.
     place_body(
         &mut ir,
         [
@@ -1057,7 +1016,6 @@ fn a_spine_limit_lies_on_a_free_form_or_placed_spine() {
         spine_sweep(ir, &three, EntityRef::Vertex(raised))
     });
     assert_eq!(ruled(&ir, rule).len(), 1);
-    // A placement that scales is not rigid, and no bound reads it.
     place_body(
         &mut ir,
         [
@@ -1074,10 +1032,12 @@ fn a_spine_limit_resolves_to_a_point_or_a_plane() {
     let rule = "design.spine-limit-resolves-no-point-or-plane";
     let mut ir = fixture::document();
     let three = bottom_edges(&ir)[..3].to_vec();
-    with(&mut ir, |ir| spine_sweep(ir, &three, face(ir, bottom(ir))));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| spine_sweep(ir, &three, edge(ir, three[0])));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| spine_sweep(ir, &three, face(ir, bottom(ir))),
+        |ir| spine_sweep(ir, &three, edge(ir, three[0])),
+    );
     with(&mut ir, |ir| spine_sweep(ir, &three, body(ir)));
     assert_eq!(ruled(&ir, rule).len(), 1);
     with(&mut ir, |ir| spine_sweep(ir, &three, face(ir, bottom(ir))));
@@ -1091,7 +1051,6 @@ fn a_curved_spine_limit_off_the_spine_is_reported_once() {
     let three = bottom_edges(&ir)[..3].to_vec();
     let top = level(&ir, 10.0);
     with(&mut ir, |ir| spine_sweep(ir, &three, face(ir, top)));
-    // The sphere lies 50^0.5 - 1 or more from each bottom edge.
     sphere_face(&mut ir, top, 1.0);
     let resolves = "design.spine-limit-resolves-no-point-or-plane";
     assert_eq!(ruled(&ir, resolves).len(), 1);
@@ -1120,10 +1079,12 @@ fn a_spine_limit_without_a_spine_resolves_to_a_point_or_a_plane() {
     };
     let rule = "design.spine-limit-resolves-no-point-or-plane";
     let mut ir = fixture::document();
-    with(&mut ir, |ir| spineless(face(ir, bottom(ir))));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| spineless(edge(ir, 0)));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| spineless(face(ir, bottom(ir))),
+        |ir| spineless(edge(ir, 0)),
+    );
 }
 
 #[test]

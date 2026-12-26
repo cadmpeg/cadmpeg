@@ -8,43 +8,28 @@ use std::path::Path;
 use crate::declarations::{module_scope, Declaration, Declarations};
 use crate::{
     collect_rust_sources, derive_list_names_deserialize, derive_list_names_serialize,
-    is_test_module, is_test_path, parse_source, skip_meta_value, write_spelling, WriteSpelling,
+    is_test_module, is_test_path, parse_source, serde_string, write_spelling, WriteSpelling,
 };
 
-/// The writing declaration of a read type the routing attributes do not name.
-///
-/// A read-only wire whose owner states `try_from` or `from` is paired by that
-/// attribute, and a type that derives `Serialize` writes its own keys. What is
-/// left is a wire named in a hand-written reader, a hand-written writer, or
-/// an enum variant. Each entry gives the file, reading type, writing type,
-/// and optional writing variant. The writing type resolves from the reading
-/// type's own module.
 const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
-    // `PolylineCurve` writes through `PolylineCurveWriteWire` in its
-    // hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
         "PolylineCurveWire",
         "PolylineCurveWriteWire",
         None,
     ),
-    // `CadIr` writes through `CadIrWriteWire` in its hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/document.rs",
         "CadIrReadWire",
         "CadIrWriteWire",
         None,
     ),
-    // `SourceFidelity` writes through `SourceFidelityWriteWire` in its
-    // hand-written `Serialize`.
     (
         "crates/cadmpeg-ir/src/source_fidelity.rs",
         "SourceFidelityWire",
         "SourceFidelityWriteWire",
         None,
     ),
-    // Each of these is read by a hand-written `Deserialize` impl for the type
-    // named beside it, which derives `Serialize` and writes the keys.
     (
         "crates/cadmpeg-ir/src/geometry/sampled.rs",
         "PolygonalSurfaceWire",
@@ -54,7 +39,7 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/nurbs.rs",
         "NurbsSurfaceWire",
-        "NurbsSurface",
+        "NurbsSurfaceInner",
         None,
     ),
     (
@@ -63,8 +48,6 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "TextStyle",
         None,
     ),
-    // `TSplineSubtransform` writes its `Inline` form by delegating to
-    // `InlineTSplineSubtransform`, which derives `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry.rs",
         "TSplineSubtransformWire",
@@ -101,7 +84,6 @@ impl From<Declaration> for WritingDeclaration {
     }
 }
 
-/// One key whose writing declaration is hand-written code.
 pub(crate) struct HandWrittenKey {
     pub(crate) path: &'static str,
     pub(crate) scope: &'static [&'static str],
@@ -111,11 +93,6 @@ pub(crate) struct HandWrittenKey {
     pub(crate) spelling: WriteSpelling,
 }
 
-/// Keys whose writing declaration is hand-written code, with the spelling read
-/// at that code.
-///
-/// `WireMembers` serializes a map by hand: it writes `free_vertex` only for
-/// the `Vertex` variant, so the key is left out for every other state.
 pub(crate) const HAND_WRITTEN_KEYS: &[HandWrittenKey] = &[HandWrittenKey {
     path: "crates/cadmpeg-asm/src/brep/records.rs",
     scope: &["brep", "records"],
@@ -125,44 +102,24 @@ pub(crate) const HAND_WRITTEN_KEYS: &[HandWrittenKey] = &[HandWrittenKey {
     spelling: WriteSpelling::Omitted,
 }];
 
-/// Every declaration of the three wire crates, indexed for writer resolution
-/// by its module path: two modules' same-named types are two declarations.
 pub(crate) struct WireIndex {
     pub(crate) declarations: Declarations,
-    /// Per declaration that derives `Serialize`, the `None` spelling of each
-    /// named field. A key one type writes two ways is absent here and present
-    /// in `split_keys`.
     written_keys: BTreeMap<Declaration, BTreeMap<String, WriteSpelling>>,
     written_variants: BTreeMap<Declaration, BTreeMap<String, FieldSpellings>>,
-    /// The `(type, key)` pairs one declaration writes two ways.
     split_keys: BTreeSet<(Declaration, String)>,
-    /// The `(type, key)` pairs whose optionality the census cannot read,
-    /// with the reason.
     unread_keys: BTreeMap<(Declaration, String), String>,
-    /// Declarations that derive `Serialize`.
     writes_own_keys: BTreeSet<Declaration>,
-    /// Declaration -> the type its container `into` or `remote` names, or
-    /// why that name resolves to no one declaration.
     writes_through: BTreeMap<Declaration, Result<Declaration, String>>,
-    /// Wire declaration -> every type whose container `try_from` or `from`
-    /// routes a read through it.
     read_routers: BTreeMap<Declaration, BTreeSet<Declaration>>,
-    /// Per last path segment, each type whose `try_from` or `from` names a
-    /// wire that resolves to no one declaration: any wire of that name may be
-    /// the one it reads through.
     unresolved_routes: BTreeMap<String, BTreeSet<Declaration>>,
-    /// Declarations stated twice in one module, which makes their path no
-    /// address.
     twice_declared: BTreeSet<Declaration>,
 }
 
 impl WireIndex {
-    /// Whether `declaration` derives `Serialize`.
     pub(crate) fn derives_serialize(&self, declaration: &Declaration) -> bool {
         self.writes_own_keys.contains(declaration)
     }
 
-    /// The writing declaration for the type `reader`, or why there is none.
     pub(crate) fn writing_declaration(
         &self,
         reader: &Declaration,
@@ -211,7 +168,6 @@ impl WireIndex {
         ))
     }
 
-    /// The writer [`WRITING_DECLARATIONS`] states for `reader`, if listed.
     fn listed_writer(&self, reader: &Declaration) -> Option<Result<WritingDeclaration, String>> {
         WRITING_DECLARATIONS
             .iter()
@@ -226,7 +182,6 @@ impl WireIndex {
             })
     }
 
-    /// How the writing declaration `writer` spells `None` at `key`.
     pub(crate) fn spelling(
         &self,
         writer: &WritingDeclaration,
@@ -262,8 +217,6 @@ impl WireIndex {
     }
 }
 
-/// Reads every declaration of the three wire crates under `root` into a
-/// [`WireIndex`].
 pub(crate) fn wire_index(root: &Path) -> WireIndex {
     let mut index = WireIndex {
         declarations: Declarations::read(root),
@@ -310,7 +263,6 @@ pub(crate) fn wire_index(root: &Path) -> WireIndex {
     index
 }
 
-/// Records every struct and enum among `items`, recursing into inline modules.
 fn index_declarations(
     items: &[syn::Item],
     relative: &str,
@@ -362,14 +314,14 @@ fn index_declarations(
             index.twice_declared.insert(declared.clone());
         }
         for key in ["into", "remote"] {
-            if let Some(target) = container_conversion(attrs, key) {
+            if let Some(target) = serde_string(attrs, &[key]) {
                 let target = index.declarations.resolve_named(&declared, &target);
                 index.writes_through.insert(declared.clone(), target);
             }
         }
         for attribute in attrs {
             for key in ["try_from", "from"] {
-                let Some(wire) = container_conversion(std::slice::from_ref(attribute), key) else {
+                let Some(wire) = serde_string(std::slice::from_ref(attribute), &[key]) else {
                     continue;
                 };
                 match index.declarations.resolve_named(&declared, &wire) {
@@ -433,34 +385,4 @@ fn index_declarations(
             }
         }
     }
-}
-
-/// The string the container-level `serde` key `key` states, if any: the type a
-/// conversion names, or the `content` key of an adjacently tagged enum.
-pub(crate) fn container_conversion(attrs: &[syn::Attribute], key: &str) -> Option<String> {
-    let mut named = None;
-    for attribute in attrs {
-        if !attribute.path().is_ident("serde") {
-            continue;
-        }
-        attribute
-            .parse_nested_meta(|meta| {
-                let wanted = meta.path.is_ident(key);
-                if meta.input.peek(syn::Token![=]) {
-                    let literal: syn::Lit = meta.value()?.parse()?;
-                    if let syn::Lit::Str(text) = &literal {
-                        if wanted {
-                            named = Some(text.value());
-                        }
-                    }
-                } else {
-                    skip_meta_value(&meta)?;
-                }
-                Ok(())
-            })
-            .expect(
-                "every container serde attribute in the wire crates parses as a nested meta list",
-            );
-    }
-    named
 }

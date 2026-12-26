@@ -133,7 +133,7 @@ pub(super) fn valid_owner_packet(packet: &CatiaConsolidatedOwnerPacket) -> bool 
     valid_payload
         && packet.face_node.as_ref().is_none_or(|node| {
             let length = 4
-                + u64::from(u8::from(node.frame.width()))
+                + u64_from_index(node.frame.token_len())
                 + u64_from_index(node.frame.payload.len());
             let dialect = match &packet.payload {
                 CatiaOwnerPacketPayload::Counted {

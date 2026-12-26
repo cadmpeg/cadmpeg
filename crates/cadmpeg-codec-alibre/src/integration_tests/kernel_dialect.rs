@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use cadmpeg_asm::sab::{frame_solved, PartitionEnd};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::corpus::{corpus_files, decode_beside};
@@ -20,7 +21,6 @@ use crate::container::{AlibreContainer, SAB_STREAM};
 use crate::decode::decode_kernel_stream;
 use crate::dialect::kernel_stream;
 
-/// Every committed part and its save format word, `100 * major + minor`.
 const SAVE_FORMAT_33_PARTS: [&str; 28] = [
     "P01a.AD_PRT",
     "P03a.AD_PRT",
@@ -52,7 +52,6 @@ const SAVE_FORMAT_33_PARTS: [&str; 28] = [
     "varfillet_revolve.AD_PRT",
 ];
 
-/// Assemblies of the corpus. Their components are the parts above.
 const ASSEMBLIES: [&str; 16] = [
     "M01a.AD_ASM",
     "M02a.AD_ASM",
@@ -158,14 +157,11 @@ fn every_part_frames_to_its_terminator_and_closes_its_shells() {
         let container = AlibreContainer::open(&ctx, root).unwrap();
         let sab = container.stream(&ctx, SAB_STREAM).unwrap();
         let kernel = kernel_stream(sab.window()).unwrap();
+        let solved = frame_solved(&ctx, sab.window(), kernel.records_at, &kernel.header).unwrap();
+        assert_eq!(solved.end, PartitionEnd::Closed, "{name}: terminator");
         let (brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
         assert!(brep.unknowns.is_empty(), "{name}: retained records");
         assert!(brep.withheld.is_empty(), "{name}: withheld records");
-        assert_eq!(
-            brep.stats.other_record_kinds.get("End-of-ACIS-data"),
-            Some(&1),
-            "{name}: terminator"
-        );
         assert_eq!(brep.stats.missing_face_surfaces(), 0, "{name}");
         let result = decode(&bytes);
         let body = measured_body(result.ir());
@@ -186,7 +182,6 @@ fn measured_value(quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>) -
     }
 }
 
-/// The parts of simple shape: volume and area follow from the design values.
 #[test]
 fn simple_parts_have_the_volume_and_area_of_their_design_values() {
     let box_volume = 2.0 * BOX_HALF_X * 2.0 * BOX_HALF_Y * BOX_HEIGHT;

@@ -13,22 +13,17 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use crate::detect::Header;
 use crate::text::syntax::{Layer, MetaItem, MetaValue, PrimSpec, Value};
 
-/// Name of the entry that describes the layer itself.
 const LAYER_ENTRY: &str = "layer";
-/// Entry attribute holding the header line.
 const ATTRIBUTE_HEADER: &str = "header";
-/// Entry attribute counting prim specifications.
 const ATTRIBUTE_PRIMS: &str = "prim_specs";
-/// Entry attribute counting property specifications.
 const ATTRIBUTE_PROPERTIES: &str = "property_specs";
-/// Entry attribute naming how the layer names an asset.
 const ATTRIBUTE_ARC: &str = "arc";
 
 pub(crate) fn inspect<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerSummary, CodecError> {
-    let mut source = crate::usdz::source::source(ctx, root)?;
+    let mut source = crate::usdz::source::source(ctx, root, None)?;
     let layer = crate::usdz::source::parse(ctx, &mut source)?;
     let bytes = source.layer.window();
     let mut attributes = BTreeMap::new();
@@ -67,7 +62,7 @@ pub(crate) fn inspect<'a>(
     let mut assets = BTreeMap::<String, BTreeSet<&'static str>>::new();
     collect_layer_assets(&layer, &mut assets);
     for prim in &layer.prims {
-        collect_prim_assets(prim, &mut assets);
+        prim.visit_metadata(&mut |metadata| collect_meta_assets(metadata, &mut assets));
     }
     let kind = match &source.package {
         Some(package) => {
@@ -134,7 +129,6 @@ pub(crate) fn inspect<'a>(
     ))
 }
 
-/// The text of a scalar layer metadata value.
 fn scalar_text(item: &MetaItem) -> Option<String> {
     if item.list_op.is_some() {
         return None;
@@ -191,26 +185,6 @@ fn collect_layer_assets(layer: &Layer, assets: &mut BTreeMap<String, BTreeSet<&'
                     .or_default()
                     .insert("subLayers");
             }
-        }
-    }
-}
-
-fn collect_prim_assets(prim: &PrimSpec, assets: &mut BTreeMap<String, BTreeSet<&'static str>>) {
-    collect_meta_assets(&prim.metadata, assets);
-    collect_body_assets(&prim.body, assets);
-}
-
-fn collect_body_assets(
-    body: &crate::text::syntax::PrimBody,
-    assets: &mut BTreeMap<String, BTreeSet<&'static str>>,
-) {
-    for child in &body.children {
-        collect_prim_assets(child, assets);
-    }
-    for set in &body.variant_sets {
-        for variant in &set.variants {
-            collect_meta_assets(&variant.metadata, assets);
-            collect_body_assets(&variant.body, assets);
         }
     }
 }

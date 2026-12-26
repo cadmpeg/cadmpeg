@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Low codes whose meaning is supplied by a geometry or handle layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LowMarkerCode {
     Zero,

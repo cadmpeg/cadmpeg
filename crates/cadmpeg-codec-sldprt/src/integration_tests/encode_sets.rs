@@ -14,7 +14,6 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;
 
-/// Moves each identity of the unit cube into the `part` namespace.
 struct IntoPart<'c> {
     ctx: &'c DecodeContext<'c>,
 }
@@ -34,9 +33,6 @@ fn definition(key: &str) -> ProductDefinitionId {
     ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap()
 }
 
-/// The unit cube in its root definition, which places a second cube stored
-/// in a file of its own, and an embedded definition that no occurrence
-/// places.
 fn assembly_and_part() -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

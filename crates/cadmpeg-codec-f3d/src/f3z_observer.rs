@@ -79,7 +79,6 @@ pub fn observe_f3z_members<R>(observer: Rc<dyn F3zMemberObserver>, work: impl Fn
     work()
 }
 
-/// Notifies the installed observer around one member decode.
 pub(super) fn observed<T>(
     path: &str,
     decode: impl FnOnce() -> Result<T, CodecError>,
@@ -94,9 +93,6 @@ pub(super) fn observed<T>(
     result
 }
 
-/// Notifies preparation progress before the archive kind is known.
-/// A single-document F3D input also emits the scan pair.
-/// Whether an observer is installed on this thread.
 pub(super) fn installed() -> bool {
     OBSERVER.with(|slot| slot.borrow().is_some())
 }

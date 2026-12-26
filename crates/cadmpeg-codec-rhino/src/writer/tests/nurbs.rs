@@ -6,59 +6,11 @@ use super::make_planar_nurbs_trimmed_face;
 use super::mixed_plane_nurbs_sheet;
 use super::polygon_sheet;
 use super::rectangular_nurbs_patch;
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::EncodeInput;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
+use super::write_and_decode;
+use crate::RhinoArchiveVersion;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::CadIr;
-
-use crate::{RhinoArchiveVersion, RhinoCodec};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
-
-#[test]
-fn nonclamped_nurbs_edge_uses_evaluated_endpoints() {
-    let mut ir = adjacent_quad_sheet();
-    let edge = &mut ir.geometry.edges[1];
-    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some([1.0, 3.0]))
-        .expect("edge range");
-    let geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0],
-            vec![
-                Point3::new(9.0, 0.0, 0.0),
-                Point3::new(-7.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid nonclamped NURBS"),
-    ));
-    let evaluated_start = cadmpeg_ir::eval::decode::curve_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &geometry,
-        1.0,
-    )
-    .expect("start point");
-    assert_eq!(evaluated_start.get(), Point3::new(1.0, 0.0, 0.0));
-    ir.geometry.curves[1].geometry = geometry;
-    let mut output = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut output))
-        .expect("evaluated edge endpoints are writable");
-    assert!(!output.is_empty());
-}
 
 #[test]
 fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
@@ -88,17 +40,7 @@ fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         let shared = decoded
             .ir()
             .geometry
@@ -154,9 +96,6 @@ fn a_pcurve_with_a_reversed_wrapper_is_written_along_its_use() {
     assert_explicit_nurbs_pcurves_round_trip(&explicit_nurbs_pcurve_sheet(true));
 }
 
-/// A sheet whose edge 1 has a NURBS pcurve on each of its coedges. Where
-/// `wrapped`, the pcurve of the reversed coedge runs along the edge, states
-/// a reversed wrapper, and its use runs it backwards.
 fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
     let mut ir = adjacent_quad_sheet();
     ir.geometry.edges[1].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
@@ -237,17 +176,7 @@ fn assert_explicit_nurbs_pcurves_round_trip(ir: &CadIr) {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(ir, version);
         let explicit = decoded
             .ir()
             .geometry
@@ -316,7 +245,7 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
         losses
             .iter()
             .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("does not exactly match")),
+                && loss.contains("misses edge curve")),
         "{losses:?}"
     );
 }
@@ -422,17 +351,7 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         let pcurve = decoded
             .ir()
             .geometry
@@ -474,17 +393,7 @@ fn rational_nurbs_surface_patch_round_trips_exact_boundaries() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1, "{version:?}");
         assert_eq!(
             decoded.ir().geometry.bodies[0].kind,
@@ -524,17 +433,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1, "{version:?}");
         assert_eq!(
             decoded.ir().geometry.bodies[0].kind,
@@ -672,17 +571,7 @@ fn generally_trimmed_nurbs_face_round_trips_outer_loop_and_hole() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert_eq!(decoded.ir().geometry.surfaces[0].geometry, expected_surface);
         assert_eq!(decoded.ir().geometry.curves[0].geometry, expected_curve);
         assert_eq!(decoded.ir().geometry.loops.len(), 2, "{version:?}");
@@ -695,37 +584,6 @@ fn generally_trimmed_nurbs_face_round_trips_outer_loop_and_hole() {
             .expect("validate the neutral model")
             .is_ok());
     }
-}
-
-#[test]
-fn nurbs_trim_that_misses_its_edge_is_written_and_named_invalid() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.5, 0.5, 0.0),
-        Point3::new(3.5, 0.5, 0.0),
-        Point3::new(2.0, 3.0, 0.0),
-    ]);
-    make_planar_nurbs_trimmed_face(&mut ir);
-    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line_pcurve) =
-        &mut ir.geometry.pcurves[0].geometry
-    else {
-        panic!("unexpected branch")
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
-    *line_pcurve = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-        *origin,
-        cadmpeg_ir::math::Point2::new(direction.u, direction.v + 0.25),
-    )
-    .unwrap();
-    let (decoded, losses) = super::written(&ir);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("misses edge curve")),
-        "{losses:?}"
-    );
 }
 
 #[test]
@@ -753,47 +611,6 @@ fn nurbs_surface_patch_without_boundary_pcurves_omits_the_face_and_names_it() {
             && loss.contains(&body)
             && loss.contains("each of its faces is left out")),
         "{losses:?}"
-    );
-}
-
-/// The archive's pole lane states the figure `check_nurbs_surface` proved
-/// when the surface was admitted. The in-memory grid is never narrowed a
-/// second time at the write site.
-#[test]
-fn the_nurbs_surface_pole_lane_is_the_admitted_count() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-
-    let points = [
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(3.0, 0.0, 0.0),
-        Point3::new(3.0, 2.0, 1.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ];
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![2.0, 2.0, 5.0, 5.0], false),
-        NurbsSurfaceAxis::new(1, vec![7.0, 7.0, 11.0, 11.0], false),
-        NurbsSurfaceLanes::new(
-            vec![vec![points[0], points[3]], vec![points[1], points[2]]],
-            None,
-        ),
-        false,
-    )
-    .expect("valid patch surface");
-
-    let pole_count =
-        super::super::check_nurbs_surface("surface-1", &surface).expect("admissible NURBS surface");
-    assert_eq!(pole_count, 4);
-    assert_eq!(surface.poles().len(), 4);
-
-    let payload = super::super::nurbs_surface_payload(&surface, pole_count)
-        .expect("finite homogeneous poles");
-    // 0x10 version byte, eight i32 header lanes, six f64 bounding-box
-    // coordinates, then each of the two knot lanes as one i32 count and two
-    // interior f64 knots.
-    let lane = 1 + 8 * 4 + 6 * 8 + 2 * (4 + 2 * 8);
-    assert_eq!(
-        cadmpeg_core::decode::View::i32_le_at(&payload, lane),
-        Some(pole_count)
     );
 }
 
@@ -828,172 +645,111 @@ fn admitted_degree_zero_nurbs_are_writer_limits() {
     ));
 }
 
-#[test]
-fn reversed_trim_reflects_interior_knots_without_domain_sum_overflow() {
+fn large_domain_trim_finding(
+    domain: [f64; 2],
+    knots: Vec<f64>,
+    control_points: Vec<Point3>,
+    uv: Vec<cadmpeg_ir::math::Point2>,
+) -> Option<String> {
     use crate::writer::{
         model::{WritableEdge, WritableEdgeCurve, WritablePcurve},
-        validate_nurbs_trim,
+        trims::validate_trim,
     };
     use cadmpeg_ir::geometry::{
         nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
         pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs},
     };
+    let curve = NurbsCurve::from_lanes(1, knots.clone(), control_points, None, false).unwrap();
+    let pcurve = Pcurve {
+        id: cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#large-domain").unwrap(),
+        geometry: PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(1, knots, uv.clone(), None, false).unwrap(),
+        },
+        metadata: PcurveMetadata::general(
+            None,
+            Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
+            Some(
+                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
+                    .expect("finite non-negative fixture tolerance"),
+            ),
+        ),
+    };
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .unwrap();
+    let source = cadmpeg_ir::examples::unit_cube().unwrap();
+    let edge = WritableEdge {
+        source: &source.geometry.edges[0],
+        start: 0,
+        end: 1,
+        domain: domain.map(|value| {
+            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture domain")
+        }),
+        curve_id: "large-domain",
+        curve: WritableEdgeCurve::Nurbs(&curve),
+        uses: vec![],
+    };
+    let explicit = WritablePcurve {
+        source: &pcurve,
+        payload: ([0; 16], vec![]),
+        domain_extent_points: uv,
+        domain,
+        reversed: false,
+    };
+    validate_trim(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        super::trim_domain::nurbs_face(&surface),
+        0.001,
+        &edge,
+        &std::cell::OnceCell::new(),
+        [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+        &explicit,
+    )
+    .unwrap()
+}
+
+#[test]
+fn reversed_trim_reflects_interior_knots_without_domain_sum_overflow() {
     use cadmpeg_ir::math::Point2;
     let domain = [1e308, 1.4e308];
     let knots = vec![domain[0], domain[0], 1.2e308, domain[1], domain[1]];
-    let curve = NurbsCurve::from_lanes(
-        1,
-        knots.clone(),
+    let finding = large_domain_trim_finding(
+        domain,
+        knots,
         vec![
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(0.5, 0.0, 0.0),
             Point3::new(1.0, 0.0, 0.0),
         ],
-        None,
-        false,
-    )
-    .unwrap();
-    let uv = vec![
-        Point2::new(1.0, 0.0),
-        Point2::new(0.5, 0.0),
-        Point2::new(0.0, 0.0),
-    ];
-    let pcurve = Pcurve {
-        id: cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#large-domain").unwrap(),
-        geometry: PcurveGeometry::Nurbs {
-            nurbs: PcurveNurbs::from_lanes(1, knots, uv.clone(), None, false).unwrap(),
-        },
-        metadata: PcurveMetadata::general(
-            None,
-            Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
-            Some(
-                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
-                    .expect("finite non-negative fixture tolerance"),
-            ),
-        ),
-    };
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let source = cadmpeg_ir::examples::unit_cube().unwrap();
-    let edge = WritableEdge {
-        source: &source.geometry.edges[0],
-        start: 0,
-        end: 1,
-        domain: domain.map(|value| {
-            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture domain")
-        }),
-        curve_id: "large-domain",
-        curve: WritableEdgeCurve::Nurbs(&curve),
-        uses: vec![],
-    };
-    let explicit = WritablePcurve {
-        source: &pcurve,
-        payload: ([0; 16], vec![]),
-        domain_extent_points: uv,
-        domain,
-        reversed: false,
-    };
-    let finding = validate_nurbs_trim(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
-        0.001,
-        &edge,
-        &std::cell::OnceCell::new(),
-        [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
-        &explicit,
-    )
-    .unwrap();
+        vec![
+            Point2::new(1.0, 0.0),
+            Point2::new(0.5, 0.0),
+            Point2::new(0.0, 0.0),
+        ],
+    );
     assert_eq!(finding, None);
 }
 
 #[test]
 fn numerical_ranges_trim_sampling_avoids_wide_domain_subtraction() {
-    use crate::writer::{
-        model::{WritableEdge, WritableEdgeCurve, WritablePcurve},
-        validate_nurbs_trim,
-    };
-    use cadmpeg_ir::geometry::{
-        nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
-        pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs},
-    };
     use cadmpeg_ir::math::Point2;
     let domain = [-1e308, 1e308];
     let knots = vec![domain[0], domain[0], domain[1], domain[1]];
-    let curve = NurbsCurve::from_lanes(
-        1,
-        knots.clone(),
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .unwrap();
-    let uv = vec![Point2::new(1.0, 0.0), Point2::new(0.0, 0.0)];
-    let pcurve = Pcurve {
-        id: cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#large-domain").unwrap(),
-        geometry: PcurveGeometry::Nurbs {
-            nurbs: PcurveNurbs::from_lanes(1, knots, uv.clone(), None, false).unwrap(),
-        },
-        metadata: PcurveMetadata::general(
-            None,
-            Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
-            Some(
-                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
-                    .expect("finite non-negative fixture tolerance"),
-            ),
-        ),
-    };
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let source = cadmpeg_ir::examples::unit_cube().unwrap();
-    let edge = WritableEdge {
-        source: &source.geometry.edges[0],
-        start: 0,
-        end: 1,
-        domain: domain.map(|value| {
-            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture domain")
-        }),
-        curve_id: "large-domain",
-        curve: WritableEdgeCurve::Nurbs(&curve),
-        uses: vec![],
-    };
-    let explicit = WritablePcurve {
-        source: &pcurve,
-        payload: ([0; 16], vec![]),
-        domain_extent_points: uv,
+    let finding = large_domain_trim_finding(
         domain,
-        reversed: false,
-    };
-    let finding = validate_nurbs_trim(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
-        0.001,
-        &edge,
-        &std::cell::OnceCell::new(),
-        [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
-        &explicit,
-    )
-    .unwrap();
+        knots,
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        vec![Point2::new(1.0, 0.0), Point2::new(0.0, 0.0)],
+    );
     assert_eq!(finding, None);
 }

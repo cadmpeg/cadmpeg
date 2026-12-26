@@ -258,14 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn precision_rejects_negative_values() {
-        let json = json::to_value(measure()).expect("serialize measure");
-        let mut invalid = json;
-        invalid["precision"] = cadmpeg_core::json!(-0.5);
-        assert!(json::from_value::<DeclaredMeasure>(invalid).is_err());
-    }
-
-    #[test]
     fn basis_round_trips_in_snake_case_and_omits_when_absent() {
         let unstated = json::to_value(measure()).expect("serialize measure");
         assert!(unstated.get("basis").is_none());

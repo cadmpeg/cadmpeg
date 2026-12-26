@@ -2,9 +2,7 @@
 //! Written pcurves on a carrier the writer normalizes to a positive radius.
 
 use std::f64::consts::{FRAC_PI_2, PI};
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -13,18 +11,15 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::PcurveUse;
 use cadmpeg_ir::CadIr;
 
+use crate::test_support::exchange::decode_source;
 use crate::test_support::exchange::export;
 use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
-use crate::StepCodec;
 
 const EPS_PCURVE_VERTEX: f64 = 1.0e-9;
 const ANGLES: [f64; 2] = [0.3, 1.5];
 
-/// A line pcurve `origin + t * direction` on the carrier's signed chart.
 type Line = ([f64; 2], [f64; 2]);
 
-/// A line pcurve on each of the four edges of the swept face of profile piece
-/// `arc`: `swept` on its two circles and `meridian` on its side-plane arcs.
 fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Line; 2]) -> CadIr {
     let uses = [
         (format!("swept-{arc}"), swept[0]),
@@ -62,17 +57,8 @@ fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Lin
     ir
 }
 
-/// Each written pcurve lifts through the written surface to its edge's vertices
-/// at both ends of the edge's range.
 fn assert_pcurves_reach_their_vertices(source: &CadIr) {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(export(source).into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the written wedge")
-        .into_parts()
-        .0;
+    let decoded = decode_source(export(source).into_bytes()).into_parts().0;
     let geometry = &decoded.geometry;
     let position = |vertex: &VertexId| {
         let vertex = geometry.vertices.iter().find(|v| &v.id == vertex).unwrap();
@@ -121,9 +107,6 @@ fn assert_pcurves_reach_their_vertices(source: &CadIr) {
     assert_eq!(checked, 4, "the arc face's four coedges keep their pcurves");
 }
 
-/// On a torus of major radius 6 and minor radius -2 about `z = 4`, the signed
-/// chart reaches `(6, 2)` in the meridian plane at latitude `π/2` and `(4, 4)`
-/// at latitude 0, and latitude falls along the arc's parameter.
 #[test]
 fn pcurves_on_a_negative_minor_torus_take_the_written_latitude() {
     let ir = revolved_wedge(
@@ -155,9 +138,6 @@ fn pcurves_on_a_negative_minor_torus_take_the_written_latitude() {
     assert_pcurves_reach_their_vertices(&with_pcurves);
 }
 
-/// On a sphere of radius -13 about `z = 15`, the signed chart reaches the point
-/// at angle `a` off the outward radial direction of the side plane at `w` at
-/// `(w + π, -a)`, and `a` falls along the arc's parameter.
 #[test]
 fn pcurves_on_a_negative_radius_sphere_take_the_written_chart() {
     let end_z = 15.0 - 168.0_f64.sqrt();

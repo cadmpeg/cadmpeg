@@ -1,0 +1,1 @@
+A FreeCAD plane or sketch normal to an edge on an ellipse, a parabola, a hyperbola, or a B-spline now states where it is on the edge and its direction. On every curve the place is stated from the start of the edge, also at half its range.

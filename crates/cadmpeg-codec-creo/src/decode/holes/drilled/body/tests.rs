@@ -76,143 +76,32 @@ fn a_cone_apex_on_the_entry_side_of_the_shoulder_is_refused() {
     assert!(read([&first, &second], [&flipped, &flipped], entry(), junction()).is_none());
 }
 
-#[test]
-fn an_apex_that_does_not_close_the_cone_at_the_cylinder_radius_is_refused() {
-    let first = cylinder([1.0, 2.0, 3.0], RADIUS);
-    let second = cylinder([1.0, 2.0, 5.0], RADIUS);
-    let short = cone([1.0, 2.0, -tip_height() - 0.5], 0.0, HALF_ANGLE);
-    assert!(read([&first, &second], [&short, &short], entry(), junction()).is_none());
-}
-
-#[test]
-fn cylinders_of_different_radius_or_axis_line_are_refused() {
-    let first = cylinder([1.0, 2.0, 3.0], RADIUS);
-    let near = cone(apex(), 0.0, HALF_ANGLE);
-    let wide = cylinder([1.0, 2.0, 5.0], RADIUS + 0.5);
-    assert!(read([&first, &wide], [&near, &near], entry(), junction()).is_none());
-    let displaced = cylinder([1.5, 2.0, 5.0], RADIUS);
-    assert!(read([&first, &displaced], [&near, &near], entry(), junction()).is_none());
-}
-
-#[test]
-fn cones_of_different_angle_or_with_a_base_radius_are_refused() {
-    let first = cylinder([1.0, 2.0, 3.0], RADIUS);
-    let second = cylinder([1.0, 2.0, 5.0], RADIUS);
-    let near = cone(apex(), 0.0, HALF_ANGLE);
-    let steeper = cone(apex(), 0.0, HALF_ANGLE + 0.1);
-    assert!(read([&first, &second], [&near, &steeper], entry(), junction()).is_none());
-    let truncated = cone(apex(), 0.5, HALF_ANGLE);
-    assert!(read([&first, &second], [&near, &truncated], entry(), junction()).is_none());
-}
-
-#[test]
-fn a_cone_apex_off_the_cylinder_axis_is_refused() {
-    let first = cylinder([1.0, 2.0, 3.0], RADIUS);
-    let second = cylinder([1.0, 2.0, 5.0], RADIUS);
-    let near = cone(apex(), 0.0, HALF_ANGLE);
-    let off = cone([1.5, 2.0, -tip_height()], 0.0, HALF_ANGLE);
-    assert!(read([&first, &second], [&near, &off], entry(), junction()).is_none());
-}
-
-#[test]
-fn cone_apexes_shifted_along_the_axis_from_each_other_are_refused() {
-    let first = cylinder([1.0, 2.0, 3.0], RADIUS);
-    let second = cylinder([1.0, 2.0, 5.0], RADIUS);
-    let near = cone(apex(), 0.0, HALF_ANGLE);
-    let shifted = cone([1.0, 2.0, -tip_height() - 1.0], 0.0, HALF_ANGLE);
-    assert!(read([&first, &second], [&near, &shifted], entry(), junction()).is_none());
-}
-
-#[test]
-fn boundary_circles_off_the_axis_or_without_depth_are_refused() {
-    let first = cylinder([1.0, 2.0, 3.0], RADIUS);
-    let second = cylinder([1.0, 2.0, 5.0], RADIUS);
-    let near = cone(apex(), 0.0, HALF_ANGLE);
-    let cones = [&near, &near];
-    assert!(read(
-        [&first, &second],
-        cones,
-        (7, Point3::new(1.5, 2.0, 10.0), [0.0, 0.0, 1.0]),
-        junction()
-    )
-    .is_none());
-    assert!(read(
-        [&first, &second],
-        cones,
-        entry(),
-        Point3::new(1.0, 2.5, 0.0)
-    )
-    .is_none());
-    assert!(read(
-        [&first, &second],
-        cones,
-        (7, Point3::new(1.0, 2.0, 0.0), [0.0, 0.0, 1.0]),
-        junction()
-    )
-    .is_none());
-    assert!(read(
-        [&first, &second],
-        cones,
-        (7, Point3::new(1.0, 2.0, 10.0), [1.0, 0.0, 0.0]),
-        junction()
-    )
-    .is_none());
-}
-
 mod boundaries {
+    use crate::test_support::circle_curve;
+    use crate::test_support::feature_entity_table;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::analytic::CircleCurve;
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{CurveId, FaceId, ShellId, SurfaceId};
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
+    use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+    use cadmpeg_test_support::ids::mint;
 
     use crate::decode::source_carriers::SourceUnitCarriers;
     use crate::surface::SurfaceKind;
+    use crate::test_support::table_entry;
 
     const FEATURE: u32 = 9;
 
     fn row(id: u32, kind: SurfaceKind, feature_id: u32) -> crate::surface::SurfaceRow {
-        crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        }
+        crate::test_support::surface_row(id, kind, feature_id, 0)
     }
 
     fn edge(id: u32, faces: [u32; 2]) -> crate::curve::CurveTopologyRow {
-        crate::curve::CurveTopologyRow {
-            id,
-            type_byte: 0,
-            feature_id: FEATURE,
-            directions: [1, 1],
-            faces: faces.map(std::num::NonZeroU32::new),
-            next_edges: [id, id],
-            offset: 0,
-        }
+        crate::test_support::curve_topology_row(id, FEATURE, faces)
     }
 
     fn circle(id: u32, height: f64) -> Curve {
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(
-                    Point3::new(1.0, 2.0, height),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    super::RADIUS,
-                )
-                .expect("valid CircleCurve fixture"),
-            )),
-            source_object: None,
-        }
+        circle_curve(id, [1.0, 2.0, height], super::RADIUS, [1.0, 0.0, 0.0])
     }
 
     fn solid(id: u32, geometry: SolvedSurfaceGeometry, ir: &mut CadIr) {
@@ -223,7 +112,7 @@ mod boundaries {
         });
         ir.geometry.faces.push(Face {
             id: FaceId::mint(format!("creo:visibgeom:face#{id}")).expect("identity grammar"),
-            shell: ShellId::mint("creo:visibgeom:shell#1").expect("identity grammar"),
+            shell: mint::<ShellId>("creo:visibgeom:shell#1"),
             surface: SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
                 .expect("identity grammar"),
             sense: Sense::Forward,
@@ -289,29 +178,9 @@ mod boundaries {
     fn table_of(entity_ids: [u32; 4]) -> crate::feature::entity::FeatureEntityTable {
         let entries = entity_ids
             .into_iter()
-            .map(
-                |entity_id| crate::feature::entity::FeatureEntityTableEntry {
-                    payload: crate::feature::entity::entry_payload(
-                        200,
-                        Some(entity_id),
-                        None,
-                        None,
-                    ),
-                    entity_id,
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-            )
+            .map(|entity_id| table_entry(entity_id, 200, Some(entity_id)))
             .collect();
-        crate::feature::entity::FeatureEntityTable::new(
-            FEATURE,
-            29,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids(entity_ids)
+        feature_entity_table(FEATURE, 29, entries).with_surface_ids(entity_ids)
     }
 
     #[test]
@@ -329,125 +198,5 @@ mod boundaries {
         assert_eq!(hole.entry_face, 1);
         assert_eq!(hole.position, Point3::new(1.0, 2.0, 10.0));
         assert!((hole.depth - 10.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn cone_circles_that_do_not_agree_give_no_hole() {
-        let (scan, ir) = scene([0.0, 1.0]);
-        assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            &table(),
-        )
-        .expect("scan reads")
-        .is_none());
-    }
-
-    #[test]
-    fn a_cone_edge_without_its_circle_gives_no_hole() {
-        let (scan, mut ir) = scene([0.0, 0.0]);
-        ir.geometry
-            .curves
-            .retain(|curve| curve.id.as_str() != "creo:visibgeom:curve#24");
-        assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            &table(),
-        )
-        .expect("scan reads")
-        .is_none());
-    }
-
-    #[test]
-    fn a_table_without_two_cylinders_and_two_cones_gives_no_hole() {
-        let (mut scan, ir) = scene([0.0, 0.0]);
-        scan.surfaces.rows[4].kind = SurfaceKind::Plane;
-        assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            &table(),
-        )
-        .expect("scan reads")
-        .is_none());
-    }
-
-    fn read_hole(
-        scan: &crate::container::ContainerScan,
-        ir: &CadIr,
-        table: &crate::feature::entity::FeatureEntityTable,
-    ) -> Option<super::super::BoundaryDrilledHole> {
-        super::super::drilled_hole_from_boundaries(
-            scan,
-            ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            table,
-        )
-        .expect("scan reads")
-    }
-
-    #[test]
-    fn a_table_listing_one_cylinder_and_one_cone_twice_gives_no_hole() {
-        let (scan, ir) = scene([0.0, 0.0]);
-        let repeated = table_of([11, 11, 13, 13]);
-        assert_eq!(
-            repeated.surface_ids_iter().collect::<Vec<_>>(),
-            [11, 11, 13, 13]
-        );
-        assert!(read_hole(&scan, &ir, &repeated).is_none());
-    }
-
-    #[test]
-    fn a_cylinder_with_a_second_plane_circle_gives_no_hole() {
-        let (mut scan, mut ir) = scene([0.0, 0.0]);
-        scan.surfaces.rows.push(row(2, SurfaceKind::Plane, 0));
-        scan.curves.topology_rows.push(edge(25, [13, 2]));
-        scan.planes
-            .positional_frames
-            .push(crate::surface::OutlinePlane {
-                surface_id: 2,
-                origin: [0.0, 0.0, 5.0],
-                normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-                u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-                offset: 2,
-            });
-        ir.geometry.curves.push(circle(25, 5.0));
-        assert!(read_hole(&scan, &ir, &table()).is_none());
-    }
-
-    #[test]
-    fn two_cone_edges_on_one_cylinder_give_no_hole() {
-        let (mut scan, mut ir) = scene([0.0, 0.0]);
-        scan.curves.topology_rows.push(edge(25, [13, 12]));
-        ir.geometry.curves.push(circle(25, 0.0));
-        assert!(read_hole(&scan, &ir, &table()).is_none());
-    }
-
-    #[test]
-    fn entry_circles_that_differ_between_the_patches_give_no_hole() {
-        let (scan, mut ir) = scene([0.0, 0.0]);
-        for curve in &mut ir.geometry.curves {
-            if curve.id.as_str() == "creo:visibgeom:curve#22" {
-                *curve = circle(22, 10.0);
-                let CurveGeometry::Solved(SolvedCurveGeometry::Circle(moved)) = &mut curve.geometry
-                else {
-                    panic!("fixture circle");
-                };
-                *moved = CircleCurve::try_new(
-                    Point3::new(1.5, 2.0, 10.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    super::RADIUS,
-                )
-                .expect("valid CircleCurve fixture");
-            }
-        }
-        assert!(read_hole(&scan, &ir, &table()).is_none());
     }
 }

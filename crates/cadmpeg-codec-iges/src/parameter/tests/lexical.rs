@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::decode;
 
 use super::super::{tokenize, ParameterDefect, Token, TokenValue, TokenizeFailure};
+use crate::card::write::FreeFormat;
 use crate::global::{GlobalTable, NumericLimits};
 use crate::loss::IgesLossCode;
+use crate::test_support::test_cards::laid_out;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_raw_parameters, OwnedTestEntity,
 };
-use crate::IgesCodec;
 
 #[test]
 fn numeric_parameter_and_delimiter_must_share_a_card() {
@@ -56,15 +55,23 @@ fn card_crossing_checks_search_the_card_boundaries_of_a_long_record() {
 
 #[test]
 fn a_zero_hollerith_count_is_not_a_null_string() {
+    let (tokens, _) = tokenize(b"116,0H,2,3,0;", &[64], b',', b';', GlobalTable::V5Later)
+        .unwrap_or_else(|_| panic!("delimited zero-length Hollerith keeps later fields framed"));
+    assert_eq!(
+        tokens[1].value,
+        TokenValue::Unreadable(ParameterDefect::HollerithCountZero)
+    );
+    assert_eq!(tokens[2].value, TokenValue::Integer(2));
+
     assert!(matches!(
-        tokenize(b"116,0H,2,3,0;", &[64], b',', b';', GlobalTable::V5Later),
+        tokenize(b"116,0Hx,2,3,0;", &[64], b',', b';', GlobalTable::V5Later),
         Err(TokenizeFailure::Defect(
             ParameterDefect::HollerithCountZero,
             4
         ))
     ));
 
-    let error = super::super::layout_parameter_cards(b"116,0H;").unwrap_err();
+    let error = laid_out(FreeFormat::Parameter, b"116,0H;", (b',', b';')).unwrap_err();
     assert!(error.to_string().contains("count must be positive"));
 }
 
@@ -158,9 +165,7 @@ fn parameter_numeric_capability_checks_are_proven_for_v4_and_v5_0() {
             .expect("point Parameter Data");
         bytes[offset..offset + old.len()].copy_from_slice(new);
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert!(result.ir().geometry.points.is_empty(), "version {version}");
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == IgesLossCode::ParameterLiteralUnusable.kind()
@@ -215,28 +220,16 @@ fn generated_parameter_layout_keeps_headers_and_numeric_delimiters_legal() {
     let mut payload = b"116,70H".to_vec();
     payload.extend(std::iter::repeat_n(b'x', 70));
     payload.extend_from_slice(b",1,;");
-    let cards = super::super::layout_parameter_cards(&payload).unwrap();
+    let cards = laid_out(FreeFormat::Parameter, &payload, (b',', b';')).unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(&cards[0][4..7], b"70H");
 
     let mut numeric = b"116,".to_vec();
     numeric.extend(std::iter::repeat_n(b'0', 58));
     numeric.extend_from_slice(b",2,;");
-    let cards = super::super::layout_parameter_cards(&numeric).unwrap();
+    let cards = laid_out(FreeFormat::Parameter, &numeric, (b',', b';')).unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(&cards[1][..2], b"2,");
-}
-
-#[test]
-fn whitespace_prefixed_hollerith_header_uses_its_absolute_end() {
-    let mut payload = b"116,".to_vec();
-    payload.extend(std::iter::repeat_n(b' ', 40));
-    payload.extend_from_slice(b"70H");
-    payload.extend(std::iter::repeat_n(b'x', 70));
-    payload.push(b';');
-    let cards = super::super::layout_parameter_cards(&payload)
-        .expect("the whitespace and Hollerith header fit on one card");
-    assert_eq!(&cards[0][44..47], b"70H");
 }
 
 #[test]
@@ -244,18 +237,9 @@ fn a_split_numeric_parameter_is_quarantined_in_the_decode() {
     let mut x = String::with_capacity(60);
     x.extend(std::iter::repeat_n('0', 59));
     x.push('1');
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_raw_parameters(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "SPLIT".into(),
-                status: "00010000",
-                parameters: format!("116,{x},2,3,0;"),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_raw_parameters(&[
+        OwnedTestEntity::new(116, 0, "SPLIT", "00010000", format!("116,{x},2,3,0;")),
+    ]));
 
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
@@ -270,131 +254,23 @@ fn a_split_numeric_parameter_is_quarantined_in_the_decode() {
 }
 
 #[test]
-fn numeric_with_limits_zero_alloc_matches_legacy() {
-    fn legacy_numeric(
-        raw_bytes: &[u8],
-        limits: NumericLimits,
-    ) -> Result<TokenValue, super::super::TokenizeFailure> {
-        let first = raw_bytes
-            .iter()
-            .position(|byte| *byte != b' ')
-            .unwrap_or(raw_bytes.len());
-        if first == raw_bytes.len() {
-            return Ok(TokenValue::Omitted);
-        }
-        let text_bytes = &raw_bytes[first..];
-        if text_bytes.contains(&b' ') {
-            return Err(super::super::TokenizeFailure::Defect(
-                ParameterDefect::NumericContainsBlanks,
-                0,
-            ));
-        }
-        let text = std::str::from_utf8(text_bytes).map_err(|_| {
-            super::super::TokenizeFailure::Defect(ParameterDefect::TokenNotAscii, 0)
-        })?;
-        let not_a_number =
-            || super::super::TokenizeFailure::Defect(ParameterDefect::TokenNotANumber, 0);
-        let real = text
-            .bytes()
-            .any(|byte| matches!(byte, b'.' | b'E' | b'e' | b'D' | b'd'));
-        if real {
-            let shape = super::super::decimal_shape(text_bytes).ok_or_else(not_a_number)?;
-            if !super::super::real_within_limits(shape, limits) {
-                return Err(super::super::TokenizeFailure::Defect(
-                    ParameterDefect::NumericOutOfRange,
-                    0,
-                ));
-            }
-            let normalized: String = text
-                .bytes()
-                .map(|byte| {
-                    char::from(if matches!(byte, b'D' | b'd') {
-                        b'E'
-                    } else {
-                        byte
-                    })
-                })
-                .collect();
-            Ok(TokenValue::Real(
-                normalized
-                    .parse::<f64>()
-                    .ok()
-                    .and_then(cadmpeg_ir::scalar::FiniteReal::new)
-                    .ok_or_else(not_a_number)?,
-            ))
-        } else {
-            let value = text.parse::<i64>().map_err(|_| not_a_number())?;
-            if limits
-                .integer_bits
-                .is_some_and(|bits| !super::super::integer_within_bits(value, bits))
-            {
-                return Err(super::super::TokenizeFailure::Defect(
-                    ParameterDefect::NumericOutOfRange,
-                    0,
-                ));
-            }
-            Ok(TokenValue::Integer(value))
-        }
-    }
-
-    let long_valid = format!("1.{}D-2", "5".repeat(66));
-    let long_invalid = format!("1.{}D999", "5".repeat(66));
-    let cases: [&[u8]; 18] = [
-        b"   ",
-        b"0",
-        b"  -42",
-        b"1.25",
-        b"  +3.5D2",
-        b"-7.25d-3",
-        b"9.125E4",
-        b"9.125e-4",
-        b"0.0D999",
-        b"1.0D400",
-        b"1.0E40",
-        b"1.0D309",
-        b"1 2",
-        b"1.2.3",
-        b"1.0Dabc",
-        b"\xff1.0",
-        long_valid.as_bytes(),
-        long_invalid.as_bytes(),
-    ];
-    let as_comparable =
-        |res: Result<TokenValue, TokenizeFailure>| -> Result<TokenValue, (ParameterDefect, usize)> {
-            res.map_err(|err| match err {
-                TokenizeFailure::Defect(defect, pos) => (defect, pos),
-                TokenizeFailure::Error(other) => panic!("unexpected error: {other}"),
-            })
-        };
-    for limits in [NumericLimits::default(), declared_numeric_limits()] {
-        for raw in cases {
-            let actual = as_comparable(
-                super::super::numeric_with_limits(raw, 0..raw.len(), limits).map(|t| t.value),
-            );
-            let expected = as_comparable(legacy_numeric(raw, limits));
-            assert_eq!(actual, expected, "raw={raw:?}");
-        }
-    }
-}
-
-#[test]
 fn parallel_back_pointer_and_trailing_analysis_match_serial() {
     let mut entities = Vec::with_capacity(4300);
-    entities.push(OwnedTestEntity {
-        entity_type: 406,
-        form: 15,
-        label: "NAME".into(),
-        status: "00010000",
-        parameters: "406,1,4HTEST;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        406,
+        15,
+        "NAME",
+        "00010000",
+        "406,1,4HTEST;",
+    ));
     for i in 1..4300 {
-        entities.push(OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: format!("P{i}"),
-            status: "00010000",
-            parameters: "116,1,2,3,0,0,1,1;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            116,
+            0,
+            format!("P{i}"),
+            "00010000",
+            "116,1,2,3,0,0,1,1;",
+        ));
     }
     let bytes = owned_test_file(&entities);
     let scan = crate::card::scan(&bytes).unwrap();

@@ -61,6 +61,7 @@ fn wide_roster_does_not_override_a_companion_station_or_expand_the_trim() {
         resolve,
         physical: Some,
         tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
     };
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();

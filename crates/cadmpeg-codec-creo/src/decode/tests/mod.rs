@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode-owner resolved-sketch and related unit tests.
 
-use crate::decode::section::relation::SectionRelation;
-use crate::decode::section::SectionGeometry;
-use crate::decode::sketch::geometry::{
-    saved_section_missing_line_geometry, section_segment_geometry,
-};
-use crate::decode::sketch::radii::{
-    section_axis_line_carrier_with_points, section_segment_intersection_carrier_with_missing_line,
-};
-use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
+use crate::decode::sketch::geometry::section_segment_geometry;
 use crate::decode::sweep::nurbs::extruded_geometry_surface;
 use crate::decode::sweep::surfaces::placed_section_geometry_curve;
-use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use std::collections::BTreeMap;
 
@@ -21,9 +12,7 @@ mod blind_circular;
 mod carrier_solver;
 mod circular_profile;
 mod coaxial_cones;
-mod equation_constraints;
 mod generated_nurbs;
-mod generated_nurbs_extent;
 mod generated_source;
 mod interpolation_spline;
 mod numbered_intersect;
@@ -33,7 +22,6 @@ mod saved_line;
 mod schema;
 mod section_solver_constraints_require_complete_unique_semantics;
 mod sketch_curve;
-mod transfer_coverage;
 mod zero_orientation;
 
 pub(super) fn synchronize_skamp_count(
@@ -59,116 +47,12 @@ pub(super) fn declared_solver_rows<T>(
     }
 }
 
-fn synchronize_segment_count(definition: &mut crate::feature::definitions::FeatureDefinition) {
-    let segments = definition.segments.as_mut().expect("segments");
-    segments.declared_count =
-        u32::try_from(segments.rows.ordinary().count()).expect("segment count");
-}
-
 fn parameter_slot(value: f64) -> crate::surface::SurfaceParameterScalar {
     crate::surface::SurfaceParameterScalar {
         value: Some(value),
         raw: vec![0].into(),
         offset: 0,
     }
-}
-
-pub(super) fn surface_row(
-    id: u32,
-    feature_id: u32,
-    kind: crate::surface::SurfaceKind,
-) -> crate::surface::SurfaceRow {
-    crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }
-}
-
-fn simple_drilled_recipe_table(feature_id: u32) -> crate::feature::entity::FeatureEntityTable {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-    let entries = vec![
-        entry(21, 204, None),
-        entry(22, 203, None),
-        entry(19, 200, None),
-        entry(11, 200, Some(1)),
-        entry(13, 200, Some(2)),
-        entry(15, 200, Some(3)),
-        entry(17, 200, Some(4)),
-        entry(23, 204, None),
-        entry(24, 203, None),
-        entry(12, 200, Some(1)),
-        entry(14, 200, Some(2)),
-        entry(16, 200, Some(3)),
-        entry(18, 200, Some(4)),
-        entry(31, 204, None),
-        entry(32, 203, None),
-        entry(33, 200, Some(1)),
-        entry(34, 200, Some(2)),
-        entry(35, 200, Some(3)),
-        entry(36, 200, Some(4)),
-    ];
-    crate::feature::entity::FeatureEntityTable::new(
-        feature_id,
-        29,
-        entries,
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([11, 12, 13, 14])
-}
-
-fn simple_drilled_recipe_surface_rows(feature_id: u32) -> Vec<crate::surface::SurfaceRow> {
-    vec![
-        surface_row(11, feature_id, crate::surface::SurfaceKind::Cone),
-        surface_row(12, feature_id, crate::surface::SurfaceKind::Cone),
-        surface_row(13, feature_id, crate::surface::SurfaceKind::Cylinder),
-        surface_row(14, feature_id, crate::surface::SurfaceKind::Cylinder),
-    ]
-}
-
-#[cfg(test)]
-fn section_axis_line_carrier(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SectionGeometry> {
-    let variable_points = definition.variables.as_ref()?.reconciled_points().points;
-    section_axis_line_carrier_with_points(&variable_points, segment)
-}
-
-#[cfg(test)]
-fn section_segment_intersection_carrier(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    radii: &BTreeMap<u32, f64>,
-    points: &BTreeMap<u32, [f64; 2]>,
-    segment: &crate::feature::definitions::FeatureSegment,
-) -> Option<SectionGeometry> {
-    let missing_line = saved_section_missing_line_geometry(definition);
-    let variable_points = definition
-        .variables
-        .as_ref()
-        .map(|variables| variables.reconciled_points().points)
-        .unwrap_or_default();
-    section_segment_intersection_carrier_with_missing_line(
-        definition,
-        radii,
-        points,
-        segment,
-        missing_line.as_ref(),
-        &variable_points,
-    )
 }
 
 #[cfg(test)]
@@ -189,15 +73,59 @@ fn placed_section_curve_geometry(
     placed_section_geometry_curve(transform, &section_segment_geometry(points, segment)?)
 }
 
-#[cfg(test)]
-fn section_skamp_constraints(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Vec<(SectionRelation, usize)> {
+pub(in crate::decode) fn service_feature_plane_equations(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+) -> Option<Vec<([f64; 3], [f64; 3])>> {
+    crate::decode::sweep::planes::feature_plane_equations(scan, ir, source_carriers, feature_id)
+        .map(|planes| {
+            planes
+                .into_iter()
+                .map(|plane| (plane.origin, plane.normal))
+                .collect::<Vec<_>>()
+        })
+}
+
+#[track_caller]
+pub(in crate::decode) fn service_constant_radius(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    feature_id: u32,
+) -> Option<f64> {
     crate::decode::with_service_context(|ctx| {
-        section_skamp_constraints_for_geometry(ctx, definition, sketch, None)
+        crate::decode::feature_history::round::round_constant_radius(
+            ctx,
+            scan,
+            ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            feature_id,
+        )
     })
-    .expect("test section solve")
+    .expect("round constant radius")
+}
+
+#[track_caller]
+pub(in crate::decode) fn service_schema_operation(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    feature_id: u32,
+    schema_class: Option<crate::feature::schema::SchemaClass>,
+    kind: &str,
+) -> crate::decode::operation::Operation {
+    crate::decode::with_service_context(|ctx| {
+        crate::decode::feature_history::draft::schema_operation(
+            ctx,
+            scan,
+            ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            feature_id,
+            schema_class,
+            kind,
+        )
+    })
+    .expect("valid test fixture")
 }
 
 pub(super) fn opaque(external_id: u32) -> crate::feature::definitions::FeatureOpaqueSegment {

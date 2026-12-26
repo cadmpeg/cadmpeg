@@ -180,19 +180,24 @@ pub(super) fn binary_flag_value(flag: crate::feature::definitions::BinaryFlag) -
     }
 }
 
-pub(super) fn feature_definition_record_id(
+fn definition_identity_is_ambiguous(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
-) -> String {
-    if scan
-        .features
+) -> bool {
+    scan.features
         .definitions
         .iter()
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
         || definition.identity.id() == 0
-    {
+}
+
+pub(super) fn feature_definition_record_id(
+    scan: &ContainerScan,
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> String {
+    if definition_identity_is_ambiguous(scan, definition) {
         format!(
             "creo:featdefs:feature_definition#offset:{}",
             definition.offset
@@ -209,15 +214,7 @@ pub(super) fn feature_sketch_record_id_in_scan(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> String {
-    if scan
-        .features
-        .definitions
-        .iter()
-        .filter(|candidate| candidate.identity.id() == definition.identity.id())
-        .count()
-        != 1
-        || definition.identity.id() == 0
-    {
+    if definition_identity_is_ambiguous(scan, definition) {
         format!("creo:featdefs:sketch#offset:{}", definition.offset)
     } else {
         format!("creo:featdefs:sketch#{}", definition.identity.id())
@@ -228,14 +225,7 @@ pub(super) fn model_sketch_id(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Option<SketchId> {
-    let ambiguous = scan
-        .features
-        .definitions
-        .iter()
-        .filter(|candidate| candidate.identity.id() == definition.identity.id())
-        .count()
-        != 1
-        || definition.identity.id() == 0;
+    let ambiguous = definition_identity_is_ambiguous(scan, definition);
     let text = if ambiguous {
         format!("creo:model:sketch#offset:{}", definition.offset)
     } else {
@@ -311,7 +301,6 @@ pub(super) fn sketch_feature_id(sketch: &SketchId) -> Option<IrFeatureId> {
     IrFeatureId::try_from(text).ok()
 }
 
-/// The feature whose row holds the section, where the model lists it.
 pub(super) fn listed_section_feature_id(scan: &ContainerScan, definition_id: u32) -> Option<u32> {
     owned_section_feature_id(scan, definition_id)
         .filter(|feature_id| !has_rejected_state(scan, *feature_id))

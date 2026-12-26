@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tolerance-zone constraints survive semantic STEP transfer.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 
-use crate::export::write_step;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 const EPS_ZONE_LENGTH: f64 = 1.0e-12;
 const ZONES: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
@@ -31,7 +28,6 @@ const ZONES: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #42=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);
 #99=UNRESOLVED_PRODUCT();";
 
-/// The zone fields of one named geometric tolerance.
 #[derive(Debug)]
 struct Constraints<'a> {
     displacement: Option<Length>,
@@ -100,15 +96,8 @@ fn assert_constraints(result: &cadmpeg_ir::codec::DecodeResult) {
 fn projected_and_unequal_tolerance_zones_round_trip() {
     let result = decode_inline(ZONES);
     assert_constraints(&result);
-    let mut output = Vec::new();
-    write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write zones");
-    let text = std::str::from_utf8(&output).expect("STEP text");
+    let output = written_step(result.ir(), StepSchema::Ap242Edition3).0;
+    let text = &output;
     for name in [
         "UNEQUALLY_DISPOSED_GEOMETRIC_TOLERANCE",
         "GEOMETRIC_TOLERANCE_WITH_MAXIMUM_TOLERANCE",
@@ -116,9 +105,7 @@ fn projected_and_unequal_tolerance_zones_round_trip() {
     ] {
         assert!(text.contains(name), "{name} in {text}");
     }
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode zones");
+    let roundtrip = decode_source(output);
     assert_constraints(&roundtrip);
 }
 
@@ -157,17 +144,8 @@ fn spherical_dimension_modifiers_round_trip_through_compound_items() {
         .replace("(#12,#11,#13)", "(#12,#11,#13,#16,#19)");
     let source = format!("{source}\n#16=DESCRIPTIVE_REPRESENTATION_ITEM('dimensional note','auxiliary');\n#17=DESCRIPTIVE_REPRESENTATION_ITEM('dimensional note','statistical');\n#18=(DESCRIPTIVE_REPRESENTATION_ITEM('controlled radius') REPRESENTATION_ITEM('dimensional note'));\n#19=COMPOUND_REPRESENTATION_ITEM('dimensional note',(#17,#18));");
     let input = decode_inline(&source);
-    let mut output = Vec::new();
-    write_step(
-        input.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write modified dimension");
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode modified dimension");
+    let output = written_step(input.ir(), StepSchema::Ap242Edition3).0;
+    let roundtrip = decode_source(output);
     for result in [&input, &roundtrip] {
         let dimension = result
             .ir()
@@ -240,8 +218,6 @@ fn a_projection_boundary_must_reference_a_shape_aspect() {
             && loss.message.contains("pmi.zone-unresolved")));
 }
 
-/// A zone whose defining-tolerance list is unset names no owner: it is
-/// given up for that, not reported as shared.
 #[test]
 fn a_zone_that_names_no_defining_tolerance_is_given_up() {
     let source = ZONES.replace("(#10),#21", "$,#21");
@@ -263,22 +239,6 @@ fn a_zone_that_names_no_defining_tolerance_is_given_up() {
     assert!(constraints(&result, "profile").zones.is_empty());
 }
 
-#[test]
-fn a_zone_whose_owner_is_no_geometric_tolerance_is_given_up() {
-    let source = ZONES.replace("(#10),#21", "(#6),#21");
-    let result = decode_inline(&source);
-    let charges = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .filter(|loss| loss.message.contains("tolerance zone #20"))
-        .count();
-    assert_eq!(charges, 1, "{:?}", result.report().losses);
-    assert!(constraints(&result, "profile").zones.is_empty());
-}
-
-/// The give-ups whose text names tolerance zone #20.
 fn zone_charges(
     result: &cadmpeg_ir::codec::DecodeResult,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {

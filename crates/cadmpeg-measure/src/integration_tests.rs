@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Facade-level measurement of built documents.
 
+use crate::test_support::builders::Builder;
+use cadmpeg_ir::ids::EdgeId;
+
 mod acceptance;
 mod aggregates;
 mod body_boxes;
@@ -37,3 +40,18 @@ mod volume;
 mod witnesses;
 
 pub(crate) mod procedural;
+
+fn parallel(builder: &mut Builder, c: f64, radius: f64) -> EdgeId {
+    let vertex = builder.vertex([radius, 0.0, c]);
+    builder.circle(
+        [0.0, 0.0, c],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        radius,
+        &vertex,
+    )
+}
+
+fn closed_section(builder: &mut Builder, z: f64) -> EdgeId {
+    parallel(builder, z, z.abs() / 2.0)
+}

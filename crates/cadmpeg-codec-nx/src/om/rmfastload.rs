@@ -15,7 +15,6 @@ enum AtomBytes {
     Four([u8; 4]),
 }
 
-/// A complete terminal token, without a numeric or class interpretation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TerminalAtom(AtomBytes);
 
@@ -106,14 +105,12 @@ impl<'de> Deserialize<'de> for TerminalAtom {
     }
 }
 
-/// One complete `05 00, token[3], 4e` row in physical source order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Triple {
     pub(crate) offset: usize,
     pub(crate) atoms: [TerminalAtom; 3],
 }
 
-/// A fully validated borrowed physical layout; its spans are not entities.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Storage<'a> {
     bytes: &'a [u8],
@@ -127,7 +124,6 @@ pub(crate) struct Storage<'a> {
 }
 
 impl<'a> Storage<'a> {
-    /// Require complete framing and the independently parsed owning class count.
     pub(crate) fn read(bytes: &'a [u8], class_count: usize) -> Option<Self> {
         let head = (|| {
             if bytes.get(..8)? != prefix::SIGNATURE_VALUE

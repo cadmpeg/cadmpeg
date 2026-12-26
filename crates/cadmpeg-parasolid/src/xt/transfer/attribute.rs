@@ -2,7 +2,7 @@
 //! Neutral targets and values of resolved XT attribute rows.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -12,8 +12,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::xt::attribute::{
-    omitted_entity_51_xmts, AttributeClass, AttributeFacts, AttributeFieldValue, AttributeInstance,
-    AttributeUnresolved,
+    AttributeClass, AttributeFacts, AttributeFieldValue, AttributeInstance, AttributeUnresolved,
 };
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::node_kind::NodeKind;
@@ -23,43 +22,33 @@ use crate::xt::XtKind;
 /// The annotation tag of every transferred type-81 attribute row.
 pub(crate) const ATTRIBUTE_ANNOTATION_TAG: &str = "ENTITY_51_ATTRIBUTE";
 
-/// The exact class name of the moniker GUID-table row.
 pub(crate) const MONIKER_GUID_TABLE: &str = "MONIKER/GUID_TABLE_ATTRIB";
 
-/// The exact class name of the moniker data row.
 pub(crate) const MONIKER_DATA: &str = "MONIKER/MONIKER_DATA_ATTRIB";
 
-/// The exact class name of the moniker body identifier row.
 pub(crate) const MONIKER_BODY_ID: &str = "MONIKER/BODY_ID_ATTRIB";
 
-/// The exact class name of the XT face colour system attribute.
 pub(crate) const SYSTEM_COLOUR: &str = "SDL/TYSA_COLOUR";
 
-/// The exact class name of the XT entity name system attribute.
 pub(crate) const SYSTEM_NAME: &str = "SDL/TYSA_NAME";
 
-/// The exact class name of the XT density system attribute.
 pub(crate) const SYSTEM_DENSITY: &str = "SDL/TYSA_DENSITY";
 
 /// The row class name of a type-81 record whose type-80 class does not
 /// resolve.
 pub const UNRESOLVED_CLASS: &str = "XT_ATTRIBUTE";
 
-/// The field names of the XT density system attribute, in field order.
 const SYSTEM_DENSITY_FIELDS: [&str; 2] = ["density", "units"];
 
 /// The attribute facts and graph record kinds of one decoded stream.
 pub struct StreamAttributes {
     /// Global ordinal of the stream.
     pub ordinal: usize,
-    /// Every graph record kind keyed by stream-local XMT.
     pub(crate) owners: BTreeMap<u32, Vec<NodeKind>>,
     /// Attribute facts of the stream.
     pub facts: AttributeFacts,
 }
 
-/// The first arena position of each topology identity of one model, built
-/// per arena on first use.
 #[derive(Default)]
 pub(crate) struct TopologyPositions {
     bodies: OnceCell<HashMap<String, usize>>,
@@ -130,37 +119,18 @@ impl TopologyPositions {
     }
 }
 
-/// Reads the attribute facts and owner record kinds of one stream.
+/// Joins the attribute facts of one stream to the record kinds of its graph.
 ///
-/// The facts include one [`AttributeUnresolved::ListUnresolved`] for every
+/// The result adds one [`AttributeUnresolved::ListUnresolved`] for every
 /// topology attribute list that reaches a type-81 record that did not decode,
 /// a duplicated record, or a record with no resolved class, and for every
 /// topology record that owns a record with no resolved class.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when the attribute records exceed a decode limit.
+#[must_use]
 pub fn stream_attributes(
-    graph: &Graph,
-    source: &[u8],
-    ordinal: usize,
-) -> Result<StreamAttributes, CodecError> {
-    let facts = crate::xt::attribute::attribute_facts(source)?;
-    let omitted = omitted_entity_51_xmts(source);
-    stream_attributes_with_preparsed(graph, ordinal, facts, &omitted)
-}
-
-/// [`stream_attributes`] reusing pre-parsed [`AttributeFacts`] and omitted type-51 identities.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when the attribute records exceed a decode limit.
-pub fn stream_attributes_with_preparsed(
     graph: &Graph,
     ordinal: usize,
     mut facts: AttributeFacts,
-    omitted: &BTreeSet<u32>,
-) -> Result<StreamAttributes, CodecError> {
+) -> StreamAttributes {
     let owners = graph
         .nodes()
         .fold(BTreeMap::<u32, Vec<NodeKind>>::new(), |mut owners, node| {
@@ -176,16 +146,15 @@ pub fn stream_attributes_with_preparsed(
             ))
         })
     });
-    let lists = list_facts(heads, &facts, omitted);
+    let lists = list_facts(heads, &facts);
     facts.unresolved.extend(lists);
-    Ok(StreamAttributes {
+    StreamAttributes {
         ordinal,
         owners,
         facts,
-    })
+    }
 }
 
-/// The topology node kinds whose records state an attribute-list reference.
 const LIST_OWNER_KINDS: [NodeKind; 6] = [
     NodeKind::Shell,
     NodeKind::Face,
@@ -195,7 +164,6 @@ const LIST_OWNER_KINDS: [NodeKind; 6] = [
     NodeKind::Vertex,
 ];
 
-/// The attribute-list head reference one topology record states.
 fn attribute_list_head(node: &Node) -> Option<u32> {
     let head = match node.kind() {
         NodeKind::Shell => node.shell_fields()?.attributes,
@@ -209,15 +177,9 @@ fn attribute_list_head(node: &Node) -> Option<u32> {
     Some(u32::from(head)).filter(|head| *head > 1)
 }
 
-/// Every topology attribute list whose attributes do not all transfer.
-///
-/// Each head is the attribute-list field offset, the owning topology record
-/// identity, and the list head reference. `omitted` holds the identities of
-/// the framed type-81 records that did not decode.
 fn list_facts(
     heads: impl IntoIterator<Item = (usize, u32, u32)>,
     facts: &AttributeFacts,
-    omitted: &BTreeSet<u32>,
 ) -> Vec<AttributeUnresolved> {
     use cadmpeg_ir::index::FastBuildHasher;
     use std::collections::HashSet;
@@ -233,15 +195,14 @@ fn list_facts(
             unclassified_owners.insert(instance.owner_xmt);
         }
     }
-    let mut refused: HashSet<u32, FastBuildHasher> = HashSet::with_capacity_and_hasher(
-        omitted.len() + facts.unresolved.len(),
-        FastBuildHasher::default(),
-    );
-    refused.extend(omitted.iter().copied());
-    refused.extend(facts.unresolved.iter().filter_map(|fact| match fact {
-        AttributeUnresolved::InstanceRefused { xmt, .. } => *xmt,
-        _ => None,
-    }));
+    let refused = facts
+        .unresolved
+        .iter()
+        .filter_map(|fact| match fact {
+            AttributeUnresolved::InstanceRefused { xmt, .. } => Some(*xmt),
+            _ => None,
+        })
+        .collect::<HashSet<u32, FastBuildHasher>>();
     let mut lists = Vec::new();
     let mut visited: HashSet<u32, FastBuildHasher> = HashSet::default();
     for (offset, owner, head) in heads {
@@ -374,23 +335,12 @@ pub fn attach_attributes(
     Ok(unresolved)
 }
 
-/// One source attribute row of an attribute record.
 struct FieldRow {
-    /// Declared field index, absent for the class row of a record that
-    /// states no field value.
     field: Option<usize>,
-    /// Row name.
     name: String,
-    /// Field values.
     values: Vec<AttributeValue>,
 }
 
-/// The rows of one attribute record: one row for every field that states a
-/// value, or one class row when none does.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a field value leaves the neutral value range.
 fn field_rows(
     class_name: &str,
     class: Option<&AttributeClass>,
@@ -427,10 +377,10 @@ fn field_rows(
 fn field_name(class_name: &str, class: Option<&AttributeClass>, index: usize) -> String {
     if let Some(name) = class
         .and_then(|class| class.field_names.as_ref())
-        .and_then(|names| names.get(index))
-        .filter(|name| !name.is_empty())
+        .and_then(|list| list.names.get(index))
+        .filter(|name| !name.text.is_empty())
     {
-        return name.clone();
+        return name.text.clone();
     }
     if class_name == SYSTEM_DENSITY {
         if let Some(name) = SYSTEM_DENSITY_FIELDS.get(index) {
@@ -440,10 +390,6 @@ fn field_name(class_name: &str, class: Option<&AttributeClass>, index: usize) ->
     format!("field{index}")
 }
 
-/// The owner entity targets of one type-81 owner reference.
-///
-/// A compound body that the decomposition replaced yields one target per
-/// derived region body; every other resolvable owner yields one target.
 pub(crate) fn attribute_owner_targets(
     ir: &CadIr,
     positions: &TopologyPositions,
@@ -462,10 +408,6 @@ pub(crate) fn attribute_owner_targets(
     owner_target_for_kind(ir, positions, scope, profiles, *kind, owner_xmt, decomposed)
 }
 
-/// The owner entity targets of one graph node kind and identity.
-///
-/// A compound body that the decomposition replaced yields one target per
-/// derived region body; every other resolvable owner yields one target.
 pub(crate) fn owner_target_for_kind(
     ir: &CadIr,
     positions: &TopologyPositions,
@@ -540,16 +482,12 @@ pub(crate) fn owner_target_for_kind(
     Ok(target.into_iter().collect())
 }
 
-/// The entity family a moniker class states for its owning record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MonikerOwner {
-    /// The row belongs to a body.
     Body,
-    /// The row belongs to a face.
     Face,
 }
 
-/// The owning entity family one moniker class name states.
 fn moniker_owner(name: &str) -> Option<MonikerOwner> {
     match name {
         MONIKER_GUID_TABLE | MONIKER_BODY_ID => Some(MonikerOwner::Body),
@@ -558,7 +496,6 @@ fn moniker_owner(name: &str) -> Option<MonikerOwner> {
     }
 }
 
-/// The target of one class row; a moniker row keeps only its stated owner family.
 #[must_use]
 pub(crate) fn attribute_target(name: &str, owner: Option<AttributeTarget>) -> AttributeTarget {
     let Some(expected) = moniker_owner(name) else {
@@ -570,7 +507,6 @@ pub(crate) fn attribute_target(name: &str, owner: Option<AttributeTarget>) -> At
     }
 }
 
-/// The owner family an entity target names, when it names a moniker owner.
 fn owner_family(target: &AttributeTarget) -> Option<MonikerOwner> {
     match target {
         AttributeTarget::Body(_) => Some(MonikerOwner::Body),
@@ -579,10 +515,6 @@ fn owner_family(target: &AttributeTarget) -> Option<MonikerOwner> {
     }
 }
 
-/// Fills the neutral colour and name slots that an XT system attribute states.
-///
-/// The source attribute stays in place. The first resolved row of one class on
-/// one entity states the value; a later row contributes no neutral value.
 pub(crate) fn apply_system_attribute(
     ir: &mut CadIr,
     positions: &TopologyPositions,
@@ -592,20 +524,33 @@ pub(crate) fn apply_system_attribute(
 ) {
     match class {
         SYSTEM_COLOUR => {
-            let AttributeTarget::Face(face_id) = target else {
-                return;
-            };
             let Some(color) = system_colour(fields) else {
                 return;
             };
-            let Some(face) = positions
-                .face(ir, face_id.as_str())
-                .and_then(|position| ir.geometry.faces.get_mut(position))
-            else {
-                return;
-            };
-            if face.color.is_none() {
-                face.color = Some(color);
+            match target {
+                AttributeTarget::Body(body_id) => {
+                    let Some(body) = positions
+                        .body(ir, body_id.as_str())
+                        .and_then(|position| ir.geometry.bodies.get_mut(position))
+                    else {
+                        return;
+                    };
+                    if body.color.is_none() {
+                        body.color = Some(color);
+                    }
+                }
+                AttributeTarget::Face(face_id) => {
+                    let Some(face) = positions
+                        .face(ir, face_id.as_str())
+                        .and_then(|position| ir.geometry.faces.get_mut(position))
+                    else {
+                        return;
+                    };
+                    if face.color.is_none() {
+                        face.color = Some(color);
+                    }
+                }
+                _ => {}
             }
         }
         SYSTEM_NAME => {
@@ -642,10 +587,6 @@ pub(crate) fn apply_system_attribute(
     }
 }
 
-/// The RGBA colour an XT system colour row states.
-///
-/// The row holds three real components for red, green, and blue, or four when
-/// it also states alpha; an absent fourth component states alpha 1.0.
 fn system_colour(fields: &[AttributeFieldValue]) -> Option<Color> {
     let mut components = [0.0_f64; 4];
     let mut count = 0_usize;
@@ -673,12 +614,10 @@ fn system_colour(fields: &[AttributeFieldValue]) -> Option<Color> {
     )
 }
 
-/// One unit-interval colour component of an XT system colour row.
 fn colour_component(value: f64) -> Option<f64> {
     (0.0..=1.0).contains(&value).then_some(value)
 }
 
-/// The name an XT system name row states.
 fn system_name(fields: &[AttributeFieldValue]) -> Option<&str> {
     match fields {
         [AttributeFieldValue::Text(text)] => Some(text.as_str()),
@@ -686,7 +625,6 @@ fn system_name(fields: &[AttributeFieldValue]) -> Option<&str> {
     }
 }
 
-/// The ordered IR values of one attribute instance.
 pub(crate) fn attribute_values(
     fields: &[AttributeFieldValue],
 ) -> Result<Vec<AttributeValue>, CodecError> {
@@ -727,13 +665,11 @@ pub(crate) fn attribute_values(
     Ok(values)
 }
 
-/// One finite attribute scalar value.
 fn finite_float(value: f64) -> Result<AttributeValue, CodecError> {
     AttributeValue::float(value)
         .ok_or_else(|| CodecError::malformed("XT attribute real value is not finite"))
 }
 
-/// One finite attribute vector value.
 fn finite_vector(components: impl IntoIterator<Item = f64>) -> Result<AttributeValue, CodecError> {
     AttributeValue::vector(components)
         .ok_or_else(|| CodecError::malformed("XT attribute vector value is not finite"))

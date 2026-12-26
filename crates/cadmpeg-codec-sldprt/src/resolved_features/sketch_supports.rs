@@ -11,12 +11,8 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 
 use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame};
-use super::holes::{feature_object_byte_ranges, principal_profile_frame};
-use super::scalars::FeatureObjectNames;
+use super::holes::{principal_profile_frame, profile_interval, profile_objects};
 
-/// The native record of the reference plane each sketch feature's profile
-/// names, by the sketch's native record. A sketch whose lanes name two
-/// planes, or a plane no history record is, has none.
 pub(crate) fn sketch_supports<'a>(
     nodes: &[Node],
     histories: &'a [FeatureHistory],
@@ -24,13 +20,13 @@ pub(crate) fn sketch_supports<'a>(
 ) -> HashMap<&'a str, &'a str> {
     let mut candidates = HashMap::<&str, Option<&str>>::new();
     for lane in lanes {
-        let ranges = feature_object_byte_ranges(histories, lane);
+        let objects = profile_objects(histories, lane);
         let index = CompactReferencePlaneIndex::new(&lane.native_payload);
         let plane_frames = lane_sketch_plane_frames(nodes, histories, lane);
-        let names = FeatureObjectNames::new(&lane.names);
         let mut by_object = HashMap::<u32, Option<&str>>::new();
         for feature in histories.iter().flat_map(|history| &history.features) {
-            let Some(object) = names
+            let Some(object) = objects
+                .names()
                 .of(feature)
                 .and_then(|name| name.object_id)
                 .and_then(crate::records::ObjectId::value)
@@ -47,7 +43,7 @@ pub(crate) fn sketch_supports<'a>(
             .flat_map(|history| &history.features)
             .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
         {
-            let Some(&(context, start, end)) = ranges.get(sketch.id.as_str()) else {
+            let Some([context, start, end]) = profile_interval(&objects, sketch) else {
                 continue;
             };
             let plane = match principal_profile_frame(&plane_frames, &index, context, start, end) {
@@ -78,8 +74,6 @@ pub(crate) fn sketch_supports<'a>(
         .collect()
 }
 
-/// The history feature of the lane's principal plane `plane`, where one
-/// feature is that plane.
 fn principal_plane_feature<'a>(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
     by_object: &HashMap<u32, Option<&'a str>>,
@@ -100,8 +94,6 @@ mod tests {
     use crate::resolved_features::curves::SketchPlaneFrame;
     use std::collections::HashMap;
 
-    /// A profile that its own principal record places is supported by the
-    /// lane's datum of that plane, whatever object number the datum has.
     #[test]
     fn a_principal_binding_names_the_lane_datum_of_its_plane() {
         let frames = HashMap::from([

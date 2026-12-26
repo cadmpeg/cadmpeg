@@ -8,7 +8,7 @@ use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::test_archive::archive_entries;
+use crate::test_support::test_archive::{archive_entries, decode_entries};
 use crate::FcstdCodec;
 
 #[test]
@@ -36,14 +36,12 @@ fn hidden_link_array_to_hidden_original() {
 </ObjectData></Document>"#;
     let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Original"><Properties Count="1"><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
     let shape = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 0 0 0 0 0 1001000 *\n+1 0 *";
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document),
         ("GuiDocument.xml", gui),
         ("shape", shape),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].visible, Some(false));

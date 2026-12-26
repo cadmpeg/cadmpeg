@@ -8,26 +8,25 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
-use crate::history::face_resolution::historical_brep_source;
-use crate::ids::native_stream;
-use crate::records::sketch_links::current_persistent_design_links;
+use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
-use super::{EntityPool, LiveState};
+use super::{entity_matches_slot, EntityPool, LiveState};
 
 pub(super) type Bodies = BTreeMap<(String, u32), Option<StoredBody>>;
 
-/// The body that one body-map pair names.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum StoredBody {
-    /// A body of the current model or of a history head.
     Held(BodyId),
-    /// The body of a history-only pair that no read history head holds.
     Unread { blob: String, key: u64 },
 }
 
-/// The bodies of a history head that the current model omits, by blob name and
-/// body key.
 pub(super) type HeadConsumed = BTreeMap<(String, u64), BodyId>;
 
 pub(super) fn collect(
@@ -63,7 +62,7 @@ pub(super) fn collect(
             if candidates.is_some_and(|bodies| bodies.len() > 1) {
                 rejected.insert(key.clone());
             }
-            candidates.and_then(sole).cloned()
+            candidates.and_then(|bodies| sole(bodies.iter())).cloned()
         } else {
             None
         };
@@ -89,13 +88,16 @@ pub(super) fn collect(
         let Some(selector) = design.selector else {
             continue;
         };
-        if recipe.kind != crate::records::recipes::ConstructionRecipeKind::Body {
+        if recipe.kind != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body {
             continue;
         }
         let candidates = current.linked(stream, &design.id.value, i64::from(selector.value));
         bodies.insert(
             key,
-            sole(&candidates).copied().cloned().map(StoredBody::Held),
+            sole(candidates.iter())
+                .copied()
+                .cloned()
+                .map(StoredBody::Held),
         );
     }
     let mut by_scope = BTreeMap::<_, Vec<_>>::new();
@@ -119,7 +121,13 @@ pub(super) fn collect(
     bodies
 }
 
-pub(super) type Creators = BTreeMap<(String, u32), FeatureId>;
+pub(super) type Creators = BTreeMap<(String, u32), Creator>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Creator {
+    pub(super) feature: FeatureId,
+    pub(super) confirmed: bool,
+}
 
 pub(super) fn creators(
     records: &Records,
@@ -182,44 +190,143 @@ pub(super) fn creators(
                 .iter()
                 .filter(|history| &history.id == bound);
             match (histories.next(), histories.next()) {
-                (Some(history), None) => history.unique_state(state).map(|index| (history, index)),
+                (Some(history), None) => history.links.state(state).map(|index| (history, index)),
                 _ => None,
             }
         } else {
-            slots
-                .effective_scope_previous_history_state_id(creator)
-                .and_then(|previous| {
-                    slots
-                        .unique_history_state_pair(state, previous)
-                        .map(|(history, index, _)| (history, index))
-                })
+            slots.previous_state(creator, None).and_then(|previous| {
+                slots
+                    .unique_history_state_pair(state, previous)
+                    .map(|(history, index, _)| (&slots.histories[history], index))
+            })
         };
         let Some((history, index)) = held else {
             continue;
         };
-        if crate::ids::document_prefix(&history.id) != crate::ids::document_prefix(&tail.tail_id) {
-            continue;
-        }
-        // The one inserted body is the body of the pair only in the history of
-        // the BREP blob that the pair names.
-        if matches!(body, StoredBody::Unread { blob, .. }
-            if blob.strip_prefix("BREP.") != historical_brep_source(&history.id))
+        if cadmpeg_f3d_native::ids::document_prefix(&history.id)
+            != cadmpeg_f3d_native::ids::document_prefix(&tail.tail_id)
         {
             continue;
         }
-        if history.states[index].inserted.len() == 1 {
-            result.insert(key, crate::record_ids::neutral_feature_id(creator));
+        if matches!(body, StoredBody::Unread { blob, .. }
+            if !is_history_of_blob(&history.id, blob))
+        {
+            continue;
         }
+        let [inserted] = history.states[index].inserted.as_slice() else {
+            continue;
+        };
+        let source = historical_brep_source(&history.id);
+        let confirmed = matches!(body, StoredBody::Held(body)
+        if entity_matches_slot(
+            body.as_str(),
+            cadmpeg_f3d_native::ids::document_prefix(&history.id),
+            source,
+            *inserted,
+        )) && records.design_body_bindings.iter().any(|pair| {
+            pair.entity_suffix == u64::from(node.body_entity_suffix)
+                && native_stream(pair.id()) == Some(stream)
+                && is_history_of_blob(&history.id, pair.blob_name())
+        });
+        result.insert(
+            key,
+            Creator {
+                feature: crate::record_ids::neutral_feature_id(creator),
+                confirmed,
+            },
+        );
     }
     result
 }
 
-/// The current model bodies, and the bodies that a later item consumes, by the
-/// stored identities that name them.
+pub(super) type CopySources<'a> = BTreeMap<&'a str, BTreeMap<u64, BodyId>>;
+
+pub(super) fn copy_sources<'a>(
+    records: &'a Records,
+    head_consumed: &HeadConsumed,
+) -> CopySources<'a> {
+    let mut pastes = Vec::new();
+    for scope in &records.design_parameter_scopes {
+        let suffixes = source_suffixes(scope);
+        if let (false, Some(stream)) = (suffixes.is_empty(), native_stream(&scope.id)) {
+            pastes.push((scope.id.as_str(), stream, suffixes));
+        }
+    }
+    if pastes.is_empty() {
+        return CopySources::new();
+    }
+    let held = StoredBodies::new(records, head_consumed);
+    let mut open = BTreeSet::new();
+    let mut claims = BTreeMap::<_, BTreeSet<_>>::new();
+    for pair in &records.design_body_bindings {
+        let Some(stream) = native_stream(pair.id()) else {
+            continue;
+        };
+        if pair.body.is_none() && !pair.history_only {
+            open.insert((stream, pair.entity_suffix));
+        }
+        claims
+            .entry((stream, pair.blob_name(), pair.asm_body_key))
+            .or_default()
+            .insert(pair.entity_suffix);
+    }
+    let mut named = BTreeMap::<_, BTreeSet<_>>::new();
+    for ((stream, suffix), bodies) in &held.by_entity {
+        for body in bodies {
+            named.entry((*stream, body)).or_default().insert(*suffix);
+        }
+    }
+    let claims = claims
+        .iter()
+        .map(|((stream, ..), suffixes)| (*stream, suffixes));
+    let named = named
+        .iter()
+        .map(|((stream, _), suffixes)| (*stream, suffixes));
+    for (stream, suffixes) in claims.chain(named).filter(|(_, held)| held.len() > 1) {
+        open.extend(suffixes.iter().map(|suffix| (stream, *suffix)));
+    }
+    let mut sources = CopySources::new();
+    for (scope, stream, suffixes) in pastes {
+        let named = suffixes
+            .into_iter()
+            .filter(|suffix| !open.contains(&(stream, *suffix)))
+            .filter_map(|suffix| {
+                let StoredBody::Held(body) = held
+                    .by_entity
+                    .get(&(stream, suffix))
+                    .and_then(|bodies| sole(bodies.iter()))?
+                else {
+                    return None;
+                };
+                (document_prefix(body.as_str()) == document_prefix(stream))
+                    .then(|| (suffix, body.clone()))
+            })
+            .collect();
+        sources.insert(scope, named);
+    }
+    sources
+}
+
+fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
+    let relation = scope
+        .copy_paste_bodies_operation()
+        .into_iter()
+        .flat_map(DesignCopyPasteBodiesOperation::bodies)
+        .map(|body| u64::from(body.source.value));
+    let owned = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::copy_source_suffixes);
+    let moved = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::moved_bodies)
+        .map(|body| body.source.value);
+    relation.chain(owned).chain(moved).collect()
+}
+
 struct StoredBodies<'a> {
-    /// Bodies by Design stream and body-map entity.
     by_entity: BTreeMap<(&'a str, u64), BTreeSet<StoredBody>>,
-    /// Bodies by the Design id and reference of their highest-ordinal link.
     by_link: BTreeMap<(&'a str, i64), Vec<&'a BodyId>>,
     in_stream: BTreeSet<(&'a str, &'a BodyId)>,
 }
@@ -290,14 +397,6 @@ pub(super) fn bound(body: &BodyId, pool: &EntityPool, stored: &[&LiveState]) -> 
         .iter()
         .all(|state| state.bodies.contains(index))
         .then(|| body.clone())
-}
-
-fn sole<T>(bodies: &BTreeSet<T>) -> Option<&T> {
-    let mut bodies = bodies.iter();
-    match (bodies.next(), bodies.next()) {
-        (Some(body), None) => Some(body),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

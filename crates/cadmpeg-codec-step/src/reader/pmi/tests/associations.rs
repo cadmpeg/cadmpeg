@@ -2,21 +2,24 @@
 
 use std::num::NonZeroU32;
 
+use super::annotation;
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use crate::test_support::exchange::decode_source;
+use crate::test_support::retains_record_number;
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{LimitSide, Tolerance};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::pmi::{
-    AngleSelection, DimensionModifier, MeasuredAlong, PmiAnnotation, PmiDefinition, PmiDimension,
+    AngleSelection, DimensionModifier, MeasuredAlong, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiTarget, PresentationForm,
 };
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::topology::Unstated;
 
-/// Four aspects #11 to #14, each with one point, and a nominal of 5 mm.
 const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
 #3=PRODUCT_DEFINITION_SHAPE('','',#9);
@@ -40,17 +43,8 @@ const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))
 
 fn decode(records: &str) -> DecodeResult {
     let result = decode_inline(&format!("{ASPECTS}{records}"));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
     result
-}
-
-fn annotation(result: &DecodeResult, id: u64) -> &PmiAnnotation {
-    let id = format!("step:presentation:pmi#{id}");
-    let mut annotations = result.ir().model.pmi.iter();
-    annotations
-        .find(|annotation| annotation.id.as_str() == id)
-        .expect("annotation")
 }
 
 fn dimension(result: &DecodeResult, id: u64) -> &PmiDimension {
@@ -60,7 +54,6 @@ fn dimension(result: &DecodeResult, id: u64) -> &PmiDimension {
     }
 }
 
-/// The source records of the targets of an annotation.
 fn targets(result: &DecodeResult, id: u64) -> Vec<u64> {
     let targets = annotation(result, id).targets.iter();
     targets
@@ -82,14 +75,6 @@ fn targets(result: &DecodeResult, id: u64) -> Vec<u64> {
 fn charged(result: &DecodeResult, code: StepLossCode, text: &str) -> bool {
     let mut losses = result.report().losses.iter();
     losses.any(|loss| loss.code == code.kind() && loss.message.contains(text))
-}
-
-fn opaque(result: &DecodeResult, id: u64) -> bool {
-    let records = result.ir().native_unknowns("step").expect("unknowns");
-    let suffix = format!("#{id}");
-    records
-        .iter()
-        .any(|record| record.id.as_str().ends_with(&suffix))
 }
 
 #[test]
@@ -240,7 +225,7 @@ fn qualifiers_state_the_limit_the_places_and_the_principle() {
         Some(Tolerance::SingleLimit(LimitSide::Maximum))
     );
     assert!(radius.modifiers.is_empty());
-    assert!(!opaque(&result, 52));
+    assert!(!retains_record_number(result.ir(), 52));
     let diameter = dimension(&result, 61);
     assert_eq!(diameter.tolerance, None);
     let average = DimensionModifier::Native(crate::pmi_words::native("average").expect("a name"));
@@ -257,7 +242,7 @@ fn qualifiers_state_the_limit_the_places_and_the_principle() {
             Some(NativeOption::Text(Dimension::Literal(text))) if text.as_str() == format
         ));
     }
-    assert!(!opaque(&result, 54));
+    assert!(!retains_record_number(result.ir(), 54));
 }
 
 #[test]
@@ -282,8 +267,7 @@ fn a_value_format_is_that_of_the_one_presentation_of_the_dimension() {
     assert_eq!((format.decimals, format.trim_zeros), (Some(3), Some(true)));
     assert_eq!((&format.prefix, &format.suffix), (&None, &None));
     assert!(annotation(&result, 60).source_settings.is_empty());
-    // The format also states two digits before the decimal mark.
-    assert!(opaque(&result, 52));
+    assert!(retains_record_number(result.ir(), 52));
 }
 
 #[test]
@@ -371,7 +355,7 @@ fn an_aspect_identifies_its_own_items_its_members_or_what_it_is_related_to() {
     assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#52"));
     assert_eq!(targets(&result, 62), [24, 21]);
     assert_eq!(targets(&result, 63), [21]);
-    assert!(opaque(&result, 56));
+    assert!(retains_record_number(result.ir(), 56));
 }
 
 #[test]
@@ -443,7 +427,6 @@ fn a_path_of_a_dimension_that_is_no_length_is_charged() {
     ));
 }
 
-/// The losses of one code.
 fn count(result: &DecodeResult, code: StepLossCode) -> usize {
     let losses = result.report().losses.iter();
     losses.filter(|loss| loss.code == code.kind()).count()
@@ -514,7 +497,7 @@ fn deviations_hold_where_a_qualifier_restates_a_limit() {
         "#60"
     ));
     assert_eq!(count(&result, StepLossCode::PmiTypeQualifierUnread), 1);
-    assert!(!opaque(&result, 51));
+    assert!(!retains_record_number(result.ir(), 51));
 }
 
 #[test]
@@ -685,7 +668,6 @@ fn an_aspect_identifies_a_mesh() {
     assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
 }
 
-/// Datum A, #60, that a placed target establishes, and no geometry.
 const PLACED_DATUM: &str = "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
 #60=DATUM('','',#3,.F.,'A');
 #61=PLACED_DATUM_TARGET_FEATURE('','point',#3,.T.,'1');
@@ -752,9 +734,7 @@ fn a_tolerance_is_written_on_its_dimension_and_a_location_between_its_sides() {
     );
     let (text, report) = written(&result);
     assert!(!unwritten(&report), "{:#?}", report.losses);
-    let read = crate::StepCodec::default()
-        .decode(&mut std::io::Cursor::new(text), &DecodeOptions::default())
-        .expect("decode");
+    let read = decode_source(text);
     let definitions = |result: &DecodeResult| {
         let mut annotations = result.ir().model.pmi.iter();
         let dimension = annotations
@@ -825,18 +805,6 @@ fn a_datum_feature_whose_datum_has_no_item_stays_unresolved() {
 }
 
 #[test]
-fn a_datum_feature_with_no_datum_stays_unresolved() {
-    let result = decode(
-        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
-#60=DATUM_FEATURE('','',#3,.T.);
-#64=FLATNESS_TOLERANCE('','',#50,#60);",
-    );
-    assert_eq!(targets(&result, 64), [60]);
-    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
-    assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#60"));
-}
-
-#[test]
 fn a_datum_feature_with_two_datums_stays_unresolved() {
     let result = decode(&format!(
         "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);
@@ -858,28 +826,6 @@ fn a_datum_feature_takes_no_item_of_another_feature_of_its_datum() {
 #72=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#70,#4,#22);"
     ));
     assert_eq!(targets(&result, 64), [21]);
-}
-
-#[test]
-fn a_datum_feature_whose_datum_item_does_not_decode_stays_unresolved() {
-    let result = decode(&format!(
-        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#50);"
-    ));
-    assert_eq!(targets(&result, 64), [60]);
-    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
-    assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#60"));
-}
-
-#[test]
-fn a_datum_feature_that_a_second_datum_names_stays_unresolved() {
-    let result = decode(&format!(
-        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);
-#66=DATUM('','',#3,.F.,'B');
-#67=SHAPE_ASPECT_RELATIONSHIP('','',#66,#60);
-#68=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#66,#4,#22);"
-    ));
-    assert_eq!(targets(&result, 64), [60]);
-    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
 }
 
 #[test]

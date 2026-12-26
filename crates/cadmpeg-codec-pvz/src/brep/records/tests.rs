@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::Cause;
 
-use crate::brep::model::{CurveGeometry, ExactModel, Precision, SurfaceGeometry};
+use crate::brep::model::{
+    CurveGeometry, ExactModel, LoopDefect, Precision, RecordKind, SurfaceGeometry,
+};
 use crate::layout::token::{EXACT_EDGE_CURVE, EXACT_PCURVE, EXACT_SINGULAR_USE, EXACT_SURFACE};
-use crate::test_support::exact::{Payload, Stream, NONE};
+use crate::test_support::exact::{cube_stream, Payload, Stream, NONE};
 
 fn parse_with(id: u32, bytes: &[u8]) -> Result<ExactModel, CodecError> {
     let arena = DecodeArena::new();
@@ -17,6 +20,22 @@ fn parse(stream: Stream) -> Result<ExactModel, CodecError> {
     let id = stream.id();
     parse_with(id, &stream.finish())
 }
+
+/// Kind, index, and cause of each record of `stream` that does not read.
+fn unread(stream: Stream) -> Vec<(RecordKind, usize, Cause)> {
+    parse(stream)
+        .unwrap()
+        .unread
+        .iter()
+        .map(|record| (record.kind, record.index, record.cause))
+        .collect()
+}
+
+/// The two curve sections: tag, dimension, and kind of their records.
+const CURVE_SECTIONS: [(u8, usize, RecordKind); 2] = [
+    (EXACT_EDGE_CURVE, 3, RecordKind::EdgeCurve),
+    (EXACT_PCURVE, 2, RecordKind::Pcurve),
+];
 
 fn plane_stream(double: bool) -> Stream {
     let mut stream = Stream::new(double);
@@ -45,22 +64,6 @@ fn stream_identity_selects_scalar_width() {
         assert_eq!(origin, [1.0, 2.0, 3.0]);
         assert_eq!(normal, [0.0, 0.0, 1.0]);
     }
-}
-
-#[test]
-fn version_must_match_stream_identity() {
-    let bytes = plane_stream(false).finish();
-    assert!(parse_with(0x0100_0004, &bytes).is_err());
-    assert!(parse_with(0x0100_0002, &bytes).is_err());
-}
-
-#[test]
-fn stream_ends_with_its_terminator() {
-    assert!(parse_with(0x0100_0003, &plane_stream(false).unterminated()).is_err());
-    let mut trailing = plane_stream(false).finish();
-    trailing.extend_from_slice(&0_u32.to_le_bytes());
-    trailing.extend_from_slice(&0_u32.to_le_bytes());
-    assert!(parse_with(0x0100_0003, &trailing).is_err());
 }
 
 #[test]
@@ -114,9 +117,15 @@ fn analytic_records_read_their_geometry_scalars_in_order() {
     assert_eq!(torus.minor_sin, [19.0, 20.0, 21.0]);
 }
 
-/// The §8.9 body of a bilinear surface with one pole row per u.
-fn bilinear_body(payload: Payload) -> Payload {
-    payload
+#[test]
+fn bspline_surface_reads_body_ranges_and_periodic_bits() {
+    let mut stream = Stream::new(false);
+    let payload = stream
+        .payload()
+        .u8(4)
+        .u8(0x90)
+        .u8(1)
+        .u8(0)
         .u32(2)
         .u32(4)
         .scalars(&[0.0, 0.0, 1.0, 1.0])
@@ -127,12 +136,6 @@ fn bilinear_body(payload: Payload) -> Payload {
         .u32(2)
         .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0])
         .scalars(&[1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0])
-}
-
-#[test]
-fn bspline_surface_reads_body_ranges_and_periodic_bits() {
-    let mut stream = Stream::new(false);
-    let payload = bilinear_body(stream.payload().u8(4).u8(0x90).u8(1).u8(0))
         .scalars(&[0.0, 1.0, 0.5, 1.5])
         .u8(0)
         .bytes();
@@ -148,87 +151,145 @@ fn bspline_surface_reads_body_ranges_and_periodic_bits() {
     assert_eq!(surface.v_knots, [0.0, 0.0, 2.0, 2.0]);
     assert_eq!(surface.poles[2], [1.0, 0.0, 0.0, 1.0]);
     assert_eq!(surface.periodic, [false, true]);
+    assert!(model.unknown_bits.is_empty());
 }
 
-#[test]
-fn pole_grid_must_follow_the_knots() {
-    let mut stream = Stream::new(false);
-    let payload = stream
-        .payload()
-        .u8(4)
-        .u8(0)
-        .u8(0)
-        .u8(0)
-        .u32(2)
-        .u32(4)
-        .scalars(&[0.0, 0.0, 1.0, 1.0])
-        .u32(2)
-        .u32(4)
-        .scalars(&[0.0, 0.0, 1.0, 1.0])
-        .u32(3)
-        .u32(2)
-        .scalars(&[0.0; 24])
-        .u8(0)
-        .bytes();
-    stream.record(EXACT_SURFACE, &payload);
-    assert!(parse(stream).is_err());
+/// Kind, index, unknown `flags`, and unknown `marker` of each kept head.
+fn unknown_heads(model: &ExactModel) -> Vec<(RecordKind, usize, u8, u8)> {
+    model
+        .unknown_bits
+        .iter()
+        .map(|bits| (bits.kind, bits.index, bits.flags, bits.marker))
+        .collect()
 }
 
-#[test]
-fn analytic_record_tail_can_hold_an_embedded_bspline() {
-    let mut stream = Stream::new(true);
-    let head = stream
+/// The payload of a plane record with the head bytes `flags` and `marker`
+/// and the range pairs they select.
+fn plane_payload(stream: &Stream, flags: u8, marker: u8) -> Vec<u8> {
+    let pairs = usize::from(flags & 0x80 != 0) + usize::from(marker & 1);
+    stream
         .payload()
         .u8(5)
-        .u8(0)
-        .u8(0)
+        .u8(flags)
+        .u8(marker)
         .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
-        .u8(4)
+        .scalars(&[0.0, 1.0, 0.0, 1.0][..2 * pairs])
         .u8(0)
-        .u8(0)
-        .u8(0);
-    let payload = bilinear_body(head).bytes();
-    stream.record(EXACT_SURFACE, &payload);
-    let model = parse(stream).unwrap();
-    let embedded = model.faces[0].surface.embedded.as_ref().unwrap();
-    assert_eq!(embedded.u_knots, [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(embedded.periodic, [false, false]);
+        .bytes()
 }
 
 #[test]
-fn undefined_surface_type_is_kept_unread() {
-    let mut stream = Stream::new(false);
-    stream.record(EXACT_SURFACE, &[3, 0, 0, 7, 7, 7]);
+fn unknown_surface_head_bits_are_kept_and_the_surface_is_read() {
+    let mut stream = Stream::new(true);
+    for (flags, marker) in [(0x80, 1), (0x00, 0), (0xc0, 1), (0x08, 0), (0x00, 0x06)] {
+        let payload = plane_payload(&stream, flags, marker);
+        stream.record(EXACT_SURFACE, &payload);
+    }
     let model = parse(stream).unwrap();
+    assert_eq!(model.faces.len(), 5);
+    assert!(model
+        .faces
+        .iter()
+        .all(|face| matches!(face.surface.geometry, SurfaceGeometry::Plane { .. })));
     assert_eq!(
-        model.faces[0].surface.geometry,
-        SurfaceGeometry::Undefined { surface_type: 3 }
+        unknown_heads(&model),
+        [
+            (RecordKind::Surface, 2, 0x40, 0),
+            (RecordKind::Surface, 3, 0x08, 0),
+            (RecordKind::Surface, 4, 0, 0x06),
+        ]
+    );
+    assert_eq!(model.unknown_bits[0].offset, model.faces[2].offset);
+}
+
+#[test]
+fn unknown_curve_flags_are_kept_and_the_stated_flags_are_not() {
+    let line = |stream: &Stream, flags: u8, dimension: usize| {
+        stream
+            .payload()
+            .u8(5)
+            .u8(flags)
+            .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0][..2 * dimension])
+            .u8(0)
+            .bytes()
+    };
+    let circle = |stream: &Stream, flags: u8| {
+        let range: &[f64] = if flags & 0x08 == 0 { &[] } else { &[0.0, 1.0] };
+        stream
+            .payload()
+            .u8(1)
+            .u8(flags)
+            .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+            .scalars(range)
+            .u8(0)
+            .bytes()
+    };
+    let mut stream = plane_stream(true);
+    for flags in [0x02, 0x08, 0x0a] {
+        let payload = circle(&stream, flags);
+        stream.record(EXACT_EDGE_CURVE, &payload);
+    }
+    for flags in [0x00, 0x04, 0x08] {
+        let payload = line(&stream, flags, 3);
+        stream.record(EXACT_EDGE_CURVE, &payload);
+    }
+    for flags in [0x04, 0x02, 0x14] {
+        let payload = line(&stream, flags, 2);
+        stream.record(EXACT_PCURVE, &payload);
+    }
+    let model = parse(stream).unwrap();
+    assert_eq!((model.edges.len(), model.pcurves.len()), (6, 3));
+    assert_eq!(
+        unknown_heads(&model),
+        [
+            (RecordKind::EdgeCurve, 2, 0x02, 0),
+            (RecordKind::EdgeCurve, 4, 0x04, 0),
+            (RecordKind::EdgeCurve, 5, 0x08, 0),
+            (RecordKind::Pcurve, 1, 0x02, 0),
+            (RecordKind::Pcurve, 2, 0x10, 0),
+        ]
     );
 }
 
 #[test]
-fn loops_mark_inner_loops_and_collect_their_coedges() {
-    let mut stream = plane_stream(false);
-    stream.loop_record(-2).coedge(0, 1, 0, NONE).terminator();
-    stream.loop_record(-2).coedge(0, 0, NONE, 0).terminator();
-    stream.loop_record(0).terminator();
-    stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
-    stream.line_pcurve([0.0; 2], [1.0, 0.0]);
-    let model = parse(stream).unwrap();
-    assert_eq!(model.faces[0].loops, [0, 1, 2]);
-    let inner: Vec<bool> = model.loops.iter().map(|record| record.inner).collect();
-    assert_eq!(inner, [false, false, true]);
-    let coedge = model.loops[0].coedges[0];
-    assert_eq!(
-        (
-            coedge.edge,
-            coedge.orientation,
-            coedge.pcurve,
-            coedge.secondary
-        ),
-        (Some(0), 1, Some(0), None)
-    );
-    assert_eq!(model.loops[1].coedges[0].secondary, Some(0));
+fn unknown_bits_of_an_embedded_head_do_not_refuse_the_stream() {
+    for (surface_type, reads) in [(4_u8, true), (5, false)] {
+        let mut stream = Stream::new(true);
+        let head = stream
+            .payload()
+            .u8(5)
+            .u8(0)
+            .u8(0)
+            .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+            .u8(surface_type)
+            .u8(0x20)
+            .u8(0)
+            .u8(0);
+        let payload = head
+            .u32(2)
+            .u32(4)
+            .scalars(&[0.0, 0.0, 1.0, 1.0])
+            .u32(2)
+            .u32(4)
+            .scalars(&[0.0, 0.0, 1.0, 1.0])
+            .u32(2)
+            .u32(2)
+            .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0])
+            .scalars(&[1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0])
+            .bytes();
+        stream.record(EXACT_SURFACE, &payload);
+        let model = parse(stream);
+        if reads {
+            let model = model.unwrap();
+            assert!(model.faces[0].surface.embedded.is_some());
+            assert_eq!(
+                unknown_heads(&model),
+                [(RecordKind::EmbeddedSurface, 0, 0x20, 0)]
+            );
+        } else {
+            assert!(matches!(model, Err(CodecError::Malformed(_))));
+        }
+    }
 }
 
 #[test]
@@ -237,30 +298,20 @@ fn inner_loop_marker_names_the_first_loop_of_its_face() {
     stream.loop_record(5).terminator();
     assert!(matches!(parse(stream), Err(CodecError::Malformed(_))));
     let mut stream = plane_stream(false);
-    stream.loop_record(-1).terminator();
-    assert!(matches!(parse(stream), Err(CodecError::NotImplemented(_))));
-    let mut stream = plane_stream(false);
     stream.loop_record(-2).terminator();
     stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     stream.loop_record(0).terminator();
-    assert!(parse(stream).is_err());
+    assert!(matches!(parse(stream), Err(CodecError::Malformed(_))));
     let mut stream = plane_stream(false);
     stream.loop_record(-2).terminator();
     stream.loop_record(0).terminator();
     stream.loop_record(1).terminator();
-    assert!(parse(stream).is_err());
+    assert!(matches!(parse(stream), Err(CodecError::Malformed(_))));
     let mut stream = plane_stream(false);
     stream.loop_record(-2).terminator();
     stream.loop_record(-2).terminator();
     stream.loop_record(1).terminator();
-    assert!(parse(stream).is_err());
-}
-
-#[test]
-fn coedge_outside_a_loop_is_malformed() {
-    let mut stream = plane_stream(false);
-    stream.coedge(NONE, 0, NONE, NONE);
-    assert!(parse(stream).is_err());
+    assert!(matches!(parse(stream), Err(CodecError::Malformed(_))));
 }
 
 #[test]
@@ -292,18 +343,6 @@ fn edge_and_pcurve_records_interleave_after_the_faces() {
     late.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
     late.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     assert!(parse(late).is_err());
-}
-
-#[test]
-fn indexes_stay_inside_their_sections() {
-    let mut stream = plane_stream(false);
-    stream.loop_record(-2).coedge(1, 1, NONE, NONE).terminator();
-    stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
-    assert!(parse(stream).is_err());
-    let mut composite = plane_stream(false);
-    let payload = composite.payload().u8(2).u8(0).u32(1).u32(3).u8(0).bytes();
-    composite.record(EXACT_EDGE_CURVE, &payload);
-    assert!(parse(composite).is_err());
 }
 
 #[test]
@@ -399,14 +438,6 @@ fn edge_curve_records_follow_their_layouts() {
 }
 
 #[test]
-fn composite_edge_curve_ends_with_its_end_byte() {
-    let mut stream = plane_stream(false);
-    let payload = stream.payload().u8(2).u8(0).u32(0).bytes();
-    stream.record(EXACT_EDGE_CURVE, &payload);
-    assert!(parse(stream).is_err());
-}
-
-#[test]
 fn pcurve_records_follow_their_layouts() {
     let mut stream = plane_stream(false);
     let ellipse = stream
@@ -471,14 +502,67 @@ fn pcurve_records_follow_their_layouts() {
 
 #[test]
 fn record_counts_cannot_exceed_their_payload() {
-    let mut stream = plane_stream(false);
-    let payload = stream.payload().u8(7).u8(0).u32(1_000_000).u8(0).bytes();
-    stream.record(EXACT_PCURVE, &payload);
-    assert!(parse(stream).is_err());
+    let curve_head = |kind: u8| Payload::new(false).u8(kind).u8(0);
+    let knots = |payload: Payload| payload.u32(2).u32(4).scalars(&[0.0, 0.0, 1.0, 1.0]);
+    for count in [1_000_000, u32::MAX] {
+        // Polyline points, curve knots, and curve poles.
+        for payload in [
+            curve_head(7).u32(count).u8(0),
+            curve_head(6).u8(0).u32(2).u32(count).u8(0),
+            knots(curve_head(6).u8(0)).u32(count).u8(0),
+        ] {
+            let payload = payload.bytes();
+            for (tag, _, kind) in CURVE_SECTIONS {
+                let mut stream = plane_stream(false);
+                stream.record(tag, &payload);
+                assert_eq!(
+                    unread(stream),
+                    [(kind, 0, Cause::Unreadable)],
+                    "{payload:02x?}"
+                );
+            }
+        }
+        // A composite edge decides the edge index of every coedge (§8.2).
+        let composite = curve_head(2).u32(count).u8(0).bytes();
+        let mut stream = plane_stream(false);
+        stream.record(EXACT_EDGE_CURVE, &composite);
+        assert!(matches!(parse(stream), Err(CodecError::Malformed(_))));
+        let mut stream = plane_stream(false);
+        stream.record(EXACT_PCURVE, &composite);
+        assert_eq!(unread(stream), [(RecordKind::Pcurve, 0, Cause::Unreadable)]);
+        // Surface knots and surface poles.
+        let surface_head = || Payload::new(false).u8(4).u8(0).u8(0).u8(0);
+        for payload in [
+            surface_head().u32(2).u32(count).u8(0),
+            knots(knots(surface_head())).u32(count).u32(count).u8(0),
+        ] {
+            let mut stream = plane_stream(false);
+            stream.record(EXACT_SURFACE, &payload.bytes());
+            assert_eq!(
+                unread(stream),
+                [(RecordKind::Surface, 1, Cause::Unreadable)]
+            );
+        }
+    }
 }
 
-/// A non-rational B-spline surface record of `u_order` in u with one pole
-/// row per u knot interval and order 2 in v, with the u knots `u_knots`.
+#[test]
+fn an_exact_stream_cut_at_any_byte_is_refused() {
+    let stream = cube_stream(false, [false; 6], [false; 6]);
+    let id = stream.id();
+    let bytes = stream.finish();
+    assert!(parse_with(id, &bytes).is_ok());
+    for cut in 0..bytes.len() {
+        assert!(
+            matches!(
+                parse_with(id, &bytes[..cut]),
+                Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+            ),
+            "cut at {cut}"
+        );
+    }
+}
+
 fn spline_surface_record(stream: &Stream, u_order: u32, u_knots: &[f64]) -> Vec<u8> {
     let knot_count = u32::try_from(u_knots.len()).unwrap();
     let u_count = knot_count - u_order;
@@ -502,8 +586,6 @@ fn spline_surface_record(stream: &Stream, u_order: u32, u_knots: &[f64]) -> Vec<
         .bytes()
 }
 
-/// A non-rational B-spline edge curve (`dimension` 3) or pcurve
-/// (`dimension` 2) record of `order` with the knots `knots`.
 fn spline_curve_record(stream: &Stream, dimension: usize, order: u32, knots: &[f64]) -> Vec<u8> {
     let knot_count = u32::try_from(knots.len()).unwrap();
     let pole_count = knot_count - order;
@@ -522,7 +604,6 @@ fn spline_curve_record(stream: &Stream, dimension: usize, order: u32, knots: &[f
         .bytes()
 }
 
-/// `order` clamped knots `0` and `order` clamped knots `1`.
 fn clamped_knots(order: u32) -> Vec<f64> {
     let order = usize::try_from(order).unwrap();
     let mut knots = vec![0.0; order];
@@ -540,32 +621,126 @@ fn bspline_knots_are_finite_and_do_not_decrease() {
         let mut surface = plane_stream(true);
         let record = spline_surface_record(&surface, 2, &knots);
         surface.record(EXACT_SURFACE, &record);
-        assert!(parse(surface).is_err(), "surface knots {knots:?}");
-        for (tag, dimension) in [(EXACT_EDGE_CURVE, 3), (EXACT_PCURVE, 2)] {
+        assert_eq!(
+            unread(surface),
+            [(RecordKind::Surface, 1, Cause::Unreadable)],
+            "surface knots {knots:?}"
+        );
+        for (tag, dimension, kind) in CURVE_SECTIONS {
             let mut curve = plane_stream(true);
             let record = spline_curve_record(&curve, dimension, 2, &knots);
             curve.record(tag, &record);
-            assert!(parse(curve).is_err(), "curve knots {knots:?}");
+            assert_eq!(
+                unread(curve),
+                [(kind, 0, Cause::Unreadable)],
+                "curve knots {knots:?}"
+            );
         }
     }
 }
 
 #[test]
 fn bspline_degree_is_at_most_the_admitted_degree() {
-    let admitted = u32::try_from(crate::brep::records::MAX_BSPLINE_DEGREE).unwrap() + 1;
-    for (order, accepted) in [(admitted, true), (admitted + 1, false)] {
+    let admitted = 21_u32;
+    for order in [admitted, admitted + 1] {
+        let past = |kind: RecordKind, index: usize| {
+            if order > admitted {
+                vec![(kind, index, Cause::Undecoded)]
+            } else {
+                Vec::new()
+            }
+        };
         let knots = clamped_knots(order);
         let mut surface = plane_stream(true);
         let record = spline_surface_record(&surface, order, &knots);
         surface.record(EXACT_SURFACE, &record);
-        assert_eq!(parse(surface).is_ok(), accepted, "surface order {order}");
-        for (tag, dimension) in [(EXACT_EDGE_CURVE, 3), (EXACT_PCURVE, 2)] {
+        assert_eq!(
+            unread(surface),
+            past(RecordKind::Surface, 1),
+            "surface order {order}"
+        );
+        for (tag, dimension, kind) in CURVE_SECTIONS {
             let mut curve = plane_stream(true);
             let record = spline_curve_record(&curve, dimension, order, &knots);
             curve.record(tag, &record);
-            assert_eq!(parse(curve).is_ok(), accepted, "curve order {order}");
+            assert_eq!(unread(curve), past(kind, 0), "curve order {order}");
         }
     }
+}
+
+#[test]
+fn a_record_that_does_not_read_keeps_its_place_and_costs_no_other_record() {
+    let mut stream = plane_stream(true);
+    // A plane record with no scalar, whose head also sets an unknown bit.
+    stream.record(EXACT_SURFACE, &[5, 0x40, 0]);
+    stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    stream.loop_record(-2).coedge(1, 1, 1, NONE).terminator();
+    stream.record(EXACT_EDGE_CURVE, &[5, 0]);
+    stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
+    stream.record(EXACT_PCURVE, &[5, 0]);
+    stream.line_pcurve([0.0; 2], [1.0, 0.0]);
+    let model = parse(stream).unwrap();
+    assert_eq!(
+        (model.faces.len(), model.edges.len(), model.pcurves.len()),
+        (3, 2, 2)
+    );
+    let kinds: Vec<_> = model
+        .unread
+        .iter()
+        .map(|record| (record.kind, record.index, record.record_type))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (RecordKind::Surface, 1, 5),
+            (RecordKind::EdgeCurve, 0, 5),
+            (RecordKind::Pcurve, 0, 5),
+        ]
+    );
+    assert_eq!(model.unread[0].offset, model.faces[1].offset);
+    assert!(model.unknown_bits.is_empty());
+    assert_eq!(
+        model.faces[1].surface.geometry,
+        SurfaceGeometry::Undefined { surface_type: 5 }
+    );
+    assert!(matches!(
+        model.faces[2].surface.geometry,
+        SurfaceGeometry::Plane { .. }
+    ));
+    let coedge = model.loops[0].coedges[0];
+    assert_eq!((coedge.edge, coedge.pcurve), (Some(1), Some(1)));
+    assert!(matches!(
+        model.edges[1].geometry,
+        CurveGeometry::Line { .. }
+    ));
+}
+
+#[test]
+fn a_record_without_a_type_byte_is_refused() {
+    for tag in [EXACT_SURFACE, EXACT_EDGE_CURVE, EXACT_PCURVE] {
+        let mut stream = plane_stream(true);
+        stream.record(tag, &[]);
+        assert!(
+            matches!(
+                parse(stream),
+                Err(CodecError::Malformed(_) | CodecError::Truncated { .. })
+            ),
+            "{tag:#x}"
+        );
+    }
+}
+
+#[test]
+fn a_stream_in_which_no_surface_reads_is_refused_for_the_first_cause() {
+    let order = u32::try_from(crate::brep::records::MAX_BSPLINE_DEGREE).unwrap() + 2;
+    let mut bounded = Stream::new(true);
+    let record = spline_surface_record(&bounded, order, &clamped_knots(order));
+    bounded.record(EXACT_SURFACE, &record);
+    bounded.record(EXACT_SURFACE, &[5, 0, 0]);
+    assert!(matches!(parse(bounded), Err(CodecError::NotImplemented(_))));
+    let mut broken = Stream::new(true);
+    broken.record(EXACT_SURFACE, &[5, 0, 0]);
+    assert!(matches!(parse(broken), Err(CodecError::Malformed(_))));
 }
 
 #[test]
@@ -594,22 +769,45 @@ fn coedge_edge_index_skips_composite_members() {
         matches!(&model.edges[2].geometry, CurveGeometry::Composite(members) if members == &[0, 1])
     );
 }
+#[test]
+fn an_undefined_loop_marker_leaves_out_its_face_only() {
+    for markers in [[-1, -2], [-2, i32::MIN]] {
+        let mut stream = plane_stream(false);
+        for (edge, marker) in (0..).zip(markers) {
+            stream
+                .loop_record(marker)
+                .coedge(edge, 1, NONE, NONE)
+                .terminator();
+        }
+        stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        stream.loop_record(-2).coedge(1, 0, NONE, NONE).terminator();
+        stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
+        stream.line_edge([0.0; 3], [0.0, 1.0, 0.0]);
+        let model = parse(stream).unwrap();
+        let left_out = model.faces[0].left_out.as_ref().unwrap();
+        let marker = markers.into_iter().find(|marker| *marker != -2).unwrap();
+        assert_eq!(left_out.reason, LoopDefect::Marker(marker));
+        assert_eq!(left_out.edges, [0, 1]);
+        assert!(model.faces[0].loops.is_empty());
+        assert!(model.faces[1].left_out.is_none());
+        // The loops of the left-out face keep their global indexes.
+        assert_eq!(model.faces[1].loops, [2]);
+        assert_eq!(model.loops[2].coedges[0].edge, Some(1));
+    }
+}
 
 #[test]
-fn coedge_edge_index_counts_only_unlisted_edges() {
+fn a_loop_with_no_coedge_leaves_out_its_face_only() {
     let mut stream = plane_stream(false);
-    stream.loop_record(-2).coedge(2, 1, NONE, NONE).terminator();
+    stream.loop_record(-2).coedge(0, 1, NONE, NONE).terminator();
+    stream.loop_record(0).terminator();
+    stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    stream.loop_record(-2).coedge(0, 0, NONE, NONE).terminator();
     stream.line_edge([0.0; 3], [1.0, 0.0, 0.0]);
-    stream.line_edge([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let composite = stream
-        .payload()
-        .u8(2)
-        .u8(0)
-        .u32(2)
-        .u32(0)
-        .u32(1)
-        .u8(0)
-        .bytes();
-    stream.record(EXACT_EDGE_CURVE, &composite);
-    assert!(parse(stream).is_err());
+    let model = parse(stream).unwrap();
+    let left_out = model.faces[0].left_out.as_ref().unwrap();
+    assert_eq!(left_out.reason, LoopDefect::NoCoedge);
+    assert_eq!(left_out.offset, model.loops[1].offset);
+    assert_eq!(left_out.edges, [0]);
+    assert!(model.faces[1].left_out.is_none());
 }

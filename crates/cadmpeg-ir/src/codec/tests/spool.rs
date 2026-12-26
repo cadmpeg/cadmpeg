@@ -46,7 +46,6 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
     result
 }
 
-/// The payload of a CADIR plan that holds it.
 fn held_payload(result: &DecodeResult) -> Vec<u8> {
     let plan = CadirEncoder
         .plan(EncodeInput::new(
@@ -170,7 +169,6 @@ fn a_cadir_stream_plan_matches_held_and_refuses_before_writing_bytes() {
         .clone();
     assert_eq!(stream_report, held_report);
 
-    // Owned/modified document path (deep curve restated/dropped by bounds)
     let mut deep_ir = unit_cube().unwrap();
     super::add_procedural_curve(&mut deep_ir, "deep", None, Some(super::deep_line()));
     let deep_held_plan = CadirEncoder
@@ -194,7 +192,6 @@ fn a_cadir_stream_plan_matches_held_and_refuses_before_writing_bytes() {
     assert_eq!(deep_streamed, deep_held);
     assert_eq!(deep_stream_report, deep_held_report);
 
-    // Strictness refusal must happen in plan_stream before any bytes are written.
     let strict = Strictness::default().with_code("export:value.unwritable");
     let refused = CadirEncoder.plan_stream(
         EncodeInput::new(&deep_ir, None)

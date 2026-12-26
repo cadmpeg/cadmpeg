@@ -7,7 +7,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use cadmpeg_core::iter_wire::IterWire;
 use cadmpeg_core::nonempty::NonEmpty;
 
-/// Two independent admitted lists with equal nonzero cardinality.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct UuidGroupMembers {
     occurrences: NonEmpty<String>,
@@ -15,7 +14,6 @@ pub(super) struct UuidGroupMembers {
 }
 
 impl UuidGroupMembers {
-    /// Transfer the two wire-admitted lists without building another collection.
     pub(super) fn from_admitted_lists(
         occurrences: Vec<String>,
         object_uuid_values: Vec<String>,
@@ -75,14 +73,13 @@ impl<'de> Deserialize<'de> for UuidGroupMembers {
 #[cfg(test)]
 mod tests {
     use super::UuidGroupMembers;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_canonical_wire;
 
     #[test]
     fn group_lists_preserve_each_order_and_require_equal_nonempty_cardinality() {
         let json =
             r#"{"occurrences":["use-b","use-a"],"object_uuid_values":["value-a","value-b"]}"#;
-        let members: UuidGroupMembers = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&members).unwrap(), json);
+        assert_canonical_wire::<UuidGroupMembers>(json);
         for json in [
             r#"{"occurrences":[],"object_uuid_values":[]}"#,
             r#"{"occurrences":["use"],"object_uuid_values":[]}"#,

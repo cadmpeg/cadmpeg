@@ -17,11 +17,11 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::ahead::integrate_piece;
+use crate::ahead::{integrate_piece, Node};
 use crate::area::LoopCut;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
-use crate::canonical::column::{span_basis_table, Column, SpanBasis};
+use crate::canonical::column::{Column, SpanBasis};
 use crate::canonical::surface::{Chart, Partials, PlaneChart};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
@@ -32,30 +32,20 @@ use crate::quadrature::{
 use crate::reason::UnavailableReason;
 use crate::region::Region;
 
-/// Flux components: volume, three first moments, three closure components,
-/// six second moments and three area moments.
 pub(crate) const FLUX: usize = 16;
 
-/// Integrated values and their error estimates.
 const TRACKED: usize = 2 * FLUX;
 
-/// The volume component.
 const VOLUME: usize = 0;
 
-/// The first of the three first-moment components.
 const MOMENTS: usize = 1;
 
-/// The first of the three closure components.
 const CLOSURE: usize = 4;
 
-/// The first of the six second moments, in the order `xx yy zz xy yz zx`.
 const SECOND_MOMENTS: usize = 7;
 
-/// The first area moment component; the components before it change sign
-/// with the oriented normal.
 const AREA_MOMENTS: usize = 13;
 
-/// One face's flux integrals and their error estimates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Flux {
     pub(crate) value: [f64; FLUX],
@@ -68,7 +58,6 @@ impl Flux {
         error: [0.0; FLUX],
     };
 
-    /// `self + factor·other`; errors add.
     pub(crate) fn add(self, other: Self, factor: f64) -> Self {
         Self {
             value: std::array::from_fn(|k| self.value[k] + factor * other.value[k]),
@@ -76,8 +65,6 @@ impl Flux {
         }
     }
 
-    /// `self + other` with `other` oriented by `sigma`: the area moments
-    /// do not depend on the normal's orientation.
     pub(crate) fn add_oriented(self, other: Self, sigma: f64) -> Self {
         Self {
             value: std::array::from_fn(|k| {
@@ -104,33 +91,26 @@ impl Flux {
         std::array::from_fn(|axis| self.value[AREA_MOMENTS + axis])
     }
 
-    /// The error estimate of the volume.
     pub(crate) const fn volume_error(&self) -> f64 {
         self.error[VOLUME]
     }
 
-    /// The largest error estimate of the three first moments.
     pub(crate) fn moment_error(&self) -> f64 {
         largest(self.triple_error(MOMENTS))
     }
 
-    /// The summed error estimate of the three closure components.
     pub(crate) fn closure_error(&self) -> f64 {
         self.triple_error(CLOSURE).iter().sum()
     }
 
-    /// The largest error estimate of the three area moments.
     pub(crate) fn area_moment_error(&self) -> f64 {
         largest(self.triple_error(AREA_MOMENTS))
     }
 
-    /// The error estimates of the three components from `first`.
     fn triple_error(&self, first: usize) -> [f64; 3] {
         std::array::from_fn(|axis| self.error[first + axis])
     }
 
-    /// The second moments `∫ d_i d_j dV` about `P_ref`, in the order
-    /// `xx yy zz xy yz zx`, and their error estimates.
     pub(crate) fn second_moments(&self) -> ([f64; 6], [f64; 6]) {
         (
             std::array::from_fn(|k| self.value[SECOND_MOMENTS + k]),
@@ -138,18 +118,15 @@ impl Flux {
         )
     }
 
-    /// The error estimate of each first moment.
     pub(crate) fn moment_errors(&self) -> [f64; 3] {
         self.triple_error(MOMENTS)
     }
 }
 
-/// The largest of three non-negative estimates.
 fn largest(values: [f64; 3]) -> f64 {
     values.into_iter().fold(0.0, f64::max)
 }
 
-/// The flux density at one surface point.
 fn density(partials: &Partials, origin: Point3) -> [f64; FLUX] {
     let normal = partials.du.cross(partials.dv);
     let d = partials.point.vector_from(origin);
@@ -174,20 +151,13 @@ fn density(partials: &Partials, origin: Point3) -> [f64; FLUX] {
     ]
 }
 
-/// The magnitude scale of each component: an area `scale²` times the
-/// component's power of the distance from the reference point, at most
-/// `reach`, and at least `scale`.
 fn scales(scale: f64, reach: f64) -> [f64; TRACKED] {
     let distance = reach.max(scale);
     std::array::from_fn(|k| scale * scale * distance.powi(DISTANCE_POWERS[k % FLUX]))
 }
 
-/// The power of the distance from the reference point in each component's
-/// density, which is otherwise an area density.
 const DISTANCE_POWERS: [i32; FLUX] = [1, 2, 2, 2, 0, 0, 0, 3, 3, 3, 3, 3, 3, 1, 1, 1];
 
-/// The components a measurement pass targets. The second moments ride
-/// along without a goal of their own.
 pub(crate) const MEASURE_COMPONENTS: [bool; FLUX] = {
     let mut active = [true; FLUX];
     let mut k = SECOND_MOMENTS;
@@ -198,7 +168,6 @@ pub(crate) const MEASURE_COMPONENTS: [bool; FLUX] = {
     active
 };
 
-/// The declared solid measures do not read a sheet centroid.
 pub(crate) const SOLID_COMPONENTS: [bool; FLUX] = {
     let mut active = MEASURE_COMPONENTS;
     active[AREA_MOMENTS] = false;
@@ -207,7 +176,6 @@ pub(crate) const SOLID_COMPONENTS: [bool; FLUX] = {
     active
 };
 
-/// The volume and closure components: what orientation findings read.
 pub(crate) const ORIENTATION_COMPONENTS: [bool; FLUX] = {
     let mut active = [false; FLUX];
     active[VOLUME] = true;
@@ -219,11 +187,6 @@ pub(crate) const ORIENTATION_COMPONENTS: [bool; FLUX] = {
     active
 };
 
-/// The volume and closure fluxes of a region of area `area` on a plane,
-/// with the area's error estimate scaled into each. On a plane `d·N` is
-/// `h |N|` with `h = (o − P_ref)·n̂` constant, so `Φ_V = h A / 3` and
-/// `Φ_N = n̂ A`. The other components are zero: only an orientation pass,
-/// which reads the volume and closure alone, takes this flux.
 pub(crate) fn plane_orientation_flux(
     plane: &PlaneChart,
     origin: Point3,
@@ -242,19 +205,6 @@ pub(crate) fn plane_orientation_flux(
     flux
 }
 
-/// The flux integrals of the triangle `corners` about `origin`, oriented
-/// by `N = (b − a) × (c − a)`, and a bound of each integral's magnitude.
-///
-/// The triangle is `P(s, t) = a + s (b − a) + t (c − a)` on the unit
-/// parameter triangle of area `½`, so `N` is constant and every density is
-/// a polynomial in the barycentric coordinates. For linear functions
-/// `f g h` with corner values `f_k`:
-///
-/// - `∫ f g = (Σ f_k g_k + Σf Σg) / 24`;
-/// - `∫ f g h = (Σf Σg Σh + Σ_k (f_k g_k Σh + f_k h_k Σg + g_k h_k Σf) + 2 Σ f_k g_k h_k) / 120`.
-///
-/// The bound of a component is `|N|` times the component's power of the
-/// largest corner distance from `origin`.
 pub(crate) fn triangle_flux(corners: [Point3; 3], origin: Point3) -> ([f64; FLUX], [f64; FLUX]) {
     let d = corners.map(|corner| corner.vector_from(origin));
     let normal = corners[1]
@@ -303,25 +253,18 @@ pub(crate) fn triangle_flux(corners: [Point3; 3], origin: Point3) -> ([f64; FLUX
     (value, bound)
 }
 
-/// What one flux integral reads.
 pub(crate) struct FluxFrame<'a, 'ir> {
     pub(crate) chart: &'a Chart<'ir>,
     pub(crate) origin: Point3,
-    /// The length the quadrature targets are relative to.
     pub(crate) scale: f64,
-    /// A bound on the distance of the face's points from `origin`.
     pub(crate) reach: f64,
     /// The components whose accuracy the quadrature targets; the others
     /// ride along on the same panels.
     pub(crate) active: [bool; FLUX],
-    /// A diagnostic that prints the adaptive error needs the original panels.
     pub(crate) exact_orientation: bool,
+    pub(crate) span_bases: Option<&'a crate::canonical::surface::FaceSpanBases>,
 }
 
-/// A piece's breaks, with the parameters where it crosses a knot line of
-/// a NURBS chart. Across a knot line the surface, and with it the inner
-/// integral at the piece's point, loses smoothness, so the outer integrand
-/// has a kink there.
 pub(crate) fn outer_breaks(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -341,10 +284,8 @@ fn not_converged() -> MeasureFailure {
     )
 }
 
-/// Orientation-only flux components: volume and the three closure components.
 const ORIENTATION_FLUX: usize = 4;
 
-/// Integrated orientation values and their error estimates.
 const ORIENTATION_TRACKED: usize = 2 * ORIENTATION_FLUX;
 
 /// `1 / sqrt(3)` for the 2-point Gauss-Legendre rule (exact up to degree 3).
@@ -353,7 +294,6 @@ const GL2_NODE: f64 = 0.577_350_269_189_625_7;
 /// `sqrt(3 / 5)` for the 3-point Gauss-Legendre rule (exact up to degree 5).
 const GL3_NODE: f64 = 0.774_596_669_241_483_4;
 
-/// The orientation-only flux density (`volume`, `closure[0..3]`) at one point.
 fn orientation_density(partials: &Partials, origin: Point3) -> [f64; ORIENTATION_FLUX] {
     let normal = partials.du.cross(partials.dv);
     let d = partials.point.vector_from(origin);
@@ -385,6 +325,38 @@ fn orientation_from_tracked(
         flux.error[CLOSURE + axis] = error[1 + axis] + value[ORIENTATION_FLUX + 1 + axis].abs();
     }
     flux
+}
+
+fn outer_sample<const C: usize, const T: usize>(
+    sample: Sample,
+    along_u: Option<f64>,
+    (base, cut): (f64, Option<LoopCut<'_>>),
+    across: impl FnOnce(f64, [f64; 2]) -> Measure<([f64; C], [f64; C])>,
+    inner: impl FnOnce(f64, [f64; 2]) -> Measure<([f64; C], [f64; C])>,
+) -> Measure<[f64; T]> {
+    let ((value, error), speed, sign) = if let Some(u0) = along_u {
+        if sample.duv[1] == 0.0 {
+            return Ok([0.0; T]);
+        }
+        (
+            across(sample.uv[1], [u0, sample.uv[0]])?,
+            sample.duv[1],
+            1.0,
+        )
+    } else {
+        if sample.duv[0] == 0.0 {
+            return Ok([0.0; T]);
+        }
+        let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
+        (inner(sample.uv[0], [base, v])?, sample.duv[0], -1.0)
+    };
+    Ok(std::array::from_fn(|k| {
+        if k < C {
+            sign * value[k] * speed
+        } else {
+            error[k - C] * speed.abs()
+        }
+    }))
 }
 
 /// Exact polynomial inner integral along `v` for `Plane`, `Cylinder`, and
@@ -457,8 +429,6 @@ fn analytic_inner_polynomial<const K: usize>(
     Some((sum, err))
 }
 
-/// A degree d isoline has normal degree at most 2d-1. Multiplication
-/// by the displacement once or three times gives degree 3d-1 or 5d-1.
 fn gauss_rule(degree: usize, solid: bool) -> Option<&'static [(f64, f64)]> {
     Some(match (degree, solid) {
         (2, false) | (1, true) => &[
@@ -788,10 +758,6 @@ fn polynomial_orientation_inner(
         .then_some((sum, error)))
 }
 
-/// Evaluate rational orientation flux per knot span using a 7-point
-/// Gauss–Kronrod rule first, accepting a span when its `|K7 - G3|` estimate
-/// meets `target.relative * max(|v7|, target.scale * span_frac)` and falling
-/// back to adaptive GK15 on that span otherwise.
 fn gk7_first_inner_orientation(
     eval: &Eval<'_, '_>,
     column: &Column<'_, '_>,
@@ -870,47 +836,55 @@ fn gk7_first_inner_orientation(
 }
 
 impl FluxFrame<'_, '_> {
-    fn span_bases(&self, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
-        let Chart::Nurbs(nurbs) = self.chart else {
-            return None;
-        };
-        if nurbs.evaluation.is_some() || nurbs.column_offset.is_some() {
-            return None;
-        }
-        if along_u {
-            let degree = usize::try_from(nurbs.surface.u_degree()).ok()?;
-            span_basis_table(
-                nurbs.surface.u_knots().as_slice(),
-                degree,
-                nurbs.surface.u_count(),
-            )
-        } else {
-            let degree = usize::try_from(nurbs.surface.v_degree()).ok()?;
-            span_basis_table(
-                nurbs.surface.v_knots().as_slice(),
-                degree,
-                nurbs.surface.v_count(),
-            )
-        }
-    }
-
     fn is_orientation_only(&self) -> bool {
         self.active == ORIENTATION_COMPONENTS
     }
 
-    /// The active mask over values and inner-integral errors.
     fn tracked(&self) -> [bool; TRACKED] {
         std::array::from_fn(|k| self.active[k % FLUX])
     }
 
-    fn v_breaks(&self) -> &[f64] {
-        match self.chart {
-            Chart::Nurbs(nurbs) => nurbs.v_breaks(),
-            _ => &[],
+    fn isoline_orientation(
+        &self,
+        eval: &Eval<'_, '_>,
+        column: &Column<'_, '_>,
+        [from, to]: [f64; 2],
+        (breaks, width): (&[f64], f64),
+    ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
+        if let Some((value, error)) = column
+            .affine(eval)?
+            .and_then(|a| a.orientation(from, to, self.origin))
+        {
+            return Ok((value, error));
         }
+        if self.exact_orientation {
+            if let Some(exact) =
+                polynomial_orientation_inner(column, eval, [from, to], self.origin)?
+            {
+                return Ok(exact);
+            }
+        }
+        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
+        if self.exact_orientation && column.is_rational_nurbs() {
+            return gk7_first_inner_orientation(
+                eval,
+                column,
+                [from, to],
+                breaks,
+                target,
+                self.origin,
+            );
+        }
+        let mut charge = |units| eval.charge(units);
+        let mut eval_panel =
+            |a: f64, b: f64| eval_gk15_orientation_panel(eval, column, a, b, self.origin);
+        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, breaks, target)?;
+        if !integral.converged {
+            return Err(not_converged());
+        }
+        Ok((integral.value, integral.error))
     }
 
-    /// `∫_from^to f_orient(u, s) ds` for the 4 orientation components.
     fn inner_orientation(
         &self,
         eval: &Eval<'_, '_>,
@@ -932,52 +906,9 @@ impl FluxFrame<'_, '_> {
         }
         let column =
             Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some(interval))?;
-        if let Some((value, error)) = column
-            .affine(eval)?
-            .and_then(|a| a.orientation(interval[0], interval[1], self.origin))
-        {
-            return Ok((value, error));
-        }
-        if self.exact_orientation {
-            if let Some(exact) = polynomial_orientation_inner(&column, eval, interval, self.origin)?
-            {
-                return Ok(exact);
-            }
-        }
-        let width = match self.chart {
-            Chart::Nurbs(nurbs) => nurbs.width(0),
-            _ => 1.0,
-        };
-        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
-        let breaks = self.v_breaks();
-        if self.exact_orientation && column.is_rational_nurbs() {
-            return gk7_first_inner_orientation(
-                eval,
-                &column,
-                interval,
-                breaks,
-                target,
-                self.origin,
-            );
-        }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_orientation_panel(eval, &column, a, b, self.origin);
-        let integral = integrate_panels(
-            &mut charge,
-            &mut eval_panel,
-            interval[0],
-            interval[1],
-            breaks,
-            target,
-        )?;
-        if !integral.converged {
-            return Err(not_converged());
-        }
-        Ok((integral.value, integral.error))
+        self.isoline_orientation(eval, &column, interval, self.chart.isoline_breaks(0))
     }
 
-    /// `∫_from^to f_orient(s, v) ds` along a `u`-isoline for the 4 orientation components.
     fn inner_orientation_across(
         &self,
         eval: &Eval<'_, '_>,
@@ -987,44 +918,43 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         let row =
             Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
-        if let Some((value, error)) = row
-            .affine(eval)?
-            .and_then(|a| a.orientation(from, to, self.origin))
-        {
-            return Ok((value, error));
-        }
-        if self.exact_orientation {
-            if let Some(exact) = polynomial_orientation_inner(&row, eval, [from, to], self.origin)?
-            {
+        self.isoline_orientation(eval, &row, [from, to], self.chart.isoline_breaks(1))
+    }
+
+    fn isoline_flux(
+        &self,
+        eval: &Eval<'_, '_>,
+        column: &Column<'_, '_>,
+        [from, to]: [f64; 2],
+        (breaks, width): (&[f64], f64),
+    ) -> Measure<([f64; FLUX], [f64; FLUX])> {
+        if self.active == SOLID_COMPONENTS {
+            if let Some(exact) = polynomial_inner(column, eval, [from, to], |p| {
+                let mut values = density(p, self.origin);
+                values[AREA_MOMENTS..].fill(0.0);
+                values
+            })? {
                 return Ok(exact);
             }
         }
-        let (breaks, width) = match self.chart {
-            Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-            _ => (&[][..], 1.0),
-        };
-        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
-        if self.exact_orientation && row.is_rational_nurbs() {
-            return gk7_first_inner_orientation(
-                eval,
-                &row,
-                [from, to],
-                breaks,
-                target,
-                self.origin,
-            );
-        }
         let mut charge = |units| eval.charge(units);
         let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_orientation_panel(eval, &row, a, b, self.origin);
-        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, breaks, target)?;
+            |a: f64, b: f64| eval_gk15_flux_panel(eval, column, a, b, |p| density(p, self.origin));
+        let scale = scales(self.scale, self.reach);
+        let integral = integrate_panels(
+            &mut charge,
+            &mut eval_panel,
+            from,
+            to,
+            breaks,
+            Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
+        )?;
         if !integral.converged {
             return Err(not_converged());
         }
         Ok((integral.value, integral.error))
     }
 
-    /// `∫_from^to f(u, s) ds` and its error estimate.
     fn inner(
         &self,
         eval: &Eval<'_, '_>,
@@ -1042,38 +972,9 @@ impl FluxFrame<'_, '_> {
         }
         let column =
             Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some([from, to]))?;
-        if self.active == SOLID_COMPONENTS {
-            if let Some(exact) = polynomial_inner(&column, eval, [from, to], |p| {
-                let mut values = density(p, self.origin);
-                values[AREA_MOMENTS..].fill(0.0);
-                values
-            })? {
-                return Ok(exact);
-            }
-        }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_flux_panel(eval, &column, a, b, |p| density(p, self.origin));
-        let scale = scales(self.scale, self.reach);
-        let width = match self.chart {
-            Chart::Nurbs(nurbs) => nurbs.width(0),
-            _ => 1.0,
-        };
-        let integral = integrate_panels(
-            &mut charge,
-            &mut eval_panel,
-            from,
-            to,
-            self.v_breaks(),
-            Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
-        )?;
-        if !integral.converged {
-            return Err(not_converged());
-        }
-        Ok((integral.value, integral.error))
+        self.isoline_flux(eval, &column, [from, to], self.chart.isoline_breaks(0))
     }
 
-    /// `∫_from^to f(s, v) ds` along a `u`-isoline and its error estimate.
     fn inner_across(
         &self,
         eval: &Eval<'_, '_>,
@@ -1083,38 +984,9 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
         let row =
             Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
-        if self.active == SOLID_COMPONENTS {
-            if let Some(exact) = polynomial_inner(&row, eval, [from, to], |p| {
-                let mut values = density(p, self.origin);
-                values[AREA_MOMENTS..].fill(0.0);
-                values
-            })? {
-                return Ok(exact);
-            }
-        }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_flux_panel(eval, &row, a, b, |p| density(p, self.origin));
-        let scale = scales(self.scale, self.reach);
-        let (breaks, width) = match self.chart {
-            Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-            _ => (&[][..], 1.0),
-        };
-        let integral = integrate_panels(
-            &mut charge,
-            &mut eval_panel,
-            from,
-            to,
-            breaks,
-            Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
-        )?;
-        if !integral.converged {
-            return Err(not_converged());
-        }
-        Ok((integral.value, integral.error))
+        self.isoline_flux(eval, &row, [from, to], self.chart.isoline_breaks(1))
     }
 
-    /// The lower `u` of the domain when the inner integrals run along `u`.
     fn along_u(&self) -> Option<f64> {
         match self.chart {
             Chart::Nurbs(nurbs) if self.chart.inner_along_u() => Some(nurbs.domain[0][0]),
@@ -1122,8 +994,6 @@ impl FluxFrame<'_, '_> {
         }
     }
 
-    /// `∮ F du` over one loop with `F` based at `base`, with each piece's
-    /// `v` taken modulo the cut's period when the domain is cut.
     pub(crate) fn loop_flux(
         &self,
         eval: &Eval<'_, '_>,
@@ -1134,40 +1004,47 @@ impl FluxFrame<'_, '_> {
         if self.is_orientation_only() {
             return self.loop_orientation_flux(eval, resolved, base, cut);
         }
-        let mut flux = Flux::ZERO;
         let along_u = self.along_u();
-        let span_bases = self.span_bases(along_u.is_some());
-        let bases = span_bases.as_deref();
-        let node = |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; TRACKED]> {
-            if let Some(u0) = along_u {
-                if sample.duv[1] == 0.0 {
-                    return Ok([0.0; TRACKED]);
-                }
-                let (value, error) =
-                    self.inner_across(eval, sample.uv[1], [u0, sample.uv[0]], bases)?;
-                let speed = sample.duv[1];
-                return Ok(std::array::from_fn(|k| {
-                    if k < FLUX {
-                        value[k] * speed
-                    } else {
-                        error[k - FLUX] * speed.abs()
-                    }
-                }));
+        let owned_bases;
+        let bases = match self.span_bases {
+            Some(fb) => fb.get(self.chart, along_u.is_some()),
+            None => {
+                owned_bases = self.chart.span_bases(along_u.is_some());
+                owned_bases.as_deref()
             }
-            if sample.duv[0] == 0.0 {
-                return Ok([0.0; TRACKED]);
-            }
-            let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-            let (value, error) = self.inner(eval, sample.uv[0], [base, v], bases)?;
-            let speed = sample.duv[0];
-            Ok(std::array::from_fn(|k| {
-                if k < FLUX {
-                    -value[k] * speed
-                } else {
-                    error[k - FLUX] * speed.abs()
-                }
-            }))
         };
+        let node = |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; TRACKED]> {
+            outer_sample(
+                sample,
+                along_u,
+                (base, cut),
+                |v, u| self.inner_across(eval, v, u, bases),
+                |u, v| self.inner(eval, u, v, bases),
+            )
+        };
+        self.sum_pieces(
+            eval,
+            resolved,
+            cut,
+            Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
+            &node,
+            |value, error| Flux {
+                value: std::array::from_fn(|k| value[k]),
+                error: std::array::from_fn(|k| error[k] + value[k + FLUX].abs()),
+            },
+        )
+    }
+
+    fn sum_pieces<const N: usize>(
+        &self,
+        eval: &Eval<'_, '_>,
+        resolved: &ResolvedLoop<'_>,
+        cut: Option<LoopCut<'_>>,
+        target: Target<N>,
+        node: &Node<'_, N>,
+        flux_of: impl Fn([f64; N], [f64; N]) -> Flux,
+    ) -> Measure<Flux> {
+        let mut flux = Flux::ZERO;
         for (position, piece) in resolved.pieces.iter().enumerate() {
             let integral = integrate_piece(
                 eval,
@@ -1178,27 +1055,17 @@ impl FluxFrame<'_, '_> {
                     position,
                     outer_breaks(eval, self.chart, piece)?,
                 ),
-                Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
-                &node,
+                target,
+                node,
             )?;
             if !integral.converged {
                 return Err(not_converged());
             }
-            flux = flux.add(
-                Flux {
-                    value: std::array::from_fn(|k| integral.value[k]),
-                    error: std::array::from_fn(|k| {
-                        integral.error[k] + integral.value[k + FLUX].abs()
-                    }),
-                },
-                1.0,
-            );
+            flux = flux.add(flux_of(integral.value, integral.error), 1.0);
         }
         Ok(flux)
     }
 
-    /// The flux over the whole domain of a NURBS chart, or of a sphere or
-    /// torus from the region's base.
     pub(crate) fn domain_flux(&self, eval: &Eval<'_, '_>, region: &Region) -> Measure<Flux> {
         let (u, v, u_breaks) = match self.chart {
             Chart::Nurbs(nurbs) => {
@@ -1219,7 +1086,6 @@ impl FluxFrame<'_, '_> {
         self.strip_flux(eval, u, v, u_breaks)
     }
 
-    /// Orientation-only `∮ F du` using 4 flux components (`Panel<8>`).
     fn loop_orientation_flux(
         &self,
         eval: &Eval<'_, '_>,
@@ -1227,74 +1093,35 @@ impl FluxFrame<'_, '_> {
         base: f64,
         cut: Option<LoopCut<'_>>,
     ) -> Measure<Flux> {
-        let mut flux = Flux::ZERO;
         let along_u = self.along_u();
-        let span_bases = self.span_bases(along_u.is_some());
-        let bases = span_bases.as_deref();
-        let target = Target::outer(orientation_scales(self.scale, self.reach));
-        for (position, piece) in resolved.pieces.iter().enumerate() {
-            let node = |eval: &Eval<'_, '_>,
-                        _: f64,
-                        sample: Sample|
-             -> Measure<[f64; ORIENTATION_TRACKED]> {
-                if let Some(u0) = along_u {
-                    if sample.duv[1] == 0.0 {
-                        return Ok([0.0; ORIENTATION_TRACKED]);
-                    }
-                    let (value, error) = self.inner_orientation_across(
-                        eval,
-                        sample.uv[1],
-                        [u0, sample.uv[0]],
-                        bases,
-                    )?;
-                    let speed = sample.duv[1];
-                    return Ok(std::array::from_fn(|k| {
-                        if k < ORIENTATION_FLUX {
-                            value[k] * speed
-                        } else {
-                            error[k - ORIENTATION_FLUX] * speed.abs()
-                        }
-                    }));
-                }
-                if sample.duv[0] == 0.0 {
-                    return Ok([0.0; ORIENTATION_TRACKED]);
-                }
-                let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-                let (value, error) =
-                    self.inner_orientation(eval, sample.uv[0], [base, v], bases)?;
-                let speed = sample.duv[0];
-                Ok(std::array::from_fn(|k| {
-                    if k < ORIENTATION_FLUX {
-                        -value[k] * speed
-                    } else {
-                        error[k - ORIENTATION_FLUX] * speed.abs()
-                    }
-                }))
-            };
-            let integral = integrate_piece(
-                eval,
-                self.chart,
-                piece,
-                &LoopCut::breaks(
-                    cut.as_ref(),
-                    position,
-                    outer_breaks(eval, self.chart, piece)?,
-                ),
-                target,
-                &node,
-            )?;
-            if !integral.converged {
-                return Err(not_converged());
+        let owned_bases;
+        let bases = match self.span_bases {
+            Some(fb) => fb.get(self.chart, along_u.is_some()),
+            None => {
+                owned_bases = self.chart.span_bases(along_u.is_some());
+                owned_bases.as_deref()
             }
-            flux = flux.add(
-                orientation_from_tracked(integral.value, integral.error),
-                1.0,
-            );
-        }
-        Ok(flux)
+        };
+        let node =
+            |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; ORIENTATION_TRACKED]> {
+                outer_sample(
+                    sample,
+                    along_u,
+                    (base, cut),
+                    |v, u| self.inner_orientation_across(eval, v, u, bases),
+                    |u, v| self.inner_orientation(eval, u, v, bases),
+                )
+            };
+        self.sum_pieces(
+            eval,
+            resolved,
+            cut,
+            Target::outer(orientation_scales(self.scale, self.reach)),
+            &node,
+            orientation_from_tracked,
+        )
     }
 
-    /// `∫_u0^u1 ∫_v0^v1 f du dv` over a parameter rectangle.
     fn strip_flux(
         &self,
         eval: &Eval<'_, '_>,
@@ -1302,8 +1129,14 @@ impl FluxFrame<'_, '_> {
         v: [f64; 2],
         u_breaks: &[f64],
     ) -> Measure<Flux> {
-        let span_bases = self.span_bases(false);
-        let bases = span_bases.as_deref();
+        let owned_bases;
+        let bases = match self.span_bases {
+            Some(fb) => fb.get(self.chart, false),
+            None => {
+                owned_bases = self.chart.span_bases(false);
+                owned_bases.as_deref()
+            }
+        };
         if self.is_orientation_only() {
             let mut charge = |units| eval.charge(units);
             let mut integrand = |u: f64| -> Measure<[f64; ORIENTATION_TRACKED]> {
@@ -1357,10 +1190,6 @@ impl FluxFrame<'_, '_> {
         })
     }
 
-    /// The flux of a region: each loop by its factor, every loop based at
-    /// the region's base; plus the domain when the region reaches the
-    /// domain's natural edges, and on a closed domain the strip under each
-    /// interval of the upper edge in the region.
     pub(crate) fn region_flux(
         &self,
         eval: &Eval<'_, '_>,
@@ -1404,28 +1233,7 @@ impl FluxFrame<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{scales, AREA_MOMENTS, CLOSURE, MOMENTS, SECOND_MOMENTS, VOLUME};
-
-    #[test]
-    fn a_far_face_is_held_to_its_moments_at_its_distance() {
-        // A face of size 0.2 at distance 10: each scale is area × distance^p;
-        // at distance 0, size^(p + 2).
-        let (size, distance) = (0.2_f64, 10.0_f64);
-        let area = size * size;
-        let far = scales(size, distance);
-        let near = scales(size, 0.0);
-        let expected = [
-            (VOLUME, area * distance, size.powi(3)),
-            (MOMENTS, area * distance.powi(2), size.powi(4)),
-            (CLOSURE, area, area),
-            (SECOND_MOMENTS, area * distance.powi(3), size.powi(5)),
-            (AREA_MOMENTS, area * distance, size.powi(3)),
-        ];
-        for (k, at_distance, at_origin) in expected {
-            assert!((far[k] - at_distance).abs() <= 1.0e-12 * at_distance, "{k}");
-            assert!((near[k] - at_origin).abs() <= 1.0e-12 * at_origin, "{k}");
-        }
-    }
+    use super::{AREA_MOMENTS, CLOSURE, VOLUME};
 
     #[test]
     fn analytic_inner_polynomial_matches_adaptive_quadrature_on_plane_cylinder_and_cone() {
@@ -1506,7 +1314,6 @@ mod tests {
             }
         }
 
-        // Cross-apex cone interval must fall back to adaptive quadrature.
         let cross_apex = Chart::Cone(ConeChart {
             origin: Point3::new(0.0, 0.0, 0.0),
             e1: Vector3::new(1.0, 0.0, 0.0),

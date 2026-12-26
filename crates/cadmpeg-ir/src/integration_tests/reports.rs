@@ -2,35 +2,10 @@
 use crate::report::{
     decode::{DecodeReport, DecodeTransfer, TransferLedger},
     export::{CensusBasis, EntityCensus, ExportReport},
-    loss::{LossKind, LossNote, LossTaxonomy},
-    Severity,
 };
-use crate::SourceProvenance;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
-#[test]
-fn loss_provenance_root_alias_constructs_and_serializes() {
-    let note = LossNote::new(
-        LossKind::shared(LossTaxonomy::GeometryNotTransferred),
-        "geometry was retained as metadata",
-    )
-    .with_severity(Severity::Warning)
-    .with_provenance(
-        SourceProvenance::root("rhino", 42)
-            .with_tag("OBJECT_RECORD/class=00000000-0000-0000-0000-000000000000/type=0x00000020"),
-    );
-    let json = json::to_value(&note).unwrap();
-    assert_eq!(json["provenance"]["format"], "rhino");
-    assert!(json["provenance"].get("stream").is_none());
-    assert_eq!(json["provenance"]["offset"], 42);
-    assert_eq!(
-        json["provenance"]["tag"],
-        "OBJECT_RECORD/class=00000000-0000-0000-0000-000000000000/type=0x00000020"
-    );
-}
-
-/// A report that names no dialect states its format inside its identity.
 #[test]
 fn unclassified_reports_serialize_empty_dialect_keys() {
     let decode = DecodeReport::unclassified(

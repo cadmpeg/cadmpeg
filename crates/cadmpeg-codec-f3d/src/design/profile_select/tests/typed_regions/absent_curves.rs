@@ -1,0 +1,856 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Stored profiles that name curves which their Sketch does not hold.
+
+use super::*;
+use crate::design::decode::operands::tracked_curves::TrackedCurve;
+use crate::design::extrusions::AbsentProfileCurves;
+use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
+use crate::design::profile_select::{
+    bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::loss::F3dLossCode;
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
+use std::collections::BTreeSet;
+
+const BOTTOM: u64 = 103;
+const RIGHT: u64 = 106;
+const TOP: u64 = 109;
+const LEFT: u64 = 112;
+const DIVIDER: u64 = 115;
+const SECOND: u64 = 118;
+const TWIN: u64 = 91;
+
+type Segment = (u64, (f64, f64), (f64, f64));
+type Stored = (u64, bool, [u32; 2]);
+
+fn secondary(primary: u64) -> u64 {
+    if primary == LEFT {
+        90
+    } else {
+        0
+    }
+}
+
+const RECTANGLE: [Segment; 4] = [
+    (BOTTOM, (0.0, 0.0), (20.0, 0.0)),
+    (RIGHT, (20.0, 0.0), (20.0, 10.0)),
+    (TOP, (20.0, 10.0), (0.0, 10.0)),
+    (LEFT, (0.0, 10.0), (0.0, 0.0)),
+];
+
+const LEFT_PART: [Stored; 4] = [
+    (BOTTOM, false, [1, 2]),
+    (TOP, false, [2, 2]),
+    (DIVIDER, false, [1, 1]),
+    (LEFT, false, [1, 1]),
+];
+const LEFT_REGION: [(bool, &[Stored]); 1] = [(true, &LEFT_PART)];
+
+fn track(primary_id: u64, first: u64, second: u64) -> TrackedCurve {
+    TrackedCurve {
+        primary_id,
+        secondary_id: secondary(primary_id),
+        ends: [vec![first], vec![second]],
+    }
+}
+
+fn grown() -> Vec<TrackedCurve> {
+    vec![
+        track(DIVIDER, BOTTOM, TOP),
+        track(TOP, DIVIDER, LEFT),
+        track(LEFT, TOP, BOTTOM),
+        track(BOTTOM, LEFT, DIVIDER),
+        track(RIGHT, BOTTOM, TOP),
+    ]
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Nested,
+    CurveSelection,
+}
+
+struct Case<'a> {
+    form: Form,
+    segments: &'a [Segment],
+    loops: &'a [(bool, &'a [Stored])],
+    second: &'a [Stored],
+    further: bool,
+    parts: &'a [&'a [Stored]],
+    tracked: Vec<TrackedCurve>,
+    profile: &'a [u64],
+    construction: &'a [u64],
+    cap: Option<(f64, f64)>,
+    group: bool,
+    twin: bool,
+}
+
+impl Default for Case<'_> {
+    fn default() -> Self {
+        Self {
+            form: Form::Nested,
+            segments: &RECTANGLE,
+            loops: &LEFT_REGION,
+            second: &[],
+            further: false,
+            parts: &[],
+            tracked: grown(),
+            profile: &[BOTTOM, RIGHT, TOP, LEFT],
+            construction: &[],
+            cap: None,
+            group: false,
+            twin: false,
+        }
+    }
+}
+
+struct Bound {
+    profile: ProfileRef,
+    inferred: bool,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    sketch: SketchId,
+}
+
+impl Bound {
+    fn outline(&self) -> Vec<(SketchEntityId, bool)> {
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &self.profile
+        else {
+            panic!("no regions: {:?}", self.losses);
+        };
+        let [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] = regions.as_slice()
+        else {
+            panic!("not one trimmed region");
+        };
+        assert!(hole_boundaries.is_empty());
+        let mut outline = outer_boundary
+            .iter()
+            .map(|use_| (use_.entity.clone(), use_.reversed))
+            .collect::<Vec<_>>();
+        outline.sort();
+        outline
+    }
+
+    fn curves(&self, expected: &[(u64, bool)]) -> Vec<(SketchEntityId, bool)> {
+        let mut curves = expected
+            .iter()
+            .map(|(id, reversed)| {
+                (
+                    neutral_sketch_curve_id(&self.sketch, *id, secondary(*id)),
+                    *reversed,
+                )
+            })
+            .collect::<Vec<_>>();
+        curves.sort();
+        curves
+    }
+
+    fn codes(&self) -> Vec<bool> {
+        self.losses
+            .iter()
+            .map(|loss| {
+                let stale = loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind();
+                assert!(
+                    stale || loss.code == F3dLossCode::FeatureProfileRegionUnresolved.kind(),
+                    "{loss:?}"
+                );
+                stale
+            })
+            .collect()
+    }
+
+    fn assert_settled(&self) {
+        assert!(self.losses.is_empty(), "{:?}", self.losses);
+        assert!(!self.inferred);
+    }
+
+    fn assert_assumed(&self, tracked: &str, lost: &str) {
+        assert_eq!(self.codes(), [true]);
+        assert!(self.inferred);
+        let message = &self.losses[0].message;
+        assert!(message.contains(tracked), "{message}");
+        assert!(message.contains(lost), "{message}");
+    }
+
+    fn assert_outline(&self, lost: Option<&str>) {
+        assert_eq!(self.outline(), self.curves(&WHOLE));
+        assert!(self.inferred);
+        let codes = self
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        let mut expected = vec![F3dLossCode::FeatureProfilePartsOutlineAssumed.kind()];
+        if let Some(lost) = lost {
+            expected.push(F3dLossCode::FeatureProfileRegionIdentitiesStale.kind());
+            let message = &self.losses.last().unwrap().message;
+            assert!(message.contains(lost), "{message}");
+        }
+        assert_eq!(codes, expected, "{:?}", self.losses);
+    }
+
+    fn assert_native(&self) {
+        assert!(
+            matches!(
+                &self.profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::SketchSelection { .. } | PlanarProfileRef::Native(_)
+                )
+            ),
+            "a native profile"
+        );
+        assert!(!self.inferred);
+    }
+}
+
+fn bind(case: Case<'_>) -> Bound {
+    bind_with_work(&ProfileGeometryWork::new(), case)
+}
+
+fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
+    let placements = [placement()];
+    let sketch_id = neutral_sketch_id(&placements[0]);
+    let mut curves = (31..)
+        .zip(case.segments)
+        .map(|(record, (id, ..))| stream_sketch_curve(record, *id, secondary(*id)))
+        .collect::<Vec<_>>();
+    let mut entities = case
+        .segments
+        .iter()
+        .map(|(id, start, end)| {
+            let mut entity = SketchEntity::new(
+                neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                sketch_id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            );
+            entity.construction = case.construction.contains(id);
+            entity
+        })
+        .collect::<Vec<_>>();
+    if case.twin {
+        curves.push(stream_sketch_curve(60, LEFT, TWIN));
+        entities.push(SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, LEFT, TWIN),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(100.0, 0.0), Point2::new(110.0, 0.0)).unwrap(),
+        ));
+    }
+    let sketches = [Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: Some(case.profile)
+            .filter(|profile| !profile.is_empty())
+            .map(|profile| {
+                profile
+                    .iter()
+                    .map(|id| SketchEntityUse {
+                        entity: neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                        reversed: false,
+                    })
+                    .collect()
+            })
+            .into_iter()
+            .collect(),
+    }];
+    let region_loop = |region: u32, outer: bool, entries: &[Stored]| {
+        let members = entries
+                .iter()
+                .map(|(id, reversed, [piece, pieces])| {
+                    json!({
+                        "kind": 3, "kind_offset": 0, "curve_primary_id": id,
+                        "curve_primary_id_offset": 4,
+                        "incidence_words": [0, secondary(*id), 0, u32::from(*reversed), piece, pieces, 0, 0],
+                        "incidence_words_offset": 8,
+                    })
+                })
+                .collect::<Vec<_>>();
+        json!({
+            "region_ordinal": region, "member_count_offset": 340, "members": members,
+            "hole": !outer,
+        })
+    };
+    let regions = case
+        .loops
+        .iter()
+        .map(|(outer, entries)| (0, *outer, *entries))
+        .chain((!case.second.is_empty()).then_some((1, true, case.second)))
+        .map(|(region, outer, entries)| region_loop(region, outer, entries))
+        .collect::<Vec<_>>();
+    let atomic_regions = if case.further {
+        json!([{"region_ordinal": 0, "loop_count_offset": 500, "loops": regions}])
+    } else {
+        let parts = case
+            .parts
+            .iter()
+            .map(|part| {
+                let loops = [region_loop(0, true, part)];
+                json!({"region_ordinal": 0, "loop_count_offset": 500, "loops": loops.to_vec()})
+            })
+            .collect::<Vec<_>>();
+        json!(parts)
+    };
+    let operand: DesignSketchProfileOperand = json::from_value(json!({
+        "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
+        "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+        "asset_id_offset": 20, "entity_id": "Sketch_42", "entity_suffix": 42,
+        "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
+        "region_selection": {
+            "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
+            "regions": regions, "atomic_regions": atomic_regions,
+            "companion_class_tag": "260", "companion_byte_offset": 700,
+        }
+    }))
+    .unwrap();
+    let mut scope = DesignParameterScope::try_empty(
+        "stream:scope#7",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: (case.form == Form::Nested).then_some(operand),
+            ..Default::default()
+        })),
+        7,
+    )
+    .unwrap();
+    let mut histories = Vec::new();
+    if let Some((left, right)) = case.cap {
+        scope
+            .try_edit(|draft| {
+                draft.frame_length = 124;
+                draft.paired_byte_offset = 124;
+                draft.history_state_id = Some(2);
+                draft.previous_history_state_id = Some(1);
+                draft.previous_history_state_id_offset = Some(78);
+            })
+            .unwrap();
+        let mut topology = AsmHistoricalTopology::default();
+        rectangle_cap(&mut topology, 100, left, right);
+        let mut state = crate::test_support::history::linked_state(2, None);
+        state.1 = Some(topology);
+        histories.push(crate::test_support::history::history(
+            "stream:history".into(),
+            0,
+            None,
+            false,
+            vec![state],
+        ));
+    }
+    let mut group = group();
+    group
+        .try_set_members(group.members()[..1].to_vec())
+        .unwrap();
+    group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    let mut selection = loop_selection(10, 0, &[0], true);
+    let mut offset = 588;
+    let mut profile_loop = |counts: u64, outer: bool, entries: &[Stored]| {
+        offset += counts;
+        let entries = entries
+            .iter()
+            .map(|(id, reversed, [piece, pieces])| {
+                let entry = DesignProfileCurveEntry {
+                    primary_id: *id,
+                    primary_id_offset: offset,
+                    secondary_id: secondary(*id),
+                    entry_fields: [u32::from(*reversed), *piece, *pieces],
+                    assumed_kind: None,
+                };
+                offset += 40;
+                entry
+            })
+            .collect();
+        offset += 5;
+        DesignProfileCurveLoop { entries, outer }
+    };
+    selection.groups[0].region = case
+        .loops
+        .iter()
+        .map(|(outer, entries)| profile_loop(0, *outer, entries))
+        .collect();
+    selection.groups[0].further = case
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| vec![profile_loop(if index == 0 { 8 } else { 4 }, true, part)])
+        .collect();
+    if case.form == Form::CurveSelection {
+        selection.identity_end_offset = selection.lists_end().unwrap();
+    }
+    let selections = [selection];
+    let (groups, profile) = match case.form {
+        Form::Nested => (vec![], PlanarProfileRef::Sketch(sketch_id.clone())),
+        Form::CurveSelection => {
+            let native = PlanarProfileRef::Native(group.id.clone());
+            (vec![group], native)
+        }
+    };
+    let selection_groups = if case.group {
+        vec![DesignExtrudeSelectionGroup::try_from(selection_group(7)).unwrap()]
+    } else {
+        vec![]
+    };
+    let mut extrusion =
+        crate::test_support::extrusion::new_body(&scope, ProfileRef::Planar(profile));
+    let identities = case
+        .loops
+        .iter()
+        .flat_map(|(_, entries)| entries.iter())
+        .chain(case.parts.iter().copied().flatten())
+        .map(|(id, ..)| *id)
+        .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
+        .collect::<BTreeSet<_>>();
+    if !identities.is_empty() {
+        extrusion.absent_curves = Some(AbsentProfileCurves {
+            identities,
+            tracked: case.tracked,
+        });
+    }
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &ExtrudeBindInputs {
+                groups: &selection_groups,
+                members: &[],
+                sketches: &sketches,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &groups,
+                    operands: &[],
+                    profile_curves: if case.form == Form::Nested {
+                        &[]
+                    } else {
+                        &selections
+                    },
+                    placements: &placements,
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &histories,
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: 1.0e-7,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: work,
+                    ctx,
+                },
+            },
+        )
+    })
+    .unwrap();
+    Bound {
+        profile: extrusion.profile,
+        inferred: extrusion.inferred,
+        losses,
+        sketch: sketch_id,
+    }
+}
+
+fn selection_group(scope_record_index: u32) -> DesignExtrudeSelectionGroupWire {
+    DesignExtrudeSelectionGroupWire {
+        id: "stream:selection-group#19".into(),
+        scope_record_index,
+        scope_reference_ordinal: 0,
+        record_index: 19,
+        byte_offset: 0,
+        class_tag: "277".to_owned(),
+        member_count_offset: 32,
+        members: vec![20],
+        member_offsets: vec![37],
+        opaque_index: 1,
+        opaque_index_offset: 47,
+        opaque_scalar: 0.0,
+        opaque_scalar_offset: 51,
+        variant: Some(false),
+        typed_references: false,
+        paired_class_tag: "277".to_owned(),
+        paired_byte_offset: 100,
+    }
+}
+
+const WHOLE: [(u64, bool); 4] = [(BOTTOM, false), (RIGHT, false), (TOP, false), (LEFT, false)];
+
+#[test]
+fn a_tracked_curve_between_the_same_neighbours_replaces_a_lost_curve() {
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind(Case {
+            form,
+            ..Case::default()
+        });
+        assert_eq!(bound.outline(), bound.curves(&WHOLE));
+        if form == Form::Nested {
+            bound.assert_settled();
+        } else {
+            bound.assert_assumed("{106}", "{115}");
+        }
+    }
+}
+
+#[test]
+fn a_replacing_curve_that_runs_against_the_loop_is_reversed() {
+    let mut segments = RECTANGLE;
+    segments[1] = (RIGHT, (20.0, 10.0), (20.0, 0.0));
+    let mut tracked = grown();
+    tracked[4] = track(RIGHT, TOP, BOTTOM);
+    let bound = bind(Case {
+        segments: &segments,
+        tracked,
+        ..Case::default()
+    });
+    let expected = [(BOTTOM, false), (RIGHT, true), (TOP, false), (LEFT, false)];
+    assert_eq!(bound.outline(), bound.curves(&expected));
+}
+
+#[test]
+fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
+    let stored: [Stored; 4] = [
+        (SECOND, false, [1, 1]),
+        (LEFT, false, [1, 1]),
+        (DIVIDER, false, [1, 1]),
+        (BOTTOM, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let tracked = |right_second| {
+        vec![
+            track(DIVIDER, BOTTOM, SECOND),
+            track(SECOND, DIVIDER, LEFT),
+            track(RIGHT, BOTTOM, right_second),
+            track(TOP, RIGHT, LEFT),
+        ]
+    };
+    let bound = bind(Case {
+        loops: &loops,
+        tracked: tracked(TOP),
+        ..Case::default()
+    });
+    assert_eq!(bound.outline(), bound.curves(&WHOLE));
+    bound.assert_settled();
+
+    let bound = bind(Case {
+        loops: &loops,
+        tracked: tracked(SECOND),
+        ..Case::default()
+    });
+    bound.assert_native();
+}
+
+fn bind_two_way_runs(work: &ProfileGeometryWork, runs: u32) -> (Bound, Vec<(u64, bool)>) {
+    let sides = 2 * runs;
+    let side = |index: u32| 1000 + u64::from(index % sides);
+    let corner = |index: u32| {
+        let angle = std::f64::consts::TAU * f64::from(index % sides) / f64::from(sides);
+        (50.0 * angle.cos(), 50.0 * angle.sin())
+    };
+    let segments = (0..sides)
+        .map(|index| (side(index), corner(index), corner(index + 1)))
+        .collect::<Vec<_>>();
+    let mut stored = Vec::<Stored>::new();
+    let mut tracked = Vec::new();
+    for held in (0..sides).step_by(2) {
+        let lost = 2000 + u64::from(held);
+        let ends = vec![side(held), side(held + 2)];
+        stored.extend([(side(held), false, [1, 1]), (lost, false, [1, 1])]);
+        tracked.push(track(lost, ends[0], ends[1]));
+        tracked.push(TrackedCurve {
+            primary_id: side(held + 1),
+            secondary_id: 0,
+            ends: [ends.clone(), ends],
+        });
+    }
+    let profile = (0..sides).map(side).collect::<Vec<_>>();
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let bound = bind_with_work(
+        work,
+        Case {
+            segments: &segments,
+            loops: &loops,
+            tracked,
+            profile: &profile,
+            ..Case::default()
+        },
+    );
+    (bound, profile.into_iter().map(|id| (id, false)).collect())
+}
+
+#[test]
+fn separate_runs_with_two_directions_have_one_reading() {
+    let work = ProfileGeometryWork::new();
+    let (bound, expected) = bind_two_way_runs(&work, 3);
+    assert_eq!(bound.outline(), bound.curves(&expected));
+    assert_eq!(bound.codes(), [true]);
+    assert!(work.losses().is_empty(), "{:?}", work.losses());
+}
+
+#[test]
+fn a_capped_reading_leaves_no_unique_reading() {
+    let with_limit = |limit| {
+        let mut work = ProfileGeometryWork::new();
+        work.isolated_limit = limit;
+        let (bound, _) = bind_two_way_runs(&work, 3);
+        (bound, work.losses())
+    };
+    let resolved = |limit| {
+        matches!(
+            with_limit(limit).0.profile,
+            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+        )
+    };
+    let (mut short, mut enough) = (0, 1_000_000);
+    assert!(!resolved(short));
+    assert!(resolved(enough));
+    while enough - short > 1 {
+        let limit = usize::midpoint(short, enough);
+        if resolved(limit) {
+            enough = limit;
+        } else {
+            short = limit;
+        }
+    }
+    assert!(with_limit(enough).1.is_empty());
+    let (bound, losses) = with_limit(short);
+    bound.assert_native();
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
+}
+
+#[test]
+fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
+    let mut two = RECTANGLE.to_vec();
+    two.push((SECOND, (15.0, 0.0), (15.0, 10.0)));
+    let mut ambiguous = grown();
+    ambiguous.push(track(SECOND, BOTTOM, TOP));
+    let mut unreplaced = grown();
+    unreplaced.pop();
+    let untracked = grown().split_off(1);
+    let mut open = RECTANGLE;
+    open[1].2 = (20.0, 5.0);
+    let cases: [(&[Segment], Vec<TrackedCurve>); 5] = [
+        (&two, ambiguous),
+        (&RECTANGLE, unreplaced),
+        (&RECTANGLE, untracked),
+        (&RECTANGLE, Vec::new()),
+        (&open, grown()),
+    ];
+    for form in [Form::Nested, Form::CurveSelection] {
+        for (segments, tracked) in &cases {
+            let bound = bind(Case {
+                form,
+                segments,
+                tracked: tracked.clone(),
+                ..Case::default()
+            });
+            bound.assert_native();
+            assert!(!bound.codes().contains(&true));
+        }
+    }
+}
+
+#[test]
+fn a_neighbour_that_shares_its_primary_identity_is_an_assumed_reading() {
+    let stored: [Stored; 4] = [
+        (BOTTOM, false, [1, 1]),
+        (RIGHT, false, [1, 1]),
+        (DIVIDER, false, [1, 1]),
+        (LEFT, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    for twin in [false, true] {
+        let bound = bind(Case {
+            loops: &loops,
+            tracked: vec![track(DIVIDER, RIGHT, LEFT), track(TOP, RIGHT, LEFT)],
+            twin,
+            ..Case::default()
+        });
+        assert_eq!(bound.outline(), bound.curves(&WHOLE));
+        if twin {
+            bound.assert_assumed("{109}", "{115}");
+        } else {
+            bound.assert_settled();
+        }
+    }
+}
+
+const OUTLINE: [Stored; 4] = [
+    (BOTTOM, false, [1, 1]),
+    (RIGHT, false, [1, 1]),
+    (TOP, false, [1, 1]),
+    (LEFT, false, [1, 1]),
+];
+
+fn right_part(divider: Stored) -> [Stored; 4] {
+    [
+        (BOTTOM, false, [2, 2]),
+        (RIGHT, false, [1, 1]),
+        (TOP, false, [1, 2]),
+        divider,
+    ]
+}
+
+#[test]
+fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind(Case {
+            form,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        });
+        bound.assert_outline(Some("{115}"));
+    }
+}
+
+#[test]
+fn an_outline_that_is_stored_several_times_is_one_loop() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let bound = |loops: &[(bool, &[Stored])]| {
+        bind(Case {
+            loops,
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+    };
+    bound(&[(true, &OUTLINE), (true, &OUTLINE), (true, &OUTLINE)]).assert_outline(Some("{115}"));
+    bound(&[(true, &OUTLINE), (true, &LEFT_PART)]).assert_native();
+}
+
+#[test]
+fn a_cap_of_the_picked_parts_comes_before_their_outline() {
+    let segments = [
+        (BOTTOM, (0.0, 0.0), (4.0, 0.0)),
+        (RIGHT, (4.0, 0.0), (4.0, 3.0)),
+        (TOP, (4.0, 3.0), (0.0, 3.0)),
+        (LEFT, (0.0, 3.0), (0.0, 0.0)),
+    ];
+    let right = right_part((DIVIDER, true, [1, 1]));
+    for (cap, by_cap) in [(Some((0.0, 4.0)), true), (None, false)] {
+        let bound = bind(Case {
+            segments: &segments,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            cap,
+            ..Case::default()
+        });
+        let holds = |code: F3dLossCode| bound.losses.iter().any(|loss| loss.code == code.kind());
+        assert_eq!(bound.outline(), bound.curves(&WHOLE));
+        assert_eq!(
+            holds(F3dLossCode::FeatureProfileAfterStateCapAssumed),
+            by_cap,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            holds(F3dLossCode::FeatureProfilePartsOutlineAssumed),
+            !by_cap,
+            "{:?}",
+            bound.losses
+        );
+    }
+}
+
+#[test]
+fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
+    let same_way = right_part((DIVIDER, false, [1, 1]));
+    let other_piece = right_part((DIVIDER, true, [1, 2]));
+    let other_curve = right_part((SECOND, true, [1, 1]));
+    for parts in [
+        &[&LEFT_PART[..]][..],
+        &[&LEFT_PART[..], &same_way[..]][..],
+        &[&LEFT_PART[..], &other_piece[..]][..],
+        &[&LEFT_PART[..], &other_curve[..]][..],
+    ] {
+        for form in [Form::Nested, Form::CurveSelection] {
+            bind(Case {
+                form,
+                loops: &[(true, &OUTLINE)],
+                parts,
+                tracked: Vec::new(),
+                profile: &[],
+                ..Case::default()
+            })
+            .assert_native();
+        }
+    }
+}
+
+/// Two lines that cross, `P` and `Q`, and a side that closes each of the two
+/// wedges between them. The Sketch lost the side `Y` of the left wedge and
+/// holds `Y2` in its place.
+const P: u64 = 301;
+const Q: u64 = 302;
+const X: u64 = 303;
+const Y: u64 = 304;
+const Y2: u64 = 305;
+
+/// The table tracks the side of each wedge between `P` and `Q`. The right
+/// wedge is stored too, so its side `X` was in the Sketch with `Y` and did not
+/// take its place.
+#[test]
+fn a_tracked_curve_that_another_stored_ring_names_does_not_replace_a_lost_curve() {
+    let segments: [Segment; 4] = [
+        (P, (-10.0, -10.0), (10.0, 10.0)),
+        (Q, (-10.0, 10.0), (10.0, -10.0)),
+        (X, (10.0, 10.0), (10.0, -10.0)),
+        (Y2, (-10.0, -10.0), (-10.0, 10.0)),
+    ];
+    let left: [Stored; 3] = [(Q, true, [1, 2]), (Y, true, [1, 1]), (P, false, [1, 2])];
+    let right: [Stored; 3] = [(Q, false, [2, 2]), (X, true, [1, 1]), (P, true, [2, 2])];
+    let loops: [(bool, &[Stored]); 1] = [(true, &left)];
+    let tracked = vec![track(X, P, Q), track(Y, P, Q), track(Y2, P, Q)];
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        second: &right,
+        tracked: tracked.clone(),
+        profile: &[P, Q, X, Y2],
+        ..Case::default()
+    });
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    assert_eq!(regions.as_slice().len(), 2);
+    let curves = regions
+        .iter()
+        .flat_map(SketchProfileRegion::trimmed_uses)
+        .map(|use_| use_.entity.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    let expected = [P, Q, X, Y2]
+        .map(|id| neutral_sketch_curve_id(&bound.sketch, id, 0))
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(curves, expected);
+    bound.assert_assumed("{305}", "{304}");
+
+    // Without the right wedge, `X` is as good a reading as `Y2`.
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        tracked,
+        profile: &[P, Q, X, Y2],
+        ..Case::default()
+    });
+    bound.assert_native();
+}

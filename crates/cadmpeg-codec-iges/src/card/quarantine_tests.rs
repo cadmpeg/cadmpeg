@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Recovered card framing: fused lines, positional sequences, census counts.
 
-use std::io::Cursor;
+use crate::test_support::{decode, decode_container, strict_options, strict_rejection};
 
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::decode::DecodeReport;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::{CARD_COLUMNS, CARD_DATA_COLUMNS, CARD_LINE_BYTES};
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::test_support::{decode, strict_options};
 use crate::IgesCodec;
 
-/// Authored coordinates of the single Type 116 point in every fixture here.
 const COORDINATES: [f64; 3] = [11.5, -3.25, 7.0];
 
 fn framing_losses(report: &DecodeReport) -> usize {
@@ -24,16 +22,16 @@ fn framing_losses(report: &DecodeReport) -> usize {
 }
 
 fn point_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00000000",
-        parameters: format!(
+    owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "00000000",
+        format!(
             "116,{},{},{},0;",
             COORDINATES[0], COORDINATES[1], COORDINATES[2]
         ),
-    }])
+    )])
 }
 
 fn decoded_position(result: &cadmpeg_ir::codec::DecodeResult) -> [f64; 3] {
@@ -45,7 +43,6 @@ fn decoded_position(result: &cadmpeg_ir::codec::DecodeResult) -> [f64; 3] {
     ]
 }
 
-/// Drop every line terminator, leaving one uninterrupted 80-column stride.
 fn stride(bytes: &[u8]) -> Vec<u8> {
     bytes
         .iter()
@@ -54,7 +51,6 @@ fn stride(bytes: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Join the card carrying `section` at `index` onto the following card.
 fn fuse(bytes: &[u8], section: u8, index: usize) -> Vec<u8> {
     let card = bytes
         .chunks_exact(CARD_LINE_BYTES)
@@ -69,7 +65,6 @@ fn fuse(bytes: &[u8], section: u8, index: usize) -> Vec<u8> {
     fused
 }
 
-/// Replace every declared sequence in `section` with an unrelated value.
 fn misnumber(bytes: &[u8], section: u8) -> Vec<u8> {
     let mut misnumbered = bytes.to_vec();
     for line in misnumbered
@@ -135,26 +130,13 @@ fn strict_decode_refuses_recovered_framing_that_salvage_admits() {
         stride(&point_file()),
         misnumber(&point_file(), b'D'),
     ] {
-        let container_only = IgesCodec
-            .decode(
-                &mut Cursor::new(bytes.clone()),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap();
+        let container_only = decode_container(bytes.clone());
         assert_eq!(framing_losses(container_only.report()), 1);
 
-        let error = IgesCodec
-            .decode(&mut Cursor::new(bytes.clone()), &strict_options())
-            .unwrap_err();
-        match error {
-            cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-                rejection.loss().code.to_string(),
-                IgesLossCode::CardFramingRecovered.kind().to_string()
-            ),
-            other => panic!("expected a strict refusal, got {other:?}"),
-        }
+        let rejection = strict_rejection(bytes.clone(), &strict_options());
+        assert_eq!(
+            rejection.loss().code.to_string(),
+            IgesLossCode::CardFramingRecovered.kind().to_string()
+        );
     }
 }

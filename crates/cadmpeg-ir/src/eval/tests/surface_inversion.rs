@@ -346,34 +346,84 @@ fn budgeted_nurbs_surface_inverse_stops_before_unbounded_patch_work() {
 }
 
 #[test]
-fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
-    const FIT_TOLERANCE: f64 = 1.0e-12;
+fn a_fit_on_a_large_surface_costs_the_work_of_the_spans_near_the_point() {
+    const POLES: u16 = 200;
+    const SPANS: usize = 197 * 197;
+    let axis = || {
+        let inner = (0..=197_u16).map(f64::from);
+        let knots = [0.0; 3].into_iter().chain(inner).chain([197.0; 3]);
+        NurbsSurfaceAxis::new(3, knots.collect::<Vec<_>>(), false)
+    };
+    let poles = (0..POLES)
+        .map(|u| {
+            (0..POLES)
+                .map(|v| {
+                    let (x, y) = (f64::from(u), f64::from(v));
+                    Point3::new(x, y, (0.1 * x).sin() * (0.07 * y).cos())
+                })
+                .collect()
+        })
+        .collect();
+    let surface =
+        NurbsSurface::from_lanes(axis(), axis(), NurbsSurfaceLanes::new(poles, None), false)
+            .expect("large sheet");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let on = crate::eval::decode::nurbs_surface_point(&ctx, &surface, 101.3, 57.8)
+        .expect("surface point")
+        .get();
+    let search = |point| {
+        let budget = WorkBudget::new(SPANS);
+        let found = nurbs_surface_parameter_within_tolerance_with_budget(
+            &ctx, &surface, point, None, 1.0e-6, &budget,
+        )
+        .expect("fit search");
+        assert!(!budget.exhausted());
+        found
+    };
+    let found = search(on).expect("a point on the sheet");
+    let found = Point2::new(found.u, found.v);
+    assert!((found.u - 101.3).abs() < 1.0e-6 && (found.v - 57.8).abs() < 1.0e-6);
+    assert!(search(Point3::new(on.x, on.y, on.z + 0.1)).is_none());
+}
 
-    let surface = bilinear_surface();
-    let point = Point3::new(0.3, 0.7, 0.0);
+#[track_caller]
+fn assert_seeded_search_exhausts(
+    surface: &NurbsSurface,
+    point: Point3,
+    seed: Point2,
+    fit_tolerance: f64,
+    cap: usize,
+) {
     let exhausted_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let exhausted_budget = WorkBudget::new(12);
+    let exhausted_budget = WorkBudget::new(cap);
     let exhausted = nurbs_surface_parameter_within_tolerance_with_budget(
         &exhausted_ctx,
-        &surface,
+        surface,
         point,
-        Some(Point2::new(0.3, 0.7)),
-        FIT_TOLERANCE,
+        Some(seed),
+        fit_tolerance,
         &exhausted_budget,
     );
-    // The original cap cannot admit all pole traversals. The local slice
-    // runs out, the solve has no value, and the session continues.
     assert_eq!(exhausted, Ok(None));
     assert!(exhausted_budget.exhausted());
     assert_eq!(
         crate::eval::admission::EvaluationAdmission::Decode(&exhausted_ctx)
             .within_work_slice(&exhausted_budget, |admission| {
-                crate::eval::decode::nurbs_surface_point(admission, &surface, 0.3, 0.7)
+                crate::eval::decode::nurbs_surface_point(admission, surface, 0.3, 0.7)
             }),
         Err(crate::eval::EvaluationFailure::WorkExhausted)
     );
     assert_eq!(exhausted_ctx.resource_refusal(), None);
     assert!(exhausted_ctx.finish_session().is_ok());
+}
+
+#[test]
+fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
+    const FIT_TOLERANCE: f64 = 1.0e-12;
+
+    let surface = bilinear_surface();
+    let point = Point3::new(0.3, 0.7, 0.0);
+    assert_seeded_search_exhausts(&surface, point, Point2::new(0.3, 0.7), FIT_TOLERANCE, 12);
     let budget = WorkBudget::new(20);
     let parameters = nurbs_surface_parameter_within_tolerance_with_budget(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -387,7 +437,6 @@ fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
     .expect("a fit-qualified continuation seed does not need global search");
 
     assert_eq!(parameters, Point2::new(0.3, 0.7));
-    // Four poles enter each of four coordinate sums and the constant scan.
     assert_eq!(budget.consumed(), 4 * 5);
 }
 
@@ -398,29 +447,7 @@ fn budgeted_nurbs_surface_inverse_refines_an_approximate_seed_before_global_sear
 
     let surface = bilinear_surface();
     let point = Point3::new(0.3, 0.7, 0.0);
-    let exhausted_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let exhausted_budget = WorkBudget::new(64);
-    let exhausted = nurbs_surface_parameter_within_tolerance_with_budget(
-        &exhausted_ctx,
-        &surface,
-        point,
-        Some(Point2::new(0.29, 0.69)),
-        FIT_TOLERANCE,
-        &exhausted_budget,
-    );
-    // The original cap cannot admit all pole traversals. The local slice
-    // runs out, the solve has no value, and the session continues.
-    assert_eq!(exhausted, Ok(None));
-    assert!(exhausted_budget.exhausted());
-    assert_eq!(
-        crate::eval::admission::EvaluationAdmission::Decode(&exhausted_ctx)
-            .within_work_slice(&exhausted_budget, |admission| {
-                crate::eval::decode::nurbs_surface_point(admission, &surface, 0.3, 0.7)
-            }),
-        Err(crate::eval::EvaluationFailure::WorkExhausted)
-    );
-    assert_eq!(exhausted_ctx.resource_refusal(), None);
-    assert!(exhausted_ctx.finish_session().is_ok());
+    assert_seeded_search_exhausts(&surface, point, Point2::new(0.29, 0.69), FIT_TOLERANCE, 64);
     let budget = WorkBudget::new(32768);
     let parameters = nurbs_surface_parameter_within_tolerance_with_budget(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -544,14 +571,12 @@ fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
     assert!(consumed > 0);
 }
 
-/// The answer of `run` under a session slice of `budget` steps, and the
-/// budget it leaves: its remainder, or `None` once exhausted.
 fn sliced_inversion(
     budget: usize,
-    recompute: bool,
+    each_step: bool,
     run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
 ) -> (String, Option<usize>) {
-    super::CHARGE_EACH_STEP.set(recompute);
+    super::CHARGE_EACH_STEP.set(each_step);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let parent = WorkBudget::new(budget);
     let answer = run(&ctx, &parent);
@@ -596,9 +621,7 @@ fn surface_inversion_with_its_point_answers_as_inversion_then_evaluation() {
     }
 }
 
-/// Reusing a kept evaluation answers and charges as evaluating again does,
-/// under every budget up to the complete run.
-fn reuse_answers_and_charges_as_recomputation(
+fn answers_and_charges_as_each_step(
     run: &dyn Fn(&cadmpeg_core::decode::DecodeContext<'_>, &WorkBudget) -> String,
 ) -> usize {
     let unlimited = 1 << 40;
@@ -618,7 +641,6 @@ fn reuse_answers_and_charges_as_recomputation(
     charged
 }
 
-/// A quarter cylinder of radius 2 over a rational quadratic arc.
 fn quarter_cylinder() -> NurbsSurface {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     NurbsSurface::from_lanes(
@@ -654,7 +676,7 @@ fn cubic_patch() -> NurbsSurface {
 }
 
 #[test]
-fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation() {
+fn surface_inversions_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
     let mut charged = 0;
     for surface in [quarter_cylinder(), cubic_patch()] {
         let on_surface = crate::eval::decode::nurbs_surface_point(
@@ -675,7 +697,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                 Some(Point2::new(0.9, 0.1)),
                 Some(Point2::new(0.37, 0.61)),
             ] {
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             crate::eval::nurbs_surface_parameter_fit_near_point(
@@ -688,7 +710,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         });
                     format!("{answer:?}")
                 });
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
@@ -699,7 +721,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         });
                     format!("{answer:?}")
                 });
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
@@ -710,7 +732,7 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         });
                     format!("{answer:?}")
                 });
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = nurbs_surface_parameter_within_tolerance_with_budget(
                         ctx,
                         &surface,
@@ -739,7 +761,6 @@ fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
         .expect("an unsliced search is not refused")
         .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
     };
-    // A thread of its own starts with no kept coarse grid.
     let alone = |surface: fn() -> NurbsSurface, point: Point3| {
         std::thread::scope(|scope| scope.spawn(|| search(&surface(), point)).join())
             .expect("search thread")
@@ -758,8 +779,39 @@ fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
     }
 }
 
-/// A rational surface of degree four by three over uneven knots, with an
-/// interior knot of multiplicity two in `u`.
+#[test]
+fn a_search_from_no_seed_charges_alike_whether_or_not_its_thread_has_the_grid() {
+    let search = |surface: &NurbsSurface, point: Point3, budget: usize| {
+        sliced_inversion(budget, false, &|ctx, budget| {
+            let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
+                .within_work_slice(budget, |admission| {
+                    Ok::<_, crate::eval::EvaluationFailure<()>>(nurbs_surface_parameter_near_point(
+                        admission, surface, point, None,
+                    ))
+                });
+            format!("{answer:?}")
+        })
+    };
+    let unlimited = 1 << 40;
+    for surface in [quarter_cylinder(), cubic_patch()] {
+        for point in [Point3::new(1.3, 1.1, 0.7), Point3::new(2.5, 0.4, 2.0)] {
+            let (_, remaining) = search(&surface, point, unlimited);
+            let charged = unlimited - remaining.expect("an unlimited budget remains");
+            for budget in [charged / 2, charged - 1, charged, unlimited] {
+                let alone = std::thread::scope(|scope| {
+                    scope.spawn(|| search(&surface, point, budget)).join()
+                })
+                .expect("search thread");
+                assert_eq!(
+                    search(&surface, point, budget),
+                    alone,
+                    "{budget} of {charged}"
+                );
+            }
+        }
+    }
+}
+
 fn rational_quartic_patch() -> NurbsSurface {
     let u_axis = NurbsSurfaceAxis::new(
         4,
@@ -807,7 +859,7 @@ fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
         };
         for u in axis(surface.u_knots()) {
             for v in axis(surface.v_knots()) {
-                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             crate::eval::nurbs_surface_second_partials(admission, &surface, u, v)
@@ -823,7 +875,6 @@ fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
 #[test]
 fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
-    // Full-turn rational quadratic NURBS cylinder periodic along `v` over `[0, TAU]`.
     let q = FRAC_PI_2;
     let v_knots = vec![
         0.0,
@@ -899,7 +950,6 @@ fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
 
 #[test]
 fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
-    // The plane z = x + y / 2, and a point 0.01 off it along its normal.
     let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
     let surface = NurbsSurface::from_lanes(
         axis(),

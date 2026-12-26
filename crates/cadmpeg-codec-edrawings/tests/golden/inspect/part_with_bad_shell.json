@@ -3,8 +3,8 @@
   "entries": [
     {
       "attributes": {
-        "central_header_offset": "1610",
-        "crc32": "5102179b",
+        "central_header_offset": "1816",
+        "crc32": "f4d48c03",
         "data_offset": "36",
         "header_offset": "0",
         "hsf_version": "19.10"
@@ -14,15 +14,15 @@
       "role": "model-data",
       "size": {
         "kind": "exact",
-        "size": 1395
+        "size": 1601
       }
     },
     {
       "attributes": {
-        "central_header_offset": "1662",
+        "central_header_offset": "1868",
         "crc32": "00983853",
-        "data_offset": "1472",
-        "header_offset": "1431"
+        "data_offset": "1678",
+        "header_offset": "1637"
       },
       "kind": "stored",
       "name": "preview.jpg",
@@ -34,10 +34,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "1719",
+        "central_header_offset": "1925",
         "crc32": "7bd5c66f",
-        "data_offset": "1524",
-        "header_offset": "1491"
+        "data_offset": "1730",
+        "header_offset": "1697"
       },
       "kind": "stored",
       "name": "OLE",
@@ -49,10 +49,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "1768",
+        "central_header_offset": "1974",
         "crc32": "ffb8728e",
-        "data_offset": "1575",
-        "header_offset": "1536"
+        "data_offset": "1781",
+        "header_offset": "1742"
       },
       "kind": "stored",
       "name": "scene.xml",

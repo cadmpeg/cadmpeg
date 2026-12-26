@@ -15,8 +15,6 @@ const CFB_FAT: u32 = 0xffff_fffd;
 /// One FAT sector, eight data sectors of 0x5a, and a directory with Root Entry
 /// plus a 4096-byte Payload stream.
 pub fn compound_fixture() -> Vec<u8> {
-    // A compile-time length: header sector, directory, eight data sectors,
-    // and the FAT sector.
     let mut file = [0_u8; CFB_SECTOR * 11].to_vec();
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     put_u16(&mut file, 24, 0x003e);
@@ -54,8 +52,15 @@ pub fn compound_fixture() -> Vec<u8> {
     file
 }
 
-/// Write one 128-byte directory entry.
-fn directory_entry(
+/// Writes the directory entry `index` of the zeroed `directory`: a black node
+/// with no sibling.
+///
+/// # Panics
+///
+/// Panics if `directory` does not hold the entry or `name` does not fit its
+/// name field.
+#[track_caller]
+pub fn directory_entry(
     directory: &mut [u8],
     index: usize,
     name: &str,
@@ -66,11 +71,14 @@ fn directory_entry(
 ) {
     let entry = &mut directory[index * 128..(index + 1) * 128];
     let units = name.encode_utf16().collect::<Vec<_>>();
+    assert!(
+        units.len() < 32,
+        "a directory entry name field holds 31 UTF-16 units and a terminator"
+    );
     for (offset, unit) in units.iter().enumerate() {
         put_u16(entry, offset * 2, *unit);
     }
-    let name_bytes = u16::try_from((units.len() + 1) * 2)
-        .expect("a directory entry name field holds 32 UTF-16 units");
+    let name_bytes = u16::try_from((units.len() + 1) * 2).expect("at most 64 bytes");
     put_u16(entry, 64, name_bytes);
     entry[66] = object_type;
     entry[67] = 1;
@@ -81,7 +89,6 @@ fn directory_entry(
     entry[120..128].copy_from_slice(&size.to_le_bytes());
 }
 
-/// Borrow one sector body, counting the header as sector 0.
 fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
     let start = (sector + 1) * CFB_SECTOR;
     &mut file[start..start + CFB_SECTOR]

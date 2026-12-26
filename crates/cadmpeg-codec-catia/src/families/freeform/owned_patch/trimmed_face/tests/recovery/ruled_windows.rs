@@ -11,7 +11,7 @@ use cadmpeg_ir::units::FiniteVector;
 fn ruled_face(v: [f64; 2]) -> DecodedFace<'static> {
     let bytes = a5_guide_curve_stream();
     let records = consolidated_records(&bytes);
-    let mut guide = a5_guide_curves_from_records(&bytes, &records)
+    let mut guide = a5_guide_curves_from_records(&bytes, &[], &records)
         .pop()
         .expect("synthetic guide");
     assert_eq!(guide.sites.len(), 2);
@@ -33,7 +33,9 @@ fn ruled_face(v: [f64; 2]) -> DecodedFace<'static> {
                 edge: 10 + i,
                 source: 10 + i,
                 vertices: [i, j],
-                pcurve: line_pcurve([0.0, 1.0], [corners[i], corners[j]]).expect("native trim"),
+                pcurve: line_pcurve([0.0, 1.0], [corners[i], corners[j]])
+                    .expect("native trim")
+                    .into(),
                 range: [0.0, 1.0],
                 mapped_range: None,
                 affine_map: false,
@@ -60,6 +62,7 @@ fn ruled_face(v: [f64; 2]) -> DecodedFace<'static> {
             bounds: None,
         },
         inner: vec![],
+        failed_sites: BTreeMap::new(),
     }
 }
 

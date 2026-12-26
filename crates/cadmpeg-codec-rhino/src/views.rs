@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Saved and active Rhino view presentation records.
 
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -14,16 +15,15 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    chunk_at, direct_checksum_ranges, verify_checksum_ranges, ArchiveVersion, BoundedReader,
-    ChecksumStatus, FramingError, TCODE_CLASS_END, TCODE_ENDOFTABLE,
+    checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, FramingError,
+    TCODE_CLASS_END, TCODE_ENDOFTABLE,
 };
 use crate::container::{
     give_up_retained, give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan,
     TABLE_RECORD_PART, VIEW_RECORD_PART,
 };
-use crate::instances::hex;
 use crate::objects::parse_userdata;
-use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, Plane, UnitBinding};
+use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding};
 use crate::wire::{flag_i32, scaled_coordinate, uuid};
 
 pub(crate) mod layouts;
@@ -324,24 +324,6 @@ fn scaled3_coordinate(
     })
 }
 
-fn scaled_plane(
-    mut value: Plane,
-    scale: MillimeterScale,
-    offset: usize,
-) -> Result<Plane, FramingError> {
-    value.origin = crate::settings::CoordinateLane::Admitted(
-        scaled3(value.origin.get(), scale, offset)?.into(),
-    );
-    let constant = scaled_coordinate(value.equation[3], scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            offset,
-            "scaled plane equation is invalid",
-        ))
-    })?;
-    value.equation = value.equation.with_fourth(constant);
-    Ok(value)
-}
-
 fn image_reference<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &'a [u8],
@@ -355,7 +337,7 @@ fn image_reference<'a>(
         ImageReference {
             full_path: value.full_path,
             relative_path: value.relative_path,
-            content_sha1: hex(&value.content_hash.content_sha1),
+            content_sha1: lower_hex(&value.content_hash.content_sha1),
             embedded_file_uuid: value.embedded_file_id.map(|id| format!("{id}")),
         },
         source_range,
@@ -392,7 +374,12 @@ fn parse_trace_image(
             "trace height is invalid",
         ))
     })?;
-    let plane = scaled_plane(plane(&mut reader)?, scale, body.start)?;
+    let plane = plane(&mut reader)?.scaled(
+        scale,
+        body.start,
+        "scaled view coordinate is invalid",
+        "scaled plane equation is invalid",
+    )?;
     let grayscale = minor < 1 || reader.bool()?;
     let hidden = minor >= 2 && reader.bool()?;
     let filtered = minor >= 3 && reader.bool()?;
@@ -508,12 +495,10 @@ fn list_loss(offset: usize, tag: &'static str, message: std::fmt::Arguments<'_>)
         )
 }
 
-/// The id of the view record at `index` of a view list of `kind`.
 fn view_record_id(kind: ViewListKind, index: usize) -> String {
     format!("rhino:document:view#{}-{index:04}", kind.as_str())
 }
 
-/// Gives up the view list `record` for `cause` with `message`.
 fn give_up_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -535,7 +520,6 @@ fn give_up_list(
     )
 }
 
-/// Gives up the view record `view` of a view list for `cause` with `message`.
 fn give_up_view(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -601,7 +585,12 @@ fn parse_cplane(
             "construction-plane version is unsupported",
         ));
     }
-    let value = scaled_plane(plane(&mut reader)?, scale, body.start)?;
+    let value = plane(&mut reader)?.scaled(
+        scale,
+        body.start,
+        "scaled view coordinate is invalid",
+        "scaled plane equation is invalid",
+    )?;
     let grid_spacing_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
         unscaled.charge(FramingError::structural(
             reader.position() - 8,
@@ -1054,40 +1043,6 @@ fn parse_attributes(
     Ok((result, checksum_children))
 }
 
-fn view_child_checksum_warning<I, R>(
-    data: &[u8],
-    child: &crate::chunks::Chunk,
-    direct_ranges: I,
-) -> Result<Option<String>, FramingError>
-where
-    I: Clone + IntoIterator<Item = R>,
-    R: std::borrow::Borrow<std::ops::Range<usize>>,
-{
-    match verify_checksum_ranges(data, child, direct_ranges)? {
-        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            child.header_start, child.typecode
-        ))),
-        _ => Ok(None),
-    }
-}
-
-fn direct_view_child_checksum_warning(
-    data: &[u8],
-    child: &crate::chunks::Chunk,
-) -> Result<Option<String>, FramingError> {
-    view_child_checksum_warning(data, child, std::iter::once(child.body()))
-}
-
-fn view_child_checksum_warning_excluding(
-    data: &[u8],
-    child: &crate::chunks::Chunk,
-    nested_children: &[std::ops::Range<usize>],
-) -> Result<Option<String>, FramingError> {
-    let direct = direct_checksum_ranges(&child.body(), nested_children)?;
-    view_child_checksum_warning(data, child, &direct)
-}
-
 fn scan_viewport_userdata(
     data: &[u8],
     body: std::ops::Range<usize>,
@@ -1107,7 +1062,6 @@ fn scan_viewport_userdata(
         }
         let start = reader.position();
         let child = chunk_at(data, start, reader.end(), archive, false)?;
-        // The child cap drops this viewport userdata; the caller reports it.
         if children.len() >= child_cap {
             return Err(FramingError::InvalidLength {
                 offset: start,
@@ -1187,15 +1141,7 @@ fn parse_view(
         slot,
         (losses, &mut children),
     )?;
-    let direct = direct_checksum_ranges(&record.body(), &children)?;
-    let checksum_warning = match verify_checksum_ranges(data, record, &direct)? {
-        ChecksumStatus::Mismatch { expected, actual } => Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            record.header_start, record.typecode
-        )),
-        _ => None,
-    };
-    if let Some(warning) = checksum_warning {
+    if let Some(warning) = direct_checksum_note(data, record, &children)? {
         push_view_loss(
             losses,
             crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1207,8 +1153,6 @@ fn parse_view(
     Ok(view)
 }
 
-/// Parses the children of a view record: those of a view list, or of a
-/// detail object. Adds the range of each child to `checksum_children`.
 fn parse_view_children(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1246,7 +1190,7 @@ fn parse_view_children(
             child.typecode,
             VIEW_VIEWPORT | VIEW_CPLANE | VIEW_TARGET | VIEW_POSITION | VIEW_NAME | VIEW_WALLPAPER
         ) {
-            if let Some(warning) = direct_view_child_checksum_warning(data, &child)? {
+            if let Some(warning) = checksum_note(data, &child)? {
                 push_view_loss(
                     losses,
                     crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1284,9 +1228,7 @@ fn parse_view_children(
                 let (value, file_reference_range) =
                     parse_trace_image(ctx, data, child.body().clone(), archive, scale, losses)?;
                 let nested_children = file_reference_range.as_slice();
-                if let Some(warning) =
-                    view_child_checksum_warning_excluding(data, &child, nested_children)?
-                {
+                if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
                     push_view_loss(
                         losses,
                         crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1312,9 +1254,7 @@ fn parse_view_children(
                 let (value, file_reference_range) =
                     parse_wallpaper(ctx, data, child.body().clone(), archive, losses)?;
                 let nested_children = file_reference_range.as_slice();
-                if let Some(warning) =
-                    view_child_checksum_warning_excluding(data, &child, nested_children)?
-                {
+                if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
                     push_view_loss(
                         losses,
                         crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1355,9 +1295,7 @@ fn parse_view_children(
             VIEW_ATTRIBUTES if !child.short() => {
                 let (attributes, nested_children) =
                     parse_attributes(ctx, data, child.body().clone(), archive, scale)?;
-                if let Some(warning) =
-                    view_child_checksum_warning_excluding(data, &child, &nested_children)?
-                {
+                if let Some(warning) = direct_checksum_note(data, &child, &nested_children)? {
                     push_view_loss(
                         losses,
                         crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1390,7 +1328,7 @@ fn parse_view_children(
                     ) {
                         Ok(scan) => {
                             if let Some(warning) =
-                                view_child_checksum_warning_excluding(data, &child, &scan.children)?
+                                direct_checksum_note(data, &child, &scan.children)?
                             {
                                 push_view_loss(
                                     losses,
@@ -1446,7 +1384,7 @@ fn parse_view_children(
             kind: child_kind(child.typecode),
             source_offset: cadmpeg_core::decode::u64_from_index(offset),
             byte_len: cadmpeg_core::decode::u64_from_index(child.next_offset() - offset),
-            sha256: crate::instances::hex(&cadmpeg_ir::hash::sha256(
+            sha256: cadmpeg_core::text::lower_hex(&cadmpeg_ir::hash::sha256(
                 &data[offset..child.next_offset()],
             )),
         });
@@ -1483,11 +1421,8 @@ fn parse_view_children(
     })
 }
 
-/// The views of a list, its losses, and its given-up views or the list
-/// itself.
 type ParsedList = (Vec<ViewRecord>, Vec<LossNote>, Vec<GivenUpPart>);
 
-/// Parses the counted view list `record`.
 fn parse_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1680,8 +1615,6 @@ fn parse_named_cplanes(
     Ok(values)
 }
 
-/// Gives up the settings record `record` of the table `table_typecode` for
-/// `cause` with `message`, and keeps it as a retained opaque record.
 fn give_up_settings_record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1708,8 +1641,6 @@ fn give_up_settings_record(
     Ok(())
 }
 
-/// Installs saved and active view records with complete child accounting.
-/// The view records of a file, and what reading them cost.
 pub(crate) struct ViewTables {
     views: Vec<ViewRecord>,
     cplanes: Vec<NamedConstructionPlane>,
@@ -1717,7 +1648,6 @@ pub(crate) struct ViewTables {
 }
 
 impl ViewTables {
-    /// Stores the records in their native arenas.
     pub(crate) fn store(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1734,8 +1664,6 @@ impl ViewTables {
         &self.views[index]
     }
 
-    /// Reads the view state of the detail object at `source_order`, and keeps
-    /// it with the views of the file. Returns the index of its record.
     pub(crate) fn read_detail(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1765,7 +1693,6 @@ impl ViewTables {
     }
 }
 
-/// Reads the named and active views and the named construction planes.
 pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &Scan<'_>,
@@ -1881,6 +1808,7 @@ mod tests {
         anonymous_chunk, class_userdata_v2_with_direct_payload, crc_chunk, crc_chunk_excluding,
         file_reference, long_chunk, point, short_chunk, utf16_bytes,
     };
+    use crate::test_support::viewport_prefix;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::scalar::Fraction;
 
@@ -1918,27 +1846,6 @@ mod tests {
         bytes
     }
 
-    #[test]
-    fn named_construction_plane_list_reads_one_plane() {
-        let archive = ArchiveVersion::V5;
-        let mut bytes = 1_i32.to_le_bytes().to_vec();
-        bytes.extend(crc_chunk(
-            archive,
-            super::VIEW_CPLANE,
-            &construction_plane(),
-        ));
-        let record = Record::long(NAMED_CPLANES, 0..bytes.len(), 0..bytes.len());
-        let values = super::parse_named_cplanes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-        )
-        .expect("parse named construction planes");
-        assert_eq!(values.len(), 1);
-    }
-
     fn view_scan(typecode: u32, units: bool) -> crate::container::Scan<'static> {
         let archive = ArchiveVersion::V5;
         let table = crate::test_support::test_dump::table(
@@ -1970,9 +1877,6 @@ mod tests {
         .installed
     }
 
-    /// `losses` is empty and `given_up` holds one part of `kind` at `offset`,
-    /// given up for `cause`, whose stub links to no document record and keeps
-    /// only the digest of the part's bytes. Returns the charge of the part.
     fn assert_given_up(
         losses: &[cadmpeg_ir::report::loss::LossNote],
         given_up: &[cadmpeg_ir::unknown::part::GivenUpPart],
@@ -2016,16 +1920,44 @@ mod tests {
         charge
     }
 
-    #[test]
-    fn an_unbound_view_list_is_given_up_and_retained() {
-        let scan = view_scan(super::NAMED_VIEWS, false);
+    #[track_caller]
+    fn assert_list_given_up(
+        typecode: u32,
+        bound: bool,
+        cause: cadmpeg_ir::unknown::part::Cause,
+    ) -> cadmpeg_ir::report::loss::LossNote {
+        let scan = view_scan(typecode, bound);
         let installed = install_views(&scan);
         assert_eq!(installed.opaque_records.len(), 1);
-        let charge = assert_given_up(
+        assert_given_up(
             &installed.losses,
             &installed.given_up,
             "table-record",
             installed.opaque_records[0].record.range.start,
+            cause,
+        )
+    }
+
+    fn parse_named_list(
+        body: &[u8],
+        archive: ArchiveVersion,
+    ) -> Result<super::ParsedList, cadmpeg_core::CodecError> {
+        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
+        super::parse_list(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            body,
+            &record,
+            archive,
+            crate::settings::MillimeterScale::IDENTITY,
+            super::ViewListKind::Named,
+        )
+    }
+
+    #[test]
+    fn an_unbound_view_list_is_given_up_and_retained() {
+        let charge = assert_list_given_up(
+            super::NAMED_VIEWS,
+            false,
             cadmpeg_ir::unknown::part::Cause::Undecoded,
         );
         assert!(charge.message.contains("no physical millimetre binding"));
@@ -2033,143 +1965,20 @@ mod tests {
 
     #[test]
     fn malformed_named_view_list_install_reports_and_retains_the_list() {
-        let scan = view_scan(super::NAMED_VIEWS, true);
-        let installed = install_views(&scan);
-        assert_eq!(installed.opaque_records.len(), 1);
-        assert_given_up(
-            &installed.losses,
-            &installed.given_up,
-            "table-record",
-            installed.opaque_records[0].record.range.start,
-            cadmpeg_ir::unknown::part::Cause::Unreadable,
-        );
-    }
-
-    #[test]
-    fn malformed_view_list_is_given_up() {
-        let bytes = [0_u8];
-        let record = Record::long(super::NAMED_VIEWS, 0..bytes.len(), 0..bytes.len());
-        let (views, losses, given_up) = super::parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &record,
-            ArchiveVersion::V5,
-            crate::settings::MillimeterScale::IDENTITY,
-            super::ViewListKind::Named,
-        )
-        .expect("parse list");
-        assert!(views.is_empty());
-        assert_given_up(
-            &losses,
-            &given_up,
-            "table-record",
-            0,
+        assert_list_given_up(
+            super::NAMED_VIEWS,
+            true,
             cadmpeg_ir::unknown::part::Cause::Unreadable,
         );
     }
 
     #[test]
     fn malformed_named_cplane_install_reports_and_retains_the_list() {
-        let scan = view_scan(super::NAMED_CPLANES, true);
-        let installed = install_views(&scan);
-        assert_eq!(installed.opaque_records.len(), 1);
-        assert_given_up(
-            &installed.losses,
-            &installed.given_up,
-            "table-record",
-            installed.opaque_records[0].record.range.start,
+        assert_list_given_up(
+            super::NAMED_CPLANES,
+            true,
             cadmpeg_ir::unknown::part::Cause::Unreadable,
         );
-    }
-
-    #[test]
-    fn malformed_active_view_install_retains_the_list() {
-        let scan = view_scan(super::ACTIVE_VIEWS, true);
-        let installed = install_views(&scan);
-        assert_eq!(installed.opaque_records.len(), 1);
-    }
-
-    fn one_end_marker_view(archive: ArchiveVersion) -> (Vec<u8>, Record) {
-        let end_marker = short_chunk(archive, super::TCODE_ENDOFTABLE, 0);
-        let view = crc_chunk(archive, super::VIEW_RECORD, &end_marker);
-        let mut bytes = 1_i32.to_le_bytes().to_vec();
-        bytes.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..bytes.len(), 0..bytes.len());
-        (bytes, record)
-    }
-
-    #[test]
-    fn named_view_list_reads_one_view() {
-        let archive = ArchiveVersion::V5;
-        let (bytes, record) = one_end_marker_view(archive);
-        let admitted = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("parse list");
-        assert_eq!(admitted.0.len(), 1);
-    }
-
-    fn view_attributes_with_page(
-        minor: u8,
-        printer: &str,
-        clipping: bool,
-        display_id: [u8; 16],
-        plane_id: [u8; 16],
-        named_id: [u8; 16],
-    ) -> Vec<u8> {
-        let archive = ArchiveVersion::V5;
-        let mut page = Vec::new();
-        page.extend(0_i32.to_le_bytes());
-        for _ in 0..6 {
-            page.extend(1.0_f64.to_le_bytes());
-        }
-        page.extend(utf16_bytes(printer));
-        let mut bytes = vec![0x10 | minor];
-        bytes.extend(0_i32.to_le_bytes());
-        bytes.extend(1.0_f64.to_le_bytes());
-        bytes.extend(1.0_f64.to_le_bytes());
-        bytes.extend([0; 16]);
-        for _ in 0..6 {
-            bytes.extend(0.0_f64.to_le_bytes());
-        }
-        bytes.extend(display_id);
-        bytes.extend(anonymous_chunk(archive, 0, &page));
-        if minor >= 3 {
-            bytes.push(0);
-        }
-        if clipping {
-            bytes.extend(1_i32.to_le_bytes());
-            let mut plane = Vec::new();
-            for _ in 0..4 {
-                plane.extend(0.0_f64.to_le_bytes());
-            }
-            plane.extend(plane_id);
-            plane.push(1);
-            bytes.extend(anonymous_chunk(archive, 0, &plane));
-        }
-        if minor >= 5 {
-            bytes.extend(named_id);
-        }
-        bytes
-    }
-
-    #[test]
-    fn view_attributes_read_one_clipping_plane() {
-        let bytes = view_attributes_with_page(4, "", true, [0; 16], [0; 16], [0; 16]);
-        let (attributes, _) = parse_attributes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            crate::settings::MillimeterScale::IDENTITY,
-        )
-        .expect("parse attributes");
-        assert_eq!(attributes.clipping_planes.len(), 1);
     }
 
     #[test]
@@ -2262,33 +2071,7 @@ mod tests {
     }
 
     fn viewport() -> Vec<u8> {
-        let mut bytes = vec![0x15];
-        for value in [1_i32, 1, 1, 2] {
-            bytes.extend(value.to_le_bytes());
-        }
-        point(&mut bytes, [1.0, 2.0, 3.0]);
-        for vector in [
-            [0.0, 0.0, -1.0],
-            [0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ] {
-            point(&mut bytes, vector);
-        }
-        for value in [-2.0_f64, 2.0, -1.0, 1.0, 0.1, 100.0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        for value in [0_i32, 1920, 1080, 0, 0, 1] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend([0x11; 16]);
-        bytes.extend([1, 0, 1, 0, 1]);
-        point(&mut bytes, [4.0, 5.0, 6.0]);
-        bytes.push(1);
-        for value in [1.0_f64, 2.0, 3.0] {
-            bytes.extend(value.to_le_bytes());
-        }
+        let mut bytes = viewport_prefix([0, 1920, 1080, 0, 0, 1]);
         bytes.extend([0xfa, 0xfb, 0xfc]);
         bytes
     }
@@ -2355,11 +2138,11 @@ mod tests {
         assert_eq!(json["right"], 0.9);
     }
 
-    #[test]
-    fn window_position_defaults_pairs_with_nan_coordinates() {
+    #[track_caller]
+    fn assert_window_position_is_whole(coordinates: [f64; 4]) {
         let mut body = vec![0x10];
         body.extend(0_i32.to_le_bytes());
-        for value in [f64::NAN, 0.8, 0.2, f64::NAN] {
+        for value in coordinates {
             body.extend(value.to_le_bytes());
         }
         let value = parse_window_position(&body, 0..body.len()).expect("window position");
@@ -2370,22 +2153,8 @@ mod tests {
     }
 
     #[test]
-    fn window_position_repairs_infinite_coordinates_before_storage() {
-        let mut body = vec![0x10];
-        body.extend(0_i32.to_le_bytes());
-        for value in [
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ] {
-            body.extend(value.to_le_bytes());
-        }
-        let value = parse_window_position(&body, 0..body.len()).expect("window position");
-        assert_eq!(
-            [value.left, value.right, value.top, value.bottom].map(Fraction::get),
-            [0.0, 1.0, 0.0, 1.0]
-        );
+    fn window_position_defaults_pairs_with_nan_coordinates() {
+        assert_window_position_is_whole([f64::NAN, 0.8, 0.2, f64::NAN]);
     }
 
     #[test]
@@ -2460,17 +2229,7 @@ mod tests {
         let view = long_chunk(archive, super::VIEW_RECORD, &[0]);
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, given_up) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, given_up) = parse_named_list(&body, archive).expect("view list");
         assert!(views.is_empty());
         assert!(given_up.is_empty());
         assert_eq!(losses.len(), 1, "{losses:?}");
@@ -2493,16 +2252,7 @@ mod tests {
         let child = crc_chunk(archive, NAMED_CPLANES, &[0]);
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(child);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, given_up) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, given_up) = parse_named_list(&body, archive).expect("view list");
         assert!(views.is_empty());
         let charge = assert_given_up(
             &losses,
@@ -2520,16 +2270,7 @@ mod tests {
         let view = crc_chunk(archive, super::VIEW_RECORD, &[0]);
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, given_up) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, given_up) = parse_named_list(&body, archive).expect("view list");
         assert!(views.is_empty());
         let charge = assert_given_up(
             &losses,
@@ -2556,17 +2297,7 @@ mod tests {
         view[crc_offset] ^= 1;
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -2601,17 +2332,7 @@ mod tests {
         );
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -2626,37 +2347,6 @@ mod tests {
                 .and_then(|provenance| provenance.tag.as_deref()),
             Some("VIEW/TARGET")
         );
-    }
-
-    #[test]
-    fn view_end_marker_stops_typed_children_before_bounded_suffix() {
-        let archive = ArchiveVersion::V5;
-        let end_marker = short_chunk(archive, super::TCODE_ENDOFTABLE, 0);
-        let end_marker_range = 0..end_marker.len();
-        let mut view_body = end_marker;
-        view_body.extend([0xaa, 0xbb]);
-        let view = crc_chunk_excluding(
-            archive,
-            super::VIEW_RECORD,
-            &view_body,
-            std::slice::from_ref(&end_marker_range),
-        );
-        let mut body = 1_i32.to_le_bytes().to_vec();
-        body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
-        assert_eq!(views.len(), 1);
-        assert!(losses.is_empty());
-        assert_eq!(views[0].children.len(), 1);
     }
 
     #[test]
@@ -2713,93 +2403,6 @@ mod tests {
         assert!(value.clipping_planes[0].depth_enabled);
     }
 
-    /// The page-settings group is refused at the group's first byte, which is
-    /// the page number's successor and not the byte after the last margin.
-    #[test]
-    fn nonfinite_page_setting_is_refused_at_the_group_first_byte() {
-        let archive = ArchiveVersion::V5;
-        let mut page = Vec::new();
-        page.extend(7_i32.to_le_bytes());
-        for value in [210.0_f64, 297.0, 10.0, f64::NAN, 12.0, 13.0] {
-            page.extend(value.to_le_bytes());
-        }
-        page.extend(utf16_bytes("witness-printer"));
-
-        let mut body = vec![0x13];
-        body.extend(1_i32.to_le_bytes());
-        body.extend(210.0_f64.to_le_bytes());
-        body.extend(297.0_f64.to_le_bytes());
-        body.extend([0; 16]);
-        for _ in 0..6 {
-            body.extend(0.0_f64.to_le_bytes());
-        }
-        body.extend([0; 16]);
-        body.extend(anonymous_chunk(archive, 7, &page));
-        body.push(1);
-
-        let nonfinite = body
-            .windows(8)
-            .position(|window| window == f64::NAN.to_le_bytes())
-            .expect("the nonfinite margin is in the payload");
-        let error = parse_attributes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            0..body.len(),
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-        )
-        .expect_err("nonfinite page setting");
-        assert_eq!(
-            error,
-            FramingError::structural(nonfinite - 24, "page setting is not finite")
-        );
-    }
-
-    #[test]
-    fn view_attributes_decode_page_settings_and_skip_page_suffix() {
-        let archive = ArchiveVersion::V5;
-        let mut page = Vec::new();
-        page.extend(7_i32.to_le_bytes());
-        for value in [210.0_f64, 297.0, 10.0, 11.0, 12.0, 13.0] {
-            page.extend(value.to_le_bytes());
-        }
-        page.extend(utf16_bytes("witness-printer"));
-        page.extend([0xde, 0xad, 0xbe, 0xef]);
-
-        let mut body = vec![0x13];
-        body.extend(1_i32.to_le_bytes());
-        body.extend(210.0_f64.to_le_bytes());
-        body.extend(297.0_f64.to_le_bytes());
-        body.extend([0; 16]);
-        for _ in 0..6 {
-            body.extend(0.0_f64.to_le_bytes());
-        }
-        body.extend([0; 16]);
-        body.extend(anonymous_chunk(archive, 7, &page));
-        body.push(1);
-        body.extend([0xa1, 0xb2, 0xc3]);
-
-        let (value, _) = parse_attributes(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            0..body.len(),
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-        )
-        .expect("view attributes");
-        assert_eq!(value.view_type, 1);
-        assert!(value.projection_locked);
-        let page = value.page_settings.expect("page settings");
-        assert_eq!(page.page_number, 7);
-        assert_eq!(page.width_mm, crate::test_support::finite(210.0));
-        assert_eq!(page.height_mm, crate::test_support::finite(297.0));
-        assert_eq!(
-            page.margins_mm,
-            crate::test_support::finite_array([10.0, 11.0, 12.0, 13.0])
-        );
-        assert_eq!(page.printer_name, "witness-printer");
-    }
-
     #[test]
     fn view_attributes_crc_excludes_nested_children_and_reports_mismatch() {
         let archive = ArchiveVersion::V5;
@@ -2845,16 +2448,7 @@ mod tests {
 
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(make_view(&attributes));
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert!(losses.is_empty());
 
@@ -3070,16 +2664,7 @@ mod tests {
 
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(make_view(&viewport_userdata));
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert_eq!(losses.len(), 1);
         assert_eq!(

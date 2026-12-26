@@ -1,10 +1,15 @@
 //! Tests for the `holes` module.
 
+use crate::test_support::design::{line_entity, project_marker_sketches};
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::sketches::SketchEntity;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 
 use crate::records::FeatureSource;
@@ -15,17 +20,11 @@ use crate::records::{
 
 fn profile_reference_plane_payload(with_component_frame: bool) -> Vec<u8> {
     let mut payload = b"moCompRefPlane_c".to_vec();
-    payload.extend([0; 11]);
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(19u32.to_le_bytes());
-    payload.extend([0, 0, 3, 0]);
-    payload.extend([0; 27]);
-    payload.extend(1.0f64.to_le_bytes());
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x65,
-    ]);
-    payload.extend([0; 4]);
+    push_fields(
+        &mut payload,
+        "00*11 u32:2 u32:19 00 00 03 00 00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 \
+             00 00 65 00*4",
+    );
     if with_component_frame {
         let mut component = [0u8; 138];
         component[..4].copy_from_slice(&2u32.to_le_bytes());
@@ -47,30 +46,11 @@ fn profile_reference_plane_payload(with_component_frame: bool) -> Vec<u8> {
 }
 
 fn native_history() -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::default(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![crate::records::Feature {
-            id: "native-hole".into(),
-            parent: "history".into(),
-            xml_tag: "HoleWizard".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(7),
-            ordinal: 0,
-            name: "Hole".into(),
-            kind: "HoleWizard".into(),
-            input_class: Some("moHoleWzd_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::default(),
-            dimension_properties: BTreeMap::default(),
-            properties: BTreeMap::default(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }
+    history(vec![crate::records::Feature {
+        xml_tag: "HoleWizard".into(),
+        source_id: FeatureSource::from_value(7),
+        ..history_feature("native-hole", "Hole", "HoleWizard", Some("moHoleWzd_c"))
+    }])
 }
 
 fn lane() -> FeatureInputLane {
@@ -114,9 +94,10 @@ fn lane_with_position_reference(position_source: u32) -> FeatureInputLane {
         object_id: ObjectId::from_value(7),
     });
     let trailer = 6 + "Hole".encode_utf16().count() * 2;
-    lane.native_payload[trailer..trailer + 8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
-    lane.native_payload[trailer + 8..trailer + 12].copy_from_slice(&7u32.to_le_bytes());
-    lane.native_payload[trailer + 48..trailer + 50].copy_from_slice(&[0, 0xc0]);
+    set_fields(
+        &mut lane.native_payload[trailer..],
+        "00 00 00 00 00 00 00 40 u32:7 @48 00 c0",
+    );
     lane.native_payload[trailer + 50..trailer + 54].copy_from_slice(&position_source.to_le_bytes());
     lane
 }
@@ -156,9 +137,7 @@ fn table_top_position_sketch() -> (
     payload.extend(profile_reference_plane_payload(false));
     let position_start = payload.len();
     let mut component = [0u8; 138];
-    component[..4].copy_from_slice(&3u32.to_le_bytes());
-    component[10..14].copy_from_slice(&2u32.to_le_bytes());
-    component[14] = 1;
+    set_fields(&mut component, "u32:3 @10 u32:2 01");
     for (index, value) in [1.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0]
         .into_iter()
         .chain([0.0, 0.0, 0.0, 1.0])
@@ -197,7 +176,7 @@ fn table_top_position_sketch() -> (
     marker_lane.sketch_entities.push(point);
 
     let position = crate::design_read::nodes::Node {
-        id: FeatureId::mint("synthetic:test:id#position-sketch").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#position-sketch"),
         name: Some("Position".into()),
         suppressed: false,
         native_ref: "native-position-sketch".into(),
@@ -208,55 +187,17 @@ fn table_top_position_sketch() -> (
     (history, vec![record_lane, marker_lane], position)
 }
 
-/// Runs the marker-backed sketch projection over `lanes`.
-fn project_marker_sketches(
-    nodes: &mut [crate::design_read::nodes::Node],
-    history: &FeatureHistory,
-    lanes: &[FeatureInputLane],
-) -> (Vec<crate::design_read::sketches::Sketch>, Vec<SketchEntity>) {
-    use crate::resolved_features::profiles::{
-        project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities, MarkerSources,
-    };
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("fixture fits service policy");
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    project_marker_backed_sketches(
-        &ctx,
-        nodes,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-            texts: &mut Vec::new(),
-        },
-        MarkerSources {
-            histories: std::slice::from_ref(history),
-            lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
-    .expect("marker projection fits service policy");
-    (sketches, entities)
-}
-
 fn profile_line(sketch: &SketchId, ordinal: usize, start: Point2, end: Point2) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(format!("synthetic:test:id#profile-line-{ordinal}")).unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+    line_entity(
+        format!("synthetic:test:id#profile-line-{ordinal}"),
+        sketch,
+        start,
+        end,
     )
 }
 
 mod axial_profile;
 mod feature_ranges;
-mod hole_axis;
 mod position;
 mod sketch_plane_pointers;
 mod writer;

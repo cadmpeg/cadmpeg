@@ -1,38 +1,28 @@
-//! Deterministic ZIP write options for Fusion archives.
-//!
-//! The `zip` crate defaults `version made by` to the host OS (`Unix` on macOS
-//! and Linux, `Dos` on Windows). Pin Unix so source-less generation, retained
-//! patching, and synthetic fixtures stay byte-identical across CI platforms.
+//! Rewriting of Fusion ZIP archives.
 //!
 //! The workspace builds `zip` without its `zstd` feature (a libzstd binding),
 //! so `zip` can neither expand nor write a Zstandard (method 93) member. A
 //! rewrite preserves an unchanged Zstandard frame through the raw ZIP entry.
 
-use std::io::{Read, Seek, Write};
+use std::io::{Cursor, Write as _};
+#[cfg(test)]
+use std::io::{Read, Seek};
 
 #[cfg(test)]
 use cadmpeg_container::compression::expand_zstd_member_owned;
+use cadmpeg_container::member_options;
 use cadmpeg_core::decode::DecodeContext;
 #[cfg(test)]
 use cadmpeg_core::decode::{DecodeArena, ExpandSpec};
 use cadmpeg_core::CodecError;
-#[cfg(test)]
 use zip::read::ZipFile;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, System, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 #[cfg(test)]
 use crate::container::read_entry_bounded;
 
 // resource-cap: MAX_INFLATED_ENTRY_BYTES = N
 pub(crate) const MAX_INFLATED_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
-
-/// File options with a fixed Unix host OS for cross-platform archive bytes.
-pub(crate) fn file_options(method: CompressionMethod) -> SimpleFileOptions {
-    SimpleFileOptions::default()
-        .compression_method(method)
-        .system(System::Unix)
-}
 
 /// Whether member `index` is Zstandard, which `zip` cannot expand or write.
 ///
@@ -67,7 +57,7 @@ pub(crate) fn expand_member<R: Read>(
     zstd: bool,
 ) -> Result<Vec<u8>, CodecError> {
     let declared_size = entry.size();
-    check_member_size(ctx, name, declared_size)?;
+    check_member_size(ctx, name, entry)?;
     let arena = DecodeArena::new();
     let result = ctx.with_arena(&arena, |ctx| {
         ctx.run_part(|| {
@@ -106,18 +96,22 @@ pub(crate) fn expand_member<R: Read>(
     })
 }
 
-pub(crate) fn check_member_size(
+fn check_member_size<R>(
     ctx: &DecodeContext<'_>,
     name: &str,
-    declared_size: u64,
-) -> Result<(), CodecError> {
+    entry: &ZipFile<'_, R>,
+) -> Result<(), CodecError>
+where
+    R: std::io::Read,
+{
+    let declared_size = entry.size();
     if declared_size > MAX_INFLATED_ENTRY_BYTES {
         return Err(CodecError::malformed(format_args!(
             "ZIP entry {name} exceeds the {MAX_INFLATED_ENTRY_BYTES}-byte inflated limit"
         )));
     }
     let allowance = ctx.per_expand_allowance();
-    if declared_size > allowance {
+    if entry.compression() != CompressionMethod::Stored && declared_size > allowance {
         return Err(CodecError::NotImplemented(format!(
             "ZIP entry {name} declares {declared_size} expanded bytes, past the \
              {allowance}-byte per-expansion allowance of the session"
@@ -126,40 +120,73 @@ pub(crate) fn check_member_size(
     Ok(())
 }
 
-/// Writes Zstandard member `index` back after a rewrite loop has read it.
-///
-/// Unchanged (`bytes == expanded`), the member is copied as stored, so the
-/// output carries the source's frame byte for byte. Changed, it cannot be
-/// written as Zstandard and is written as Deflate, with a note naming it.
-pub(crate) fn write_zstd_member<R: Read + Seek, W: Write + Seek>(
-    zip: &mut ZipWriter<W>,
-    archive: &mut ZipArchive<R>,
-    index: usize,
-    expanded: &[u8],
-    bytes: &[u8],
+pub(crate) fn rewrite<'source, Expanded: AsRef<[u8]>>(
+    ctx: &DecodeContext<'_>,
+    source: &'source [u8],
+    archive: &str,
     notes: &mut Vec<String>,
-) -> Result<(), CodecError> {
-    let entry = archive
-        .by_index_raw(index)
-        .map_err(|error| CodecError::malformed(format_args!("invalid ZIP entry: {error}")))?;
-    if bytes == expanded {
-        return zip.raw_copy_file(entry).map_err(|error| {
-            CodecError::malformed(format_args!("cannot copy Zstandard ZIP entry: {error}"))
-        });
+    mut open: impl FnMut(&str, &ZipFile<'_, Cursor<&'source [u8]>>) -> Result<Expanded, CodecError>,
+    mut change: impl FnMut(&str, &mut Vec<u8>, &mut Vec<String>) -> Result<(), CodecError>,
+) -> Result<Vec<u8>, CodecError> {
+    let failed = |step: &str, error: zip::result::ZipError| {
+        CodecError::malformed(format_args!("cannot {step} {archive} ZIP: {error}"))
+    };
+    let mut members =
+        ZipArchive::new(Cursor::new(source)).map_err(|error| failed("open", error))?;
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..members.len() {
+        let entry = members
+            .by_index_raw(index)
+            .map_err(|error| failed("read an entry of", error))?;
+        let name = entry
+            .name()
+            .map_err(|error| {
+                CodecError::malformed(format_args!("invalid ZIP entry name: {error}"))
+            })?
+            .into_owned();
+        check_member_size(ctx, &name, &entry)?;
+        let expanded = open(&name, &entry)?;
+        let expanded = expanded.as_ref();
+        let method = entry.compression();
+        let zstd = method == CompressionMethod::ZSTD;
+        if entry.is_dir() {
+            if !expanded.is_empty() {
+                return Err(CodecError::NotImplemented(format!(
+                    "ZIP directory {name} carries a payload"
+                )));
+            }
+            let written = if zstd {
+                zip.raw_copy_file(entry)
+            } else {
+                zip.add_directory(name, member_options(method))
+            };
+            written.map_err(|error| failed("write a directory of", error))?;
+            continue;
+        }
+        let mut bytes = expanded.to_vec();
+        change(&name, &mut bytes, notes)?;
+        if zstd && bytes == expanded {
+            zip.raw_copy_file(entry)
+                .map_err(|error| failed("copy an entry of", error))?;
+            continue;
+        }
+        let method = if zstd {
+            notes.push(format!(
+                "ZIP entry {name} was Zstandard and is written as Deflate: it was edited, and \
+                 this build has no Zstandard encoder"
+            ));
+            CompressionMethod::Deflated
+        } else {
+            method
+        };
+        zip.start_file(name, member_options(method))
+            .map_err(|error| failed("write an entry of", error))?;
+        zip.write_all(&bytes)?;
     }
-    let name = entry
-        .name()
-        .map_err(|error| CodecError::malformed(format_args!("invalid ZIP entry name: {error}")))?
-        .into_owned();
-    drop(entry);
-    zip.start_file(name.as_str(), file_options(CompressionMethod::Deflated))
-        .map_err(|error| CodecError::malformed(format_args!("cannot write ZIP entry: {error}")))?;
-    zip.write_all(bytes)?;
-    notes.push(format!(
-        "ZIP entry {name} was Zstandard and is written as Deflate: it was edited, and this \
-         build has no Zstandard encoder"
-    ));
-    Ok(())
+    Ok(zip
+        .finish()
+        .map_err(|error| failed("finish", error))?
+        .into_inner())
 }
 
 #[cfg(test)]
@@ -201,8 +228,6 @@ mod tests {
         assert_eq!(session.resource_refusal(), None);
     }
 
-    /// A member larger than the 16 MiB a context with no input allows expands, because the
-    /// session reads the archive that holds it as input, as on read.
     #[test]
     fn a_zstandard_member_above_the_base_allowance_expands() {
         let plain = (0..17_u32 * 1024 * 1024)

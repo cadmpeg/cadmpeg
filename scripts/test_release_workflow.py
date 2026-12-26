@@ -13,7 +13,9 @@ import re
 import unittest
 from pathlib import Path
 
-WORKFLOW = (Path(__file__).resolve().parent.parent / ".github/workflows/release.yml").read_text()
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = (REPO_ROOT / ".github/workflows/release.yml").read_text()
+PUBLISH_CRATES = (REPO_ROOT / ".github/workflows/publish-crates.yml").read_text()
 
 
 def block(text: str, pattern: str, what: str) -> str:
@@ -80,6 +82,15 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_builds_run_two_cargo_jobs(self) -> None:
         # Six jobs run the 16 GiB Linux runners out of memory (see .github/build-setup.yml).
         self.assertIn('CARGO_BUILD_JOBS=2', step("build-local-artifacts", "Cap cargo's job count"))
+
+    def test_publish_crates_caps_cargo_memory(self) -> None:
+        # Without the job cap and debuginfo disabled, `cargo publish --workspace`
+        # inherits jobs=6 from .cargo/config.toml and OOMs verifying cadmpeg-registry.
+        publish = block(PUBLISH_CRATES, r"^( *)publish:\n", "job 'publish'")
+        env = block(publish, r"^( *)env:\n", "env in job 'publish'")
+        self.assertRegex(env, r"(?m)^\s*CARGO_BUILD_JOBS:\s*['\"]?2['\"]?\s*$")
+        self.assertRegex(env, r"(?m)^\s*CARGO_INCREMENTAL:\s*['\"]?0['\"]?\s*$")
+        self.assertRegex(env, r"(?m)^\s*CARGO_PROFILE_DEV_DEBUG:\s*['\"]?0['\"]?\s*$")
 
 
 if __name__ == "__main__":

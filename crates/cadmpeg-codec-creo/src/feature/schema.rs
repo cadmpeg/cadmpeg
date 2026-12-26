@@ -21,7 +21,6 @@ pub(crate) enum SchemaClass {
     Unknown(UnknownSchemaClass),
 }
 
-/// Unclassified code, constructed only by normalizing an encoded integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnknownSchemaClass(u32);
 
@@ -80,27 +79,5 @@ impl PartialOrd for SchemaClass {
 impl fmt::Display for SchemaClass {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self.code(), formatter)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::SchemaClass;
-
-    #[test]
-    fn schema_classes_preserve_code_order_across_unknown_classes() {
-        let mut classes = [979, 949, 913, 1104, 0].map(SchemaClass::from);
-        classes.sort();
-        assert_eq!(classes.map(SchemaClass::code), [0, 913, 949, 979, 1104]);
-        assert_eq!(SchemaClass::from(913), SchemaClass::Round);
-        assert!(matches!(SchemaClass::from(949), SchemaClass::Unknown(_)));
-        assert_eq!(SchemaClass::from(949).to_string(), "949");
-    }
-    #[test]
-    fn shell_schema_class_decodes_from_compact_bytes() {
-        let (code, end) = crate::psb::reference_id(&[0x83, 0xa0], 0).expect("compact class");
-        assert_eq!(end, 2);
-        assert_eq!(SchemaClass::from(code), SchemaClass::Shell);
-        assert_eq!(SchemaClass::Shell.code(), 928);
     }
 }

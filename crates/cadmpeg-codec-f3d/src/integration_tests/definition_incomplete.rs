@@ -18,7 +18,6 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .expect("decode the fixture")
 }
 
-/// The `feature.definition-incomplete` message of `result`.
 fn incomplete(result: &DecodeResult) -> Option<&str> {
     result
         .report()
@@ -28,7 +27,6 @@ fn incomplete(result: &DecodeResult) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
-/// Whether an operand loss of `result` names `feature`.
 fn operand_loss(result: &DecodeResult, feature: &Feature) -> bool {
     let codes = [
         F3dLossCode::FeatureDesignOperandNative.kind(),
@@ -43,7 +41,6 @@ fn operand_loss(result: &DecodeResult, feature: &Feature) -> bool {
     })
 }
 
-/// Whether every pick of `selection` resolves to at least one entity.
 fn resolved<O: MemberOrder>(selection: &Selection<O>) -> bool {
     let Picks::Named(picks) = &selection.picks else {
         return false;
@@ -83,8 +80,6 @@ fn a_combine_whose_picks_resolve_is_not_counted_incomplete() {
     }
 }
 
-/// The number of features of `result` that carry a reason to be incomplete:
-/// an `unstated` mark, a native or unresolved operation, or an operand loss.
 fn features_with_a_gap(result: &DecodeResult) -> usize {
     result
         .ir()

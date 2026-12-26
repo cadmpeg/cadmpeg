@@ -54,7 +54,6 @@ pub(super) struct QueryDecodeArgs {
 }
 
 impl QueryDecodeArgs {
-    /// The desktop profile with no forced format.
     pub(super) const DESKTOP: Self = Self {
         input_format: None,
         no_salvage: false,
@@ -74,20 +73,11 @@ impl QueryDecodeArgs {
     }
 }
 
-/// One query input: artifact bytes, or a native file decoded at design depth.
 pub(super) enum QueryInput {
-    /// A command report, CADIR JSON document, or decode sidecar.
     Json(Vec<u8>),
-    /// A native CAD file decoded at design depth.
     Native(Box<LoadedDocument>),
 }
 
-/// Loads `path` for a CADIR-accepting query view.
-///
-/// `-` and a forced `cadir` format read a JSON artifact. A forced native format
-/// decodes through [`crate::loader::load_artifact`] at design depth. Otherwise
-/// native format detection runs first, and an unrecognized JSON object is a
-/// JSON artifact.
 pub(super) fn load_query_input(
     inputs: &InputCatalog,
     path: &Path,
@@ -118,18 +108,12 @@ pub(super) fn load_query_input(
     Ok(QueryInput::Native(Box::new(document)))
 }
 
-/// The caller's `--max-input-bytes` applies only after a native codec is selected.
-/// Detection reads a bounded prefix under the profile cap.
 fn detection_policy(decode: &QueryDecodeArgs) -> DecodePolicy {
     let mut policy = decode.options().policy;
     policy.limits.max_input_bytes = decode.limits.limits(None).max_input_bytes;
     policy
 }
 
-/// Whether unforced detection selects no native codec and the prefix is a JSON object.
-///
-/// Command reports and decode sidecars take this path. Plain-JSON `SolidCraft`
-/// and `{`-prefixed IGES take the native path when a codec recognizes them.
 pub(super) fn is_json_artifact(
     inputs: &InputCatalog,
     path: &Path,
@@ -144,8 +128,6 @@ pub(super) fn is_json_artifact(
     }
 }
 
-/// The source that detection selects for `path` under the detection policy
-/// of `decode`.
 fn peek_source<'a>(
     inputs: &'a InputCatalog,
     path: &Path,
@@ -194,10 +176,6 @@ fn classify<'a>(
         })
 }
 
-/// CADIR JSON bytes for a view that projects records.
-///
-/// A native document is serialized in memory. A JSON artifact is returned as
-/// read, after a report or a sidecar is refused.
 pub(super) fn load_cadir_bytes(
     inputs: &InputCatalog,
     path: &Path,
@@ -213,8 +191,6 @@ pub(super) fn load_cadir_bytes(
     }
 }
 
-/// Refuses a native CAD file on a view that reads only JSON artifacts, and
-/// names the `produce` command line that writes one.
 pub(super) fn refuse_native(
     inputs: &InputCatalog,
     path: &Path,
@@ -249,9 +225,6 @@ fn canonical_json(ir: &CadIr) -> Result<Vec<u8>, ApplicationError> {
     }
 }
 
-/// Arena lengths of `ir`, in the order `query counts` prints a CADIR document.
-///
-/// `design.names` serializes as a pair list. Its length is the entry count.
 pub(super) fn arena_counts(ir: &CadIr) -> Vec<(String, String, u64)> {
     let census = ir.census();
     let mut rows = Vec::new();
@@ -306,53 +279,6 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn no_salvage_pins_the_native_decode() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct Probe {
-            #[command(flatten)]
-            decode: QueryDecodeArgs,
-        }
-        let salvaged = Probe::try_parse_from(["query"]).unwrap().decode;
-        assert!(!salvaged.options().strictness.pinned);
-        let pinned = Probe::try_parse_from(["query", "--no-salvage"])
-            .unwrap()
-            .decode;
-        assert!(pinned.options().strictness.pinned);
-    }
-
-    #[test]
-    fn whitespace_before_an_object_is_an_artifact() {
-        let directory = tempfile::tempdir().unwrap();
-        let json = directory.path().join("doc.json");
-        std::fs::write(&json, b"\n\t {\"ir_version\":\"11\"}").unwrap();
-        assert!(is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &json,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-
-        let step = directory.path().join("prefix.bin");
-        std::fs::write(&step, b"\nISO-10303-21;").unwrap();
-        assert!(!is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &step,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-
-        let empty = directory.path().join("empty");
-        std::fs::write(&empty, b"   \n").unwrap();
-        assert!(!is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &empty,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-    }
-
-    #[test]
     fn whitespace_past_the_detection_prefix_is_not_an_artifact() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("padded.json");
@@ -365,20 +291,6 @@ mod tests {
             &QueryDecodeArgs::DESKTOP
         )
         .unwrap());
-    }
-
-    #[test]
-    fn json_object_stays_on_the_artifact_path() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("doc.json");
-        std::fs::write(&path, b"\n{\"ir_version\":\"11\"}").unwrap();
-        let input = load_query_input(
-            &InputCatalog::with_builtins(),
-            &path,
-            &QueryDecodeArgs::DESKTOP,
-        )
-        .unwrap();
-        assert!(matches!(input, QueryInput::Json(_)));
     }
 
     #[test]

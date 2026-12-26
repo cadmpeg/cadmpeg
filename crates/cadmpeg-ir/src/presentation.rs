@@ -6,12 +6,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-// Named presentation layers and their model-item membership.
-
 use crate::ids::{
     BodyId, CurveId, EdgeId, FaceId, Identity, LayerId, OccurrenceId, PmiId, PointCloudId, PointId,
     ProductDefinitionId, SurfaceId, VertexId,
 };
+
+pub mod carriers;
 
 /// A model or presentation object assigned to a layer.
 #[derive(
@@ -138,7 +138,6 @@ pub struct PresentationLayer {
 }
 
 impl PresentationLayer {
-    /// Changes each item by `change`.
     pub(crate) fn each_item_mut(
         &mut self,
         mut change: impl FnMut(&mut crate::references::InstanceTarget<PresentationItem>),
@@ -220,73 +219,6 @@ mod tests {
     use crate::report::check::Check;
     use crate::validate::validate_neutral;
 
-    #[test]
-    fn source_layer_items_validate_without_fabricated_geometry() {
-        let mut ir = CadIr::empty();
-        ir.model.presentation_layers.push(PresentationLayer {
-            id: LayerId::mint("test:presentation:layer#construction").expect("valid identity"),
-            name: "construction".into(),
-            parent: None,
-            description: None,
-            visible: None,
-            items: std::collections::BTreeSet::from([PresentationItem::Source {
-                source_id: cadmpeg_core::nonblank_literal!("#{}", 42),
-            }
-            .into()]),
-            native_ref: None,
-        });
-
-        crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
-    }
-
-    #[test]
-    fn empty_layer_name_is_valid() {
-        let mut ir = CadIr::empty();
-        ir.model.presentation_layers.push(PresentationLayer {
-            id: LayerId::mint("test:presentation:layer#unnamed").expect("valid identity"),
-            name: String::new(),
-            parent: None,
-            description: None,
-            visible: None,
-            items: std::collections::BTreeSet::from([PresentationItem::Source {
-                source_id: cadmpeg_core::nonblank_literal!("#{}", 42),
-            }
-            .into()]),
-            native_ref: None,
-        });
-
-        crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
-    }
-
-    #[test]
-    fn missing_typed_layer_item_is_invalid() {
-        let mut ir = CadIr::empty();
-        ir.model.presentation_layers.push(PresentationLayer {
-            id: LayerId::mint("test:presentation:layer#missing").expect("valid identity"),
-            name: "missing".into(),
-            parent: None,
-            description: None,
-            visible: None,
-            items: std::collections::BTreeSet::from([PresentationItem::Face {
-                face: FaceId::mint("test:model:face#missing").expect("valid identity"),
-            }
-            .into()]),
-            native_ref: None,
-        });
-
-        assert!(validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .findings
-            .iter()
-            .any(|finding| finding.check == Check::Presentation));
-    }
-
     fn layer(key: &str, parent: Option<&str>, visible: Option<bool>) -> PresentationLayer {
         let id = |key: &str| LayerId::mint(format!("test:presentation:layer#{key}")).unwrap();
         PresentationLayer {
@@ -300,9 +232,46 @@ mod tests {
         }
     }
 
-    /// A layer is hidden by its own `visible` or by a layer above it; a
-    /// missing parent ends the walk, and a cycle is hidden where one of its
-    /// layers is.
+    fn layered(key: &str, name: &str, item: PresentationItem) -> CadIr {
+        let mut held = layer(key, None, None);
+        held.name = name.into();
+        held.items.insert(item.into());
+        let mut ir = CadIr::empty();
+        ir.model.presentation_layers.push(held);
+        ir
+    }
+
+    #[track_caller]
+    fn assert_source_layer_validates(key: &str, name: &str) {
+        let item = PresentationItem::Source {
+            source_id: cadmpeg_core::nonblank_literal!("#{}", 42),
+        };
+        let mut ir = layered(key, name, item);
+        crate::examples::add_document_root(&mut ir);
+        assert!(validate_neutral(&ir)
+            .expect("validate the neutral model")
+            .is_ok());
+    }
+
+    #[test]
+    fn empty_layer_name_is_valid() {
+        assert_source_layer_validates("unnamed", "");
+    }
+
+    #[test]
+    fn missing_typed_layer_item_is_invalid() {
+        let item = PresentationItem::Face {
+            face: FaceId::mint("test:model:face#missing").expect("valid identity"),
+        };
+        let ir = layered("missing", "missing", item);
+
+        assert!(validate_neutral(&ir)
+            .expect("validate the neutral model")
+            .findings
+            .iter()
+            .any(|finding| finding.check == Check::Presentation));
+    }
+
     #[test]
     fn a_hidden_layer_hides_the_layers_below_it() {
         let layers = vec![
@@ -405,7 +374,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");

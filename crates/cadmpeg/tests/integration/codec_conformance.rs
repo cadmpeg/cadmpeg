@@ -4,7 +4,6 @@
 //! Both module trees share one harness binary. Tests that only spawn the CLI
 //! belong in `cli.rs`.
 
-/// Cross-codec resource-budget classification contracts.
 mod budget {
     #[cfg(all(
         feature = "catia",
@@ -350,7 +349,6 @@ mod budget {
     }
 }
 
-/// Sketch profile projection preserves explicit connectivity across decode policies.
 #[cfg(feature = "fcstd")]
 mod sketch_profiles {
     use std::fmt::Write as _;
@@ -379,7 +377,6 @@ mod sketch_profiles {
         bytes.into_inner()
     }
 
-    /// Unconstrained overlapping segments followed by an explicitly closed triangle.
     fn unconstrained_segments_then_constrained_triangle() -> Vec<u8> {
         let dense_count = DENSE_SEGMENTS;
         let dense = r#"<Geometry type="Part::GeomLineSegment"><LineSegment StartX="1" StartY="1" EndX="2" EndY="1"/></Geometry>"#
@@ -429,8 +426,6 @@ mod sketch_profiles {
                 )
                 .unwrap_or_else(|error| panic!("{profile}: sketch projection refused: {error}"));
             let design = &result.ir().design;
-            // The lines of the sketch of object `name`, and each coincident
-            // constraint of it as the two (line index, role) pairs it joins.
             let joins = |name: &str| {
                 let object = format!("fcstd:native:object#{name}");
                 let sketch = design
@@ -507,7 +502,6 @@ mod sketch_profiles {
     }
 }
 
-/// Cross-codec product-structure regression tests.
 #[cfg(all(feature = "fcstd", feature = "step"))]
 mod product_roundtrip {
 
@@ -547,8 +541,6 @@ mod product_roundtrip {
             .collect()
     }
 
-    /// Each placed instance, by the path of `position:definition` segments
-    /// from a root definition, with its composed placement.
     fn occurrence_paths(ir: &CadIr) -> BTreeMap<String, [[f64; 4]; 4]> {
         let names = definition_names(ir);
         let definitions = ir
@@ -591,7 +583,6 @@ mod product_roundtrip {
         paths
     }
 
-    /// The definitions `root` reaches through the occurrences they own.
     fn reached(ir: &CadIr, root: &str) -> HashSet<String> {
         let mut reached = HashSet::from([root.to_owned()]);
         let mut pending = vec![root.to_owned()];
@@ -631,8 +622,6 @@ mod product_roundtrip {
             .into_parts()
             .0;
 
-        // Keep the `Product` part as the root definition with what it
-        // reaches.
         let product = source
             .model
             .product_definitions
@@ -727,8 +716,6 @@ mod product_roundtrip {
         "/../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"
     ));
 
-    /// The definitions, the roots, the occurrences, and the bodies the
-    /// definitions own, of a part document.
     fn product_shape(ir: &CadIr) -> (usize, usize, usize, usize) {
         let roots = ir
             .model
@@ -755,8 +742,6 @@ mod product_roundtrip {
             .expect("decode FCStd part")
             .into_parts()
             .0;
-        // Each PartDesign Body is an embedded definition placed once by the
-        // document root, which owns the bodies outside every Body.
         let (definitions, roots, occurrences, bodies) = product_shape(&source);
         assert!(bodies > 0);
         assert_eq!(roots, 1);
@@ -807,10 +792,6 @@ mod product_roundtrip {
     }
 }
 
-/// Subset curves whose local cache is no plain conic or spline: an ellipse,
-/// parabola or hyperbola subset that starts off the conic's axis, and a
-/// parabola subset with no local cache. Each is the curve of one unit-cube edge, through both of its
-/// vertices, in either sense.
 #[cfg(all(feature = "step", feature = "iges", feature = "f3d"))]
 mod subset_carriers {
 
@@ -843,7 +824,6 @@ mod subset_carriers {
 
     const RANGE: [f64; 2] = [0.7, 2.0];
 
-    /// Each conic basis, and whether its subset keeps its local cache.
     const CONICS: [(Basis, bool); 4] = [
         (Basis::Ellipse, true),
         (Basis::Parabola, true),
@@ -851,7 +831,6 @@ mod subset_carriers {
         (Basis::Parabola, false),
     ];
 
-    /// Absolute tolerance for an edge range to lie in its subset interval.
     const EPS_SUBSET_RANGE: f64 = 1.0e-9;
 
     fn canonical(
@@ -932,8 +911,6 @@ mod subset_carriers {
         Vector3::new(a.x + b.x, a.y + b.y, a.z + b.z)
     }
 
-    /// The basis curve placed so that `RANGE[0]` lies at `first` and
-    /// `RANGE[1]` at `second`, in a plane through both with normal `normal`.
     fn through(
         basis: Basis,
         first: Point3,
@@ -957,25 +934,19 @@ mod subset_carriers {
         canonical(basis, size, placed, placed_x, normal)
     }
 
-    /// The unit cube with its first edge on a subset of `basis`.
     fn cube(basis: Basis, sense: bool) -> CadIr {
         cube_with_cache(basis, sense, true)
     }
 
-    /// The same cube, whose subset has no local cache unless `cached`.
     fn cube_with_cache(basis: Basis, sense: bool, cached: bool) -> CadIr {
         chain_with_cache(basis, &[(RANGE, sense)], cached)
     }
 
-    /// The links of a two-level chain whose outer local range maps onto
-    /// `RANGE` of the basis through an inner subset over `[0.5, 3.0]`.
     fn nested_links(inner: bool, outer: bool) -> [([f64; 2], bool); 2] {
         let outer_range = if inner { [0.2, 1.5] } else { [1.0, 2.3] };
         [([0.5, 3.0], inner), (outer_range, outer)]
     }
 
-    /// The unit cube with its first edge on a chain of subsets over `basis`,
-    /// innermost first, that maps the edge onto `RANGE` of the basis.
     fn chain(basis: Basis, links: &[([f64; 2], bool)]) -> CadIr {
         chain_with_cache(basis, links, true)
     }
@@ -1082,15 +1053,8 @@ mod subset_carriers {
         ir
     }
 
-    /// A carrier that `chain` replaces before the curve is used.
     fn line_placeholder() -> SolvedCurveGeometry {
-        SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )
+        cadmpeg_test_support::model::x_axis_line()
     }
 
     fn assert_valid(ir: &CadIr, label: &str) {

@@ -27,7 +27,6 @@ fn line_side(origin: Point2, direction: Point2) -> IntcurveSupportSide {
     }
 }
 
-/// The direction of a side's line pcurve.
 fn line_direction(side: &IntcurveSupportSide) -> Point2 {
     match &side.pcurve.as_ref().expect("pcurve").geometry {
         PcurveGeometry::Line(line) => *line.direction().as_raw(),
@@ -66,6 +65,7 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
                 context(),
                 1,
                 line_side(Point2::new(-1.0, 3.0), Point2::new(0.25, 0.75)),
+                None,
             )
             .expect("three-surface"),
         ),
@@ -79,6 +79,7 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
                 SilhouetteKind::Standard {},
                 SurfaceId::mint("test:model:surface#cast").expect("surface"),
                 Vector3::new(0.0, 0.0, 1.0),
+                None,
             )
             .expect("silhouette"),
         ),
@@ -111,9 +112,6 @@ fn definitions() -> Vec<ProceduralCurveDefinition> {
     ]
 }
 
-/// Each family restates its context on `-t`: the interval `[1, 4]` becomes
-/// `[-4, -1]`, the discontinuity `2` becomes `-2`, and each line pcurve runs
-/// in the opposite direction. A second reversal restores the definition.
 #[test]
 fn context_families_reverse_about_zero_and_back() {
     let assert_context = |context: &IntcurveSupportContext| {
@@ -186,7 +184,7 @@ fn context_families_reverse_about_zero_and_back() {
 }
 
 #[test]
-fn spring_reversal_failure_preserves_both_contexts_and_the_form() {
+fn a_spring_support_on_an_offset_pcurve_reverses() {
     use crate::geometry::pcurve::OffsetPcurve;
 
     let original = definitions()
@@ -215,6 +213,18 @@ fn spring_reversal_failure_preserves_both_contexts_and_the_form() {
         SpringCurvePayload::try_new(layout, 0).expect("spring with an offset pcurve"),
     );
     let original = definition.clone();
-    assert_eq!(definition.reverse_support_contexts(), None);
+    definition.reverse_support_contexts().expect("reversible");
+    let ProceduralCurveDefinition::Spring(payload) = &definition else {
+        panic!("spring")
+    };
+    let SpringLayout::CacheFirst { context, .. } = payload.layout() else {
+        panic!("cache-first spring")
+    };
+    let offset = context.sides()[1].pcurve.as_ref().expect("second pcurve");
+    let PcurveGeometry::Offset(offset) = &offset.geometry else {
+        panic!("offset pcurve")
+    };
+    assert_eq!(offset.distance().get(), -0.25);
+    definition.reverse_support_contexts().expect("reversible");
     assert_eq!(definition, original);
 }

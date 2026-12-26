@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A loop traversed the other way.
+
+use std::collections::HashMap;
+
+use super::{AnchoredVertexUse, CoedgeId, LoopBoundary, LoopRing, PcurveUse, Sense};
+use crate::geometry::procedural_curves::DirectedParameterRange;
+use crate::index::FastBuildHasher;
+
+impl Sense {
+    /// The other sense.
+    #[must_use]
+    pub const fn reversed(self) -> Self {
+        match self {
+            Self::Forward => Self::Reversed,
+            Self::Reversed => Self::Forward,
+        }
+    }
+}
+
+/// Turns the pcurve uses of one coedge or pole the other way: the last comes
+/// first, and each runs over its interval from the end to the start.
+/// `unstated` gives the interval of a use that states none. A use that it
+/// gives none stays without one.
+///
+/// # Errors
+///
+/// The first error of `unstated`, before a use changes its direction.
+pub fn reverse_uses<E>(
+    uses: &mut [PcurveUse],
+    unstated: impl FnMut(&PcurveUse) -> Result<Option<DirectedParameterRange>, E>,
+) -> Result<(), E> {
+    state_intervals(uses.iter_mut(), unstated)?;
+    turn(uses);
+    Ok(())
+}
+
+fn state_intervals<'a, E>(
+    uses: impl IntoIterator<Item = &'a mut PcurveUse>,
+    mut unstated: impl FnMut(&PcurveUse) -> Result<Option<DirectedParameterRange>, E>,
+) -> Result<(), E> {
+    for use_ in uses {
+        if use_.parameter_range.is_none() {
+            use_.parameter_range = unstated(use_)?;
+        }
+    }
+    Ok(())
+}
+
+fn turn(uses: &mut [PcurveUse]) {
+    uses.reverse();
+    for use_ in uses {
+        use_.parameter_range = use_.parameter_range.map(DirectedParameterRange::reversed);
+    }
+}
+
+impl LoopBoundary {
+    /// Turns this boundary the other way: the coedges in reverse order, each
+    /// pole after the coedge that now comes before it, and the uses of each
+    /// pole as [`reverse_uses`] turns them. The sense and the uses of each
+    /// coedge turn with its own record.
+    ///
+    /// # Errors
+    ///
+    /// The first error of `unstated`, before the boundary changes its direction.
+    pub fn reverse<E>(
+        &mut self,
+        unstated: impl FnMut(&PcurveUse) -> Result<Option<DirectedParameterRange>, E>,
+    ) -> Result<(), E> {
+        state_intervals(self.vertex_pcurves_mut(), unstated)?;
+        match self {
+            Self::Vertex { pcurves, .. } => turn(pcurves),
+            Self::Ring(ring) => ring.turn(),
+        }
+        Ok(())
+    }
+}
+
+impl LoopRing {
+    fn turn(&mut self) {
+        self.coedges.reverse();
+        if self.vertex_uses.is_empty() {
+            return;
+        }
+        let places: HashMap<&CoedgeId, usize, FastBuildHasher> = self
+            .coedges
+            .iter()
+            .enumerate()
+            .map(|(place, coedge)| (coedge, place))
+            .collect();
+        let count = self.coedges.len();
+        let mut placed: Vec<(usize, AnchoredVertexUse)> = std::mem::take(&mut self.vertex_uses)
+            .into_iter()
+            .rev()
+            .map(|mut vertex| {
+                turn(&mut vertex.pcurves);
+                let place = (places[&vertex.after] + count - 1) % count;
+                vertex.after = self.coedges[place].clone();
+                (place, vertex)
+            })
+            .collect();
+        placed.sort_by_key(|(place, _)| *place);
+        self.vertex_uses = placed.into_iter().map(|(_, vertex)| vertex).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,10 @@
 
 use std::io::{Cursor, Write};
 
+use cadmpeg_ir::{codec::DecodeResult, Codec, DecodeFailure, DecodeOptions};
 use zip::write::SimpleFileOptions;
+
+use crate::FcstdCodec;
 
 pub(crate) const GEOMETRY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -20,11 +23,6 @@ pub(crate) const CORE_OPERATIONS: &[u8] = include_bytes!(concat!(
     "/../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"
 ));
 
-/// Repack `bytes` with `Document.xml`'s `SchemaVersion` set to `version` and
-/// every other entry carried across verbatim.
-///
-/// The one edit is the attribute value, so a decode difference between the
-/// original and the result is attributable to the declared version alone.
 pub(crate) fn rewrite_schema_version(bytes: &[u8], version: &str) -> Vec<u8> {
     rewrite_entry(bytes, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -36,7 +34,6 @@ pub(crate) fn rewrite_schema_version(bytes: &[u8], version: &str) -> Vec<u8> {
     })
 }
 
-/// Change or add one independent archive member while retaining every peer's bytes.
 pub(crate) fn rewrite_entry(
     bytes: &[u8],
     target: &str,
@@ -77,6 +74,19 @@ pub(crate) fn assert_valid_document(ir: &cadmpeg_ir::CadIr) {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
+pub(crate) fn entry_payloads(archive: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("readable ZIP");
+    (0..zip.len())
+        .map(|index| {
+            let mut entry = zip.by_index(index).expect("archive entry");
+            let name = entry.name().expect("entry name").into_owned();
+            let mut payload = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut payload).expect("inflate entry");
+            (name, payload)
+        })
+        .collect()
+}
+
 pub(crate) fn archive(document: &str) -> Vec<u8> {
     archive_entries(&[("Document.xml", document.as_bytes())])
 }
@@ -94,6 +104,42 @@ pub(crate) fn archive_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
     }
     zip.finish().expect("finish ZIP");
     bytes.into_inner()
+}
+
+pub(crate) fn decode_entries(entries: &[(&str, &[u8])]) -> Result<DecodeResult, DecodeFailure> {
+    FcstdCodec.decode(
+        &mut Cursor::new(archive_entries(entries)),
+        &DecodeOptions::default(),
+    )
+}
+
+pub(crate) fn decode_document(document: &str) -> Result<DecodeResult, DecodeFailure> {
+    decode_entries(&[("Document.xml", document.as_bytes())])
+}
+
+pub(crate) const SHAPE_DOCUMENT: &str = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+
+pub(crate) fn decode_shape(brep: &[u8]) -> Result<DecodeResult, DecodeFailure> {
+    decode_entries(&[
+        ("Document.xml", SHAPE_DOCUMENT.as_bytes()),
+        ("Shape.brp", brep),
+    ])
+}
+
+#[track_caller]
+pub(crate) fn malformed_document_message(case: &str, document: &str) -> String {
+    match decode_document(document) {
+        Err(DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message))) => message,
+        other => panic!("{case}: expected CodecError::Malformed, got {other:?}"),
+    }
+}
+
+#[track_caller]
+pub(crate) fn assert_malformed_document(document: &str) {
+    let _ = malformed_document_message("malformed document", document);
 }
 
 pub(crate) fn streaming_archive(document: &str) -> Vec<u8> {

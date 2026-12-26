@@ -2,6 +2,7 @@
 //! Rounds, chamfers, holes, drafts and thickened faces.
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{
     ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -20,19 +21,6 @@ use crate::decode::operation::{self, Faces, HoleForm, HolePlacement, Round, Thic
 
 use super::super::options;
 use super::{selections, swept, Projected, Stated};
-
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
 
 pub(super) fn round(
     value: &Round,
@@ -57,7 +45,7 @@ pub(super) fn round(
                 spine: None,
                 hold: [None, None],
             }],
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options,
             source_settings: NativeOptions::new(),
         })),
@@ -84,7 +72,7 @@ pub(super) fn chamfer(
                 flip: None,
                 measure: None,
             }],
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options,
             source_settings: NativeOptions::new(),
         })),
@@ -126,7 +114,6 @@ fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::units::Uni
         .then_some(direction)
 }
 
-/// Project hole positions and a common drilling direction.
 pub(super) fn hole(
     value: &operation::Hole,
     holder: &FeatureId,
@@ -184,8 +171,6 @@ pub(super) fn hole(
     })
 }
 
-/// A draft about the plane of a face. Its faces, its pull and its angle are
-/// not read.
 pub(super) fn draft(
     neutral: &Faces,
     holder: &FeatureId,
@@ -213,7 +198,7 @@ pub(super) fn draft(
                 angle: None,
             }],
             pull: None,
-            neutral: Some(selections::built(vec![input], None)),
+            neutral: Some(Construction::new(vec![input], None)),
             parting: None,
             steps: None,
             native_options,
@@ -222,8 +207,6 @@ pub(super) fn draft(
     }
 }
 
-/// Thickened faces. How the result combines with the bodies of the model is
-/// not read.
 pub(super) fn thicken(
     value: &operation::Thicken,
     holder: &FeatureId,
@@ -242,6 +225,7 @@ pub(super) fn thicken(
                     ThickenSide::Reverse => WallSide::Inside,
                 }),
             }),
+            join: None,
             boolean: None,
             native_options,
             source_settings: NativeOptions::new(),
@@ -249,7 +233,6 @@ pub(super) fn thicken(
     }
 }
 
-/// Project the removed faces and model-unit wall thickness of a shell.
 pub(super) fn shell(
     removed: &Faces,
     thickness: Option<cadmpeg_ir::scalar::PositiveLength>,
@@ -260,7 +243,8 @@ pub(super) fn shell(
 ) -> Projected {
     let selection = selections::faces(removed, holder, stated);
     Projected {
-        partial: matches!(removed, Faces::Unread | Faces::Native(_))
+        partial: *removed == Faces::Unread
+            || removed.is_native()
             || thickness.is_none()
             || side.is_none(),
         operation: FeatureOperation::Shell(Box::new(

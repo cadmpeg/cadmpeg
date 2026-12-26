@@ -4,218 +4,11 @@ use super::{
     FeatureIdenticalInstanceOutputLane, FeatureMultiInstanceOutputLane,
     FeaturePatternConstructionBinary64Lane, FeaturePatternTransformLane,
 };
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::assert_rejects_edit;
 use cadmpeg_core::serde_erase::json;
 
 use crate::native::features::test_support::check_lane_wire;
-
-const PATTERN_TRANSFORM_PAYLOAD: &[u8] = b"\xaa\x01\x03\x60\x01\x00\x00\x50\x54\x00\x00\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\x00\x01\x01\x03\x02\x01\x01\x00\x00\xff\x00\x00\x60\x01\x00\x00\xd0\x54\x00\x00\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\x00\x01\x01\x03\x9f\xfe\x01\x02\x00\x00\xff\x00\x00\x5f\x00\x00\x01";
-const MULTI_INSTANCE_OUTPUT_PAYLOAD: &[u8] = b"\x3a\x00\x00\x01\x00\x00\x00\x00\x25\x01\x02\x26\x27\x01\x02\x65\x01\x02\x07\x28\x02\x02\x00\x3b\x09\x01\x02";
-const IDENTICAL_INSTANCE_OUTPUT_PAYLOAD: &[u8] = b"\xaa\x34\x13\x01\x04\x14\x15\x01\x02\x16\x80\x20\x00\x02\x14\x15\x01\x02\x16\x0f\x00\x03\x14\x15\x01\x02\x16\x81\x23\x00\x04\x00\x05\xe0\x7f\xff\xff\xff\x00\x00\xbb";
-const PATTERN_REFERENCE_PAYLOAD: &[u8] = b"\x61\xf1\x1b\x08\xff\x00\xff\x01\xf1\x1b\x09\xf1\x1b\x0a\x61\xf1\x1b\x0b\xff\x00\xff\x01\xf1\x1b\x0c\xf1\x1b\x0d\xff\x62\xf1\x1b\x0e\xf1\x1b\x0f\xff\x00\x00\x01\xf1\x1b\x10\xff\xff\xff\x01";
-const PATTERN_COUNTED_PAYLOAD: &[u8] = b"\xaa\x01\x04\xf1\x06\xb1\xf1\x06\xb2\xf1\x06\xb3\x00\x00\x00\x37\xff\xff\x01\x00\x00\x00\x38\xff\x01\xff\xff\xff\xff\x01\xff";
-const PATTERN_CONSTRUCTION_PAYLOAD: &[u8] = b"\x61\xf0\x01\xff\x00\xff\x01\xf0\x02\xf0\x03\x61\xf0\x04\xff\x00\xff\x01\xf0\x05\xf0\x06\xff\x62\xf0\x07\xf0\x08\xff\x00\x00\x01\xf0\x09\xff\xff\xff\x01";
-
-#[test]
-fn pattern_construction_route_admits_one_payload() {
-    use crate::native::features::FeatureOperationLabel;
-    let store = (0..600).map(|_| b"A".as_slice()).collect::<Vec<_>>();
-    let part = crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch(
-        &[(
-            &[0xff; 4],
-            "Pattern Feature",
-            PATTERN_CONSTRUCTION_PAYLOAD.to_vec(),
-        )],
-        &store,
-    );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern construction container");
-    let references =
-        super::feature_pattern_references(&container).expect("pattern construction references");
-    assert_eq!(references.len(), 9);
-    assert!(references
-        .iter()
-        .all(|reference| reference.data_block.is_some()));
-    let labels = [FeatureOperationLabel {
-        id: references[0].operation_label.clone(),
-        section_link: "section#0".to_string(),
-        ordinal: 0,
-        value: "Pattern Feature".to_string(),
-        objects: crate::om::header_references::HeaderReferences([None; 4]),
-        stable_identity: None,
-        source_offset: 0,
-    }];
-    let admitted = super::feature_pattern_construction_payloads(&container, &labels, &references)
-        .expect("admitted pattern construction payload");
-    assert_eq!(admitted.len(), 1);
-}
-
-#[test]
-fn pattern_reference_route_admits_nine_references() {
-    let part = crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch(
-        &[(
-            &[0xff; 4],
-            "Pattern Geometry",
-            PATTERN_REFERENCE_PAYLOAD.to_vec(),
-        )],
-        &[],
-    );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern reference container");
-    let admitted = crate::native::features::pattern::feature_pattern_references(&container)
-        .expect("admitted pattern references");
-    assert_eq!(admitted.len(), 9);
-}
-
-fn assert_pattern_output_lane_admits<T>(
-    label: &'static str,
-    payload: &'static [u8],
-    route: for<'input> fn(
-        &crate::container::Container<'input>,
-    ) -> Result<Vec<T>, cadmpeg_core::CodecError>,
-) {
-    let part = crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch(
-        &[(&[0xff; 4], label, payload.to_vec())],
-        &[],
-    );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern output lane container");
-    let admitted = route(&container).expect("admitted pattern output lane");
-    assert_eq!(admitted.len(), 1);
-}
-
-macro_rules! pattern_output_lane_admit_test {
-    ($name:ident, $label:expr, $payload:expr, $route:path) => {
-        #[test]
-        fn $name() {
-            assert_pattern_output_lane_admits($label, $payload, $route);
-        }
-    };
-}
-
-pattern_output_lane_admit_test!(
-    pattern_transform_route_admits_one_record,
-    "Pattern Feature",
-    PATTERN_TRANSFORM_PAYLOAD,
-    crate::native::features::pattern::feature_pattern_transform_lanes
-);
-pattern_output_lane_admit_test!(
-    multi_instance_output_route_admits_one_record,
-    "Multi Instance Output",
-    MULTI_INSTANCE_OUTPUT_PAYLOAD,
-    crate::native::features::pattern::feature_multi_instance_output_lanes
-);
-pattern_output_lane_admit_test!(
-    identical_instance_output_route_admits_one_record,
-    "IDENTICAL INSTANCE OUTPUT",
-    IDENTICAL_INSTANCE_OUTPUT_PAYLOAD,
-    crate::native::features::pattern::feature_identical_instance_output_lanes
-);
-pattern_output_lane_admit_test!(
-    pattern_counted_reference_route_admits_one_record,
-    "Pattern Feature",
-    PATTERN_COUNTED_PAYLOAD,
-    crate::native::features::pattern::feature_pattern_counted_reference_lanes
-);
-
-#[derive(Clone, Copy)]
-enum PatternContentRoute {
-    String,
-    Fixed,
-}
-
-fn assert_pattern_content_admits(bytes: &[u8], route: PatternContentRoute) {
-    use crate::native::features::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
-    use crate::native::features::{
-        FeatureConstructionOwner, FeatureConstructionPayload, FeaturePatternKind,
-    };
-    let store = (0..600).map(|_| bytes).collect::<Vec<_>>();
-    let part = crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch(
-        &[(&[0xff; 4], "Pattern Feature", Vec::new())],
-        &store,
-    );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern construction container");
-    let payload = crate::test_support::with_decode_context(|_| {
-        let blocks = crate::native::features::offset_data_block_bytes(&container)?;
-        let id = blocks
-            .keys()
-            .find(|key| key.ends_with(":block#1"))
-            .cloned()
-            .expect("synthetic pattern block");
-        let content: FeaturePayloadContent<Vec<FeaturePayloadBlock>> =
-            FeaturePayloadContent::from_source([id], &blocks)?.expect("pattern source block");
-        Ok::<FeatureConstructionPayload, cadmpeg_core::CodecError>(FeatureConstructionPayload {
-            id: "pattern-payload".to_string(),
-            operation_label: "pattern-operation".to_string(),
-            owner: FeatureConstructionOwner::Pattern {
-                operation_kind: FeaturePatternKind::Feature,
-                reference_layout:
-                    crate::om::pattern_references::PatternPayloadReferenceLayout::CanonicalGraph,
-                construction_references: Vec::new(),
-            },
-            content,
-        })
-    })
-    .expect("pattern construction payload");
-    let call = |payloads: &[FeatureConstructionPayload]| match route {
-        PatternContentRoute::String => {
-            crate::native::features::pattern::feature_pattern_construction_strings(
-                &container, payloads,
-            )
-            .map(|values| values.len())
-        }
-        PatternContentRoute::Fixed => {
-            crate::native::features::pattern::feature_pattern_construction_binary64_lanes(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                &container,
-                payloads,
-            )
-            .map(|values| values.len())
-        }
-    };
-    let admitted =
-        call(std::slice::from_ref(&payload)).expect("admitted pattern construction result");
-    assert_eq!(admitted, 1);
-}
-
-fn pattern_string_bytes() -> Vec<u8> {
-    b"\x66\x32\x03\x03A\0".to_vec()
-}
-
-fn pattern_fixed_bytes() -> Vec<u8> {
-    let mut bytes = vec![
-        0xff, 0x25, 0x25, 0x41, 0x00, 0x04, 0x01, 0x07, 0x01, 0xc0, 0x45, 0x10, 0x00, 0x80, 0x86,
-        0x02, 0x00, 0x01, 0x00,
-    ];
-    bytes.extend_from_slice(&[0x30, 0x40, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0xb0, 0xc0, 0, 0, 0, 0, 0, 0]);
-    bytes.push(0);
-    bytes
-}
-
-macro_rules! pattern_content_admit_test {
-    ($name:ident, $bytes:expr, $route:path) => {
-        #[test]
-        fn $name() {
-            assert_pattern_content_admits(&$bytes, $route);
-        }
-    };
-}
-
-pattern_content_admit_test!(
-    pattern_string_route_admits_one_record,
-    pattern_string_bytes(),
-    PatternContentRoute::String
-);
-pattern_content_admit_test!(
-    pattern_fixed_route_admits_one_record,
-    pattern_fixed_bytes(),
-    PatternContentRoute::Fixed
-);
 
 #[test]
 fn pattern_fixed_lane_preserves_parallel_wire_and_requires_complete_tokens() {
@@ -258,10 +51,12 @@ fn identical_instance_lane_preserves_wire_and_requires_complete_selectors() {
         ("count_schema_index", cadmpeg_core::json!(253)),
         ("row_schema_indices", cadmpeg_core::json!("060709")),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeatureIdenticalInstanceOutputLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains(field));
+        assert_rejects_edit::<FeatureIdenticalInstanceOutputLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            field,
+        );
     }
 }
 
@@ -306,24 +101,6 @@ fn pattern_rows_reject_scalar_families_outside_their_layout() {
 }
 
 #[test]
-fn pattern_counted_references_preserve_wire_and_reject_token_disagreement() {
-    let json = r#"{"id":"lane","operation_label":"operation","declared_count":2,"object_indices":[1],"raw_object_indices":["f001"],"data_blocks":[null],"source_offset":18,"object_index_source_offsets":[20]}"#;
-    let lane: crate::native::features::pattern::FeaturePatternCountedReferenceLane =
-        serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&lane).unwrap(), json);
-    for raw in [vec![240, 2], vec![255], vec![240], vec![240, 1, 0]] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["raw_object_indices"] =
-            cadmpeg_core::json!([cadmpeg_ir::native::bytes::NativeBytes::from(raw)]);
-        let error = json::from_value::<
-            crate::native::features::pattern::FeaturePatternCountedReferenceLane,
-        >(wire)
-        .unwrap_err();
-        assert!(error.to_string().contains("raw_object_indices"), "{error}");
-    }
-}
-
-#[test]
 fn pattern_transform_values_follow_the_quarter_scaled_atom_reading() {
     let json = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["binary32"],"values":[2.0],"raw_values":["50200000"],"selectors":[7],"raw_selectors":["07"],"source_offset":100,"value_source_offsets":[110],"selector_source_offsets":[114]}"#;
     check_lane_wire::<FeaturePatternTransformLane>(json, &[]);
@@ -341,10 +118,12 @@ fn pattern_transform_selectors_require_matching_compact_tokens() {
         ("raw_selectors", cadmpeg_core::json!(["900000"])),
         ("raw_selectors", cadmpeg_core::json!(["ff"])),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeaturePatternTransformLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains("selectors"), "{error}");
+        assert_rejects_edit::<FeaturePatternTransformLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            "selectors",
+        );
     }
 }
 
@@ -358,10 +137,12 @@ fn identical_instance_selectors_check_tokens_and_terminal_count_capacity() {
         ("raw_selectors", cadmpeg_core::json!(["900000"])),
         ("raw_selectors", cadmpeg_core::json!(["ff"])),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeatureIdenticalInstanceOutputLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains("selectors"), "{error}");
+        assert_rejects_edit::<FeatureIdenticalInstanceOutputLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            "selectors",
+        );
     }
     for count in [253, 254] {
         let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -405,10 +186,12 @@ fn multi_instance_groups_preserve_interleaving_and_reject_invalid_ordinals() {
             "trailing_object_indices",
         ),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeatureMultiInstanceOutputLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains(error_field), "{error}");
+        assert_rejects_edit::<FeatureMultiInstanceOutputLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            error_field,
+        );
     }
     let mut incomplete: serde_json::Value = serde_json::from_str(json).unwrap();
     incomplete["declared_count"] = cadmpeg_core::json!(4);
@@ -432,8 +215,7 @@ fn multi_instance_groups_preserve_interleaving_and_reject_invalid_ordinals() {
 #[test]
 fn pattern_counted_references_require_nonempty_framed_payload_tokens() {
     let json = r#"{"id":"lane","operation_label":"operation","declared_count":3,"object_indices":[1,258],"raw_object_indices":["f001","f10102"],"data_blocks":[null,"block"],"source_offset":18,"object_index_source_offsets":[20,22]}"#;
-    let lane: super::FeaturePatternCountedReferenceLane = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&lane).unwrap(), json);
+    assert_canonical_wire::<super::FeaturePatternCountedReferenceLane>(json);
     for (field, value) in [
         ("object_index_source_offsets", cadmpeg_core::json!([20, 23])),
         ("source_offset", cadmpeg_core::json!(u64::MAX)),

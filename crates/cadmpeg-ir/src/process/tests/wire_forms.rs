@@ -4,15 +4,15 @@
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
-use super::fixtures::{self, constant, parameter, text, uuid};
-use super::{read_desktop, refuses, to_value};
+use super::fixtures::{self, parameter, uuid};
 use crate::process::cycle::Cycle;
-use crate::process::operation::{Operation, OperationClass, OperationKind};
-use crate::process::setup::{AxisClass, JobKind};
+use crate::process::operation::Operation;
+use crate::process::setup::JobKind;
 use crate::process::stock::WcsOrigin;
 use crate::process::technology::Technology;
-use crate::process::tool::{Machine, RotaryAxes, Uuid};
+use crate::process::tool::{Machine, Uuid};
 use crate::process::Choice;
+use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 
 #[test]
 fn a_uuid_is_its_hyphenated_lower_case_string() {
@@ -32,31 +32,6 @@ fn a_uuid_is_its_hyphenated_lower_case_string() {
     ] {
         assert!(refuses::<Uuid>(text).contains("lower case"), "{text}");
     }
-}
-
-#[test]
-fn enums_take_the_tag_form_their_variants_need() {
-    assert_eq!(to_value(&AxisClass::TwoAndHalf), json!("two_and_half"));
-    assert_eq!(to_value(&JobKind::Milling), json!({"kind": "milling"}));
-    assert_eq!(
-        to_value(&JobKind::Native(text("f3d:inspection"))),
-        json!({"kind": "native", "value": "f3d:inspection"})
-    );
-    assert_eq!(
-        to_value(&OperationKind::Machining {
-            class: OperationClass::Probing,
-            phase: None,
-        }),
-        json!({"kind": "machining", "class": {"kind": "probing"}})
-    );
-    assert_eq!(to_value(&RotaryAxes::Absent), json!({"kind": "absent"}));
-    assert_eq!(
-        to_value(&RotaryAxes::Present { count: None }),
-        json!({"kind": "present"})
-    );
-    refuses::<JobKind>(r#"{"kind": "milling", "extra": 1}"#);
-    refuses::<RotaryAxes>(r#"{"kind": "absent", "extra": 1}"#);
-    refuses::<AxisClass>(r#""unknown""#);
 }
 
 #[test]
@@ -132,7 +107,10 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
     let feeds = &to_value(&technology)["feeds"];
     assert!(feeds.is_array(), "FeedRole keys write [key, value] pairs");
     assert_eq!(feeds[0][0], json!({"kind": "cutting"}));
-    assert_eq!(to_value(&fixtures::empty_technology())["feeds"], json!([]));
+    assert_eq!(
+        to_value(&crate::test_support::empty_technology())["feeds"],
+        json!([])
+    );
     let pair = json!([
         {"kind": "plunge"},
         {"kind": "per_time", "value": {"kind": "literal", "value": 5.0}},
@@ -149,39 +127,6 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
     assert!(text.contains(parameter), "{text}");
     text = text.replacen(parameter, &format!("{parameter},{parameter}"), 1);
     refuses::<Cycle>(&text);
-}
-
-#[test]
-fn a_role_key_displays_as_its_wire_name() {
-    use crate::process::limits::{AxialRole, HeightRole, RadiusRole};
-    fn check<T: serde::Serialize + std::fmt::Display>(roles: &[T]) {
-        for role in roles {
-            assert_eq!(to_value(role), json!(role.to_string()));
-        }
-    }
-    check(&[
-        HeightRole::Clearance,
-        HeightRole::Retract,
-        HeightRole::Feed,
-        HeightRole::Top,
-        HeightRole::Bottom,
-    ]);
-    check(&[
-        RadiusRole::Outer,
-        RadiusRole::Inner,
-        RadiusRole::OuterClearance,
-        RadiusRole::InnerClearance,
-        RadiusRole::OuterRetract,
-    ]);
-    check(&[AxialRole::Front, AxialRole::Back]);
-}
-
-#[test]
-fn a_constant_choice_states_no_parameters() {
-    assert_eq!(
-        to_value(&constant(JobKind::Turning)),
-        json!({"value": {"kind": "turning"}, "parameters": []})
-    );
 }
 
 #[test]

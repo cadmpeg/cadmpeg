@@ -2,16 +2,18 @@
 //! Typed SW Objects document metadata.
 
 pub(crate) mod configuration_manager;
-mod configuration_properties;
+pub(crate) mod configuration_properties;
 pub(crate) mod default_properties;
 pub(crate) mod mass_properties;
 pub(crate) mod part;
+mod saved_properties;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -66,7 +68,6 @@ pub(crate) fn attributes(
         if properties.is_none() || !is_saved_property_owner(section) {
             scan_units_xml(ctx, section, &mut out, annotations)?;
         }
-        scan_length_user_units(ctx, section, &mut out, annotations)?;
     }
     if let Some(properties) = properties {
         let saved = properties.read(ctx, scan)?;
@@ -172,12 +173,8 @@ fn saved_property_projection(
     Ok(projection)
 }
 
-/// The part a saved-property carrier is when none of its properties is read.
 const PROPERTY_CARRIER_PART: &str = "property-carrier";
 
-/// Gives up the saved-property carrier `owner`, whose stored content is
-/// malformed: none of its properties is read. The source record holds the
-/// carrier's bytes, so the part keeps only their digest.
 fn give_up_carrier(
     ctx: &DecodeContext<'_>,
     owner: Section<'_>,
@@ -198,6 +195,13 @@ fn give_up_carrier(
     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
     given_up.push(ctx.give_up_part(part, cause, error)?);
     Ok(())
+}
+
+fn canonical_decimal(text: &str) -> Option<u32> {
+    if !is_decimal_digits(text) || (text.len() > 1 && text.starts_with('0')) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 pub(crate) fn is_saved_property_attribute(attribute: &SourceAttribute) -> bool {
@@ -263,64 +267,6 @@ pub(crate) fn valid_transformed_enclosure(values: &[f64; 10]) -> bool {
         && (0..3).all(|axis| values[axis + 6] <= values[axis] && values[axis] <= values[axis + 3])
 }
 
-fn scan_length_user_units(
-    ctx: &DecodeContext<'_>,
-    section: Section<'_>,
-    out: &mut Vec<SourceAttribute>,
-    annotations: &mut Annotations,
-) -> Result<(), CodecError> {
-    const TOKEN: &[u8] = b"moLengthUserUnits_c";
-    const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
-    let payload = section.payload();
-    for offset in memchr::memmem::find_iter(payload, TOKEN) {
-        let search = offset + TOKEN.len();
-        let Some(marker_end) = search.checked_add(STRING_MARKER.len()) else {
-            continue;
-        };
-        if payload.get(search..marker_end) != Some(STRING_MARKER) {
-            continue;
-        }
-        let marker = search;
-        let Some(length) = payload.get(marker + 3).copied().map(usize::from) else {
-            continue;
-        };
-        let start = marker + 4;
-        let Some(bytes) = start
-            .checked_add(length)
-            .and_then(|end| payload.get(start..end))
-        else {
-            continue;
-        };
-        if bytes.is_empty() || bytes.len() % 2 != 0 {
-            continue;
-        }
-        let scalars = || {
-            char::decode_utf16(
-                (0..bytes.len() / 2).filter_map(|index| View::u16_le_at(bytes, index * 2)),
-            )
-            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-        };
-        if scalars().all(char::is_whitespace) {
-            continue;
-        }
-        let value = ctx.utf16le_lossy_text(
-            bytes,
-            bytes.len() / 2,
-            false,
-            "retain SLDPRT linear unit name",
-        )?;
-        out.push(attribute(
-            section,
-            offset,
-            &cadmpeg_ir::identity_component!("source_linear_unit_name"),
-            TOKEN,
-            vec![AttributeValue::String(value)],
-            annotations,
-        )?);
-    }
-    Ok(())
-}
-
 fn scan_units_xml(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
@@ -360,7 +306,6 @@ fn scan_units_xml(
     Ok(())
 }
 
-/// One fixed-width float vector located by its record token.
 struct VectorScan<'a> {
     token: &'a [u8],
     name: &'a cadmpeg_ir::ids::IdentityComponent,
@@ -395,8 +340,6 @@ fn scan_vectors(
         else {
             continue;
         };
-        // A source number that is not finite, or a length that is not finite
-        // in millimetres, admits no attribute.
         let values = if all_lengths {
             millimetres(&values).map(|lengths| vec![lengths])
         } else {
@@ -451,8 +394,6 @@ fn scan_part(
     Ok(())
 }
 
-/// Source lengths in metres as a millimetre vector, or `None` when a value
-/// is not finite in millimetres.
 fn millimetres(values: &[f64]) -> Option<AttributeValue> {
     AttributeValue::vector(values.iter().map(|value| value * 1000.0))
 }

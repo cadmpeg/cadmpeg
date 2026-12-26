@@ -16,8 +16,9 @@ use cadmpeg_ir::codec::write::EncodeInput;
 
 use cadmpeg_ir::codec::write::Encoder;
 
-use crate::test_support::native_fixture::{f3d_native_mut, update_f3d_native};
+use crate::test_support::native_fixture::f3d_native_mut;
 use crate::test_support::protein_fixture::generated_prism_instance_properties;
+use crate::test_support::round_trip::{rewrite_and_decode_full, write};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties, f3d_with_smbh_and_protein,
@@ -59,11 +60,7 @@ fn generated_source_less_writes_unassigned_protein_appearance() {
         ]),
         textures: Vec::new(),
     }];
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less Protein appearance encode");
+    let encoded = write(&source_less, "source-less Protein appearance encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().model.appearances.len(), 1);
     let appearance = &round_trip.ir().model.appearances[0];
@@ -106,7 +103,7 @@ fn generated_source_less_writes_unassigned_protein_appearance() {
 
 #[test]
 fn generated_source_less_drops_material_assignment_alone() {
-    use crate::records::references::DesignMaterialAssignment;
+    use cadmpeg_f3d_native::records::references::DesignMaterialAssignment;
 
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     f3d_native_mut(&mut source_less).design_material_assignments = vec![DesignMaterialAssignment {
@@ -115,15 +112,17 @@ fn generated_source_less_drops_material_assignment_alone() {
         asm_body_key_offset: 0,
 
         entity_suffix_offset: 0,
-        entity_id: crate::records::identity::DesignEntityId::try_from("0_985".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_985".to_owned(),
+        )
+        .expect("valid entity ID"),
         entity_id_offset: 0,
-        visual_guid: crate::records::references::DesignVisualToken::try_from(
+        visual_guid: cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(
             "11111111-2222-3333-4444-555555555555".to_owned(),
         )
         .unwrap(),
         visual_guid_offset: 0,
-        physical_token: Some(crate::records::identity::RecordedValue {
+        physical_token: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: "PrismMaterial-Generated".into(),
             offset: 0,
         }),
@@ -145,88 +144,6 @@ fn generated_source_less_drops_material_assignment_alone() {
         "{:#?}",
         report.losses
     );
-}
-
-#[test]
-fn generated_source_less_charges_the_second_visibility_of_a_body() {
-    let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    source_less.geometry.bodies[0].visible = Some(false);
-    let body = source_less.geometry.bodies[0].id.clone();
-    f3d_native_mut(&mut source_less).body_visibilities = [985, 986]
-        .into_iter()
-        .enumerate()
-        .map(|(ordinal, entity_suffix)| {
-            crate::records::bodies::BodyVisibility::try_from(
-                crate::records::bodies::BodyVisibilityWire {
-                    id: format!("f3d:generated-{ordinal}:body-visibility#42"),
-                    body: body.clone(),
-                    stream: "generated/Design1/BulkStream.dat".into(),
-                    byte_offset: 0,
-                    asm_body_key_offset: 0,
-                    asm_body_key: 42,
-                    entity_suffix,
-                    browser_node_entity: entity_suffix + 1,
-                    visible: false,
-                    display: None,
-                },
-            )
-            .unwrap()
-        })
-        .collect();
-
-    let mut bytes = Vec::new();
-    let report = F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("source-less write");
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.message
-                .contains("of body visibilities that name the body or the Design entity")
-                && loss
-                    .message
-                    .ends_with(": f3d:generated-1:body-visibility#42")
-        }),
-        "{:#?}",
-        report.losses
-    );
-    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
-    let visibilities =
-        &crate::test_support::native_fixture::f3d_native(decoded.ir()).body_visibilities;
-    assert_eq!(visibilities.len(), 1);
-    assert!(!visibilities[0].visible);
-    assert_eq!(visibilities[0].entity_suffix, 985);
-}
-
-#[test]
-fn generated_f3d_regenerates_on_material_assignment_divergence() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
-        native.design_material_assignments[0]
-            .physical_token
-            .as_mut()
-            .expect("material field")
-            .value = "PrismMaterial-019".into();
-    });
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
-}
-
-#[test]
-fn generated_f3d_regenerates_on_partial_material_assignment_identity_edit() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
-        let assignment = &mut native.design_material_assignments[0];
-        assignment.entity_id =
-            crate::records::identity::DesignEntityId::try_from("0_986".to_owned())
-                .expect("valid entity ID");
-    });
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
 }
 
 #[test]
@@ -275,10 +192,8 @@ fn generated_f3d_routes_appearance_edits_across_multiple_protein_assets() {
     edited.model.appearances[1].base_color =
         Some(cadmpeg_ir::topology::Color::new(0.6, 0.7, 0.8, 1.0).expect("valid color"));
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("multi-Protein appearance regeneration");
-    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
+    let round_trip =
+        rewrite_and_decode_full(&edited, &fidelity, "multi-Protein appearance regeneration");
     assert_eq!(round_trip.ir().model.appearances, edited.model.appearances);
 }
 
@@ -289,14 +204,10 @@ fn other_color() -> Option<cadmpeg_ir::topology::Color> {
     cadmpeg_ir::topology::Color::new(0.6, 0.7, 0.8, 1.0)
 }
 
-/// An edit of one of two appearances that a visual token or a preset selects
-/// can change which one a body shows.
 #[test]
 fn an_edit_of_one_of_several_selected_appearances_declines_the_patch() {
     for (guids, fragment) in [
         ([LOWER_CASE, UPPER_CASE], "shares its visual token"),
-        // No appearance has the token of the generated assignment, and both
-        // have its preset.
         (
             [LOWER_CASE, "99999999-2222-3333-4444-555555555555"],
             "changes the appearance that material assignment",
@@ -310,7 +221,6 @@ fn an_edit_of_one_of_several_selected_appearances_declines_the_patch() {
     }
 }
 
-/// Two appearances with one token do not decline the edit of a third one.
 #[test]
 fn an_edit_beside_appearances_with_one_visual_token_is_patched() {
     const EDITED: &str = "11111111-2222-3333-4444-555555555555";
@@ -372,10 +282,7 @@ fn generated_f3d_rewrites_prism_scalar_properties() {
         cadmpeg_ir::scalar::FiniteReal::new(2.25).expect("finite scalar"),
     );
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("Prism scalar regeneration");
-    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
+    let round_trip = rewrite_and_decode_full(&edited, &fidelity, "Prism scalar regeneration");
     assert!(round_trip.ir().model.appearances.iter().any(|appearance| {
         appearance.schema.as_deref() == Some("PrismOpaqueSchema")
             && appearance

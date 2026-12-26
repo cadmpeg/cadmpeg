@@ -6,7 +6,7 @@ use super::{
     blend_surface_definition_with_index, curve_fit_tolerance_with_index,
     support_pair_edge_with_index, RailCandidate, RAIL_ORDER_STATIONS,
 };
-use crate::xt::emitted::replay_solves::{CompactInputKey, StateVersion};
+use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink, StateVersion};
 use cadmpeg_ir::geometry::{
     procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
     CurveGeometry,
@@ -168,7 +168,6 @@ impl Inputs<'_, '_> {
     }
 
     fn support(&mut self, id: &SurfaceId, depth: usize) -> Option<()> {
-        // Deep or cyclic constructions use the evaluator directly.
         if depth > 8 {
             return None;
         }

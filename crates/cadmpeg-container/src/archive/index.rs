@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An admitted namespace keeps opaque comment bytes outside dependency selection.
 
+use super::central_header_at;
+use super::locate::bytes_at;
 use crate::layout::end_record;
+use cadmpeg_core::CodecError;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
 pub(super) struct NamespaceReader<'bytes> {
@@ -42,35 +45,21 @@ impl Seek for NamespaceReader<'_> {
     }
 }
 
-/// Uses the dependency's central-name decoder before its namespace map merges keys.
 pub(super) fn declaration_name(
     bytes: &[u8],
     central: u64,
     entries_end: u64,
-) -> Result<(String, Option<&'static str>), cadmpeg_core::CodecError> {
-    use crate::layout::central_header;
-    use cadmpeg_core::decode::View;
-    use cadmpeg_core::CodecError;
-
-    let start = usize::try_from(central)
-        .map_err(|_| CodecError::malformed("ZIP central offset exceeds memory"))?;
-    let mut length = central_header::LEN;
-    for field in [
-        central_header::NAME_LENGTH,
-        central_header::EXTRA_LENGTH,
-        central_header::COMMENT_LENGTH,
-    ] {
-        length += usize::from(
-            View::u16_le_at(bytes, start + field)
-                .ok_or_else(|| CodecError::malformed("truncated ZIP central length"))?,
-        );
+) -> Result<(String, Option<&'static str>), CodecError> {
+    let (header, end) = central_header_at(bytes, central)
+        .ok_or_else(|| CodecError::malformed("truncated ZIP central record"))?;
+    if end > entries_end {
+        return Err(CodecError::malformed(
+            "ZIP central record exceeds admitted directory",
+        ));
     }
-    let end = start
-        .checked_add(length)
-        .filter(|&end| cadmpeg_core::decode::u64_from_index(end) <= entries_end)
-        .ok_or_else(|| CodecError::malformed("ZIP central record exceeds admitted directory"))?;
-    let record = bytes
-        .get(start..end)
+    let length = header.len();
+    let record = bytes_at(bytes, central)
+        .get(..length)
         .ok_or_else(|| CodecError::malformed("truncated ZIP central record"))?;
     let mut footer = [0; end_record::LEN];
     footer[..4].copy_from_slice(b"PK\x05\x06");
@@ -90,20 +79,8 @@ pub(super) fn declaration_name(
     match read_name(reader.clone()) {
         Ok(name) => Ok((name, None)),
         Err(zip::result::ZipError::InvalidArchive(_) | zip::result::ZipError::Io(_)) => {
-            let name_end = central_header::LEN
-                + usize::from(
-                    View::u16_le_at(record, central_header::NAME_LENGTH).ok_or_else(|| {
-                        CodecError::malformed("truncated ZIP central name length")
-                    })?,
-                );
-            let extra_end = name_end
-                + usize::from(
-                    View::u16_le_at(record, central_header::EXTRA_LENGTH).ok_or_else(|| {
-                        CodecError::malformed("truncated ZIP central extra length")
-                    })?,
-                );
             let reader = DeclarationReader {
-                optional_extra: Some(name_end..extra_end),
+                optional_extra: Some(header.extra()),
                 ..reader
             };
             let name = read_name(reader).map_err(|error| {

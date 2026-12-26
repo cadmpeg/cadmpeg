@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The extended prologue of an `UnStitch` scope (f3d.md §3.1).
 
+use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{unstitch_group_tail as tail, unstitch_prologue_extended as head};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::unstitch::DesignUnstitchOperation;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;
+use cadmpeg_f3d_native::records::identity::Located;
 
-const MARKED_REFERENCE_LEN: usize = 11;
 const COUNT_LEN: usize = 4;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The extended prologue of an `UnStitch` scope whose every stored field
-/// matches the layout and whose face group heads the ordered-reference table,
-/// else `None`.
 pub(super) fn decode(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -34,7 +32,7 @@ pub(super) fn decode(
     {
         return None;
     }
-    let chain_selection = flag(bytes, at(head::SELECTION_FLAG)?)?;
+    let chain_selection = located_flag(bytes, at(head::SELECTION_FLAG)?)?;
     let mut cursor = at(head::IDENTITY_COUNT)?;
     let separated_bodies = references(bytes, &mut cursor)?;
     let consumed_bodies = references(bytes, &mut cursor)?;
@@ -64,7 +62,6 @@ pub(super) fn decode(
     })
 }
 
-/// The counted run of marked references at `cursor`, which moves past it.
 fn references(bytes: &[u8], cursor: &mut usize) -> Option<Vec<Located<u32>>> {
     let mut at = cursor.checked_add(COUNT_LEN)?;
     let count = bounded_len(
@@ -87,19 +84,3 @@ fn reference(bytes: &[u8], at: usize) -> Option<Located<u32>> {
         offset: u64_from_index(at.checked_add(1)?),
     })
 }
-
-/// The byte at `at` read as `0` or `1`.
-fn flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
-    let value = match *bytes.get(at)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    Some(Located {
-        value,
-        offset: u64_from_index(at),
-    })
-}
-
-#[cfg(test)]
-mod tests;

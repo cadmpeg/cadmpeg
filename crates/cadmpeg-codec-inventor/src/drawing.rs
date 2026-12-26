@@ -20,7 +20,7 @@ use crate::container::InventorContainer;
 use crate::loss::InventorLossCode;
 use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
-use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind, SegmentMetaState};
+use crate::rse::{SegmentKind, SegmentMetaState};
 
 pub(crate) use records::Record;
 pub(crate) use validate::validate_native;
@@ -98,14 +98,10 @@ pub(crate) struct Inventory<'a> {
     pub(crate) references: Vec<MetadataReference>,
     pub(crate) reference_tables: Vec<references::Tables>,
     pub(crate) issues: Vec<StructuralIssueRecord>,
-    /// The parts the inventory gave up, for the decode to commit.
     pub(crate) given_up: Vec<GivenUpPart>,
     sections: Vec<PartOutcome<'a>>,
-    /// The give-ups and dependent notes of the refused records.
     refusals: Vec<LossNote>,
-    /// The id that names each refused record, by segment token and ordinal.
     refused: BTreeMap<(String, u32), String>,
-    /// Given-up table parts by segment token and metadata section.
     failed_sections: BTreeMap<(String, u8), String>,
     segment_count: usize,
     record_count: usize,
@@ -144,10 +140,6 @@ impl Inventory<'_> {
         Ok(())
     }
 
-    /// Refuses `record`, whose payload starts at `offset` of its expanded
-    /// bulk stream, for its references. A record that fails only for a link
-    /// to a given-up record is dropped with that record; any other record
-    /// gives up its payload as a part that drops the record.
     fn refuse_references(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -375,11 +367,7 @@ pub(crate) fn inventory<'a>(
         if frames.is_none() {
             continue;
         }
-        let (Some(registry), SegmentBulkState::Framed(bulk)) = (segment.registry, &segment.bulk)
-        else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let (Some(version), Some(table)) = (segment.version_major(), segment.record_table()) else {
             continue;
         };
         inventory.record_count += table.records.len();
@@ -387,15 +375,9 @@ pub(crate) fn inventory<'a>(
             if !records::recognizes(family, frame.type_id) {
                 continue;
             }
-            match ctx.run_part(|| {
-                Record::read(
-                    ctx,
-                    segment.pair.token.key(),
-                    family,
-                    registry.version_major,
-                    frame,
-                )
-            })? {
+            match ctx
+                .run_part(|| Record::read(ctx, segment.pair.token.key(), family, version, frame))?
+            {
                 Ok(record) => {
                     ctx.charge_entities(1, "retain Inventor drawing record")?;
                     offsets.insert(
@@ -485,6 +467,3 @@ pub(crate) fn inventory<'a>(
     }
     Ok(inventory)
 }
-
-#[cfg(test)]
-mod tests;

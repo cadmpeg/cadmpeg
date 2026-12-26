@@ -28,9 +28,6 @@ pub(super) mod selections;
 mod surfacing;
 mod swept;
 
-/// What an operation reads beside its own record: the sketches the design
-/// states, with their owners and resolved frames, and the names its picks
-/// take.
 pub(super) struct Stated<'a> {
     pub(super) frames: BTreeMap<&'a SketchId, Option<&'a FrameValue>>,
     pub(super) owners: &'a Owners<'a>,
@@ -60,7 +57,6 @@ impl<'a> Stated<'a> {
         }
     }
 
-    /// The resolved frame of the section the operation of `holder` names.
     fn profile_frame(&self, holder: &FeatureId) -> Option<&FrameValue> {
         self.frames
             .get(self.owners.profile(holder)?)
@@ -69,8 +65,6 @@ impl<'a> Stated<'a> {
     }
 }
 
-/// An operation, and whether its record holds no value for an operand of its
-/// kind.
 pub(super) struct Projected {
     pub(super) operation: FeatureOperation,
     pub(super) partial: bool,
@@ -102,8 +96,6 @@ fn unresolved(family: OperationFamily, native_options: NativeOptions) -> Project
     })
 }
 
-/// The operation of `record`. The options of a sketch feature are its
-/// sketch's.
 pub(super) fn operation(
     record: &FeatureRecord,
     stated: &Stated<'_>,

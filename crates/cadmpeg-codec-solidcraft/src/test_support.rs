@@ -1,24 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Code-built `SolidCraft` designs for the unit, integration, and golden tests.
 
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_core::json;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
 
 pub(crate) fn encoder() -> crate::SolidcraftEncoder {
     crate::SolidcraftEncoder::with_step_exporter(crate::writer::import::test_step_exporter)
 }
 
-/// The STEP text of the import fixtures.
 pub(crate) const STEP_TEXT: &[u8] =
     b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
-/// The blob member name of `bytes` with `extension`.
+pub(crate) fn without_assumed_joints(mut losses: Vec<LossNote>) -> Vec<LossNote> {
+    losses.retain(|loss| loss.code.local_code() != "writer.sketch-joint-assumed");
+    losses
+}
+
 pub(crate) fn blob_name(bytes: &[u8], extension: &str) -> String {
     format!("blobs/{}.{extension}", cadmpeg_ir::hash::sha256_hex(bytes))
 }
 
-/// A design document of `format` with one parameter and a box feature.
 pub(crate) fn box_document(format: &str) -> Value {
     json!({
         "format": format,
@@ -40,7 +51,6 @@ pub(crate) fn box_document(format: &str) -> Value {
     })
 }
 
-/// A design document with one STEP import whose blob is `step_blob`.
 pub(crate) fn import_document(step_blob: &str) -> Value {
     json!({
         "format": "solidcraft/57",
@@ -59,7 +69,59 @@ pub(crate) fn import_document(step_blob: &str) -> Value {
     })
 }
 
-/// A version 1 container with `document` and the extra members.
+pub(crate) fn design_ir(document: &Value) -> CadIr {
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = crate::SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(document).unwrap()),
+            &options,
+        )
+        .unwrap();
+    EditableDecodeResult::from(decoded).ir().clone()
+}
+
+pub(crate) fn solidcraft_cli() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
+        let path = PathBuf::from(explicit);
+        assert!(
+            path.is_file(),
+            "SOLIDCRAFT_CLI not found: {}",
+            path.display()
+        );
+        return Some(path);
+    }
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"))
+        .filter(|path| path.is_file())
+}
+
+#[track_caller]
+pub(crate) fn run_eval(cli: &Path, name: &str, design: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
+    let report =
+        std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
+    std::fs::write(&path, design).unwrap();
+    let output = Command::new(cli)
+        .args([
+            "eval",
+            &path.to_string_lossy(),
+            "--json-out",
+            &report.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{name} eval failed {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (std::fs::read(&report).unwrap(), output.stderr)
+}
+
 pub(crate) fn container(document: &Value, extra: &[(&str, &[u8])]) -> Vec<u8> {
     let document = serde_json::to_vec(document).unwrap();
     let mut entries: Vec<RawEntry> = extra
@@ -74,26 +136,24 @@ pub(crate) fn container(document: &Value, extra: &[(&str, &[u8])]) -> Vec<u8> {
     archive(&entries)
 }
 
-/// A container whose import blob is present and matches its name.
 pub(crate) fn import_container() -> Vec<u8> {
     let name = blob_name(STEP_TEXT, "step");
     container(&import_document(&name), &[(&name, STEP_TEXT)])
 }
 
-/// The cached v57 design fixture: a block with a hole and a round, saved
-/// with its model cache.
 pub(crate) const CACHED_DESIGN: &[u8] =
     include_bytes!("../tests/golden/fixtures/design-container-v57-cached.sc");
 
-/// The expanded members of a container, in name order.
+pub(crate) fn with_context<T>(body: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    body(&ctx)
+}
+
 pub(crate) fn members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        bytes,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .unwrap();
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
     let package = crate::package::Package::open(&ctx, root).unwrap();
     package
         .roles()
@@ -105,7 +165,6 @@ pub(crate) fn members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// The cached design with the members `replace` substituted.
 pub(crate) fn cached_design_with(replace: &[(&str, &[u8])]) -> Vec<u8> {
     let members = members(CACHED_DESIGN);
     let entries: Vec<RawEntry> = members
@@ -121,8 +180,6 @@ pub(crate) fn cached_design_with(replace: &[(&str, &[u8])]) -> Vec<u8> {
     archive(&entries)
 }
 
-/// The cached design with `edit` applied to its document, the cache
-/// manifest keyed to the edited document.
 pub(crate) fn cached_design_editing(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
     let members = members(CACHED_DESIGN);
     let member = |name: &str| {
@@ -144,4 +201,16 @@ pub(crate) fn cached_design_editing(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         ("document.json", &document),
         ("cache/model.json", &manifest),
     ])
+}
+
+pub(crate) fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
+    let mut document = document.clone();
+    let parameter = document["params"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|parameter| parameter["name"] == name)
+        .unwrap();
+    parameter["expr"] = json!(expr);
+    document
 }

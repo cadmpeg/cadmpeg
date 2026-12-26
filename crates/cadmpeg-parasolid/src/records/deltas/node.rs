@@ -18,14 +18,11 @@ pub struct DeltasNode<'r> {
 
 impl<'r> DeltasNode<'r> {
     #[cfg(test)]
-    /// Every element of the named field, decoded by its schema type.
     #[must_use]
     pub(crate) fn values(&self, name: &str) -> Option<Vec<FieldValue>> {
         self.values_at(self.position(name)?)
     }
 
-    /// The target of every transmitted pointer element, in field order; the
-    /// null index is `1`.
     #[must_use]
     pub(crate) fn pointer_targets(&self) -> Option<Vec<u32>> {
         let mut out = Vec::new();
@@ -44,8 +41,6 @@ impl<'r> DeltasNode<'r> {
     }
 
     #[cfg(test)]
-    /// The points of a variable Hvec field: the first three reals of each
-    /// row.
     #[must_use]
     pub(crate) fn hvec_points(&self, name: &str) -> Option<Vec<[f64; 3]>> {
         self.variable(name, DataType::Hvec)?;
@@ -61,7 +56,6 @@ impl<'r> DeltasNode<'r> {
     }
 
     #[cfg(test)]
-    /// A view over the named field when it is a variable field of `data_type`.
     fn variable(&self, name: &str, data_type: DataType) -> Option<View<'r>> {
         let index = self.position(name)?;
         let field = self.instance.definition().plan().fields.get(index)?;
@@ -71,7 +65,6 @@ impl<'r> DeltasNode<'r> {
     }
 
     #[cfg(test)]
-    /// The target and status byte of a scalar pointer field.
     #[must_use]
     pub(crate) fn pointer_status(&self, name: &str) -> Option<(u32, bool)> {
         match self.scalar(name, DataType::Pointer)? {
@@ -81,14 +74,12 @@ impl<'r> DeltasNode<'r> {
     }
 
     #[cfg(test)]
-    /// The target of a scalar pointer field.
     #[must_use]
     pub(crate) fn pointer(&self, name: &str) -> Option<u32> {
         self.pointer_status(name).map(|(target, _)| target)
     }
 
     #[cfg(test)]
-    /// The value of a scalar byte field.
     #[must_use]
     pub(crate) fn byte(&self, name: &str) -> Option<u8> {
         match self.scalar(name, DataType::Byte)? {
@@ -98,7 +89,6 @@ impl<'r> DeltasNode<'r> {
     }
 
     #[cfg(test)]
-    /// The value of a scalar vector field.
     #[must_use]
     pub(crate) fn vector(&self, name: &str) -> Option<[f64; 3]> {
         let mut view = self.scalar_view(name, DataType::Vector)?;
@@ -120,7 +110,6 @@ impl<'r> DeltasNode<'r> {
     }
 
     #[cfg(test)]
-    /// The single element of a scalar field of `data_type`.
     fn scalar(&self, name: &str, data_type: DataType) -> Option<FieldValue> {
         let mut view = self.scalar_view(name, data_type)?;
         let value = FieldValue::read(data_type, &mut view)?;
@@ -150,21 +139,15 @@ impl<'r> DeltasNode<'r> {
         }
     }
 
-    /// The node's effective field list.
     pub(crate) fn plan(&self) -> &'r SchemaPlan {
         self.instance.definition().plan()
     }
 
-    /// The declaration of the node's type, after its type tag, from the
-    /// type's first use in the stream.
     pub(crate) fn declaration(&self) -> Option<&'r [u8]> {
         let range = self.instance.definition().declaration();
         self.source.get(range.start.checked_add(2)?..range.end)
     }
 
-    /// The node as a partition encodes it: its variable count, identity, and
-    /// fields, with no status byte after a pointer element and the
-    /// `(x, y, z)` row of each Hvec value.
     pub(crate) fn primary_encoding(&self) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         if let Some(count) = self.instance.variable_length() {
@@ -214,7 +197,6 @@ impl<'r> DeltasNode<'r> {
         Some(out)
     }
 
-    /// Node type.
     #[must_use]
     pub(crate) fn kind(&self) -> u16 {
         self.instance.definition().plan().kind
@@ -226,7 +208,6 @@ impl<'r> DeltasNode<'r> {
         u32::from(self.instance.xmt())
     }
 
-    /// Byte range of the instance, from its type tag.
     #[must_use]
     pub(crate) fn range(&self) -> Range<usize> {
         self.range.clone()

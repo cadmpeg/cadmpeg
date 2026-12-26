@@ -11,32 +11,28 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::construction::{
-    AnyConstruction, ConstructionInput, CurveValue, FrameValue, InputReference, PostStep, Relation,
-    ScalarDimension, Subject,
+    AnyConstruction, ConstructionInput, ConstructionView, CurveValue, FrameValue, InputReference,
+    Kind, PostStep, Relation, ScalarDimension, Subject,
 };
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
-use crate::design::ops::sketch::{
-    EntityDefinition, EntityForm, PlanarCurve, SketchSpace, SpatialCurve,
-};
+use crate::design::ops::sketch::{PlanarCurve, SpatialCurve};
 use crate::design::selection::{
     DatumPart, OrderedSelection, PickContext, PickTarget, Picked, Picks, PrincipalEntity,
 };
 use crate::math::{Point3, Vector3};
 use crate::report::check::Finding;
-use crate::units::{Tolerances, UnitVector3};
+use crate::units::Tolerances;
 
 use super::frames::values_frame;
 use super::index::DesignIndex;
-use super::names::derived_kinds;
 use super::records::MemberKey;
-use super::walk::{ConstructionView, Kind};
+use super::sketch_shape::EntityShape;
 use super::{Held, Holder};
 
-/// Checks every construction of the design.
 pub(super) fn check<'a>(index: &DesignIndex<'a>, held: &[Held<'a>], findings: &mut Vec<Finding>) {
     let tolerances = &index.records.ir.tolerances;
     let current = OnceCell::new();
@@ -112,7 +108,10 @@ pub(super) fn check<'a>(index: &DesignIndex<'a>, held: &[Held<'a>], findings: &m
     for (at, placement) in placements {
         if placement.inputs.is_empty()
             && placement.after.iter().all(literal_step)
-            && placement.resolved.as_ref().is_some_and(is_identity)
+            && placement
+                .resolved
+                .as_ref()
+                .is_some_and(FrameValue::is_identity)
         {
             super::error(findings, at, crate::rule!("design.placement-no-inputs-no-bound-step", "a placement with no inputs and no bound step resolves to the identity; it is absent"),
             );
@@ -363,7 +362,6 @@ const fn subject_admitted(kind: Kind, subject: Subject) -> bool {
     }
 }
 
-/// The values each relation takes (part 10 "Values by relation").
 fn value_admitted(
     kind: Kind,
     subject: Subject,
@@ -412,8 +410,6 @@ fn value_admitted(
     }
 }
 
-/// Whether an input of `relation` on `subject` may state `reversed`: a
-/// `Coincident` one only where the subject is a line.
 fn reversible(construction: ConstructionView<'_>, subject: Subject, relation: &Relation) -> bool {
     match relation {
         Relation::Parallel
@@ -442,8 +438,6 @@ fn reversible(construction: ConstructionView<'_>, subject: Subject, relation: &R
     }
 }
 
-/// Whether a `ParameterRatio` value's input is `AtParameter` and its
-/// reference picks one edge or curve. An unread reference states no picks.
 fn parameter_ratio_admitted(
     index: &DesignIndex<'_>,
     relation: &Relation,
@@ -505,15 +499,9 @@ fn check_ratio_spelling(
     }
 }
 
-/// What the document states a picked curve to be, where a ratio along it
-/// reads that.
 enum StatedCurve {
-    /// A line with no ends: a datum axis, a principal axis, or an
-    /// `InfiniteLine` sketch entity.
     Endless,
-    /// A sketch entity stated as a bounded line, a circle, or a circular arc.
     Conic,
-    /// Any other pick, or one whose curve is not stated.
     Other,
 }
 
@@ -541,7 +529,7 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
             match index
                 .sketch_entities
                 .get(entity.as_str())
-                .and_then(|entity| solved_curve(&entity.definition))
+                .and_then(|entity| entity.definition.solved_curve())
             {
                 Some(PlanarCurve::InfiniteLine { .. }) => StatedCurve::Endless,
                 Some(
@@ -554,7 +542,7 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
             match index
                 .spatial_sketch_entities
                 .get(entity.as_str())
-                .and_then(|entity| solved_curve(&entity.definition))
+                .and_then(|entity| entity.definition.solved_curve())
             {
                 Some(SpatialCurve::Bounded(bounded)) => match &bounded.carrier {
                     crate::geometry::InlineCurve::Circle(_) => StatedCurve::Conic,
@@ -570,16 +558,6 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
     }
 }
 
-/// A sketch entity's curve: a free entity's own, a defined one's solved
-/// cache.
-fn solved_curve<S: SketchSpace>(definition: &EntityDefinition<S>) -> Option<&S::Curve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
-
-/// The number of picks each relation's reference holds.
 const fn pick_count_admitted(relation: &Relation, count: usize) -> bool {
     match relation {
         Relation::Midway => matches!(count, 1 | 2),
@@ -591,13 +569,9 @@ const fn pick_count_admitted(relation: &Relation, count: usize) -> bool {
     }
 }
 
-/// What a datum pick's feature is known to be.
 pub(super) enum DatumFeature<'a> {
-    /// A typed datum.
     Datum(&'a DatumElement),
-    /// A typed operation other than a datum.
     Other,
-    /// An unresolved or native operation, or no such feature.
     Unstated,
 }
 
@@ -611,8 +585,6 @@ pub(super) fn datum_element<'a>(index: &DesignIndex<'a>, feature: &str) -> Datum
     }
 }
 
-/// Whether a pick may pick a coordinate frame: a frame datum, a principal or
-/// sketch frame, or a pick whose target is not stated.
 fn picks_frame(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Datum { feature, part } => match part {
@@ -631,7 +603,6 @@ fn picks_frame(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     }
 }
 
-/// Whether a pick is known to pick a whole frame.
 fn picks_whole_frame(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Datum {
@@ -653,26 +624,19 @@ fn picks_whole_frame(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     }
 }
 
-/// Whether a pick may pick one edge or curve: an axis datum is a line with
-/// no parameter range, and a sketch point entity is no curve. A sketch
-/// entity that does not exist is the existence check's finding.
 fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
-            kinds.len() == 1
-                && kinds
-                    .first()
-                    .is_some_and(|kind| matches!(kind, NameKind::Edge | NameKind::Curve))
+            matches!(name.kind(), Some(NameKind::Edge | NameKind::Curve))
         }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_is_curve(&entity.definition, planar_point)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_curve()),
         PickTarget::SpatialSketchEntity(entity) => index
             .spatial_sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| entity_is_curve(&entity.definition, spatial_point)),
+            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_curve()),
         PickTarget::Native { .. } => true,
         PickTarget::Datum {
             feature,
@@ -685,38 +649,6 @@ fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     }
 }
 
-/// Whether a sketch entity may be a curve. A `Frame` is a point entity, and
-/// a `Text` or `BlockInstance` is no curve; a `Native` form, or another form
-/// with no solved curve, states no kind.
-fn entity_is_curve<S: SketchSpace>(
-    definition: &EntityDefinition<S>,
-    is_point: fn(&S::Curve) -> bool,
-) -> bool {
-    match definition {
-        EntityDefinition::Free(curve) => !is_point(curve),
-        EntityDefinition::Defined { form, solved } => match form.as_ref() {
-            EntityForm::Frame | EntityForm::Text(_) | EntityForm::BlockInstance(_) => false,
-            EntityForm::Native(_) => true,
-            EntityForm::Interpolated(_)
-            | EntityForm::Conic { .. }
-            | EntityForm::Derived(_)
-            | EntityForm::Instanced { .. } => solved.as_ref().is_none_or(|curve| !is_point(curve)),
-        },
-    }
-}
-
-fn planar_point(curve: &PlanarCurve) -> bool {
-    matches!(
-        curve,
-        PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_))
-    )
-}
-
-fn spatial_point(curve: &SpatialCurve) -> bool {
-    matches!(curve, SpatialCurve::Point(_))
-}
-
-/// Whether a pick is known to pick a plane.
 fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     let planar = |entity: &PrincipalEntity| {
         matches!(
@@ -744,8 +676,6 @@ fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     }
 }
 
-/// Whether a plane or frame whose whole is `Coincident` with one planar
-/// reference begins its steps with a translation along Z.
 fn leading_offset(index: &DesignIndex<'_>, construction: ConstructionView<'_>) -> bool {
     let planar_whole = construction.inputs().iter().any(|input| {
         let whole_coincident = input
@@ -788,19 +718,6 @@ const fn literal_step(step: &PostStep) -> bool {
     }
 }
 
-fn is_identity(frame: &FrameValue) -> bool {
-    let origin = frame.origin.get();
-    origin.x == 0.0
-        && origin.y == 0.0
-        && origin.z == 0.0
-        && frame.x_axis == UnitVector3::X_AXIS
-        && frame.y_axis == UnitVector3::Y_AXIS
-        && frame.z_axis == UnitVector3::Z_AXIS
-}
-
-/// A datum with a link has a construction with one `Coincident` input or
-/// none; its link has no source, and a document only where the construction
-/// has no input.
 fn check_datum_link(datum: &Datum, at: &str, findings: &mut Vec<Finding>) {
     let Some(link) = &datum.link else {
         return;
@@ -920,7 +837,6 @@ fn check_principal_datums(index: &DesignIndex<'_>, held: &[Held<'_>], findings: 
     }
 }
 
-/// The principal entity and container a datum restates.
 fn principal_restatement(datum: &Datum) -> Option<(PrincipalEntity, Option<&str>)> {
     let (inputs, after) = match &datum.element {
         DatumElement::Axis(axis) => (&axis.inputs, &axis.after),
@@ -963,9 +879,6 @@ fn principal_restatement(datum: &Datum) -> Option<(PrincipalEntity, Option<&str>
     }
 }
 
-/// The resolved values of a construction are the values of its kind:
-/// a plane's x axis perpendicular to its normal, a frame orthonormal and
-/// right-handed, an arc's ends on its circle.
 fn check_values(
     construction: ConstructionView<'_>,
     tolerances: &Tolerances,
@@ -1032,8 +945,6 @@ fn arc_ok(curve: &CurveValue, tolerances: &Tolerances) -> bool {
     on_circle(start.get()) && on_circle(end.get())
 }
 
-/// The selections the inputs of a construction pick, through every
-/// construction nested in them.
 pub(super) fn input_selections(inputs: &[ConstructionInput]) -> Vec<&OrderedSelection> {
     let mut pending = vec![inputs];
     let mut found = Vec::new();

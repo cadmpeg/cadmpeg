@@ -137,18 +137,7 @@ pub(in crate::export) fn emit_spindle_bound_with<E: StepEmit>(
             Emitter::push_real(out, high);
             out.push_str(")),.T.,.PARAMETER.");
         });
-        let representation = e.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
-            out.push_str("'',(");
-            push_ref(out, trace);
-            out.push_str("),");
-            push_ref(out, context);
-        });
-        pcurves.push(e.emit_entity("PCURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, surface);
-            out.push(',');
-            push_ref(out, representation);
-        }));
+        pcurves.push(e.pcurve(surface, trace, context));
     }
     let trimmed = e.emit_entity("TRIMMED_CURVE", |out| {
         out.push_str("'',");
@@ -166,15 +155,7 @@ pub(in crate::export) fn emit_spindle_bound_with<E: StepEmit>(
         push_refs(out, &pcurves);
         out.push_str(",.CURVE_3D.");
     });
-    let edge = e.emit_entity("EDGE_CURVE", |out| {
-        out.push_str("'',");
-        push_ref(out, start);
-        out.push(',');
-        push_ref(out, end);
-        out.push(',');
-        push_ref(out, seam);
-        out.push_str(",.T.");
-    });
+    let edge = e.edge_curve(start, end, seam);
     let order = if spindle.forward {
         [(1, true), (0, false)]
     } else {
@@ -191,16 +172,8 @@ pub(in crate::export) fn emit_spindle_bound_with<E: StepEmit>(
             push_ref(out, pcurve_ref);
         })
     });
-    let lp = e.emit_entity("EDGE_LOOP", |out| {
-        out.push_str("'',");
-        push_refs(out, &uses);
-    });
-    Some(vec![e.emit_entity("FACE_OUTER_BOUND", |out| {
-        out.push_str("'',");
-        push_ref(out, lp);
-        out.push(',');
-        out.push_str(flag);
-    })])
+    let lp = e.edge_loop(&uses);
+    Some(vec![e.face_bound("FACE_OUTER_BOUND", lp, flag)])
 }
 
 impl Spindle {
