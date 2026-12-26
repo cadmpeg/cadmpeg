@@ -49,6 +49,7 @@ use super::names::Names;
 
 pub(super) mod between;
 pub(super) mod booleans;
+pub(super) mod name_order;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
 use crate::loss::SldprtLossCode;

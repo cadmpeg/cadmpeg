@@ -54,12 +54,15 @@ mod walk;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
+
 use crate::report::check::Ruled;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::design::configuration::Overrides;
 use crate::design::feature::{Feature, FeatureDefinition};
+use crate::design::refs::Position;
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::index::ModelIndex;
@@ -174,6 +177,35 @@ pub(super) fn check_design<'a>(
     materials::check(&index, matchers, findings);
     references::report(dangling, findings);
     Ok(index)
+}
+
+/// The features that each state of a design depends on (§5.3), by the order
+/// that the rule on the features a name mentions reads (§5.7, Order).
+pub struct StateDependencies<'a>(DesignIndex<'a>);
+
+impl<'a> StateDependencies<'a> {
+    /// Indexes the design of `ir`. A decoder calls it when the containers and
+    /// the operations are final, before it states a name table.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the session where the walk of the design passes
+    /// one of its limits.
+    pub fn new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
+        let mut index =
+            DesignIndex::with_records(std::sync::Arc::new(records::DesignRecords::new(ir)));
+        let _depth = ctx.enter_nested("IR design dependency order")?;
+        let (held, _) = collect(ctx, ir, &index)?;
+        index.add_dependencies(&held);
+        Ok(Self(index))
+    }
+
+    /// The features that the state at `at` depends on. `None` where the design
+    /// does not state them, and the rule then checks no name of the state.
+    #[must_use]
+    pub fn features(&self, at: &'a Position) -> Option<std::rc::Rc<HashSet<&'a str>>> {
+        self.0.state_features(index::StateAt::Position(at))
+    }
 }
 
 type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);

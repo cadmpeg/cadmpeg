@@ -750,6 +750,7 @@ pub(crate) fn project(
         suppression.project(&mut configurations, members);
     }
     losses.extend(suppression.notes());
+    let mut modifiers_noted = None;
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
         let members = sheet_metal::folded_members(&timeline);
@@ -837,12 +838,14 @@ pub(crate) fn project(
                 )?,
                 _ => states::between::Between::default(),
             };
-            losses.extend(states::modifiers_unstated(
+            let noted = states::modifiers_unstated(
                 &names,
                 body_modifiers,
                 (&ir.geometry, &bodies, &table),
                 &states.evaluations,
-            ));
+            );
+            losses.extend(noted.clone());
+            modifiers_noted = Some(noted);
             for resolved in between.resolved.drain(..) {
                 let feature = timeline
                     .features
@@ -1101,6 +1104,7 @@ pub(crate) fn project(
         + states.records
         + between.evaluations.len()
         + between.records;
+    let tips = states.evaluations.len();
     let mut design = Design::default();
     let root = root(definition.clone(), length, bodies);
     design.scopes.push(DesignScope {
@@ -1201,6 +1205,24 @@ pub(crate) fn project(
             .collect::<Vec<_>>(),
     ));
     losses.extend(sketch_notes.finish(&gone));
+    let stated_names = states::name_order::entry_count(&design);
+    let withheld = states::name_order::settle(ctx, &mut design)?;
+    let added = added - stated_names + states::name_order::entry_count(&design);
+    if !withheld.is_empty() {
+        losses.extend(withheld);
+        if let Some(noted) = modifiers_noted {
+            let restated = states::modifiers_unstated(
+                &names,
+                body_modifiers,
+                (&ir.geometry, &root.bodies, design.names.entries()),
+                &design.evaluations[..tips],
+            );
+            if restated != noted {
+                losses.retain(|loss| Some(loss) != noted.as_ref());
+                losses.extend(restated);
+            }
+        }
+    }
     let mut annotations = AnnotationBuilder::resume(between.annotations);
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;

@@ -3,7 +3,12 @@
 
 use std::collections::HashMap;
 
-use super::part_with_history;
+use cadmpeg_ir::design::refs::EntityRef;
+
+use super::{
+    assert_no_design_findings, decode, identified_triangle, native_name, part_with_history,
+    sldprt_with_body, with_history,
+};
 use crate::brep::attrib::NativeIdentity;
 
 #[test]
@@ -30,4 +35,27 @@ fn a_feature_made_a_face_alone_where_every_list_of_the_face_names_it() {
     let made = |makers: HashMap<_, _>| makers.into_keys().cloned().collect::<Vec<_>>();
     assert_eq!(names.makers(&faces).len(), 2);
     assert_eq!(made(names.lone_makers(&faces)), [faces[0].id.clone()]);
+}
+
+#[test]
+fn a_decoded_face_keeps_only_its_native_name_where_the_flat_pattern_is_its_producer() {
+    const KEYWORDS: &[u8] = br#"<Keywords><Feature Name="Row" Type="Sheet-Metal" id="6"/><Extrusion Name="Wall" Type="BossExtrude" id="7"/><Feature Name="Flat" Type="FlatPattern" id="9"/></Keywords>"#;
+    const CLASSES: &[(&str, &str, u32)] = &[
+        ("moSheetMetal_c", "Row", 6),
+        ("moExtrusion_c", "Wall", 7),
+        ("moFlatPattern_c", "Flat", 9),
+    ];
+    for (producer, stated) in [(6, true), (7, true), (9, false)] {
+        let list = [48, producer, 0x6523_4178, 0, 2, 0];
+        let ir = decode(&with_history(
+            sldprt_with_body(&identified_triangle(&list, 41)),
+            KEYWORDS,
+            CLASSES,
+        ));
+        let face = EntityRef::Face(ir.geometry.faces[0].id.clone());
+        let entry = &ir.design.names.entries()[&face];
+        assert_eq!(entry.name.is_some(), stated, "{producer}");
+        assert_eq!(entry.native, Some(native_name(&list.map(i64::from))));
+        assert_no_design_findings(&ir);
+    }
 }
