@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
-use super::super::{curve_point, Patch, GAP_MM};
+use super::super::{curve_point, midpoint_of_ends, Patch, GAP_MM};
 use super::{agreed_point, keep_agreeing_point, ANCHOR_AGREEMENT_MM};
 
 // resource-cap: MAX_ENDPOINT_GAP_MM = N

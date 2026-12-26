@@ -42,11 +42,11 @@ impl ChartMap {
         azimuth_sense: f64,
         angular_scale: PositiveReal,
         slant_origin: f64,
-        radial_angle: Angle,
+        radial_angle: f64,
     ) -> Self {
         Self {
             origin: [0.0, slant_origin],
-            factor: [azimuth_sense, radial_angle.get().sin()],
+            factor: [azimuth_sense, radial_angle.sin()],
             divisor: [angular_scale.get(), 1.0],
         }
     }

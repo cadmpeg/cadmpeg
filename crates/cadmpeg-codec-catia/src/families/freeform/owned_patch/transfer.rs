@@ -34,8 +34,8 @@ use crate::nurbs::LaneRefusals;
 
 use super::curve_gauge::CurveGauge;
 use super::{
-    curve_point, edge_alignment, interval_parameter, trimmed_face, Patch, SheetSurfaceFit, Use,
-    GAP_MM,
+    curve_point, edge_alignment, interval_parameter, midpoint_of_ends, trimmed_face, Patch,
+    SheetSurfaceFit, Use, GAP_MM,
 };
 
 const EDGE_SAMPLES: u32 = 40;

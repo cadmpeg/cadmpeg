@@ -404,7 +404,7 @@ pub(super) fn neutral_pcurve_point(
             azimuth_sense(frame, Vector3::from(components(direction_y))),
             *angular_scale,
             slant_shift.get() + slant_range.lower(),
-            *radial_angle,
+            radial_angle.get(),
         ),
         B5Surface::Torus {
             major_scale,

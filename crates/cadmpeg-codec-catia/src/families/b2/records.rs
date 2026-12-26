@@ -2030,7 +2030,7 @@ impl B2Cone {
             azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get())),
             self.angular_scale,
             self.slant_range.lower(),
-            self.radial_angle,
+            self.radial_angle.get(),
         )
     }
 

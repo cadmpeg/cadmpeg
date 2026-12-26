@@ -48,7 +48,7 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
             > 1.0,
         "the unrecharted stored chart must not be mistaken for the target chart"
     );
-    let derivative = chart.derivative([1.0, 0.0]);
+    let derivative = chart.derivative([1.0, 0.0]).expect("a linear chart");
     assert!(
         (derivative[0].hypot(derivative[1]) - 1.0).abs() < 1.0e-12,
         "an isometry preserves derivative magnitude"
