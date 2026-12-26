@@ -1181,6 +1181,31 @@ fn a_coedge_pcurve_without_a_procedure_lifts_beside_an_unresolved_surface() {
 }
 
 #[test]
+fn an_offset_past_the_axis_of_its_cylinder_has_no_foot() {
+    for sweep in swept_cylinders() {
+        let feet = [-4.0, 4.0].map(|distance| {
+            let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)];
+            let mut ir = edge_between([cylinder(Z, X, 1.0), cylinder(Z, X, 1.0)], &ends, false);
+            let sweep = sweep(&mut ir);
+            construct(&mut ir, 0, sweep);
+            let distance = FiniteReal::new(distance).expect("distance");
+            let base = ir.geometry.surfaces[0].id.clone();
+            let offset = OffsetSurfaceConstruction::neutral(base, distance);
+            construct(&mut ir, 1, ProceduralSurfaceDefinition::Offset(offset));
+            let index = ModelIndex::new_model_only(&ir);
+            let support = Support::new(&index, &ir.geometry.surfaces[1]).expect("support");
+            crate::test_support::with_service_context(|ctx| {
+                support.foot(ctx, ends[1], None).expect("work")
+            })
+        });
+        let [foot] = feet.into_iter().flatten().collect::<Vec<_>>()[..] else {
+            panic!("only the offset away from the axis is a surface");
+        };
+        assert!((foot.point.x.hypot(foot.point.y) - 7.0).abs() < 1.0e-6);
+    }
+}
+
+#[test]
 fn a_cycle_of_offset_supports_has_no_foot() {
     let surface =
         |ordinal: usize| SurfaceId::mint(format!("catia:test:surface#{ordinal}")).expect("surface");

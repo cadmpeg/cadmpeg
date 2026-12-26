@@ -1586,6 +1586,17 @@ mod tests {
             "wrapped s = {}, expected {sample_s}",
             wrapped[1]
         );
+
+        for share in [-0.49, -0.26, 0.26, 0.49] {
+            let s = 0.5 + share * period_s;
+            let around = canal.point(&sample_frame, s);
+            let [t, found] = canal
+                .invert(&eval, &canal_chart, around, None, 1.0e-6)
+                .unwrap()
+                .expect("a point on either side of the half turn inverts");
+            assert!((t - sample_t).abs() < 1.0e-6, "{t}");
+            assert!((found - s).abs() < 1.0e-6, "{found}, expected {s}");
+        }
     }
 
     #[test]
