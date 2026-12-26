@@ -37,6 +37,46 @@ pub(crate) fn append_body_owners(
     containers
 }
 
+pub(crate) fn selection_type(selections: &[u64]) -> TypeRegistration<'_> {
+    (
+        "9716F783-676D-42E0-93F9-EBF273E7C035",
+        "6144EA59-3ACA-4172-9F14-A6531E94D69B",
+        1,
+        "Fusion",
+        selections,
+    )
+}
+
+/// The fields of a whole-body selection of `nodes`, up to its owner reference.
+pub(crate) fn selection_fields(
+    bulk: &mut Vec<u8>,
+    record: u32,
+    nodes: std::ops::Range<u32>,
+    local: impl Fn(&mut Vec<u8>, u64, &str),
+) {
+    bulk.extend_from_slice(&[0; 10]);
+    bulk.extend_from_slice(&0_u32.to_le_bytes());
+    local(
+        bulk,
+        u64::from(record) + 3,
+        "7ACC0000-0000-4000-8000-000000000003",
+    );
+    bulk.extend_from_slice(&1_u32.to_le_bytes());
+    super::lp_utf16(bulk, "11111111-2222-3333-4444-555555555555");
+    super::lp_utf16(bulk, "66666666-7777-8888-9999-AAAAAAAAAAAA");
+    for word in [2, 0, 0, nodes.end - nodes.start] {
+        bulk.extend_from_slice(&word.to_le_bytes());
+    }
+    for node in nodes {
+        local(
+            bulk,
+            u64::from(node),
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+        );
+    }
+    bulk.extend_from_slice(&9_u32.to_le_bytes());
+}
+
 type TypeRegistration<'a> = (&'a str, &'a str, u32, &'a str, &'a [u64]);
 
 pub(crate) fn container_type(containers: &[u64]) -> TypeRegistration<'_> {
@@ -371,33 +411,11 @@ pub(crate) fn history_only_pairs_with_consumer(
             &scope_registration,
         ));
         let class = class_tag(types.len());
-        types.push((
-            "9716F783-676D-42E0-93F9-EBF273E7C035",
-            "6144EA59-3ACA-4172-9F14-A6531E94D69B",
-            1,
-            "Fusion",
-            &selection_registration,
-        ));
+        types.push(selection_type(&selection_registration));
         records.push((u64::from(SELECTION), u64_from_index(bulk.len())));
         indexed_header(&mut bulk, class, SELECTION);
-        bulk.extend_from_slice(&[0; 10]);
-        bulk.extend_from_slice(&0_u32.to_le_bytes());
-        local(
-            &mut bulk,
-            u64::from(SELECTION) + 3,
-            "7ACC0000-0000-4000-8000-000000000003",
-        );
-        bulk.extend_from_slice(&1_u32.to_le_bytes());
-        super::lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");
-        super::lp_utf16(&mut bulk, "66666666-7777-8888-9999-AAAAAAAAAAAA");
         let named = u32::try_from(consumer.others.len()).unwrap() + 1;
-        for word in [2_u32, 0, 0, named] {
-            bulk.extend_from_slice(&word.to_le_bytes());
-        }
-        for record in NODE..NODE + named {
-            local(&mut bulk, u64::from(record), node_guid);
-        }
-        bulk.extend_from_slice(&9_u32.to_le_bytes());
+        selection_fields(&mut bulk, SELECTION, NODE..NODE + named, local);
         if let Some(owner) = consumer.selection_owner {
             local(&mut bulk, u64::from(owner), consumer.scope_type_guid);
         }

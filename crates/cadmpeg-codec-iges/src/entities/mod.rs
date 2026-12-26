@@ -762,6 +762,7 @@ mod curve_uses;
 pub(crate) mod drawing;
 mod free_edge;
 pub(crate) mod geometry;
+pub(crate) mod implementor_properties;
 pub(crate) mod nurbs_controls;
 mod offsets;
 pub(crate) mod ownership;

@@ -38,10 +38,10 @@ use crate::decode::analytic::carriers::{
     polygon_strictly_contains_polygon, valid_parameter_polygon,
 };
 use crate::decode::analytic::edges::{
-    full_periodic_conic_edge_parameter_range, full_periodic_nurbs_edge_parameter_range,
-    line_edge_parameter_range, orient_line_edge_carrier, orient_nonperiodic_conic_edge_carrier,
-    orient_nonperiodic_nurbs_edge_carrier, orient_periodic_conic_edge_carrier,
-    periodic_conic_edge_parameter_range, stated_edge_range,
+    direct_line_edge_carrier, full_periodic_conic_edge_parameter_range,
+    full_periodic_nurbs_edge_parameter_range, line_edge_parameter_range, orient_line_edge_carrier,
+    orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
+    orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range, stated_edge_range,
 };
 use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
 use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
@@ -4859,6 +4859,9 @@ pub(in super::super) fn transfer_native_brep(
                         widen_gap(&mut vertex_gaps, vertex, gap);
                     }
                 }
+            }
+            if range.is_none() {
+                direct_line_edge_carrier(&mut geometry, points);
             }
             if range.is_some_and(|range| {
                 (range[1] - range[0]).abs() < std::f64::consts::TAU - EPS_FULL_TURN_AGREE
