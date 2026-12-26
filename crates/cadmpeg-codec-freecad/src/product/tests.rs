@@ -178,7 +178,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
     assert!(occurrence.copy_on_change_source().is_some());
     assert!(occurrence.copy_on_change_group().is_some());
     assert_eq!(occurrence.copy_on_change_touched(), Some(true));
-    assert_eq!(result.ir().model.product_definitions.len(), 6);
+    assert_eq!(result.ir().model.product_definitions.len(), 7);
     let component = result
         .ir()
         .model

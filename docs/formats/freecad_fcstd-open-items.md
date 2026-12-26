@@ -432,3 +432,32 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`. A filled object that a step takes as its profile is a sketch of its stored curves, which do not follow these values, and emits `fcstd/design.draft-outline-as-curves`.
+
+## AP-5233A. Nested link array and subelement content
+
+**Question.** Which local content frame and numbered topology order apply when
+an `App::Link` targets an array link or a link with subelement selectors?
+
+**Known.** A link array can store `ElementList` objects or `PlacementList` and
+`ScaleList` values. `ShowElement` selects the carrier. `VisibilityList` stores
+per-element visibility. A local `LinkedObject` can hold numbered subelement
+selectors. No committed document establishes the composition of these carriers
+through a link to an array, or through a link to a subelement link.
+
+**Need.** Save nested link arrays with
+`corpus/freecad_fcstd/fixtures/author_link_array_fixture.py`. Compare three
+separately placed elements with the middle element hidden, both values of
+`ShowElement`, both values of the outer `LinkTransform`, nonunit array and
+element scales, and a third link. Compare a link to `Face1` and a link to
+`Solid2` of a compound of two solids. Repeat after an element placement edit,
+a count change, a hidden-element change, and a cache-free reopen.
+
+**Note.** The decoder assumes that array and element scales compose in link
+order, that an outer `LinkTransform` controls the array root frame and scale
+while element frames remain content, and that numbered faces and solids use
+depth-first source topology order with symbolic location identity. It emits
+`feature.link-content-assumed`. It restricts supported selectors before topology
+transfer. An absent or unsupported selector emits
+`feature.link-subelement-unresolved` and selects no whole-object substitute.
+An empty stored shape does not terminate a content chain. Cycles are detected
+before content resolution and select no guessed content in either object order.

@@ -66,6 +66,8 @@ pub(crate) enum FreecadLossCode {
     FeaturePrimitivePlacementUnresolved,
     FeatureLinkPlacementUnresolved,
     FeatureLinkContentUnresolved,
+    FeatureLinkContentAssumed,
+    FeatureLinkSubelementUnresolved,
     FeatureJointUnresolved,
     FeatureJointDistanceUnresolved,
     FeatureJointDistanceFormAssumed,
@@ -169,6 +171,8 @@ impl FreecadLossCode {
             Self::FeaturePrimitivePlacementUnresolved => "feature.primitive-placement-unresolved",
             Self::FeatureLinkPlacementUnresolved => "feature.link-placement-unresolved",
             Self::FeatureLinkContentUnresolved => "feature.link-content-unresolved",
+            Self::FeatureLinkContentAssumed => "feature.link-content-assumed",
+            Self::FeatureLinkSubelementUnresolved => "feature.link-subelement-unresolved",
             Self::FeatureJointUnresolved => "feature.joint-unresolved",
             Self::FeatureJointDistanceUnresolved => "feature.joint-distance-unresolved",
             Self::FeatureJointDistanceFormAssumed => "feature.joint-distance-form-assumed",
@@ -320,6 +324,8 @@ impl FreecadLossCode {
             | Self::ParameterExpressionDisagrees
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureLinkContentUnresolved
+            | Self::FeatureLinkContentAssumed
+            | Self::FeatureLinkSubelementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed
@@ -404,9 +410,9 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
-            Self::DrawingAnnotationPositionFrameAssumed | Self::AppearanceTipFaceColorsAssumed => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::DrawingAnnotationPositionFrameAssumed
+            | Self::AppearanceTipFaceColorsAssumed
+            | Self::FeatureLinkContentAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -418,6 +424,7 @@ impl FreecadLossCode {
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureLinkContentUnresolved
+            | Self::FeatureLinkSubelementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed

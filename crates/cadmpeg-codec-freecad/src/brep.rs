@@ -5,6 +5,7 @@ pub(crate) mod copies;
 mod geometry_records;
 pub(crate) mod location_identity;
 mod record_source;
+pub(crate) mod selection;
 mod topology_records;
 pub(crate) mod triangulation;
 

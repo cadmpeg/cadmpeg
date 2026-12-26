@@ -246,75 +246,191 @@ fn a_middle_scale_composes_between_its_rotation_and_the_next_placement() {
     assert_valid_document(result.ir());
 }
 
-#[test]
-fn a_link_to_an_array_keeps_the_empty_definition_and_reports_the_unresolved_copies() {
-    for expanded in [false, true] {
-        let mut array = linked("Shape", [10.0, 0.0, 0.0], true);
-        array.extend([
-            flag("ShowElement", expanded),
-            r#"<Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property>"#.to_owned(),
-        ]);
-        let mut entries = payloads();
-        let mut objects = vec![
-            ("Shape", "Part::Feature", source()),
-            (
-                "Outer",
-                "App::Link",
-                linked("Array", [0.0, 20.0, 0.0], true),
-            ),
-        ];
-        if expanded {
-            array.push(link_list_property("ElementList", &["First", "Second"]));
-            for (name, x) in [("First", 1.0), ("Second", 3.0)] {
-                objects.push((
-                    name,
-                    "App::LinkElement",
-                    linked("Shape", [x, 0.0, 0.0], true),
-                ));
-            }
-        } else {
-            array.push(r#"<Property name="PlacementList" type="App::PropertyPlacementList"><PlacementList file="copies"/></Property>"#.to_owned());
-            let mut placements = 2_u32.to_le_bytes().to_vec();
-            for x in [1.0_f64, 3.0] {
-                placements.extend(
-                    [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
-                        .into_iter()
-                        .flat_map(f64::to_le_bytes),
-                );
-            }
-            entries.push(("copies".to_owned(), placements));
+struct ArrayCase {
+    array: Vec<String>,
+    objects: Vec<(&'static str, &'static str, Vec<String>)>,
+    entries: Vec<(String, Vec<u8>)>,
+}
+
+fn array_case(expanded: bool, count: usize) -> ArrayCase {
+    let mut array = linked("Shape", [10.0, 0.0, 0.0], true);
+    array.extend([flag("ShowElement", expanded), element_count(count as u32),
+        r#"<Property name="Scale" type="App::PropertyFloat"><Float value="2"/></Property>"#.to_owned(),
+        format!(r#"<Property name="VisibilityList" type="App::PropertyBoolList"><BoolList value="{}"/></Property>"#, &"1011"[..count].chars().rev().collect::<String>()),
+    ]);
+    let mut entries = payloads();
+    let mut elements = Vec::new();
+    let offsets = [1.0_f64, 3.0, 7.0, 9.0];
+    if expanded {
+        let names = ["First", "Second", "Third", "Fourth"];
+        array.push(link_list_property("ElementList", &names[..count]));
+        for (index, &name) in names[..count].iter().enumerate() {
+            let mut properties = linked(
+                "Shape",
+                [offsets[index], 2.0 * (index + 1) as f64, 0.0],
+                true,
+            );
+            properties.push(format!(r#"<Property name="Scale" type="App::PropertyFloat"><Float value="{}"/></Property>"#, index + 1));
+            elements.push((name, "App::LinkElement", properties));
         }
-        objects.push(("Array", "App::Link", array));
-        let result = decode_result(&objects, &entries);
-        assert_use(&result, "Outer", "Array", translation([15.0, 20.0, 0.0]));
-        let copies = result
-            .ir()
-            .model
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                occurrence
-                    .native_ref
-                    .as_ref()
-                    .is_some_and(|id| id.as_str() == "fcstd:native:object#Array")
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(copies.len(), 2);
-        for (copy, x) in copies.iter().zip([16.0, 18.0]) {
-            assert_eq!(copy.prototype, definition(&result, "Shape").id);
-            assert!(
-                (copy.transform.expect("copy placement").affine_rows()[0][3] - x).abs()
-                    < EPS_TRANSFORM
+    } else {
+        array.extend([
+            r#"<Property name="PlacementList" type="App::PropertyPlacementList"><PlacementList file="copies"/></Property>"#.to_owned(),
+            r#"<Property name="ScaleList" type="App::PropertyVectorList"><VectorList file="scales"/></Property>"#.to_owned(),
+        ]);
+        let mut placements = (count as u32).to_le_bytes().to_vec();
+        let mut scales = (count as u32).to_le_bytes().to_vec();
+        for (index, &x) in offsets[..count].iter().enumerate() {
+            placements.extend(
+                [x, 2.0 * (index + 1) as f64, 0.0, 0.0, 0.0, 0.0, 1.0]
+                    .into_iter()
+                    .flat_map(f64::to_le_bytes),
+            );
+            scales.extend(
+                [(index + 1) as f64; 3]
+                    .into_iter()
+                    .flat_map(f64::to_le_bytes),
             );
         }
-        let unresolved = definition(&result, "Array");
-        assert!(unresolved.bodies.is_empty());
-        assert!(unresolved.occurrences.is_empty());
-        assert!(has_loss(
-            &result,
-            FreecadLossCode::FeatureLinkContentUnresolved
-        ));
-        assert_valid_document(result.ir());
+        entries.extend([
+            ("copies".to_owned(), placements),
+            ("scales".to_owned(), scales),
+        ]);
+    }
+    ArrayCase {
+        array,
+        objects: elements,
+        entries,
+    }
+}
+
+#[test]
+fn nested_link_arrays_keep_shown_elements_placements_scales_and_transform_policy() {
+    for expanded in [false, true] {
+        for follows in [false, true] {
+            for count in [1, 3, 4] {
+                for reverse in [false, true] {
+                    let ArrayCase {
+                        array,
+                        mut objects,
+                        entries,
+                    } = array_case(expanded, count);
+                    objects.extend([
+                        ("Shape", "Part::Feature", source()),
+                        ("Array", "App::Link", array),
+                        (
+                            "Middle",
+                            "App::Link",
+                            linked("Array", [0.0, 20.0, 0.0], follows),
+                        ),
+                        (
+                            "Outer",
+                            "App::Link",
+                            linked("Middle", [0.0, 0.0, 30.0], true),
+                        ),
+                    ]);
+                    if reverse {
+                        objects.reverse();
+                    }
+                    let result = decode_result(&objects, &entries);
+                    let array = definition(&result, "Array");
+                    assert_eq!(array.occurrences.len(), count);
+                    assert!(array.bodies.is_empty());
+                    for name in ["Middle", "Outer"] {
+                        assert_eq!(occurrence(&result, name).prototype, array.id);
+                    }
+                    for (index, id) in array.occurrences.iter().enumerate() {
+                        let child = result
+                            .ir()
+                            .model
+                            .occurrences
+                            .iter()
+                            .find(|row| &row.id == id)
+                            .expect("element occurrence");
+                        assert_eq!(child.prototype, definition(&result, "Shape").id);
+                        assert_eq!(child.visible, (index == 1).then_some(false));
+                        let offset = [1.0, 3.0, 7.0, 9.0][index];
+                        for name in ["Middle", "Outer"] {
+                            let world = occurrence(&result, name)
+                                .transform
+                                .expect("outer placement")
+                                .compose(child.transform.expect("element placement"))
+                                .expect("finite transform")
+                                .affine_rows();
+                            let scale = if follows { 2.0 } else { 1.0 };
+                            let x = if follows { 10.0 } else { 0.0 }
+                                + scale * (offset + 5.0 * (index + 1) as f64);
+                            assert!((world[0][3] - x).abs() < EPS_TRANSFORM);
+                            assert!(
+                                (world[1][3] - (20.0 + scale * 2.0 * (index + 1) as f64)).abs()
+                                    < EPS_TRANSFORM
+                            );
+                            assert!(
+                                (world[2][3] - if name == "Outer" { 30.0 } else { 0.0 }).abs()
+                                    < EPS_TRANSFORM
+                            );
+                            assert!(
+                                (world[0][0] - scale * (index + 1) as f64).abs() < EPS_TRANSFORM
+                            );
+                        }
+                    }
+                    assert!(!has_loss(
+                        &result,
+                        FreecadLossCode::FeatureLinkContentUnresolved
+                    ));
+                    assert!(has_loss(
+                        &result,
+                        FreecadLossCode::FeatureLinkContentAssumed
+                    ));
+                    assert_valid_document(result.ir());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cycle_through_an_array_selects_no_content_in_either_object_order() {
+    for expanded in [false, true] {
+        for follows in [false, true] {
+            let ArrayCase {
+                mut array,
+                mut objects,
+                entries,
+            } = array_case(expanded, 3);
+            array[0] = linked("Outer", [0.0; 3], true).remove(0);
+            objects.extend([
+                ("Array", "App::Link", array),
+                (
+                    "Outer",
+                    "App::Link",
+                    linked("Array", [0.0, 20.0, 0.0], follows),
+                ),
+                (
+                    "Entry",
+                    "App::Link",
+                    linked("Outer", [0.0, 0.0, 30.0], true),
+                ),
+            ]);
+            for _ in 0..2 {
+                let result = decode_result(&objects, &entries);
+                for name in ["Outer", "Entry"] {
+                    let row = occurrence(&result, name);
+                    assert!(row.prototype.as_str().ends_with(":unresolved"));
+                    let content = result
+                        .ir()
+                        .model
+                        .product_definitions
+                        .iter()
+                        .find(|definition| definition.id == row.prototype)
+                        .expect("unresolved definition");
+                    assert!(content.bodies.is_empty());
+                    assert!(content.occurrences.is_empty());
+                }
+                assert_valid_document(result.ir());
+                objects.reverse();
+            }
+        }
     }
 }
 
@@ -661,5 +777,308 @@ fn a_content_cycle_through_a_subelement_link_does_not_depend_on_object_order() {
         ));
         assert_valid_document(result.ir());
         objects.reverse();
+    }
+}
+
+fn two_solid_payload() -> String {
+    let (header, shapes) = crate::test_support::brep_text::CYLINDER
+        .split_once("TShapes 17\n")
+        .expect("shape table");
+    let mut lines = shapes.lines().collect::<Vec<_>>();
+    lines.pop();
+    let mut payload = format!("{header}TShapes 18\n");
+    for line in lines {
+        let (geometry, uses) = line.split_once("1001000").expect("shape flags");
+        payload.push_str(geometry);
+        payload.push_str("1001000");
+        for token in uses.split_whitespace() {
+            payload.push(' ');
+            if token
+                .as_bytes()
+                .first()
+                .is_some_and(|byte| b"+-ie".contains(byte))
+            {
+                let number = &token[1..];
+                let index: usize = number.parse().expect("shape reference");
+                payload.push_str(&format!("{}{}", &token[..1], index + 1));
+            } else {
+                payload.push_str(token);
+            }
+        }
+        payload.push('\n');
+    }
+    payload.push_str("Co 1001000 +2 0 +2 1 *\n+1 1 *");
+    payload
+}
+
+fn selected(target: &str, selector: &str, follows: bool) -> Vec<String> {
+    let mut link = linked(target, [10.0, 0.0, 0.0], follows);
+    link[0] = format!(
+        r#"<Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="{target}" count="1"><Sub value="{selector}"/></XLink></Property>"#
+    );
+    link
+}
+
+#[test]
+fn links_to_selected_faces_and_solids_keep_only_the_selection_through_three_links() {
+    use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+    for (selector, face_count) in [("Face1", 1), ("Solid2", 3)] {
+        for follows in [false, true] {
+            let mut objects = vec![
+                (
+                    "Shape",
+                    "Part::Feature",
+                    vec![
+                        shape("Shape"),
+                        Frame::new([99.0; 3], false).property("Placement"),
+                    ],
+                ),
+                ("Inner", "App::Link", selected("Shape", selector, follows)),
+                (
+                    "Middle",
+                    "App::Link",
+                    linked("Inner", [0.0, 20.0, 0.0], true),
+                ),
+                (
+                    "Outer",
+                    "App::Link",
+                    linked("Middle", [0.0, 0.0, 30.0], true),
+                ),
+                (
+                    "Override",
+                    "App::Link",
+                    linked("Inner", [0.0, 0.0, 7.0], false),
+                ),
+            ];
+            for _ in 0..2 {
+                let result = decode_result(&objects, &[("Shape.Shape.brp", two_solid_payload())]);
+                let content = definition(&result, "Inner");
+                assert_eq!(content.bodies.len(), 1);
+                assert_ne!(content.bodies, definition(&result, "Shape").bodies);
+                let reach = BodyIndex::new(&result.ir().geometry)
+                    .reach(UsedRecord::Body(&content.bodies[0]));
+                assert_eq!(
+                    result
+                        .ir()
+                        .geometry
+                        .faces
+                        .iter()
+                        .filter(|face| reach.contains(face.id.as_str()))
+                        .count(),
+                    face_count
+                );
+                assert_eq!(
+                    result
+                        .ir()
+                        .geometry
+                        .regions
+                        .iter()
+                        .filter(|region| reach.contains(region.id.as_str()))
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    result
+                        .ir()
+                        .geometry
+                        .faces
+                        .iter()
+                        .filter(|face| face.id.as_str().contains("selection"))
+                        .count(),
+                    face_count
+                );
+                for (name, position) in [
+                    (
+                        "Inner",
+                        if follows {
+                            [20.0, 20.0, 30.0]
+                        } else {
+                            [10.0, 0.0, 0.0]
+                        },
+                    ),
+                    (
+                        "Middle",
+                        if follows {
+                            [20.0, 40.0, 30.0]
+                        } else {
+                            [10.0, 20.0, 0.0]
+                        },
+                    ),
+                    (
+                        "Outer",
+                        if follows {
+                            [20.0, 40.0, 60.0]
+                        } else {
+                            [10.0, 20.0, 30.0]
+                        },
+                    ),
+                    ("Override", [0.0, 0.0, 7.0]),
+                ] {
+                    assert_use(&result, name, "Inner", translation(position));
+                }
+                let points = result
+                    .ir()
+                    .geometry
+                    .points
+                    .iter()
+                    .filter(|point| reach.contains(point.id.as_str()))
+                    .collect::<Vec<_>>();
+                assert!(!points.is_empty());
+                for point in points {
+                    let position = point.position().get();
+                    if selector == "Face1" {
+                        assert!((position.x - 1.0).abs() < EPS_TRANSFORM);
+                        assert!(position.y.abs() < EPS_TRANSFORM);
+                        assert!(position.z.abs() < EPS_TRANSFORM);
+                    } else {
+                        assert!((9.0..=11.0).contains(&position.x));
+                        assert!((position.y - 20.0).abs() < EPS_TRANSFORM);
+                        assert!((30.0..=32.0).contains(&position.z));
+                    }
+                }
+                assert!(has_loss(
+                    &result,
+                    FreecadLossCode::FeatureLinkContentAssumed
+                ));
+                assert!(!has_loss(
+                    &result,
+                    FreecadLossCode::FeatureLinkContentUnresolved
+                ));
+                assert!(!has_loss(
+                    &result,
+                    FreecadLossCode::FeatureLinkSubelementUnresolved
+                ));
+                assert_valid_document(result.ir());
+                objects.reverse();
+            }
+        }
+    }
+}
+
+#[test]
+fn unresolved_link_selections_never_substitute_the_whole_shape() {
+    for selector in ["Face99", "Solid3", "Face0", "Child.Face1", "Edge1"] {
+        let result = decode_result(
+            &[
+                ("Shape", "Part::Feature", source()),
+                ("Inner", "App::Link", selected("Shape", selector, true)),
+                (
+                    "Outer",
+                    "App::Link",
+                    linked("Inner", [0.0, 20.0, 0.0], true),
+                ),
+            ],
+            &payloads(),
+        );
+        for name in ["Inner", "Outer"] {
+            assert!(occurrence(&result, name)
+                .prototype
+                .as_str()
+                .ends_with(":unresolved"));
+        }
+        assert!(has_loss(
+            &result,
+            FreecadLossCode::FeatureLinkSubelementUnresolved
+        ));
+        assert_valid_document(result.ir());
+    }
+}
+
+#[test]
+fn an_outer_rotation_and_nonuniform_scale_apply_to_array_element_frames() {
+    let ArrayCase {
+        array,
+        mut objects,
+        entries,
+    } = array_case(false, 3);
+    let mut outer = linked("Array", [0.0, 20.0, 0.0], true);
+    outer[1] = Frame::new([0.0, 20.0, 0.0], true).property("LinkPlacement");
+    outer.push(r#"<Property name="ScaleVector" type="App::PropertyVector"><PropertyVector valueX="-2" valueY="3" valueZ="4"/></Property>"#.to_owned());
+    objects.extend([
+        ("Shape", "Part::Feature", source()),
+        ("Array", "App::Link", array),
+        ("Outer", "App::Link", outer),
+    ]);
+    let result = decode_result(&objects, &entries);
+    let child = &definition(&result, "Array").occurrences[0];
+    let child = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|row| &row.id == child)
+        .expect("first element");
+    let rows = occurrence(&result, "Outer")
+        .transform
+        .expect("outer placement")
+        .compose(child.transform.expect("element placement"))
+        .expect("finite placement")
+        .affine_rows();
+    let expected = [
+        [0.0, -6.0, 0.0, -12.0],
+        [-4.0, 0.0, 0.0, -24.0],
+        [0.0, 0.0, 8.0, 0.0],
+    ];
+    for (actual, expected) in rows.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((actual - expected).abs() < EPS_TRANSFORM);
+    }
+    assert_valid_document(result.ir());
+}
+
+#[test]
+fn empty_shapes_do_not_hide_array_or_selected_link_content() {
+    for expanded in [false, true] {
+        let ArrayCase {
+            mut array,
+            mut objects,
+            mut entries,
+        } = array_case(expanded, 3);
+        array.push(shape("Array"));
+        entries.push(("Array.Shape.brp".to_owned(), Vec::new()));
+        let mut inner = selected("Compound", "Solid2", true);
+        inner.push(shape("Inner"));
+        entries.extend([
+            ("Inner.Shape.brp".to_owned(), Vec::new()),
+            (
+                "Compound.Shape.brp".to_owned(),
+                two_solid_payload().into_bytes(),
+            ),
+        ]);
+        objects.extend([
+            ("Shape", "Part::Feature", source()),
+            ("Array", "App::Link", array),
+            (
+                "Outer",
+                "App::Link",
+                linked("Array", [0.0, 20.0, 0.0], true),
+            ),
+            ("Compound", "Part::Feature", vec![shape("Compound")]),
+            ("Inner", "App::Link", inner),
+            (
+                "SelectedOuter",
+                "App::Link",
+                linked("Inner", [0.0, 20.0, 0.0], true),
+            ),
+        ]);
+        let result = decode_result(&objects, &entries);
+        assert_eq!(definition(&result, "Array").occurrences.len(), 3);
+        assert_eq!(definition(&result, "Inner").bodies.len(), 1);
+        assert_eq!(
+            occurrence(&result, "Outer").prototype,
+            definition(&result, "Array").id
+        );
+        assert_eq!(
+            occurrence(&result, "SelectedOuter").prototype,
+            definition(&result, "Inner").id
+        );
+        assert!(!has_loss(
+            &result,
+            FreecadLossCode::FeatureLinkContentUnresolved
+        ));
+        assert!(!has_loss(
+            &result,
+            FreecadLossCode::FeatureLinkSubelementUnresolved
+        ));
+        assert_valid_document(result.ir());
     }
 }

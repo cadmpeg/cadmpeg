@@ -120,6 +120,27 @@ pub(crate) fn transfer(
     source_object: &str,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, losses, true)
+}
+
+pub(crate) fn transfer_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: &ShapePayloadRecord,
+    source_object: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, losses, false)
+}
+
+fn transfer_shape(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: &ShapePayloadRecord,
+    source_object: &str,
+    losses: &mut Vec<LossNote>,
+    include_unowned_triangulations: bool,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
     let mut occurrences = Vec::new();
     let mut positions = ArenaPositions::default();
     let Some(tables) = Tables::from_payload(payload) else {
@@ -144,7 +165,9 @@ pub(crate) fn transfer(
     for root in builder.body_roots()? {
         builder.append_body(ctx, ir, root)?;
     }
-    builder.emit_unowned_triangulations(ir)?;
+    if include_unowned_triangulations {
+        builder.emit_unowned_triangulations(ir)?;
+    }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
     starts.keep_first(ir, payload, losses);
