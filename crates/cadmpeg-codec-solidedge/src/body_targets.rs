@@ -8,8 +8,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::DesignBody;
-use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
-use crate::features::{feature_id, Kind, Listed};
+use crate::feature_list::{feature_id, Kind, Listed};
+use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::loss::SolidEdgeLossCode;
 
 pub(crate) mod unrecorded;
@@ -130,7 +130,7 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMLoftedProtrusionFunction" => BodyEffect::MayMergeOrRemove,
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
-            | crate::features::SHEET_CUTOUT_FUNCTION
+            | crate::feature_list::SHEET_CUTOUT_FUNCTION
             | "JMHoleFunction"
             | "JMThinwallAssocFunctionNew"
             | "JMRoundFunction"
@@ -155,22 +155,22 @@ mod tests {
         ]
         .into_iter()
         .enumerate()
-        .map(|(i, name)| crate::features::Listed {
+        .map(|(i, name)| crate::feature_list::Listed {
             object: u32::try_from(i).unwrap(),
-            kind: crate::features::Kind::Function(Some(name.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(name.to_owned())),
             suppressed: Some(false),
         })
         .collect::<Vec<_>>();
         assert_eq!(super::proofs(&listed), [false, true, true, true]);
         let mut later = listed.clone();
         later[3].kind =
-            crate::features::Kind::Function(Some("JMBodyStateToggleAssocFunction".to_owned()));
+            crate::feature_list::Kind::Function(Some("JMBodyStateToggleAssocFunction".to_owned()));
         assert_eq!(super::proofs(&later), [false, true, false, false]);
         later[3].suppressed = Some(true);
         assert_eq!(super::proofs(&later), [false, true, true, true]);
         let mut cuts = listed.clone();
         cuts[1].kind = cuts[2].kind.clone();
-        cuts[3].kind = crate::features::Kind::Group;
+        cuts[3].kind = crate::feature_list::Kind::Group;
         assert_eq!(super::proofs(&cuts), [false, true, true, true]);
         let mut joins = listed.clone();
         joins[2].kind = joins[1].kind.clone();
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn construction_surfaces_and_curves_add_no_design_body() {
-        let entry = |object, kind| crate::features::Listed {
+        let entry = |object, kind| crate::feature_list::Listed {
             object,
             kind,
             suppressed: Some(false),
@@ -195,13 +195,13 @@ mod tests {
         let construction = |object, name: &str| {
             entry(
                 object,
-                crate::features::Kind::Construction(Some(name.to_owned())),
+                crate::feature_list::Kind::Construction(Some(name.to_owned())),
             )
         };
         let function = |object, name: &str| {
             entry(
                 object,
-                crate::features::Kind::Function(Some(name.to_owned())),
+                crate::feature_list::Kind::Function(Some(name.to_owned())),
             )
         };
         let listed = [

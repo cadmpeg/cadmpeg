@@ -59,7 +59,15 @@ impl From<SubtypeTableIndex> for i64 {
 }
 
 /// An inline T-spline program and its non-empty companion values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "InlineTSplineSubtransform"))]
 #[serde(

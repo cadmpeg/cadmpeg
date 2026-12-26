@@ -14,7 +14,7 @@ use crate::design::selection::OccurrencePath;
 use crate::ids::{BodyId, OccurrenceId};
 
 /// A named content of a definition. Its name is unique in the definition.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Representation {
@@ -44,7 +44,7 @@ pub enum RepresentationContent {
 }
 
 /// The records of a definition that a representation shows.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ListedContent {
@@ -76,7 +76,7 @@ pub enum RepresentationRef {
 }
 
 /// A rule over the instances inside a definition.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MemberRule {

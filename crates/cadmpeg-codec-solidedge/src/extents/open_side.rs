@@ -10,12 +10,13 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::ScalarSlot::Double;
 use super::{
-    is, multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
+    multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
     TypeTable,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::sketches::current_members::curve_ends;
 use crate::sketches::member_chain::{joints, orient_open_chain, ChainAnchor};
+use crate::slots::is;
 
 const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";

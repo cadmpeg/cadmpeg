@@ -763,7 +763,7 @@ impl ScalarDimension {
 }
 
 /// An operand as the record of a native relation stores it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, cadmpeg_derive::New)]
 pub struct StoredOperand<'a> {
     /// The source's kind of the operand.
     pub kind: &'a NonBlankString,
