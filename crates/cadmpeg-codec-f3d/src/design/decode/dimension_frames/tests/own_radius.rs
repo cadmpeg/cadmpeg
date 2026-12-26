@@ -28,7 +28,12 @@ const MEMBER_OFFSET: u16 = 256;
 /// millimetres.
 type Frame = (u32, u32, f64);
 
-fn radial_frame(bytes: &mut Vec<u8>, record_index: u32, (owner, circle, radius): Frame) {
+fn radial_frame(
+    bytes: &mut Vec<u8>,
+    record_index: u32,
+    (owner, circle, radius): Frame,
+    genesis: Option<u64>,
+) {
     crate::test_support::indexed_header(bytes, *b"256", record_index);
     bytes.extend_from_slice(&[0; 8]);
     bytes.push(1);
@@ -38,7 +43,10 @@ fn radial_frame(bytes: &mut Vec<u8>, record_index: u32, (owner, circle, radius):
         bytes.extend_from_slice(&[0; 6]);
         bytes.extend_from_slice(&role.to_le_bytes());
     }
-    push_genesis_block(bytes, 0x202);
+    match genesis {
+        Some(genesis) => push_genesis_block(bytes, genesis),
+        None => bytes.extend_from_slice(&[1, 0, 0, 0, 0]),
+    }
     let measurement = bytes.len();
     bytes.resize(measurement + 145, 0);
     bytes.extend_from_slice(&(radius / 10.0).to_le_bytes());
@@ -54,12 +62,12 @@ fn radial_frame(bytes: &mut Vec<u8>, record_index: u32, (owner, circle, radius):
     bytes.resize(paired + 59, 0);
 }
 
-fn archive(frames: &[Frame]) -> (Vec<u8>, Vec<u64>, u64) {
+fn archive(frames: &[Frame], genesis: Option<u64>) -> (Vec<u8>, Vec<u64>, u64) {
     let mut bytes = vec![0; usize::from(MEMBER_OFFSET) + 16];
     let mut positions = Vec::new();
     for (record_index, frame) in (FIRST_FRAME..).zip(frames) {
         positions.push((u64::from(record_index), u64::try_from(bytes.len()).unwrap()));
-        radial_frame(&mut bytes, record_index, *frame);
+        radial_frame(&mut bytes, record_index, *frame, genesis);
     }
     let end = u64::try_from(bytes.len()).unwrap();
     bytes.resize(bytes.len() + 256, 0);
@@ -87,7 +95,11 @@ fn archive(frames: &[Frame]) -> (Vec<u8>, Vec<u64>, u64) {
 /// The ordinals of the `frames` that are read in a sketch with three circles
 /// of 1 mm and one of 2 mm, where each of `owners` has a radius of 1 mm.
 fn read(owners: &[u32], frames: &[Frame]) -> Vec<usize> {
-    let (archive, offsets, end) = archive(frames);
+    read_with(owners, frames, Some(0x202))
+}
+
+fn read_with(owners: &[u32], frames: &[Frame], genesis: Option<u64>) -> Vec<usize> {
+    let (archive, offsets, end) = archive(frames, genesis);
     let owners = std::iter::once(&EARLIER)
         .chain(owners)
         .copied()
@@ -161,6 +173,12 @@ fn frames_that_each_name_a_circle_of_their_own_are_read() {
 }
 
 #[test]
+fn a_radial_frame_with_an_empty_metadata_block_is_read() {
+    let frames = [(A, FIRST, 1.0), (B, SECOND, 1.0)];
+    assert_eq!(read_with(&[A, B], &frames, None), [0, 1]);
+}
+
+#[test]
 fn one_parameter_of_a_size_that_circles_share_keeps_the_companion_reading() {
     assert!(read(&[A], &[(A, FIRST, 1.0)]).is_empty());
 }
@@ -186,7 +204,7 @@ fn a_frame_that_the_geometry_contradicts_decides_nothing() {
 
 #[test]
 fn an_unread_frame_whose_parameter_a_constraint_states_is_not_reported() {
-    let (archive, offsets, _) = archive(&[(A, FIRST, 1.0), (B, SECOND, 1.0)]);
+    let (archive, offsets, _) = archive(&[(A, FIRST, 1.0), (B, SECOND, 1.0)], Some(0x202));
     let scope = cadmpeg_f3d_native::ids::native_scope(STREAM);
     let unread = |stated: &[u32]| {
         let stated = stated
@@ -211,7 +229,7 @@ fn an_owner_in_either_reference_form_is_found() {
     use crate::test_support::typed_local_reference;
 
     let mut marked = Vec::new();
-    radial_frame(&mut marked, FIRST_FRAME, (A, FIRST, 1.0));
+    radial_frame(&mut marked, FIRST_FRAME, (A, FIRST, 1.0), None);
     assert_eq!(super::super::frame_owner(&marked, 0, marked.len()), Some(A));
 
     let mut typed = vec![0; 24];
