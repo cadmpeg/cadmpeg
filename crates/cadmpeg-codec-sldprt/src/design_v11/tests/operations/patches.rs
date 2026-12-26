@@ -93,3 +93,63 @@ fn a_fill_surface_keeps_the_curves_beside_one_that_is_unread() {
     let passing = patch.passing.expect("the constraint curves");
     assert!(matches!(passing.picks, Picks::Named(_)));
 }
+
+#[test]
+fn a_fill_surface_meets_the_curves_of_a_spatial_sketch() {
+    use crate::design_read::nodes::Role;
+    use crate::design_read::spatial_sketches::SpatialSketch;
+    use cadmpeg_ir::design::ids::SpatialSketchId;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Sketch Name="Sketch1" Type="3DSketch" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" id="5"/><Feature Name="Fill1" id="9"/></Keywords>"#,
+        &[
+            ("mo3DProfileFeature_c", "Sketch1", 8),
+            ("moExtrusion_c", "Boss", 5),
+            ("moFillRefSurface_c", "Fill1", 9),
+        ],
+    );
+    let (ir, mut read) = super::super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let sketch = SpatialSketchId::mint("sldprt:model:spatial-sketch#path").unwrap();
+    let mut nodes = read.nodes.iter_mut();
+    let node = nodes.find(|node| node.name.as_deref() == Some("Sketch1"));
+    let node = node.unwrap();
+    let owner = node.id.clone();
+    node.role = Role::SpatialSketch(Some(sketch.clone()));
+    read.sketches.clear();
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    read.spatial_sketches.push(SpatialSketch {
+        id: sketch,
+        name: Some("Sketch1".into()),
+        configuration: None,
+        native_ref: None,
+    });
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Fill1");
+    let contact = WalkedCurveContact {
+        end: usize::try_from(name.unwrap().offset).unwrap() + 1,
+        curve: Some(WalkedEntity::Curve(8)),
+        condition: Some(0x10),
+    };
+    let mut exact = ExactProfiles::default();
+    exact.insert_curve_contacts(&lane.id, vec![contact]);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    let (timeline, _, _) =
+        super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let Operation::Patch(patch) = &timeline_feature(&timeline, "Fill1").definition.operation else {
+        panic!("expected a patch")
+    };
+    let [PatchEdge { curve, .. }] = outer(patch) else {
+        panic!("expected one curve")
+    };
+    let Picks::Named(picks) = &curve.picks else {
+        panic!("the sketch is read")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("expected one pick")
+    };
+    assert!(matches!(&pick.target, PickTarget::FeatureResult(feature) if *feature == owner));
+}

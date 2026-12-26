@@ -24,13 +24,16 @@ use cadmpeg_ir::design::selection::{
     Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{
+    Angle, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal,
+};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::{classify, FeatureClass};
 
 const CONTACT_AT_EDGE: u32 = 0x10;
@@ -43,7 +46,10 @@ const UNREAD_OUTPUT: SheetOutput = SheetOutput {
 pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side and the boolean of a thicken");
     FeatureOperation::Thicken(Box::new(Thicken {
-        faces: reader.stored_faces("the thickened faces"),
+        faces: match reader.walked_list() {
+            Some(faces) => faces,
+            None => reader.stored_faces("the thickened faces"),
+        },
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side: None,
@@ -55,13 +61,33 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The distance `distance`, with the opposite sign where `reversed`.
+pub(super) fn against(distance: Dimension<Length>, reversed: bool) -> Option<Dimension<Length>> {
+    match distance {
+        Dimension::Literal(value) if reversed => Length::new(-value.get()).map(Dimension::Literal),
+        Dimension::Parameter(parameter) if reversed => Some(Dimension::Negated(parameter)),
+        stated => Some(stated),
+    }
+}
+
 pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side of a surface offset");
+    let distance = reader.size(&LENGTH, Length::new, "the distance of a surface offset");
+    let distance = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Offset { reversed }) => {
+            reader.out.offset_sides.push(reader.feature.id.clone());
+            distance.and_then(|distance| against(distance, reversed))
+        }
+        _ => {
+            reader.unread("the side of a surface offset");
+            distance
+        }
+    };
+    let faces = match reader.walked_list() {
+        Some(faces) => faces,
+        None => reader.stored_faces("the faces of a surface offset"),
+    };
     FeatureOperation::Offset(Box::new(Offset {
-        sets: vec![OffsetSet {
-            faces: reader.stored_faces("the faces of a surface offset"),
-            distance: reader.size(&LENGTH, Length::new, "the distance of a surface offset"),
-        }],
+        sets: vec![OffsetSet { faces, distance }],
         result: OffsetResult::Copy(UNREAD_OUTPUT),
         join: None,
         face_meeting: None,
@@ -201,19 +227,44 @@ pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the merge, the solid and the tolerance of a knit");
-    let elements = if reader.context.read.faces(reader.record).len() < 2 {
-        reader.unread_picks("the elements of a knit")
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Knit {
+            solid,
+            merge,
+            tolerance_m,
+        }) => NonNegativeLength::new(tolerance_m * picks::NATIVE_TO_IR).map(|tolerance| {
+            let solid = if solid {
+                Solidify::IfClosed
+            } else {
+                Solidify::Sheet
+            };
+            (solid, merge, tolerance)
+        }),
+        _ => None,
+    };
+    if words.is_some() {
+        reader.out.surface_words.push(reader.feature.id.clone());
     } else {
-        reader.stored_faces("the elements of a knit")
+        reader.unread("the merge, the solid and the tolerance of a knit");
+    }
+    // One stored selection is not yet the set that a knit joins.
+    let elements = match reader.walked_list() {
+        Some(elements) => elements,
+        None if reader.context.read.faces(reader.record).len() < 2 => {
+            reader.unread_picks("the elements of a knit")
+        }
+        None => reader.stored_faces("the elements of a knit"),
     };
     FeatureOperation::Knit(Box::new(Knit {
         elements,
-        tolerance: None,
-        simplify: None,
+        tolerance: words.map(|(.., tolerance)| Dimension::Literal(tolerance)),
+        simplify: words.map(|(_, merge, _)| Dimension::Literal(merge)),
         healing: None,
         federation: None,
-        output: UNREAD_OUTPUT,
+        output: SheetOutput {
+            solid: words.map(|(solid, ..)| solid),
+            boolean: None,
+        },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
@@ -361,7 +412,51 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     Some(boundary)
 }
 
+/// A composite curve, which joins the sketches, curves and edges that the list
+/// of its object names, or else all that the object names, in stream order.
+fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
+    let read = reader.context.read;
+    let listed = match read.reference_lists(reader.record) {
+        [list] => list.items.as_deref(),
+        // A second list repeats the members of the first in another order.
+        [list, other] => list.items.as_deref().filter(|items| {
+            let repeated = |others: &[_]| {
+                others.len() == items.len() && items.iter().all(|item| others.contains(item))
+            };
+            other.items.as_deref().is_some_and(repeated)
+        }),
+        _ => None,
+    };
+    let elements = match listed {
+        Some(items) => reader.listed(items)?.into_iter().map(Some).collect(),
+        None => {
+            let elements = read.components(reader.record)?;
+            let elements = elements.into_iter().map(|element| reader.entity(element));
+            elements.collect::<Vec<_>>()
+        }
+    };
+    let elements = picks::named(elements.into_iter())?;
+    Some(FeatureOperation::Knit(Box::new(Knit {
+        elements: reader.selection(elements),
+        tolerance: None,
+        simplify: None,
+        healing: None,
+        federation: None,
+        output: SheetOutput {
+            solid: None,
+            boolean: None,
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
+}
+
 pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
+    if classify(reader.record) == Some(FeatureClass::CompositeCurve) {
+        if let Some(composite) = composite(&mut reader) {
+            return composite;
+        }
+    }
     let mut native_options = NativeOptions::new();
     let definition = match classify(reader.record) {
         Some(FeatureClass::Helix) => {
