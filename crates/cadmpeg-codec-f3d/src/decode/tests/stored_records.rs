@@ -4,6 +4,15 @@
 use crate::decode::NativeCompact;
 use crate::design_v11::records::Records;
 
+/// `row` with positive zeros: the stored form keeps no sign of a zero.
+fn unsigned_zeros(row: &str) -> String {
+    [", ", "]", ")", " }"]
+        .iter()
+        .fold(row.to_owned(), |row, end| {
+            row.replace(&format!("-0.0{end}"), &format!("0.0{end}"))
+        })
+}
+
 fn assert_the_stored_records_keep_every_field(name: &str, bytes: &[u8]) -> usize {
     crate::test_support::with_decode_context(|ctx| {
         let scan =
@@ -23,7 +32,11 @@ fn assert_the_stored_records_keep_every_field(name: &str, bytes: &[u8]) -> usize
         for ((arena, decoded), (_, stored)) in decoded.records.rows().iter().zip(stored.rows()) {
             assert_eq!(decoded.len(), stored.len(), "{name}: {arena}");
             for (decoded, stored) in decoded.iter().zip(&stored) {
-                assert_eq!(decoded, stored, "{name}: {arena}");
+                assert_eq!(
+                    unsigned_zeros(decoded),
+                    unsigned_zeros(stored),
+                    "{name}: {arena}"
+                );
             }
             held += usize::from(!decoded.is_empty());
         }
