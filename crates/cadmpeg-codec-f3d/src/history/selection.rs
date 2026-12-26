@@ -1045,7 +1045,7 @@ pub(crate) fn bind_selection_history(
         }
     }
     let edge_batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         edge_jobs,
         true,
         |histories,
@@ -1718,7 +1718,7 @@ pub(crate) fn bind_mirror_selection_planes(
         design_types,
     );
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
@@ -2893,17 +2893,13 @@ pub(crate) fn bind_edge_identity_history(
     operands: &mut [DesignEdgeIdentityOperand],
     _identities: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    histories: super::binding_histories::BindingHistories<'_>,
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
     lineage_scopes: &HashSet<String>,
 ) {
-    let Some((plan, jobs)) = prepare_edge_identity_history(
-        operands,
-        scopes,
-        histories.get(),
-        scope_histories,
-        lineage_scopes,
-    ) else {
+    let Some((plan, jobs)) =
+        prepare_edge_identity_history(operands, scopes, histories, scope_histories, lineage_scopes)
+    else {
         return;
     };
     let batches = super::binding_histories::visit_histories_with_topology(

@@ -24,8 +24,8 @@ use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
-    PickContext, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection,
-    SelectionRule, UnresolvedPick, Witness,
+    PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
+    Selection, SelectionRule, UnresolvedPick, Witness,
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
@@ -2925,6 +2925,21 @@ impl<'a> Read<'a> {
                 .map(|id| {
                     let pick = || selections::picked(PickTarget::SpatialSketchEntity(id.clone()));
                     self.spatial_entity_ids.contains(id).then(pick)
+                })
+                .collect::<Option<_>>()?,
+            DesignSelectedProfile::SpatialPieces(pieces) => pieces
+                .iter()
+                .map(|piece| {
+                    let pick = || {
+                        let mut pick = selections::picked(PickTarget::SpatialSketchEntity(
+                            piece.entity.clone(),
+                        ));
+                        pick.domain = piece
+                            .interval
+                            .map(|[start, end]| PickDomain::EdgeInterval { start, end });
+                        pick
+                    };
+                    self.spatial_entity_ids.contains(&piece.entity).then(pick)
                 })
                 .collect::<Option<_>>()?,
             DesignSelectedProfile::WithinSketch(sketch) => {

@@ -204,6 +204,9 @@ impl<'a> LiveRec<'a> {
 
     #[inline]
     fn ref_at(self, idx: usize) -> Option<i64> {
+        if !self.has_nonneg_ref() {
+            return None;
+        }
         match self {
             Self::Archive { lease, key, .. } => lease
                 .chunk(key, idx)
@@ -1518,28 +1521,33 @@ impl<'a> Live<'a> {
         id: SlotId,
         revision: i64,
         record: LiveRec<'a>,
-        references: std::sync::Arc<[Option<usize>]>,
+        head: &str,
+        references: Option<std::sync::Arc<[Option<usize>]>>,
         interner: &mut SlotInterner,
     ) -> Option<()> {
+        let has_refs = record.has_nonneg_ref();
         self.seen_refs.clear();
         let mut overflow = false;
-        record.for_each_ref(|reference| {
-            if overflow {
-                return;
-            }
-            match interner.intern(reference) {
-                Some(target) => {
-                    if !self.seen_refs.contains(&target) {
-                        self.seen_refs.push(target);
-                    }
+        if has_refs {
+            record.for_each_ref(|reference| {
+                if overflow {
+                    return;
                 }
-                None => overflow = true,
+                match interner.intern(reference) {
+                    Some(target) => {
+                        if !self.seen_refs.contains(&target) {
+                            self.seen_refs.push(target);
+                        }
+                    }
+                    None => overflow = true,
+                }
+            });
+            if overflow {
+                return None;
             }
-        });
-        if overflow {
-            return None;
         }
-        let attr_owner = if record.is_attribute() {
+        let is_attr = record.is_attribute();
+        let attr_owner = if is_attr {
             match record.attr_owner() {
                 Some(slot) => Some(interner.intern(slot)?),
                 None => None,
@@ -1547,18 +1555,25 @@ impl<'a> Live<'a> {
         } else {
             None
         };
-        let ref0_target = match record.ref_at(0) {
-            Some(slot) => Some(interner.intern(slot)?),
-            None => None,
+        let ref0_target = if has_refs {
+            match record.ref_at(0) {
+                Some(slot) => Some(interner.intern(slot)?),
+                None => None,
+            }
+        } else {
+            None
         };
         self.ensure_cap(interner.len());
         self.records[id.idx()] = Some(record);
         self.revisions[id.idx()] = revision;
         self.count += 1;
-        if let Some(kind_idx) = record_kind_index(record.head()) {
+        if let Some(kind_idx) = record_kind_index(head) {
             self.kinds[kind_idx].insert(id);
         }
-        if is_container_or_wire(record) {
+        if matches!(
+            head,
+            "body" | "lump" | "region" | "shell" | "subshell" | "wire"
+        ) {
             self.containers_and_wires.insert(id);
         }
         if let Some(owner) = attr_owner {
@@ -1569,7 +1584,7 @@ impl<'a> Live<'a> {
         for &target in &self.seen_refs {
             self.incoming[target.idx()].push_unchecked(id);
         }
-        if !record.is_attribute() && self.ref0_owners.contains_key(&id) {
+        if !is_attr && self.ref0_owners.contains_key(&id) {
             self.non_attrib_ref0_targets.insert(id);
         }
         if let Some(target) = ref0_target {
@@ -1581,7 +1596,7 @@ impl<'a> Live<'a> {
                 self.non_attrib_ref0_targets.insert(target);
             }
         }
-        if !references.is_empty() {
+        if let Some(references) = references.filter(|r| !r.is_empty()) {
             for &r in &*references {
                 match r {
                     Some(idx) => {
@@ -3728,6 +3743,9 @@ impl<'a, 'w> Binder<'a, 'w> {
     }
 
     fn definitions_changed_ids<V: SlotVersions>(&self, changed: &[SlotId], versions: &V) -> bool {
+        if self.definitions.is_empty() && self.revision_subtypes.is_empty() {
+            return false;
+        }
         changed.iter().any(|&id| {
             let slot = self.interner.slot(id);
             self.definitions.contains_key(&slot)
@@ -3796,45 +3814,66 @@ impl<'a, 'w> Binder<'a, 'w> {
                 }
             }
         }
+        let has_revision_subtypes = !self.revision_subtypes.is_empty();
+        let mut cap = self.interner.len();
         for &id in changed {
-            self.remove_free_edge(id);
-            self.remove_free_vertex(id);
-            self.remove_free_saved_edge(id);
-            self.live.remove(id, &self.interner);
+            if self.live.contains(id) {
+                self.remove_free_edge(id);
+                self.remove_free_vertex(id);
+                self.remove_free_saved_edge(id);
+                self.live.remove(id, &self.interner);
+            }
             let slot = self.interner.slot(id);
             if let Some(revision) = versions.revision_of(slot) {
                 let record = self.source.get(revision)?;
                 if i64::try_from(record.index()).ok() != Some(slot) {
                     return None;
                 }
-                let references = self.revision_subtypes.get(&revision).map_or_else(
-                    || std::sync::Arc::from([]),
-                    |meta| std::sync::Arc::clone(&meta.references),
-                );
+                let head = record.head();
+                let references = if has_revision_subtypes {
+                    self.revision_subtypes
+                        .get(&revision)
+                        .map(|meta| std::sync::Arc::clone(&meta.references))
+                } else {
+                    None
+                };
                 self.live
-                    .insert(id, revision, record, references, &mut self.interner)?;
-                self.ensure_slot_cap();
-                self.add_free_edge(id);
-                self.add_free_vertex(id);
+                    .insert(id, revision, record, head, references, &mut self.interner)?;
+                let next_cap = self.interner.len();
+                if next_cap > cap {
+                    self.ensure_slot_cap();
+                    cap = next_cap;
+                }
+                if matches!(head, "edge" | "tedge") {
+                    self.add_free_edge(id);
+                } else if matches!(head, "vertex" | "tvertex") {
+                    self.add_free_vertex(id);
+                }
             }
         }
         let mut saved_edge_added = false;
+        let saved_limit = self.saved_limit;
         for &id in changed {
-            self.refresh_orphan(id);
-            let slot = self.interner.slot(id);
-            if self
-                .saved_limit
-                .is_some_and(|limit| (1..limit).contains(&slot))
+            let head = self.live.table_get(id).map(LiveRec::head);
+            if head.is_some_and(|head| matches!(head, "shell" | "lump" | "region"))
+                && self
+                    .container_reverse
+                    .get(id.idx())
+                    .is_none_or(SmallList::is_empty)
             {
-                if self
-                    .live
-                    .table_get(id)
-                    .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
-                {
-                    self.saved_edges.insert(id);
-                    saved_edge_added |= self.add_free_saved_edge(id);
-                } else {
-                    self.saved_edges.remove(id);
+                self.orphan_containers.insert(id);
+            } else {
+                self.orphan_containers.remove(id);
+            }
+            if let Some(limit) = saved_limit {
+                let slot = self.interner.slot(id);
+                if (1..limit).contains(&slot) {
+                    if head.is_some_and(|head| matches!(head, "edge" | "tedge")) {
+                        self.saved_edges.insert(id);
+                        saved_edge_added |= self.add_free_saved_edge(id);
+                    } else {
+                        self.saved_edges.remove(id);
+                    }
                 }
             }
         }
