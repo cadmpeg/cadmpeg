@@ -14,6 +14,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::VertexId;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 const FACE_ALIGNMENT_TOLERANCE: f64 = 1e-6;
@@ -599,11 +601,8 @@ pub(super) fn face_plane_ref(face: &ResolvedFace, frame: &FrameValue) -> Result<
         return Err(fail());
     };
     let y = if flipped { scale(y, -1.) } else { y };
-    let axis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
-        .into_iter()
-        .find(|a| dot(*a, n).abs() < 0.6)
-        .ok_or_else(fail)?;
-    let cx = unit(sub(axis, scale(n, dot(axis, n))))?;
+    let normal = UnitVector3::new(n.into()).ok_or_else(fail)?;
+    let cx = vec3(ReferenceRule::SOLIDCRAFT_FACE_ANCHOR.direction(normal));
     let cy = cross(n, cx);
     let origin = point(frame.origin);
     let delta = sub(origin, scale(n, dot(origin, n)));

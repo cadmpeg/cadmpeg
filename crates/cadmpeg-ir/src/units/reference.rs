@@ -13,6 +13,7 @@ enum Seed {
     LeastAligned,
     XUnlessNear,
     CyclicAfterLargest,
+    FirstAwayFromNormal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,8 @@ enum RuleKind {
 
 const NEAR_X: f64 = 0.9;
 const ALONG_X: f64 = 1.0e-6;
+/// Above `1/√3`, so one of three axes always lies below it.
+const AWAY_FROM_NORMAL: f64 = 0.6;
 
 /// The rule by which a source derives the x axis of a plane, an axis or a
 /// joint for which it states none.
@@ -44,6 +47,9 @@ impl ReferenceRule {
     /// A plane surface of an ACIS save that states no `u` vector. The rule
     /// gives +y for +z.
     pub const ACIS_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
+    /// A plane of a Creo outline that holds one model coordinate. The rule
+    /// gives +x for +z.
+    pub const CREO_OUTLINE_PLANE: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// A solved pattern plane of a Fusion document. The rule gives +x for +z.
     pub const F3D_SOLVED_PLANE: Self = Self::new(Seed::CyclicAfterLargest, Square::Projected);
     /// An axis or a mirror plane of a `FreeCAD` feature. The rule gives +y
@@ -61,6 +67,8 @@ impl ReferenceRule {
     pub const ONSHAPE_HELIX: Self = Self::new(Seed::LeastAligned, Square::SeedCrossNormal);
     /// The plane of an Onshape mirror. The rule gives +x for +z.
     pub const ONSHAPE_MIRROR: Self = Self::new(Seed::XUnlessNear, Square::Projected);
+    /// A principal plane of a Shapr3D document. The rule gives +x for +z.
+    pub const SHAPR3D_PRINCIPAL_PLANE: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// The axis of a SOLIDWORKS mate connector. The rule gives -y for +z.
     pub const SLDPRT_MATE: Self = Self::new(Seed::XUnlessNear, Square::SeedCrossNormal);
     /// An axis or a joint of a `SolidCraft` document. The rule gives +x for +z.
@@ -70,6 +78,11 @@ impl ReferenceRule {
     pub const SOLIDCRAFT_COIL: Self = Self {
         kind: RuleKind::AlongXFallback,
     };
+    /// The axes in which a `SolidCraft` document stores the anchor of a face
+    /// plane. The rule projects the first of x, y and z whose component along
+    /// the normal is below 0.6. It gives +x for +z.
+    pub const SOLIDCRAFT_FACE_ANCHOR: Self =
+        Self::new(Seed::FirstAwayFromNormal, Square::Projected);
     /// A Solid Edge reference plane, or a plane that an assembly relation
     /// picks. The rule gives +y for +z.
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
@@ -110,6 +123,15 @@ impl ReferenceRule {
                             Vector3::new(0.0, 0.0, 1.0)
                         } else {
                             Vector3::new(1.0, 0.0, 0.0)
+                        }
+                    }
+                    Seed::FirstAwayFromNormal => {
+                        if normal.0.x.abs() < AWAY_FROM_NORMAL {
+                            Vector3::new(1.0, 0.0, 0.0)
+                        } else if normal.0.y.abs() < AWAY_FROM_NORMAL {
+                            Vector3::new(0.0, 1.0, 0.0)
+                        } else {
+                            Vector3::new(0.0, 0.0, 1.0)
                         }
                     }
                 };
@@ -157,7 +179,7 @@ mod tests {
     use crate::math::Vector3;
     use crate::units::UnitVector3;
 
-    const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 17] = [
+    const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 20] = [
         (
             ReferenceRule::ALIBRE_DATUM,
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
@@ -165,6 +187,10 @@ mod tests {
         (
             ReferenceRule::ACIS_PLANE,
             [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
+        ),
+        (
+            ReferenceRule::CREO_OUTLINE_PLANE,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
             ReferenceRule::F3D_SOLVED_PLANE,
@@ -195,6 +221,10 @@ mod tests {
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
+            ReferenceRule::SHAPR3D_PRINCIPAL_PLANE,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
+        ),
+        (
             ReferenceRule::SLDPRT_MATE,
             [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [0.0, -1.0, 0.0]],
         ),
@@ -205,6 +235,10 @@ mod tests {
         (
             ReferenceRule::SOLIDCRAFT_COIL,
             [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.8, 0.0, -0.6]],
+        ),
+        (
+            ReferenceRule::SOLIDCRAFT_FACE_ANCHOR,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
         ),
         (
             ReferenceRule::SOLID_EDGE_PLANE,
@@ -270,6 +304,48 @@ mod tests {
         assert!(near(0.899).as_raw().x > 0.0);
         assert_eq!(near(0.9), UnitVector3::Y_AXIS);
         assert_eq!(near(-0.9), UnitVector3::Y_AXIS);
+    }
+
+    #[test]
+    fn a_plane_across_a_world_axis_takes_x_or_else_y_exactly() {
+        let bits = |vector: Vector3| [vector.x, vector.y, vector.z].map(f64::to_bits);
+        for rule in [
+            ReferenceRule::CREO_OUTLINE_PLANE,
+            ReferenceRule::SHAPR3D_PRINCIPAL_PLANE,
+        ] {
+            for sign in [1.0, -1.0] {
+                for (normal, expected) in [
+                    ([sign, 0.0, 0.0], [0.0, 1.0, 0.0]),
+                    ([0.0, sign, 0.0], [1.0, 0.0, 0.0]),
+                    ([0.0, 0.0, sign], [1.0, 0.0, 0.0]),
+                ] {
+                    let normal = UnitVector3::new(normal.into()).expect("a unit normal");
+                    assert_eq!(
+                        bits(*rule.direction(normal).as_raw()),
+                        bits(expected.into()),
+                        "{rule:?} at {normal:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_face_anchor_starts_at_the_first_axis_below_six_tenths() {
+        for (normal, seed) in [
+            ([0.59, 0.0, (1.0 - 0.59_f64 * 0.59).sqrt()], [1.0, 0.0, 0.0]),
+            ([-0.6, 0.0, 0.8], [0.0, 1.0, 0.0]),
+            ([0.6, 0.8, 0.0], [0.0, 0.0, 1.0]),
+            ([0.7, -0.7, 0.02_f64.sqrt()], [0.0, 0.0, 1.0]),
+        ] {
+            let normal = UnitVector3::new(normal.into()).expect("a unit normal");
+            let expected = normal.perpendicular_part(seed.into());
+            let expected = expected.scale(1.0 / expected.norm());
+            let direction = *ReferenceRule::SOLIDCRAFT_FACE_ANCHOR
+                .direction(normal)
+                .as_raw();
+            assert!((direction - expected).norm() < 1.0e-15, "{normal:?}");
+        }
     }
 
     #[test]

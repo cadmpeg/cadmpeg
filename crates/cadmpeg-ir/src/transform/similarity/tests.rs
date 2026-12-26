@@ -220,3 +220,13 @@ fn rigid_within_classifies_proper_reflected_and_non_rigid_transforms() {
     assert_eq!(slightly_perturbed.rigid_mirrored(1.0e-7), None);
     assert_eq!(slightly_perturbed.rigid_mirrored(1.0e-5), Some(false));
 }
+
+#[test]
+fn columns_that_are_all_longer_by_almost_the_tolerance_are_rigid() {
+    let long = 1.0 + 0.45e-9;
+    let scaled = |z: f64| map([[long, 0.0, 0.0], [0.0, long, 0.0], [0.0, 0.0, z * long]]);
+    assert_eq!(scaled(1.0).rigid_mirrored(1.0e-9), Some(false));
+    assert_eq!(scaled(-1.0).rigid_mirrored(1.0e-9), Some(true));
+    assert!(scaled(1.0).is_proper_rigid());
+    assert!(!scaled(-1.0).is_proper_rigid());
+}

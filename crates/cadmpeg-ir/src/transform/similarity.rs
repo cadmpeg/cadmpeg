@@ -120,13 +120,7 @@ impl Transform {
         }
         let [x, y, z] = self.linear_columns().map(FiniteVector3::get);
         let determinant = x.cross(y).dot(z);
-        if (determinant - 1.0).abs() <= tolerance {
-            Some(false)
-        } else if (determinant + 1.0).abs() <= tolerance {
-            Some(true)
-        } else {
-            None
-        }
+        (determinant != 0.0).then_some(determinant < 0.0)
     }
 
     /// The right-handed rigid transform that this one states with a rounding
@@ -289,7 +283,7 @@ impl Transform2 {
     #[must_use]
     pub fn is_proper_rigid(self) -> bool {
         let [[a, b, _], [c, d, _]] = self.rows;
-        self.rigid_deviation() <= EPS_RIGID && (a * d - b * c - 1.0).abs() <= EPS_RIGID
+        self.rigid_deviation() <= EPS_RIGID && a * d - b * c > 0.0
     }
 
     fn scaled_gram(self) -> Option<(Gram2, i32)> {

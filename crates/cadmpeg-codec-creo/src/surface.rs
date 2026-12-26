@@ -21,6 +21,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
@@ -40,8 +41,7 @@ const EPS_PLANE_FRAME_SCALE: f64 = 1.0e-9;
 const EPS_PLANE_FRAME_ORTHOGONAL: f64 = 1.0e-9;
 const EPS_SURFACE_AGREEMENT: f64 = 1.0e-9;
 const EPS_SURFACE_NONZERO: f64 = 1.0e-12;
-/// A length error of `1e-10` gives twice that in the squared length.
-const EPS_FRAME_AGREEMENT: f64 = 2.0e-10;
+const EPS_FRAME_AGREEMENT: f64 = 1.0e-10;
 const EPS_AXIS_COMPONENT_NONZERO: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const EPS_SUPPORT_ORTHOGONALITY: f64 = 1.0e-9;
@@ -2553,19 +2553,16 @@ impl OutlinePlane {
     fn held(surface_id: u32, axis: usize, coordinate: f64, offset: usize) -> Self {
         let mut origin = [0.0; 3];
         origin[axis] = coordinate;
+        let normal = [
+            UnitVector3::X_AXIS,
+            UnitVector3::Y_AXIS,
+            UnitVector3::Z_AXIS,
+        ][axis];
         Self {
             surface_id,
             origin,
-            normal: [
-                UnitVector3::X_AXIS,
-                UnitVector3::Y_AXIS,
-                UnitVector3::Z_AXIS,
-            ][axis],
-            u_axis: if axis == 0 {
-                UnitVector3::Y_AXIS
-            } else {
-                UnitVector3::X_AXIS
-            },
+            normal,
+            u_axis: ReferenceRule::CREO_OUTLINE_PLANE.direction(normal),
             offset,
         }
     }
@@ -6397,7 +6394,7 @@ pub(super) fn orthonormal_local_system_frame(
     (length.is_finite() && length > EPS_SURFACE_NONZERO).then_some(())?;
     let columns = columns.map(|column| column.map(|value| value / length));
     let frame = Transform::from_columns(columns.map(Vector3::from))?;
-    (frame.rigid_mirrored(EPS_FRAME_AGREEMENT) == Some(false)).then_some(())?;
+    (frame.rigid_mirrored(2.0 * EPS_FRAME_AGREEMENT) == Some(false)).then_some(())?;
     let [ref_direction, _, axis] = columns;
     Some(([slots[9], slots[10], slots[11]], axis, ref_direction))
 }
