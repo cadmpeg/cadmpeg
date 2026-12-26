@@ -437,6 +437,10 @@ fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
 
 pub(crate) enum Side<'a, 'ctx> {
     Surface(&'a SurfaceGeometry),
+    Offset {
+        base: &'a SurfaceGeometry,
+        distance: f64,
+    },
     Blend(std::rc::Rc<BlendGeometry<'a, 'ctx>>),
     Wedge(Box<Wedge<'a>>),
 }
@@ -454,6 +458,11 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
             Self::Surface(surface) => {
                 key.add([0].into_iter())?;
                 key.surface_geometry(surface)
+            }
+            Self::Offset { base, distance } => {
+                key.add([3].into_iter())?;
+                key.surface_geometry(base)?;
+                key.numbers(&[*distance])
             }
             Self::Blend(blend) => {
                 key.add([1].into_iter())?;
@@ -737,7 +746,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             candidates
                 .iter()
                 .map(|candidate| match candidate {
-                    Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                    Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                        super::evaluate::HoistedFoot::new(surface)
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -798,7 +809,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.sides.iter().all(|side| {
             !side.is_empty()
                 && side.iter().all(|candidate| match candidate {
-                    Side::Surface(surface) => {
+                    Side::Surface(surface) | Side::Offset { base: surface, .. } => {
                         analytic(surface)
                             || matches!(
                                 surface,
@@ -1228,6 +1239,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             .and_then(Option::as_ref);
         match (hoisted, candidate) {
             (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, point),
+            (Some(hoisted), Side::Offset { base, distance }) => {
+                offset_foot(hoisted.foot(base, point), *distance)
+            }
             _ => self.side_normal(candidate, point),
         }
     }
@@ -1240,6 +1254,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         match candidate {
             Side::Surface(surface) => super::evaluate::analytic_surface_foot(surface, point)
                 .or_else(|| self.nurbs_foot(surface, point)),
+            Side::Offset { base, distance } => {
+                let foot = super::evaluate::analytic_surface_foot(base, point)
+                    .or_else(|| self.nurbs_foot(base, point));
+                offset_foot(foot, *distance)
+            }
             Side::Blend(blend) => {
                 let foot = blend.pipe_foot(point);
                 if let Some(limit) = blend.take_refusal() {
@@ -1763,11 +1782,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let step = TRACK_DIFFERENCE_STEP;
         let hoisted_storage = [
             match members[0] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
             match members[1] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
         ];
@@ -1836,6 +1859,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 for (member, hoisted) in members.into_iter().zip(hoisted_refs) {
                     let (foot, _) = match (hoisted, member) {
                         (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, center),
+                        (Some(hoisted), Side::Offset { base, distance }) => {
+                            offset_foot(hoisted.foot(base, center), *distance)
+                        }
                         _ => self.side_normal(member, center),
                     }?;
                     let miss = (foot.distance(center) - self.radius).abs();
@@ -1945,11 +1971,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     fn solve_center(&self, s: f64, members: [&Side<'a, 'ctx>; 2]) -> Option<Point3> {
         let hoisted_feet = [
             match members[0] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
             match members[1] {
-                Side::Surface(surface) => super::evaluate::HoistedFoot::new(surface),
+                Side::Surface(surface) | Side::Offset { base: surface, .. } => {
+                    super::evaluate::HoistedFoot::new(surface)
+                }
                 _ => None,
             },
         ];
@@ -1979,6 +2009,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             for slot in 0..2 {
                 let foot_res = match (hoisted_feet[slot], members[slot]) {
                     (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, current),
+                    (Some(hoisted), Side::Offset { base, distance }) => {
+                        offset_foot(hoisted.foot(base, current), *distance)
+                    }
                     _ => self.side_normal(members[slot], current),
                 };
                 let Some((foot, normal)) = foot_res else {
@@ -2162,6 +2195,16 @@ fn hermite_patch(start: &Node, end: &Node) -> BlendPatch {
 fn arc_point(section: &SectionPoles, t: f64) -> Point3 {
     let [x, y, z, weight] = value(section, t);
     Point3::new(x / weight, y / weight, z / weight)
+}
+
+fn offset_foot(
+    foot: Option<(Point3, cadmpeg_ir::math::Vector3)>,
+    distance: f64,
+) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+    let (point, normal) = foot?;
+    let shifted = point.translated(normal, distance);
+    let shifted = cadmpeg_ir::units::FinitePoint3::new(shifted)?.get();
+    Some((shifted, normal))
 }
 
 const fn analytic(surface: &SurfaceGeometry) -> bool {
@@ -3079,6 +3122,56 @@ mod tests {
             &solved_spines,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_blend_rolls_on_an_offset_surface_side() {
+        let floor = floor_plane();
+        let wall = plane(
+            Point3::new(-2.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
+        let vertices = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 1.0),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let fit = super::fit(
+            &ctx,
+            &spine,
+            [
+                Side::Surface(&floor),
+                Side::Offset {
+                    base: &wall,
+                    distance: 2.0,
+                },
+            ],
+            1.0,
+            ends(&vertices),
+            &solved_spines,
+        )
+        .unwrap()
+        .unwrap();
+        let surface = SolvedSurfaceGeometry::Nurbs(fit.surface);
+        for u in [0.0, 0.5, 1.0, 1.5, 2.0] {
+            for (v, expected) in [
+                (0.0, Point3::new(1.0, u, 0.0)),
+                (1.0, Point3::new(0.0, u, 1.0)),
+            ] {
+                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    .unwrap()
+                    .into_raw()
+                    .point;
+                assert!(point.distance(expected) <= super::BLEND_FIT_TOLERANCE_MM);
+            }
+        }
     }
 
     #[test]

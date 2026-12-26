@@ -1558,6 +1558,226 @@ fn decodes_import_delete_and_transform_move_copy_and_relative_delta() {
 }
 
 #[test]
+fn verifies_backward_main_line_deltas_and_allows_offline_branch_links() {
+    use cadmpeg_parasolid::test_support::replay::{DeltasStream, Mark};
+    use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
+
+    fn build_delta(
+        current: (u32, u32, u32, u32, u32, bool, u32),
+        stored: &[(u32, u32, u32, u32, u32, bool, u32)],
+    ) -> Vec<u8> {
+        let mut out = transmit_header_of(
+            b": TRANSMIT FILE (deltas) created by test",
+            b"SCH_1_13006",
+            None,
+        );
+        let write_ref = |buf: &mut Vec<u8>, value: u32| {
+            buf.extend_from_slice(&u16::try_from(value).unwrap().to_be_bytes());
+        };
+        let write_pmark = |buf: &mut Vec<u8>, spec: (u32, u32, u32, u32, u32, bool, u32)| {
+            let (xmt, prec, foll, nsib, psib, fwd, ident) = spec;
+            for v in [xmt, prec, foll, nsib, psib] {
+                write_ref(buf, v);
+            }
+            buf.extend_from_slice(&[0; 16]);
+            buf.push(u8::from(fwd));
+            buf.extend_from_slice(&ident.to_be_bytes());
+        };
+        out.extend_from_slice(&3_u16.to_be_bytes());
+        write_ref(&mut out, 2);
+        write_ref(&mut out, current.0);
+        out.extend_from_slice(&current.6.to_be_bytes());
+        out.extend_from_slice(&4_u16.to_be_bytes());
+        write_pmark(&mut out, current);
+        out.extend_from_slice(&[0, 1, 0, 1]);
+        out.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+        out.extend_from_slice(&[0, 1, 0, 1]);
+        for &spec in stored {
+            out.extend_from_slice(&4_u16.to_be_bytes());
+            write_pmark(&mut out, spec);
+        }
+        out.extend_from_slice(&[0, 1, 0, 1]);
+        out
+    }
+
+    let cube = cube_stream();
+    let decode_with_delta = |delta: &[u8]| {
+        let db = sqlite_db_with_tables(&[TableData {
+            name: "BodyRevisionPartitions",
+            sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Blob(&cube), Field::Blob(delta)])],
+        }]);
+        let archive = zip_archive(&[("workspace", &db)], true);
+        Shapr3dCodec
+            .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+            .unwrap()
+    };
+
+    // Offline following, sibling, and ancestor links do not make the partition stale.
+    let with_following = build_delta((10, 11, 99, 1, 1, false, 3), &[(11, 1, 1, 1, 1, false, 2)]);
+    let decoded = decode_with_delta(&with_following);
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    let with_sibling = build_delta((10, 11, 1, 98, 1, false, 3), &[(11, 1, 1, 1, 1, false, 2)]);
+    let decoded = decode_with_delta(&with_sibling);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    let with_ancestor_offline =
+        build_delta((10, 11, 1, 1, 1, false, 3), &[(11, 1, 97, 96, 1, false, 2)]);
+    let decoded = decode_with_delta(&with_ancestor_offline);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    // Forward delta or broken backward main line still charges body.delta-unverified.
+    let forward = build_delta((10, 11, 1, 1, 1, true, 3), &[(11, 1, 1, 1, 1, false, 2)]);
+    let decoded = decode_with_delta(&forward);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+
+    let broken_main_line = DeltasStream::new(Mark {
+        xmt: 10,
+        preceding: 55,
+        identifier: 3,
+    })
+    .terminator()
+    .map(&[])
+    .terminator()
+    .terminator()
+    .finish();
+    let decoded = decode_with_delta(&broken_main_line);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::BodyDeltaUnverified.matches(loss)));
+}
+
+#[test]
+fn excludes_consumed_partitions_from_persisted_calls_across_layouts() {
+    let cube = cube_stream();
+    // Root node 1 with child nodes [10, 11].
+    let root_props = br#"{"children":[10,11]}"#;
+    // 6-slot PersistedCalls key [10, [0]] and [11, [0]].
+    // Entry helper: [pid, [true, [[true, 2], after]]]
+    // pid 1: after = [false] in call 10, stays removed.
+    // pid 2: after = [false] in call 10, revived with [true, 5] in call 11.
+    // pid 3: after = [true, 3] in call 10, kept.
+    let key_10: [u8; 4] = [0x92, 10, 0x91, 0];
+    let key_11: [u8; 4] = [0x92, 11, 0x91, 0];
+    // [0, [0], [true, [[], [[1,[true,[[true,2],[false]]]], [2,[true,[[true,2],[false]]]], [3,[true,[[true,2],[true,3]]]]]]], [false], [false], [false]]
+    let call_10: Vec<u8> = vec![
+        0x96, 0, 0x91, 0, 0x92, 0xc3, 0x93, 0x90, 0x93, 0x92, 1, 0x92, 0xc3, 0x92, 0x92, 0xc3, 2,
+        0x91, 0xc2, 0x92, 2, 0x92, 0xc3, 0x92, 0x92, 0xc3, 2, 0x91, 0xc2, 0x92, 3, 0x92, 0xc3,
+        0x92, 0x92, 0xc3, 2, 0x92, 0xc3, 3, 0x90, 0x91, 0xc2, 0x91, 0xc2, 0x91, 0xc2,
+    ];
+    let call_11: Vec<u8> = vec![
+        0x96, 0, 0x91, 0, 0x92, 0xc3, 0x93, 0x90, 0x91, 0x92, 2, 0x92, 0xc3, 0x92, 0x92, 0xc3, 4,
+        0x92, 0xc3, 5, 0x90, 0x91, 0xc2, 0x91, 0xc2, 0x91, 0xc2,
+    ];
+    let db_brb = sqlite_db_with_tables(&[
+        TableData {
+            name: "BodyRevisionBlocks",
+            sql: "CREATE TABLE BodyRevisionBlocks(PartitionID INTEGER, ChunkIndex INTEGER, Block BLOB, Phase INTEGER, IsDeleted INTEGER)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Int(1), Field::Int(0), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+                (2, vec![Field::Int(2), Field::Int(0), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+                (3, vec![Field::Int(3), Field::Int(0), Field::Blob(&cube), Field::Int(2), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(0), Field::Blob(root_props)])],
+        },
+        TableData {
+            name: "PersistedCalls",
+            sql: "CREATE TABLE PersistedCalls(RowID INTEGER PRIMARY KEY, CallKey BLOB, CallData BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Int(1), Field::Blob(&key_10), Field::Blob(&call_10)]),
+                (2, vec![Field::Int(2), Field::Blob(&key_11), Field::Blob(&call_11)]),
+            ],
+        },
+    ]);
+    let archive_brb = zip_archive(&[("workspace", &db_brb)], true);
+    let decoded_brb = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive_brb), &DecodeOptions::default())
+        .unwrap();
+    let mut ids: Vec<&str> = decoded_brb
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|b| b.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["shapr3d:p2:body#2", "shapr3d:p3:body#2"]);
+
+    // 3-slot PersistedCalls with IsDeleted=0 and mark=i32::MAX still drops records with after=[false].
+    // [0, [0], [true, [[[1, 2147483647], [2, 2147483647]], [], [[0, [true, 4], [false]], [1, [true, 2], [true, 3]]]]]]
+    let mut call_3slot: Vec<u8> = vec![0x93, 0, 0x91, 0, 0x92, 0xc3, 0x93, 0x92, 0x92, 1, 0xd2];
+    call_3slot.extend_from_slice(&i32::MAX.to_be_bytes());
+    call_3slot.extend_from_slice(&[0x92, 2, 0xd2]);
+    call_3slot.extend_from_slice(&i32::MAX.to_be_bytes());
+    call_3slot.extend_from_slice(&[
+        0x90, 0x92, 0x93, 0, 0x92, 0xc3, 4, 0x91, 0xc2, 0x93, 1, 0x92, 0xc3, 2, 0x92, 0xc3, 3,
+    ]);
+    let db_brp = sqlite_db_with_tables(&[
+        TableData {
+            name: "BodyRevisionPartitions",
+            sql: "CREATE TABLE BodyRevisionPartitions(PartitionID INTEGER PRIMARY KEY, Block BLOB, Deltas BLOB, Phase INTEGER, IsDeleted INTEGER)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Int(1), Field::Blob(&cube), Field::Null, Field::Int(2), Field::Int(0)]),
+                (2, vec![Field::Int(2), Field::Blob(&cube), Field::Null, Field::Int(2), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(0), Field::Blob(root_props)])],
+        },
+        TableData {
+            name: "PersistedCalls",
+            sql: "CREATE TABLE PersistedCalls(RowID INTEGER PRIMARY KEY, CallKey BLOB, CallData BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Blob(&key_10), Field::Blob(&call_3slot)])],
+        },
+    ]);
+    let archive_brp = zip_archive(&[("workspace", &db_brp)], true);
+    let decoded_brp = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive_brp), &DecodeOptions::default())
+        .unwrap();
+    let ids_brp: Vec<&str> = decoded_brp
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|b| b.id.as_str())
+        .collect();
+    assert_eq!(ids_brp, vec!["shapr3d:p2:body#2"]);
+}
+
+#[test]
 fn reuses_history_names_across_items_and_history_without_capping_sketches() {
     let history_rows: Vec<_> = (1_u64..=550)
         .map(|id| {

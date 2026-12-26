@@ -19,6 +19,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
+use crate::history::{ArchiveRecordId, ArchivedRecord};
 use crate::nurbs::proc_curve::{CachelessCurveSupports, DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::nurbs::toks::{ReferenceReach, SubtypeTable};
@@ -53,12 +54,65 @@ pub struct FrozenCarriers {
     pcurves: FrozenMap<(PcurveNurbs, bool)>,
 }
 
+/// Key identifying a cached carrier decode: either an opaque archive-scoped
+/// record identity (which pins zero [`TokenSlice`] slabs) or a legacy
+/// token-slice pointer address pinned by an owned [`TokenSlice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CarrierKey {
+    /// Archive-scoped identity minted by `ArchiveLease` / `BoundRevisions`.
+    Archive {
+        /// Opaque archive-scoped record identity.
+        id: ArchiveRecordId,
+        /// Carrier selector (`0` for non-pcurve carriers; pcurve selector otherwise).
+        selector: i64,
+    },
+    /// Legacy pointer-address key pinned by an owned `TokenSlice`.
+    Tokens {
+        /// Start pointer address of the pinned `TokenSlice`.
+        addr: usize,
+        /// Carrier selector.
+        selector: i64,
+    },
+}
+
 type FrozenMap<T> = super::FastMap<CarrierKey, FrozenKept<T>>;
 
 struct FrozenKept<T> {
-    keep_alive: TokenSlice,
+    keep_alive: Option<TokenSlice>,
     value: Option<T>,
     trace: DecodeTrace,
+}
+
+impl FrozenCarriers {
+    /// Number of carrier entries stored in the frozen snapshot.
+    #[must_use]
+    pub fn cached_count(&self) -> usize {
+        self.procedural_surfaces.len()
+            + self.surface_caches.len()
+            + self.untyped_surface_caches.len()
+            + self.procedural_curves.len()
+            + self.cacheless_curves.len()
+            + self.isolines.len()
+            + self.pcurves.len()
+    }
+
+    /// Number of frozen entries that pin a legacy [`TokenSlice`] slab.
+    /// Entries keyed by [`CarrierKey::Archive`] pin zero slabs.
+    #[must_use]
+    pub fn pinned_token_slice_count(&self) -> usize {
+        fn count_pins<T>(map: &FrozenMap<T>) -> usize {
+            map.values()
+                .filter(|entry| entry.keep_alive.is_some())
+                .count()
+        }
+        count_pins(&self.procedural_surfaces)
+            + count_pins(&self.surface_caches)
+            + count_pins(&self.untyped_surface_caches)
+            + count_pins(&self.procedural_curves)
+            + count_pins(&self.cacheless_curves)
+            + count_pins(&self.isolines)
+            + count_pins(&self.pcurves)
+    }
 }
 
 fn freeze_map<T>(decoded: Decoded<T>) -> FrozenMap<T> {
@@ -68,7 +122,7 @@ fn freeze_map<T>(decoded: Decoded<T>) -> FrozenMap<T> {
         .into_iter()
         .map(|(key, kept)| {
             let Kept {
-                _keep_alive: keep_alive,
+                keep_alive,
                 value,
                 trace,
                 ..
@@ -189,6 +243,187 @@ impl<'t> StreamCarriers<'t> {
             + self.cacheless_curves.len()
             + self.isolines.len()
             + self.pcurves.len()
+    }
+
+    /// Number of live entries that pin a legacy [`TokenSlice`] slab.
+    /// Entries keyed by [`CarrierKey::Archive`] pin zero slabs.
+    #[must_use]
+    pub fn pinned_token_slice_count(&self) -> usize {
+        self.procedural_surfaces.pinned_count()
+            + self.surface_caches.pinned_count()
+            + self.untyped_surface_caches.pinned_count()
+            + self.procedural_curves.pinned_count()
+            + self.cacheless_curves.pinned_count()
+            + self.isolines.pinned_count()
+            + self.pcurves.pinned_count()
+    }
+
+    fn decode_archived<T: Clone>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        (live, frozen): CarrierMaps<'t, T>,
+        id: ArchiveRecordId,
+        selector: i64,
+        run: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Option<Result<T, CodecError>> {
+        let shared = self.cache().map(|shared| {
+            (
+                live(shared),
+                shared.frozen.as_deref().map(frozen),
+                shared.tables.get(),
+            )
+        });
+        decode_keyed(shared, ctx, CarrierKey::Archive { id, selector }, None, run)
+    }
+
+    /// Decode and cache a procedural surface from an [`ArchivedRecord`] under
+    /// [`CarrierKey::Archive`], pinning zero [`TokenSlice`] slabs.
+    pub fn decode_archived_procedural_surface(
+        &self,
+        ctx: &DecodeContext<'_>,
+        record: &ArchivedRecord,
+    ) -> Option<Result<DecodedProceduralSurface, CodecError>> {
+        let tokens = &record.as_record().tokens;
+        self.decode_archived(
+            ctx,
+            (
+                |live| &live.procedural_surfaces,
+                |frozen| &frozen.procedural_surfaces,
+            ),
+            record.id(),
+            0,
+            || {
+                crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+                    ctx, tokens, self.table,
+                )
+            },
+        )
+    }
+
+    /// Decode and cache a typed surface B-spline cache from an
+    /// [`ArchivedRecord`] under [`CarrierKey::Archive`], pinning zero
+    /// [`TokenSlice`] slabs.
+    pub fn decode_archived_surface_cache(
+        &self,
+        ctx: &DecodeContext<'_>,
+        record: &ArchivedRecord,
+    ) -> Option<Result<NurbsSurface, CodecError>> {
+        let tokens = &record.as_record().tokens;
+        self.decode_archived(
+            ctx,
+            (|live| &live.surface_caches, |frozen| &frozen.surface_caches),
+            record.id(),
+            0,
+            || crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table),
+        )
+    }
+
+    /// Decode and cache an untyped surface B-spline cache from an
+    /// [`ArchivedRecord`] under [`CarrierKey::Archive`], pinning zero
+    /// [`TokenSlice`] slabs.
+    pub fn decode_archived_untyped_surface_cache(
+        &self,
+        ctx: &DecodeContext<'_>,
+        record: &ArchivedRecord,
+    ) -> Option<Result<NurbsSurface, CodecError>> {
+        let tokens = &record.as_record().tokens;
+        self.decode_archived(
+            ctx,
+            (
+                |live| &live.untyped_surface_caches,
+                |frozen| &frozen.untyped_surface_caches,
+            ),
+            record.id(),
+            0,
+            || crate::nurbs::core::untyped_surface_cache_resolving_refs(ctx, tokens, self.table),
+        )
+    }
+
+    /// Decode and cache a procedural curve from an [`ArchivedRecord`] under
+    /// [`CarrierKey::Archive`], pinning zero [`TokenSlice`] slabs.
+    pub fn decode_archived_procedural_curve(
+        &self,
+        ctx: &DecodeContext<'_>,
+        record: &ArchivedRecord,
+    ) -> Option<Result<DecodedProceduralCurve, CodecError>> {
+        let tokens = &record.as_record().tokens;
+        self.decode_archived(
+            ctx,
+            (
+                |live| &live.procedural_curves,
+                |frozen| &frozen.procedural_curves,
+            ),
+            record.id(),
+            0,
+            || crate::nurbs::proc_curve::procedural_curve_resolving_refs(ctx, tokens, self.table),
+        )
+    }
+
+    /// Decode and cache a cacheless helix curve from an [`ArchivedRecord`]
+    /// under [`CarrierKey::Archive`], pinning zero [`TokenSlice`] slabs.
+    pub fn decode_archived_cacheless_curve(
+        &self,
+        ctx: &DecodeContext<'_>,
+        record: &ArchivedRecord,
+    ) -> Option<Result<HelixDefinition, CodecError>> {
+        let tokens = &record.as_record().tokens;
+        self.decode_archived(
+            ctx,
+            (
+                |live| &live.cacheless_curves,
+                |frozen| &frozen.cacheless_curves,
+            ),
+            record.id(),
+            0,
+            || {
+                crate::nurbs::proc_curve::cacheless_procedural_curve_resolving_refs(
+                    ctx, tokens, self.table,
+                )
+            },
+        )
+    }
+
+    /// Decode and cache a `par_int_cur` isoline from an [`ArchivedRecord`]
+    /// under [`CarrierKey::Archive`], pinning zero [`TokenSlice`] slabs.
+    pub fn decode_archived_isoline(
+        &self,
+        ctx: &DecodeContext<'_>,
+        record: &ArchivedRecord,
+    ) -> Option<Result<NurbsCurve, CodecError>> {
+        let tokens = &record.as_record().tokens;
+        self.decode_archived(
+            ctx,
+            (|live| &live.isolines, |frozen| &frozen.isolines),
+            record.id(),
+            0,
+            || crate::nurbs::proc_curve::par_int_cur_isoline(ctx, tokens, Some(self.table)),
+        )
+    }
+
+    /// Decode and cache a parameter-space curve from an [`ArchivedRecord`]
+    /// under [`CarrierKey::Archive`], pinning zero [`TokenSlice`] slabs.
+    pub fn decode_archived_pcurve(
+        &self,
+        ctx: &DecodeContext<'_>,
+        record: &ArchivedRecord,
+        selector: i64,
+    ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
+        let tokens = &record.as_record().tokens;
+        self.decode_archived(
+            ctx,
+            (|live| &live.pcurves, |frozen| &frozen.pcurves),
+            record.id(),
+            selector,
+            || {
+                crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
+                    ctx,
+                    tokens,
+                    selector,
+                    self.table,
+                    &|| self.decode_archived_procedural_curve(ctx, record),
+                )
+            },
+        )
     }
 }
 
@@ -350,10 +585,8 @@ impl<'a> CarrierDecodes<'a> {
     }
 }
 
-type CarrierKey = (usize, i64);
-
 struct Kept<T> {
-    _keep_alive: TokenSlice,
+    keep_alive: Option<TokenSlice>,
     value: Option<T>,
     trace: DecodeTrace,
     table: u64,
@@ -379,6 +612,14 @@ impl<T> Decoded<T> {
     fn len(&self) -> usize {
         self.0.borrow().len()
     }
+
+    fn pinned_count(&self) -> usize {
+        self.0
+            .borrow()
+            .values()
+            .filter(|kept| kept.keep_alive.is_some())
+            .count()
+    }
 }
 
 type SharedCache<'a, T> = (&'a Decoded<T>, Option<&'a FrozenMap<T>>, u64);
@@ -389,12 +630,30 @@ fn decode<T: Clone>(
     (tokens, selector): (&TokenSlice, i64),
     run: impl FnOnce() -> Option<Result<T, CodecError>>,
 ) -> Option<Result<T, CodecError>> {
+    let key = CarrierKey::Tokens {
+        addr: tokens.as_slice().as_ptr().cast::<Token>().addr(),
+        selector,
+    };
+    decode_keyed(shared, ctx, key, Some(tokens), run)
+}
+
+fn decode_keyed<T: Clone>(
+    shared: Option<SharedCache<'_, T>>,
+    ctx: &DecodeContext<'_>,
+    key: CarrierKey,
+    pin_tokens: Option<&TokenSlice>,
+    run: impl FnOnce() -> Option<Result<T, CodecError>>,
+) -> Option<Result<T, CodecError>> {
     let Some((decoded, frozen, table)) = shared else {
         return run();
     };
-    let key = (tokens.as_slice().as_ptr().cast::<Token>().addr(), selector);
     if let Some(kept) = frozen.and_then(|map| map.get(&key)) {
-        if kept.keep_alive.as_slice().is_empty() {
+        if matches!(key, CarrierKey::Tokens { .. })
+            && kept
+                .keep_alive
+                .as_ref()
+                .is_none_or(|slice| slice.as_slice().is_empty())
+        {
             return run();
         }
         if ctx.accept_trace(&kept.trace) {
@@ -421,7 +680,7 @@ fn decode<T: Clone>(
         decoded.0.borrow_mut().insert(
             key,
             Kept {
-                _keep_alive: tokens.clone(),
+                keep_alive: pin_tokens.cloned(),
                 value: value.clone(),
                 trace,
                 table,

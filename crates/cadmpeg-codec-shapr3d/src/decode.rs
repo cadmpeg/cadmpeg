@@ -91,11 +91,31 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 Ok((db, summary)) => {
                     record_workspace_metadata(&summary, &mut attributes, &mut declared);
                     let mut scan_capped = summary.scan_capped;
+                    let mut shared_names: Option<HistoryNameTable> = None;
+                    let mut shared_calls: Option<CallTable> = None;
+                    let mut calls_loaded = false;
                     let mut body_sources = Vec::new();
                     if ctx.depth().scope().holds(ArenaClass::Model) {
+                        calls_loaded = true;
+                        shared_calls = match names::read_calls(&db) {
+                            Ok(table) => {
+                                scan_capped |= table.scan_capped;
+                                Some(table)
+                            }
+                            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                return Err(error);
+                            }
+                            Err(error) => {
+                                losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                                    "`workspace` item metadata could not be read: {error}"
+                                )));
+                                None
+                            }
+                        };
                         let outcome = bodies::decode_bodies(
                             ctx,
                             &db,
+                            shared_calls.as_ref(),
                             &mut ir,
                             &mut source_fidelity,
                             &mut losses,
@@ -114,9 +134,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             ir.display_unresolved_meshes(&root);
                         }
                     }
-                    let mut shared_names: Option<HistoryNameTable> = None;
-                    let mut shared_calls: Option<CallTable> = None;
-                    let mut calls_loaded = false;
                     if ctx.depth().scope().holds(ArenaClass::Model) {
                         let loaded_names = match HistoryNameTable::load(&db) {
                             Ok(table) => Some(table),
@@ -130,27 +147,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 None
                             }
                         };
-                        let loaded_calls = if loaded_names.is_some() {
-                            calls_loaded = true;
-                            match names::read_calls(&db) {
-                                Ok(table) => Some(table),
-                                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                                    return Err(error);
-                                }
-                                Err(error) => {
-                                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
-                                        format!(
-                                            "`workspace` item metadata could not be read: {error}"
-                                        ),
-                                    ));
-                                    None
-                                }
-                            }
-                        } else {
-                            None
-                        };
                         if let (Some(names), Some(calls)) =
-                            (loaded_names.as_ref(), loaded_calls.as_ref())
+                            (loaded_names.as_ref(), shared_calls.as_ref())
                         {
                             match items::read_workspace_items_with_history(
                                 &db,
@@ -180,7 +178,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             }
                         }
                         shared_names = loaded_names;
-                        shared_calls = loaded_calls;
                     }
                     let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
                         || db.has_table("ConstructionGeometryLines");

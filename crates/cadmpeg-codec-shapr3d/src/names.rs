@@ -514,6 +514,7 @@ pub(crate) struct PlaneFrame {
 pub(crate) struct LegacyEffectEntry {
     pub(crate) partition_id: i64,
     pub(crate) mark: i64,
+    pub(crate) consumed: bool,
     pub(crate) tags: Vec<i64>,
     pub(crate) name_ids: Vec<i64>,
 }
@@ -560,6 +561,7 @@ pub(crate) struct CallRecord {
     pub(crate) slot1_frame: Option<PlaneFrame>,
     pub(crate) frames: Vec<PlaneFrame>,
     pub(crate) partitions: Vec<(i64, i64)>,
+    pub(crate) partition_states: Vec<(i64, TouchState)>,
     pub(crate) record_first_names: Vec<(i64, i64)>,
     pub(crate) record_entries: Vec<LegacyEffectEntry>,
     pub(crate) touched: Vec<CallTouched>,
@@ -917,6 +919,23 @@ fn parse_persisted_call(key: CallKey, op_name: Option<String>, value: &MsgPackVa
                 parse_frames(inner.first(), &mut rec.frames);
                 let entries = inner.get(1).and_then(MsgPackValue::as_array).unwrap_or(&[]);
                 let tags = inner.get(2).and_then(MsgPackValue::as_array).unwrap_or(&[]);
+                for entry in entries.iter().filter_map(MsgPackValue::as_array) {
+                    let Some(pid) = entry.first().and_then(MsgPackValue::as_i64) else {
+                        continue;
+                    };
+                    let detail = opt_true_payload(entry.get(1)).and_then(MsgPackValue::as_array);
+                    let state = match detail
+                        .and_then(|d| d.get(1))
+                        .and_then(MsgPackValue::as_array)
+                        .and_then(|a| a.first())
+                        .and_then(MsgPackValue::as_bool)
+                    {
+                        Some(true) => TouchState::Changed,
+                        Some(false) => TouchState::UsedUp,
+                        None => TouchState::Kept,
+                    };
+                    rec.partition_states.push((pid, state));
+                }
                 let tag_by_index: BTreeMap<i64, i64> = tags
                     .iter()
                     .filter_map(MsgPackValue::as_array)
@@ -1155,9 +1174,16 @@ fn parse_legacy_effect_slots(
             if let Some(&first_name) = name_ids.first() {
                 first_names.push((pid, first_name));
             }
+            let consumed = entry
+                .get(2)
+                .and_then(MsgPackValue::as_array)
+                .and_then(|a| a.first())
+                .and_then(MsgPackValue::as_bool)
+                == Some(false);
             record_entries.push(LegacyEffectEntry {
                 partition_id: pid,
                 mark,
+                consumed,
                 tags,
                 name_ids,
             });
@@ -1173,6 +1199,7 @@ fn empty_record(key: CallKey, op_name: Option<String>, kind: CallKind) -> CallRe
         slot1_frame: None,
         frames: Vec::new(),
         partitions: Vec::new(),
+        partition_states: Vec::new(),
         record_first_names: Vec::new(),
         record_entries: Vec::new(),
         touched: Vec::new(),
