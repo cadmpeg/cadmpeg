@@ -101,6 +101,8 @@ enum FixtureCase {
     Valid,
     WrongOwner,
     WrongMainKey,
+    AspectMainKey,
+    AbsentAspectMainKey,
     DuplicateField,
     CommonDatums,
     MalformedTransition,
@@ -133,6 +135,7 @@ struct Options {
     secondary_literal: Option<u8>,
     trailer: u8,
     magnitude_trailer: Option<u8>,
+    definition_end: u8,
     main_value: f64,
 }
 
@@ -149,6 +152,7 @@ impl Default for Options {
             secondary_literal: None,
             trailer: 0x92,
             magnitude_trailer: None,
+            definition_end: 0x81,
             main_value: 0.762,
         }
     }
@@ -252,7 +256,7 @@ fn primitive(
         definition.push(0x80);
         definition.extend(word.to_le_bytes());
     }
-    definition.extend([0x81, 3, 0x91]);
+    definition.extend([options.definition_end, 3, 0x91]);
     let mut entity = vec![2];
     entity.extend(frame(6, definition));
     entity.extend(frame(7, vec![0xfe]));
@@ -299,10 +303,10 @@ fn fixture(options: Options) -> Vec<u8> {
         ["TolBloc", "CATTPSToleranceData"],
         &[options.subtype, 0, 0, 1, 9],
         (!matches!(options.case, FixtureCase::KeylessMain)).then(|| {
-            key(id(if matches!(options.case, FixtureCase::WrongMainKey) {
-                3
-            } else {
-                2
+            key(id(match options.case {
+                FixtureCase::WrongMainKey => 3,
+                FixtureCase::AspectMainKey | FixtureCase::AbsentAspectMainKey => 11,
+                _ => 2,
             }))
         }),
         options,
@@ -330,7 +334,11 @@ fn fixture(options: Options) -> Vec<u8> {
     }
     let tol = instance_field(
         ["TolBloc", "CATTPSToleranceData"],
-        &[None, None, None],
+        &[
+            matches!(options.case, FixtureCase::AspectMainKey).then(|| id(11)),
+            None,
+            None,
+        ],
         &[Some(id(2)), Some(id(3))],
         options,
     );
@@ -684,7 +692,7 @@ fn active_secondary_reuses_source_target_and_inactive_defaults_stay_native() {
         }));
         assert_eq!(stats.main_tolerances, 1);
         assert_eq!(stats.secondary_tolerances, usize::from(active > 0));
-        assert_eq!(stats.unresolved_composite_links, usize::from(active > 0));
+        assert_eq!(stats.unresolved_composite_links, 0);
         let tolerances = ir
             .model
             .pmi
@@ -697,11 +705,13 @@ fn active_secondary_reuses_source_target_and_inactive_defaults_stay_native() {
             let PmiDefinition::GeometricTolerance {
                 magnitude,
                 datum_system: Some(system),
+                composite_of,
                 ..
             } = &tolerances[1].definition
             else {
                 panic!("secondary tolerance");
             };
+            assert_eq!(composite_of.as_ref(), Some(&tolerances[0].id));
             assert!(
                 (stated(magnitude.as_ref()).expect("magnitude") - 0.127).abs() < VALUE_TOLERANCE
             );
@@ -764,6 +774,14 @@ fn unknown_subtype_owner_key_and_duplicate_stay_native() {
             ..Options::default()
         },
         Options {
+            case: FixtureCase::AbsentAspectMainKey,
+            ..Options::default()
+        },
+        Options {
+            definition_end: 0x83,
+            ..Options::default()
+        },
+        Options {
             case: FixtureCase::DuplicateField,
             ..Options::default()
         },
@@ -773,6 +791,43 @@ fn unknown_subtype_owner_key_and_duplicate_stay_native() {
         assert_eq!(stats.annotations, 0);
         assert_eq!(stats.unresolved_candidates, 1);
     }
+}
+
+#[test]
+fn a_main_key_is_on_the_magnitude_or_on_a_reference_of_its_field() {
+    for options in [
+        Options {
+            definition_end: 0x82,
+            ..Options::default()
+        },
+        Options {
+            case: FixtureCase::AspectMainKey,
+            ..Options::default()
+        },
+    ] {
+        let (ir, stats) = decode(&fixture(options));
+        assert_eq!(stats.main_tolerances, 1);
+        assert_eq!(stats.unresolved_candidates, 0);
+        assert_eq!(first_magnitude(&ir), Some(0.762));
+    }
+}
+
+#[test]
+fn a_secondary_without_its_upper_segment_has_no_composite_link() {
+    let (ir, stats) = decode(&fixture(Options {
+        secondary: 1,
+        case: FixtureCase::WrongMainKey,
+        ..Options::default()
+    }));
+    assert_eq!(stats.secondary_tolerances, 1);
+    assert_eq!(stats.unresolved_composite_links, 1);
+    assert!(ir.model.pmi.iter().all(|p| !matches!(
+        p.definition,
+        PmiDefinition::GeometricTolerance {
+            composite_of: Some(_),
+            ..
+        }
+    )));
 }
 
 #[test]
@@ -795,19 +850,34 @@ fn source_frame_mismatch_rejects_retained_native_values() {
 
 #[test]
 fn characteristic_domain_is_scoped_and_does_not_use_instance_names() {
-    assert_eq!(
-        characteristic("CATTPSToleranceWithDRF", 6),
-        Some(GeometricToleranceKind::Parallelism)
-    );
-    assert_eq!(
-        characteristic("CATTPSToleranceWithoutDRF", 6),
-        Some(GeometricToleranceKind::Flatness)
-    );
-    assert_eq!(
-        characteristic("CATTPSToleranceWithDRF", 22),
-        Some(GeometricToleranceKind::SurfaceProfile)
-    );
-    assert!(characteristic("CATTPSToleranceWithDRF", 16).is_none());
+    use GeometricToleranceKind as Kind;
+    let with = "CATTPSToleranceWithDRF";
+    let without = "CATTPSToleranceWithoutDRF";
+    for (entity, value, expected) in [
+        (with, 5, Kind::Perpendicularity),
+        (with, 6, Kind::Parallelism),
+        (with, 13, Kind::Position),
+        (with, 14, Kind::Concentricity),
+        (with, 19, Kind::LineProfile),
+        (with, 22, Kind::SurfaceProfile),
+        (with, 23, Kind::CircularRunout),
+        (with, 25, Kind::TotalRunout),
+        (with, 27, Kind::Perpendicularity),
+        (with, 29, Kind::Position),
+        (without, 0, Kind::Straightness),
+        (without, 6, Kind::Flatness),
+        (without, 9, Kind::Roundness),
+        (without, 11, Kind::Cylindricity),
+    ] {
+        assert_eq!(
+            characteristic(entity, value),
+            Some(expected),
+            "{entity} {value}"
+        );
+    }
+    for (entity, value) in [(with, 10), (with, 16), (without, 14), (without, 15)] {
+        assert!(characteristic(entity, value).is_none(), "{entity} {value}");
+    }
 }
 
 #[test]
