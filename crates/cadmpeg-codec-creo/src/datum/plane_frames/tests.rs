@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{named, positional, Refusal};
+use crate::surface::fillet::{read_scalars_with, ScalarLane};
 
 fn scalars(values: &[f64]) -> Vec<u8> {
     values
@@ -215,12 +216,13 @@ fn compound_frame_close_is_bounded_and_cannot_complete_a_short_matrix() {
 
 #[test]
 fn surface_constant_replacements_and_four_byte_images_keep_all_stored_bits() {
-    let (values, end) = crate::surface::fillet::read_scalars(
+    let (values, end) = read_scalars_with(
         &[
             0x00, 0x0c, 0xf0, 0x01, 0x0c, 0x95, 0xf0, 0xeb, 0x40, 0x59, 0, 0,
         ],
         0,
         3,
+        ScalarLane::SurfaceRow,
     )
     .expect("complete scalar tokens");
     assert_eq!(end, 12);
