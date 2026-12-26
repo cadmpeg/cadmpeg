@@ -133,11 +133,12 @@ fn copies<'a>(
         }
     }
     for (name, copies) in copies.values_mut().flatten() {
-        let Some(runs) = copies.keys().next().map(Vec::len) else {
-            continue;
-        };
-        if let Some(seed) = plain.get(name) {
-            copies.insert(vec![0; runs], seed.clone());
+        let unmoved = copies
+            .keys()
+            .next()
+            .map(|steps| steps.iter().map(|_| 0).collect());
+        if let Some((unmoved, seed)) = unmoved.zip(plain.get(name)) {
+            copies.insert(unmoved, seed.clone());
         }
     }
     copies
