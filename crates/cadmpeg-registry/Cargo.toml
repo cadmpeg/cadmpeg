@@ -33,6 +33,7 @@ default = [
   "onshape",
   "solidcraft",
   "shapr3d",
+  "vwx",
   "xt",
 ]
 fcstd = ["dep:cadmpeg-codec-freecad"]
@@ -55,6 +56,7 @@ onshape = ["dep:cadmpeg-codec-onshape", "step"]
 usd = ["dep:cadmpeg-codec-usd"]
 solidcraft = ["dep:cadmpeg-codec-solidcraft"]
 shapr3d = ["dep:cadmpeg-codec-shapr3d"]
+vwx = ["dep:cadmpeg-codec-vwx"]
 xt = ["dep:cadmpeg-codec-xt"]
 
 [dependencies]
@@ -83,6 +85,7 @@ cadmpeg-codec-onshape = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
+cadmpeg-codec-vwx = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
