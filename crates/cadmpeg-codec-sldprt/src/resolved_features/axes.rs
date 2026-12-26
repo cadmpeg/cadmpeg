@@ -7,7 +7,7 @@ use super::endpoints::{
     marker_is_selected_construction_line, roster_curve_endpoint_markers,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::quantize;
+use super::grid::{native_cell, NATIVE_TO_IR, QUANTUM};
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
@@ -24,7 +24,6 @@ use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
 use crate::sole::{sole, unanimous};
-use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
@@ -80,7 +79,6 @@ pub(super) fn line_segment(
     cadmpeg_ir::units::FinitePoint3,
     cadmpeg_ir::units::FinitePoint3,
 )> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     if !length.is_finite() || length <= 0.0 || length > 1.0e6 {
         return None;
     }
@@ -685,8 +683,6 @@ pub(super) fn temporary_axis_reference(
     object_start: usize,
     object_end: usize,
 ) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-
     let end = super::DeclaredEnd::of(object_end, payload.len())?.get();
     let last_declaration = end.checked_sub(temporary_axis::LEN)?;
     let mut candidates = (object_start..=last_declaration).filter_map(|declaration| {
@@ -1225,8 +1221,6 @@ fn profile_roster_construction_axis(
     profile: &PlacedProfile<'_>,
     surfaces: &[Surface],
 ) -> Option<(AxisValue, AxisSource)> {
-    const QUANTUM: f64 = 1e-8;
-    const NATIVE_TO_IR: f64 = 1000.0;
     let (origin, normal, u_axis) = profile.frame;
     let profile_native = profile.record;
 
@@ -1295,16 +1289,7 @@ fn profile_roster_construction_axis(
         return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces)
             .map(|axis| (axis, AxisSource::Derived));
     };
-    let project = |point: [f64; 2]| {
-        let point = transform.apply(quantize(
-            Point2::new(point[0] * NATIVE_TO_IR, point[1] * NATIVE_TO_IR),
-            QUANTUM,
-        ))?;
-        Some(Point2::new(
-            f64_from_i64(point.0)? * QUANTUM,
-            f64_from_i64(point.1)? * QUANTUM,
-        ))
-    };
+    let project = |point: [f64; 2]| transform.place(native_cell(point));
     let (Some(start), Some(end)) = (project(native_start), project(native_end)) else {
         return None;
     };
@@ -1345,8 +1330,6 @@ fn profile_generated_surface_axis(
     transform: &MarkerTransform,
     surfaces: &[Surface],
 ) -> Option<AxisValue> {
-    const QUANTUM: f64 = 1e-8;
-    const NATIVE_TO_IR: f64 = 1000.0;
     const LINE_TOLERANCE: f64 = 1e-6;
     let coordinate_rosters =
         super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
@@ -1404,19 +1387,11 @@ fn profile_generated_surface_axis(
             }
             endpoint_ids.insert(endpoint.id());
             let coordinates = endpoint.coordinates_m?;
-            let [u, v] = coordinates.get();
-            let point = transform.apply(quantize(
-                Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR),
-                QUANTUM,
-            ))?;
-            let (Some(u_cells), Some(v_cells)) = (f64_from_i64(point.0), f64_from_i64(point.1))
-            else {
-                return None;
-            };
+            let at = transform.place(native_cell(coordinates.get()))?;
             let point = Point3::new(
-                origin.x + u_cells * QUANTUM * u_axis.x + v_cells * QUANTUM * v_axis.x,
-                origin.y + u_cells * QUANTUM * u_axis.y + v_cells * QUANTUM * v_axis.y,
-                origin.z + u_cells * QUANTUM * u_axis.z + v_cells * QUANTUM * v_axis.z,
+                origin.x + at.u * u_axis.x + at.v * v_axis.x,
+                origin.y + at.u * u_axis.y + at.v * v_axis.y,
+                origin.z + at.u * u_axis.z + at.v * v_axis.z,
             );
             let relative = Vector3::new(
                 point.x - axis.origin.x,

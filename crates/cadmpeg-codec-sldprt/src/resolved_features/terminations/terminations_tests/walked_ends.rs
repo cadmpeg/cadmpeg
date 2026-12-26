@@ -8,6 +8,7 @@ use crate::resolved_features::terminations::{
     after_end, end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference,
     FaceCondition, FaceReference, SecondEnd, Termination,
 };
+use crate::test_support::carchive::walk_of;
 
 const KIND_AT: usize = 60;
 
@@ -73,21 +74,18 @@ fn extrusion(
         sketch_entities: Vec::new(),
     };
     let mut exact = ExactProfiles::default();
-    exact.insert_end_specs(
-        &lane.id,
-        targets
-            .iter()
-            .map(|target| WalkedEndSpec {
-                header: KIND_AT - 16,
-                kind_at: KIND_AT + gap,
-                end: 200,
-                target: target.clone(),
-                marks: [0; 3],
-                references: None,
-                direction: None,
-            })
-            .collect(),
-    );
+    walk_of(&mut exact, &lane.id).end_specs = targets
+        .iter()
+        .map(|target| WalkedEndSpec {
+            header: KIND_AT - 16,
+            kind_at: KIND_AT + gap,
+            end: 200,
+            target: target.clone(),
+            marks: [0; 3],
+            references: None,
+            direction: None,
+        })
+        .collect();
     (histories, lane, WalkedStartTags::of(&exact))
 }
 
@@ -172,7 +170,7 @@ fn two_walked_directions_take_their_references_in_order() {
             references: Some(references),
             direction: None,
         };
-        exact.insert_end_specs(&lane.id, vec![spec]);
+        walk_of(&mut exact, &lane.id).end_specs = vec![spec];
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let spec = extrusion_end_specs(
             &ctx,

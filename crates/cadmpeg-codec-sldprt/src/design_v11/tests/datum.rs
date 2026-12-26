@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::resolved_features::stream_votes::StreamVotes;
+use crate::test_support::carchive::walk_of;
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
@@ -616,7 +617,7 @@ fn a_plane_that_constraints_place_states_its_references() {
             ],
         };
         let mut exact = ExactProfiles::default();
-        exact.insert_plane_references(&part.native.feature_input_lanes[0].id, vec![plane]);
+        walk_of(&mut exact, &part.native.feature_input_lanes[0].id).plane_references = vec![plane];
         part.walked = Some(exact);
         let (timeline, _, _) = part.typed();
         let DatumElement::Plane(plane) = element(&timeline, "Plane5") else {
@@ -972,16 +973,12 @@ fn an_offset_plane_from_a_face_of_another_document_picks_it_in_context() {
         }],
     };
     let mut walked = ExactProfiles::default();
-    let (planes, tags) = (
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
-    walked.insert_face_details(&lane.id, vec![face], planes, tags);
+    walk_of(&mut walked, &lane.id).face_refs = vec![face];
     let places = vec![
         context(start, false, "Frame-1"),
         context(start, true, "Plate-1"),
     ];
-    walked.insert_contexts(&lane.id, places);
+    walk_of(&mut walked, &lane.id).contexts = places;
     part.walked = Some(walked);
     let (timeline, _, typed) = part.typed();
     let Some(InputReference::Picks(reference)) = &input(&timeline, "Plane2").reference else {

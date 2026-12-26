@@ -1,6 +1,6 @@
 //! Relation definition and profile locus resolution.
 
-use super::grid::{quantize, GridPoint};
+use super::grid::{native_cell, quantize, GridPoint, NATIVE_TO_IR, QUANTUM};
 use super::markers::marker_is_geometry_locus;
 use super::measure;
 use super::relation_geometry::{
@@ -41,8 +41,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{HashMap, HashSet};
 
 const RELATION_DIMENSION_RELATIVE_TOLERANCE: f64 = 1.0e-9;
-const RELATION_GEOMETRY_QUANTUM_MM: f64 = 1.0e-8;
-const RELATION_GEOMETRY_ABSOLUTE_TOLERANCE_MM: f64 = 2.0 * RELATION_GEOMETRY_QUANTUM_MM;
+const RELATION_GEOMETRY_ABSOLUTE_TOLERANCE_MM: f64 = 2.0 * QUANTUM;
 const EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9: f64 = 1e-9;
 const EPS_RELATION_LOCI_MARKER_CENTER_DIMENSIONED_ENTITY_E8: f64 = 1e-8;
 const EPS_RELATION_LOCI_SAME_DIMENSION_LENGTH_E9: f64 = 1e-9;
@@ -1023,7 +1022,6 @@ pub(super) fn doubled_profile_distance_loci(
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
 ) -> Option<(SketchLocus, SketchLocus)> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     let expected = parameter.length()?;
     let line_marker_id = relation_operand_marker(relation, operands.0, sketch, markers_by_id)?;
     let center_marker_id = relation_operand_marker(relation, operands.1, sketch, markers_by_id)?;
@@ -2020,9 +2018,6 @@ pub(super) fn profile_loci_by_marker(
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
 ) -> Result<MarkerLoci, CodecError> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = 1e-8;
-
     let qualified_point_markers = lanes
         .iter()
         .flat_map(|lane| &lane.relation_instances)
@@ -2230,7 +2225,7 @@ pub(super) fn profile_loci_by_marker(
                 let primary_geometry_locus = usize::try_from(marker.offset())
                     .ok()
                     .is_some_and(|offset| marker_is_geometry_locus(&lane.native_payload, offset));
-                let point = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
+                let point = native_cell([u, v]);
                 let translated_points = transforms
                     .iter()
                     .filter_map(|transform| transform.apply(point))
@@ -2324,14 +2319,8 @@ pub(super) fn profile_loci_by_marker(
         ) else {
             continue;
         };
-        let first_native = quantize(
-            Point2::new(first[0] * NATIVE_TO_IR, first[1] * NATIVE_TO_IR),
-            QUANTUM,
-        );
-        let second_native = quantize(
-            Point2::new(second[0] * NATIVE_TO_IR, second[1] * NATIVE_TO_IR),
-            QUANTUM,
-        );
+        let first_native = native_cell([first[0], first[1]]);
+        let second_native = native_cell([second[0], second[1]]);
         let candidates = transforms
             .get(feature)
             .map(Vec::as_slice)
@@ -2557,9 +2546,6 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
 ) -> HashMap<&'a str, Vec<MarkerTransform>> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = RELATION_GEOMETRY_QUANTUM_MM;
-
     let mut entities_by_sketch =
         HashMap::<&SketchId, Vec<&SketchEntity>, FastBuildHasher>::default();
     let mut entities_by_native =
@@ -2624,7 +2610,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                 else {
                     continue;
                 };
-                let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
+                let native = native_cell([u, v]);
                 for entity in entities_by_native
                     .get(&(*sketch, marker.id()))
                     .into_iter()
@@ -2705,8 +2691,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     {
                         continue;
                     }
-                    let marker_point =
-                        quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
+                    let marker_point = native_cell([u, v]);
                     if let Some(primary_loci) = &primary_loci {
                         for (geometry, quantized) in primary_loci {
                             if marker_accepts_locus(marker.kind(), geometry) {

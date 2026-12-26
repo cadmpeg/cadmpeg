@@ -2,7 +2,7 @@
 
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{inferred_point_coordinates_by_index, legacy_undetailed_profile_line};
-use super::grid::{quantize, GridPoint};
+use super::grid::{located, native_cell, quantize, GridPoint, QUANTUM};
 use super::markers::{
     marker_is_geometry_locus, marker_native_code, spatial_relation_marker_coordinates,
 };
@@ -61,22 +61,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-const NATIVE_TO_IR: f64 = 1000.0;
-const QUANTUM: f64 = 1.0e-8;
-
 pub(super) const RELATION_PARAMETER_ID_PROPERTY: &str = "sldprt_relation_id";
 pub(super) const RELATION_PARAMETER_ROLE_PROPERTY: &str = "sldprt_relation_parameter_role";
 pub(super) const RELATION_PARAMETER_ROLE_REFERENCE: &str = "reference";
 pub(super) const RELATION_PARAMETER_ROLE_DRIVING: &str = "driving";
 pub(super) const RELATION_DISPLAY_SCALAR_ID_PROPERTY: &str = "sldprt_display_scalar_id";
-
-fn native_cell([u, v]: [f64; 2]) -> GridPoint {
-    quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM)
-}
-
-fn located(cell: (i64, i64)) -> Option<Point2> {
-    GridPoint::from(cell).point(QUANTUM)
-}
 
 fn fitted_place(fit: &[MarkerTransform], native: GridPoint) -> Option<Point2> {
     unanimous(fit.iter().filter_map(|transform| transform.apply(native))).and_then(located)
@@ -122,7 +111,7 @@ impl<'a> MarkerPlacement<'a> {
     }
 
     fn framed(&self, sketch: &SketchId, native: GridPoint) -> Option<Point2> {
-        located((*self.frames.get(sketch)?)?.apply(native)?)
+        (*self.frames.get(sketch)?)?.place(native)
     }
 
     fn point(&self, feature: &str, sketch: &SketchId, coordinates_m: [f64; 2]) -> Option<Point2> {

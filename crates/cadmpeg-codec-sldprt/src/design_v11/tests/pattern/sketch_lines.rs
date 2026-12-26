@@ -6,6 +6,7 @@ use crate::axis_tail::AxisTail;
 use crate::carchive::reader::WalkedLine;
 use crate::records::FeatureInputLane;
 use crate::resolved_features::profiles::ExactProfiles;
+use crate::test_support::carchive::walk_of;
 
 pub(super) fn exact(lane: &FeatureInputLane, held: &[[f64; 7]]) -> ExactProfiles {
     let mut exact = ExactProfiles::default();
@@ -18,7 +19,7 @@ pub(super) fn exact(lane: &FeatureInputLane, held: &[[f64; 7]]) -> ExactProfiles
             slot: 0,
             held: AxisTail::of(*held),
         };
-        exact.insert_lines(&lane.id, held.iter().map(line).collect());
+        walk_of(&mut exact, &lane.id).lines = held.iter().map(line).collect();
     }
     exact
 }

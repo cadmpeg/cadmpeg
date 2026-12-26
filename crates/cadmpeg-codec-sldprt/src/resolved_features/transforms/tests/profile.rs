@@ -361,8 +361,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         outline: None,
     }];
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-    exact.texts.insert(
-        "lane".to_owned(),
+    crate::test_support::carchive::walk_of(&mut exact, "lane").texts =
         vec![crate::carchive::reader::WalkedText {
             outline: std::sync::Arc::default(),
             characters: Vec::new(),
@@ -371,8 +370,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
             position: [0.001, 0.002, 0.003],
             format: None,
             on_path: false,
-        }],
-    );
+        }];
     let mut losses = Vec::new();
     crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(
         crate::resolved_features::lane_cache::CachedLaneContext {

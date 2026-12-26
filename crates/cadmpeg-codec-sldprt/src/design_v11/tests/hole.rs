@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::put_cstring;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -1088,7 +1089,7 @@ fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
     let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
     for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
         let mut exact = ExactProfiles::default();
-        exact.insert_thread_values(&lane.id, vec![ThreadValues { at, per_mm }]);
+        walk_of(&mut exact, &lane.id).thread_values = vec![ThreadValues { at, per_mm }];
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);

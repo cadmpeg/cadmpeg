@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
@@ -211,7 +212,7 @@ fn the_words_of_a_helix_give_its_frame_where_no_curve_fits() {
             pitch_m: 0.002,
         };
         let mut exact = ExactProfiles::default();
-        exact.insert_helices(&lane.id, vec![words]);
+        walk_of(&mut exact, &lane.id).helices = vec![words];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) =

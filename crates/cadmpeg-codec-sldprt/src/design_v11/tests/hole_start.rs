@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::{stop_walk, walk_of};
 use crate::test_support::history::with_history;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
@@ -76,34 +77,28 @@ fn walked_hole<'a>(
     };
     let lane = hole_lane(vec![0; 512], 100);
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-    exact.insert_planes(
-        &lane.id,
-        vec![SketchPlanePointer {
-            site: 260,
-            plane: Some(PlaneObject {
-                start: 150,
-                end: 250,
-                feature: Some(2),
-            }),
+    walk_of(&mut exact, &lane.id).sketch_planes = vec![SketchPlanePointer {
+        site: 260,
+        plane: Some(PlaneObject {
+            start: 150,
+            end: 250,
+            feature: Some(2),
+        }),
+    }];
+    let read = walk_of(&mut exact, &lane.id);
+    read.face_refs = vec![WalkedFaceReference {
+        start: 180,
+        end: 245,
+        marker: 202,
+        hops: vec![WalkedFaceHop {
+            class: "moFromSktEntSurfIdRep_c".into(),
+            fid: 5,
+            ts: 1_500_000_000,
+            own: vec![3, 0, 0, 0],
+            wraps: None,
         }],
-    );
-    exact.insert_face_details(
-        &lane.id,
-        vec![WalkedFaceReference {
-            start: 180,
-            end: 245,
-            marker: 202,
-            hops: vec![WalkedFaceHop {
-                class: "moFromSktEntSurfIdRep_c".into(),
-                fid: 5,
-                ts: 1_500_000_000,
-                own: vec![3, 0, 0, 0],
-                wraps: None,
-            }],
-        }],
-        std::collections::HashMap::from([(150, vec![0])]),
-        std::collections::HashMap::new(),
-    );
+    }];
+    read.plane_face_refs = std::collections::HashMap::from([(150, vec![0])]);
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
     let witnessed = crate::design_v11::Witnessed {
         patterns: &patterns,
@@ -527,17 +522,14 @@ fn hole_start_resolves_explicit_datum_plane_without_face_reference() {
     let (ir, native) = hole_case_setup(keywords, classes);
     let lane = hole_lane(vec![0; 512], 100);
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-    exact.insert_planes(
-        &lane.id,
-        vec![SketchPlanePointer {
-            site: 260,
-            plane: Some(PlaneObject {
-                start: 150,
-                end: 250,
-                feature: Some(30),
-            }),
-        }],
-    );
+    walk_of(&mut exact, &lane.id).sketch_planes = vec![SketchPlanePointer {
+        site: 260,
+        plane: Some(PlaneObject {
+            start: 150,
+            end: 250,
+            feature: Some(30),
+        }),
+    }];
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
     let witnessed = crate::design_v11::Witnessed {
         patterns: &patterns,
@@ -661,7 +653,6 @@ fn face_ref_lane(
     Vec<crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>>,
 ) {
     use crate::carchive::reader::{WalkedFaceHop, WalkedFaceReference};
-    use crate::carchive::WalkStop;
 
     let mut builder = EdgeLane::new();
     builder.append_bytes(&[0; 100]);
@@ -683,24 +674,19 @@ fn face_ref_lane(
     ];
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
     if let Some(own) = walked {
-        exact.insert_face_details(
-            &lane.id,
-            vec![WalkedFaceReference {
-                start: 60,
-                end: 70,
-                marker: 64,
-                hops: vec![WalkedFaceHop {
-                    class: "moSimpleSurfIdRep_c".into(),
-                    fid: FACE_REF_IDENTITY[1],
-                    ts: FACE_REF_IDENTITY[2],
-                    own: own.to_le_bytes().to_vec(),
-                    wraps: None,
-                }],
+        walk_of(&mut exact, &lane.id).face_refs = vec![WalkedFaceReference {
+            start: 60,
+            end: 70,
+            marker: 64,
+            hops: vec![WalkedFaceHop {
+                class: "moSimpleSurfIdRep_c".into(),
+                fid: FACE_REF_IDENTITY[1],
+                ts: FACE_REF_IDENTITY[2],
+                own: own.to_le_bytes().to_vec(),
+                wraps: None,
             }],
-            std::collections::HashMap::new(),
-            std::collections::HashMap::new(),
-        );
-        exact.insert_walk_stop(&lane.id, Some(WalkStop { at: 90, counter: 1 }));
+        }];
+        stop_walk(&mut exact, &lane.id, 90);
     }
     let faces = vec![crate::brep::attrib::NativeIdentity {
         target: ir.geometry.faces[0].id.clone(),

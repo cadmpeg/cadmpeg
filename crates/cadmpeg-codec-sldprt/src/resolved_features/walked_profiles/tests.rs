@@ -5,9 +5,10 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::test_support::carchive::walk_of;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
-use std::collections::HashMap;
 
 use crate::test_support::history::bare_lane;
 
@@ -50,11 +51,10 @@ fn naming_lane(history: &FeatureHistory) -> FeatureInputLane {
     }
 }
 
-fn feature20_in_feature30() -> HashMap<String, Vec<(String, String)>> {
-    HashMap::from([(
-        "lane".into(),
-        vec![("Feature30".into(), "Feature20".into())],
-    )])
+fn feature20_in_feature30() -> ExactProfiles {
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, "lane").profile_inputs = vec![("Feature30".into(), "Feature20".into())];
+    exact
 }
 
 fn profile(history: &FeatureHistory, index: usize) -> Option<&str> {
@@ -105,15 +105,17 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
     bind(&mut repeated, std::slice::from_ref(&lane), &inputs);
     assert!(repeated.iter().all(|history| profile(history, 1).is_none()));
     let mut absent = [history.clone()];
-    bind(&mut absent, std::slice::from_ref(&lane), &HashMap::new());
+    bind(
+        &mut absent,
+        std::slice::from_ref(&lane),
+        &ExactProfiles::default(),
+    );
     assert_eq!(profile(&absent[0], 1), None);
     let mut other = lane.clone();
     other.id = "other".into();
     let mut conflicting = inputs;
-    conflicting.insert(
-        "other".into(),
-        vec![("Feature30".into(), "other sketch".into())],
-    );
+    walk_of(&mut conflicting, "other").profile_inputs =
+        vec![("Feature30".into(), "other sketch".into())];
     let mut rejected = [history];
     bind(&mut rejected, &[lane, other], &conflicting);
     assert_eq!(profile(&rejected[0], 1), None);

@@ -2,6 +2,7 @@
 //! What the stored solid shows of the positions and the start face of a
 //! hole.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::dressup::{CenterSource, Hole, HolePositions};
@@ -256,7 +257,7 @@ fn seen(case: &Case<'_>) -> Seen {
     let hole_face = |point: &u32| vec![49, 9, 100, 0, 2, *point];
     let named = case.named.iter().map(hole_face);
     let named = named.map(|list| WalkedEntity::Edge(vec![list, vec![74, 5, 100, 0, 1]]));
-    exact.insert_entities(named_in, named.map(|entity| (1, Some(entity))).collect());
+    walk_of(&mut exact, named_in).entities = named.map(|entity| (1, Some(entity))).collect();
     objects.witnessed.exact_profiles = &exact;
     objects
         .hole_positions

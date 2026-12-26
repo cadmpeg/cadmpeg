@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use crate::test_support::history::{authored_temporary_axis, component_face};
 use cadmpeg_ir::design::construction::{
@@ -154,7 +155,7 @@ fn pattern(
         name: "Pattern1".into(),
         plane: plane.clone(),
     });
-    exact.insert_mirrors(&lane.id, mirrors.collect());
+    walk_of(&mut exact, &lane.id).mirrors = mirrors.collect();
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;

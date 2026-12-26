@@ -3055,11 +3055,7 @@ fn build_ir(
             &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
-        crate::resolved_features::walked_profiles::bind(
-            &mut histories,
-            &lanes,
-            &exact_profiles.inputs,
-        );
+        crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles);
     }
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
@@ -3111,7 +3107,7 @@ fn build_ir(
         &mut pmi_losses,
     )?;
     let mut read = std::mem::take(&mut design_history.read);
-    read.flag_fields.clone_from(&exact_profiles.flag_fields);
+    read.flag_fields = exact_profiles.by_lane(|walk| &walk.block_flags);
     read.walked_starts = walked_starts;
     let refined_lengths = crate::pmi::apply_to_parameters(
         &mut read.parameters,

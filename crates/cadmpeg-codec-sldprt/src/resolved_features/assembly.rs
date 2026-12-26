@@ -214,7 +214,7 @@ pub(crate) fn lanes(
                     }
                 }
             }
-            exact.insert_measured_lengths(&lane.id, lengths);
+            exact.measured_lengths.insert(lane.id.clone(), lengths);
             super::scale_tail::store_scales(scales, histories, losses);
             for cabinet in tails.cabinets {
                 let mut features = histories
@@ -525,24 +525,14 @@ fn type_scalars_from_archive(
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),
     };
-    let marks = std::mem::take(&mut walk.marks);
+    let mut marks = std::mem::take(&mut walk.marks);
     let stopped_in = walk.stopped_in;
     let patterns = std::mem::take(&mut walk.pattern_seeds);
-    keep_reads(exact, &lane.id, &mut walk);
-    exact.insert_body_moves(&lane.id, std::mem::take(&mut walk.body_moves));
-    exact.insert_turn_faces(&lane.id, std::mem::take(&mut walk.turn_faces));
-    exact.insert_nested(&lane.id, std::mem::take(&mut walk.nested_features));
-    exact.insert_helices(&lane.id, std::mem::take(&mut walk.helices));
-    exact.insert_split_lines(&lane.id, std::mem::take(&mut walk.split_lines));
-    exact.insert_wraps(&lane.id, std::mem::take(&mut walk.wraps));
-    exact.insert_drafts(&lane.id, std::mem::take(&mut walk.drafts));
-    exact.insert_plane_references(&lane.id, std::mem::take(&mut walk.plane_references));
     let object_ids = scalar_archive_object_ids(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
-    if let Some(stopped) = walk.stop_description() {
-        let mut marks = marks;
+    let settled = if let Some(stopped) = walk.stop_description() {
         if let Some(site) = walk.stop_site.as_ref() {
             empty_unfinished_marks(&mut marks, site.at);
         }
@@ -550,21 +540,15 @@ fn type_scalars_from_archive(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((
-            marks,
-            configuration,
-            patterns,
-            bodies,
-            allowances,
-            tails,
-            stopped_in,
-            false,
-        ));
-    }
-    let classes = scalar_archive_classes(&walk);
-    for scalar in &mut lane.scalars {
-        scalar.archive_class = classes.get(&scalar.offset).copied();
-    }
+        false
+    } else {
+        let classes = scalar_archive_classes(&walk);
+        for scalar in &mut lane.scalars {
+            scalar.archive_class = classes.get(&scalar.offset).copied();
+        }
+        !walk.jumped
+    };
+    exact.walks.insert(lane.id.clone(), walk);
     Ok((
         marks,
         configuration,
@@ -573,70 +557,8 @@ fn type_scalars_from_archive(
         allowances,
         tails,
         stopped_in,
-        !walk.jumped,
+        settled,
     ))
-}
-
-/// Keep what the operands of features take from the walk `walk` of the lane `lane`.
-fn keep_reads(
-    exact: &mut super::profiles::ExactProfiles,
-    lane: &str,
-    walk: &mut crate::carchive::Walk,
-) {
-    exact
-        .inputs
-        .insert(lane.to_owned(), std::mem::take(&mut walk.profile_inputs));
-    exact.insert_object_order(
-        lane,
-        std::mem::take(&mut walk.top_references),
-        std::mem::take(&mut walk.numbered),
-    );
-    exact.insert_flag_fields(lane, std::mem::take(&mut walk.block_flags));
-    exact.insert_planes(lane, std::mem::take(&mut walk.sketch_planes));
-    exact
-        .texts
-        .insert(lane.to_owned(), std::mem::take(&mut walk.texts));
-    exact.insert_hole_scopes(lane, std::mem::take(&mut walk.hole_scopes));
-    exact.insert_made_bodies(lane, std::mem::take(&mut walk.made_bodies));
-    exact.insert_hole_targets(lane, std::mem::take(&mut walk.hole_targets));
-    exact.insert_face_details(
-        lane,
-        std::mem::take(&mut walk.face_refs),
-        std::mem::take(&mut walk.plane_face_refs),
-        std::mem::take(&mut walk.known_tags),
-    );
-    exact.insert_sweeps(lane, std::mem::take(&mut walk.sweeps));
-    exact.insert_guides(lane, std::mem::take(&mut walk.guides));
-    exact.insert_threads(lane, std::mem::take(&mut walk.threads));
-    exact.insert_thread_values(lane, std::mem::take(&mut walk.thread_values));
-    exact.insert_flat_faces(lane, std::mem::take(&mut walk.flat_faces));
-    exact.insert_contexts(lane, std::mem::take(&mut walk.contexts));
-    exact.insert_entities(lane, std::mem::take(&mut walk.entities));
-    exact.insert_edge_radii(lane, std::mem::take(&mut walk.edge_radii));
-    exact.insert_fillet_lists(lane, std::mem::take(&mut walk.fillet_lists));
-    exact.insert_thin_walls(lane, std::mem::take(&mut walk.thin_walls));
-    exact.insert_turn_ends(lane, std::mem::take(&mut walk.turn_ends));
-    exact.insert_surface_turns(lane, std::mem::take(&mut walk.surface_turns));
-    exact.insert_reference_lists(lane, std::mem::take(&mut walk.reference_lists));
-    exact.insert_chamfers(lane, std::mem::take(&mut walk.chamfers));
-    exact.insert_mesh_sources(lane, std::mem::take(&mut walk.mesh_sources));
-    exact.insert_displayed(lane, std::mem::take(&mut walk.displayed));
-    exact.insert_children(lane, std::mem::take(&mut walk.feature_children));
-    exact.insert_extensions(lane, std::mem::take(&mut walk.extensions));
-    exact.insert_curve_contacts(lane, std::mem::take(&mut walk.curve_contacts));
-    exact.insert_loft_merges(lane, std::mem::take(&mut walk.loft_merges));
-    exact.insert_mirrors(lane, std::mem::take(&mut walk.mirrors));
-    exact.insert_combine_words(lane, std::mem::take(&mut walk.combine_words));
-    exact.insert_lines(lane, std::mem::take(&mut walk.lines));
-    exact.insert_edge_refs(lane, std::mem::take(&mut walk.edge_refs));
-    exact.insert_end_specs(lane, std::mem::take(&mut walk.end_specs));
-    exact.insert_starts(lane, std::mem::take(&mut walk.starts));
-    exact.insert_start_types(lane, std::mem::take(&mut walk.start_types));
-    exact.insert_long_tags(lane, std::mem::take(&mut walk.long_tags));
-    exact.insert_walk_stop(lane, walk.stop());
-    if walk.status == crate::carchive::Status::End {
-        exact.insert(lane, std::mem::take(&mut walk.sketch_profiles));
-    }
 }
 
 /// Keep what the walk of each lane with the objects of a `Config-N` stream reads. A feature can
@@ -666,7 +588,7 @@ pub(crate) fn walk_config_lanes(
             continue;
         };
         patterns.insert(lane.id.clone(), std::mem::take(&mut walk.pattern_seeds));
-        keep_reads(exact, &lane.id, &mut walk);
+        exact.walks.insert(lane.id.clone(), walk);
     }
     Ok(())
 }

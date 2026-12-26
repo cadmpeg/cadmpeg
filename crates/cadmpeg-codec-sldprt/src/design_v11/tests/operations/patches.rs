@@ -1,5 +1,6 @@
 //! The boundary of fill surfaces.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::surface::{Patch, PatchBounds, PatchEdge};
 use cadmpeg_ir::design::options::SectionCondition;
@@ -37,12 +38,12 @@ fn filled(contacts: &[(Option<WalkedEntity>, u32)], constraints: Option<WalkedEn
         condition: Some(*condition),
     });
     let mut exact = ExactProfiles::default();
-    exact.insert_curve_contacts(&lane.id, contacts.collect());
+    walk_of(&mut exact, &lane.id).curve_contacts = contacts.collect();
     let lists = constraints.map(|curve| ReferenceList {
         at: at + 6,
         items: Some(vec![Some(curve)]),
     });
-    exact.insert_reference_lists(&lane.id, lists.into_iter().collect());
+    walk_of(&mut exact, &lane.id).reference_lists = lists.into_iter().collect();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);

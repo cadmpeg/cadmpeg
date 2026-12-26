@@ -4,6 +4,11 @@
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
 use cadmpeg_ir::math::Point2;
 
+/// The millimetres in a stored metre.
+pub(super) const NATIVE_TO_IR: f64 = 1000.0;
+/// The grid of sketch coordinates, in millimetres.
+pub(super) const QUANTUM: f64 = 1.0e-8;
+
 const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
 const I64_END_F64: f64 = 9_223_372_036_854_775_808.0;
 
@@ -90,6 +95,16 @@ pub(super) fn quantize(point: Point2, quantum: f64) -> GridPoint {
         GridCoordinate::new(point.u, quantum),
         GridCoordinate::new(point.v, quantum),
     )
+}
+
+/// The cell of a sketch point that a stream states in metres.
+pub(super) fn native_cell([u, v]: [f64; 2]) -> GridPoint {
+    quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM)
+}
+
+/// The sketch point of a cell, in millimetres.
+pub(super) fn located(cell: (i64, i64)) -> Option<Point2> {
+    GridPoint::from(cell).point(QUANTUM)
 }
 
 #[cfg(test)]

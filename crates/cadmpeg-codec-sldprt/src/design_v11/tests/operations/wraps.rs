@@ -1,5 +1,6 @@
 //! The effect, the depth and the face of wraps.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::dressup::{Emboss, EmbossEffect};
@@ -31,7 +32,7 @@ fn wrap_of(kind: u8, shown: &str) -> (Emboss, bool) {
         face: Some(WalkedEntity::Face(vec![74, 7, 1, 0, 1])),
     };
     let mut exact = ExactProfiles::default();
-    exact.insert_wraps(&lane.id, vec![wrap]);
+    walk_of(&mut exact, &lane.id).wraps = vec![wrap];
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);

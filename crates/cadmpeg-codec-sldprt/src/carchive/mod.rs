@@ -47,8 +47,9 @@ pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError
     .into()
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) enum Status {
+    #[default]
     End,
     Stop(reader::Stop),
 }
@@ -64,7 +65,7 @@ pub(crate) struct NumberedObject {
     pub(crate) at: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Walk {
     /// Where the stream names an object of an earlier stream in place of one of its own, and the
     /// map index of that object.
@@ -85,7 +86,7 @@ pub(crate) struct Walk {
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
-    pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
+    pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
@@ -135,7 +136,8 @@ pub(crate) struct Walk {
     pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
-    pub(crate) block_flags: Vec<(u32, usize)>,
+    /// Where the suppression flag of each feature stands, by the number of the feature.
+    pub(crate) block_flags: crate::resolved_features::suppression::WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
@@ -465,7 +467,7 @@ fn finish(
         guides: r.guides,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
-        edge_refs: r.edge_refs,
+        edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
@@ -513,7 +515,8 @@ fn finish(
         made_bodies,
         hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
-        block_flags: r.block_flags,
+        // The first field of a number counts.
+        block_flags: r.block_flags.into_iter().rev().collect(),
         scale_tails: r.scale_tails,
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,

@@ -1,5 +1,6 @@
 //! The form, the tools and the faces of split lines.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::body::{Split, SplitMethod, SplitMode, SplitTool};
 use cadmpeg_ir::design::selection::Picks;
@@ -29,7 +30,7 @@ fn split(form: WalkedSplitForm, tools: Vec<Option<WalkedEntity>>) -> (Split, boo
         faces: vec![Some(WalkedEntity::Face(vec![74, 7, 1, 0, 1]))],
     };
     let mut exact = ExactProfiles::default();
-    exact.insert_split_lines(&lane.id, vec![line]);
+    walk_of(&mut exact, &lane.id).split_lines = vec![line];
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);

@@ -2,6 +2,7 @@
 //! Revolves: the profile sketch, the axis picked as a line of that sketch, the
 //! angle, and the boolean.
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -1243,8 +1244,8 @@ fn a_revolve_without_an_angle_ends_at_the_face_of_its_end() {
         let name = lane.names.iter().find(|name| name.value == "Revolve1");
         let at = usize::try_from(name.unwrap().offset).unwrap();
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_turn_ends(&lane.id, vec![(at, condition)]);
-        exact.insert_turn_faces(&lane.id, vec![(at, face.clone())]);
+        walk_of(&mut exact, &lane.id).turn_ends = vec![(at, condition)];
+        walk_of(&mut exact, &lane.id).turn_faces = vec![(at, face.clone())];
         let mut objects = part.objects();
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) =

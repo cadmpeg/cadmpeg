@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operands of drafts that the archive walk reads.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::dressup::Draft;
 use cadmpeg_ir::design::selection::Picks;
@@ -40,7 +41,7 @@ fn drafted_with(
         members,
     };
     let mut exact = ExactProfiles::default();
-    exact.insert_drafts(&lane.id, vec![draft]);
+    walk_of(&mut exact, &lane.id).drafts = vec![draft];
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     if let Some(stored) = stored {

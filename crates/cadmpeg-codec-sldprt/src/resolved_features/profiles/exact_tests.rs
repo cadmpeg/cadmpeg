@@ -3,6 +3,7 @@
 
 use super::{holders, profile_position};
 use crate::carchive::SketchProfile;
+use crate::test_support::carchive::walk_of;
 
 const STREAMS: [(u64, usize); 3] = [(20, 0), (30, 1), (40, 2)];
 
@@ -39,15 +40,15 @@ fn a_feature_of_the_configuration_stream_has_the_place_of_the_reference_to_it() 
 
     let mut exact = ExactProfiles::default();
     let object = |index, number, at| NumberedObject { index, number, at };
-    exact.insert_object_order("resolved", vec![(50, 3), (52, 7), (54, 9)], Vec::new());
+    walk_of(&mut exact, "resolved").top_references = vec![(50, 3), (52, 7), (54, 9)];
     let objects = vec![
         object(3, 6, 900),
         object(7, 33, 800),
         object(8, 188, 950),
         object(11, 40, 990),
     ];
-    exact.insert_object_order("config", Vec::new(), objects);
-    exact.insert_children("config", vec![(33, vec![6, 188]), (40, vec![41])]);
+    walk_of(&mut exact, "config").numbered = objects;
+    walk_of(&mut exact, "config").feature_children = vec![(33, vec![6, 188]), (40, vec![41])];
     let places = exact.referenced_places("resolved", "config");
     let expected = [(6, (50, 0)), (33, (52, 0)), (188, (52, 950))];
     assert_eq!(places, expected.into_iter().collect());

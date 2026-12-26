@@ -2,12 +2,26 @@
 //! Synthetic MFC `CArchive` streams and a part that carries them.
 
 use super::container::{make_block, outer_header};
-use crate::carchive::reader::Reader;
+use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::{Status, Walk};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// The walk of the lane `lane`, to give it what a test reads.
+pub(crate) fn walk_of<'a>(exact: &'a mut ExactProfiles, lane: &str) -> &'a mut Walk {
+    exact.walks.entry(lane.to_owned()).or_default()
+}
+
+/// Stops the walk of the lane `lane` at `at`.
+pub(crate) fn stop_walk(exact: &mut ExactProfiles, lane: &str, at: usize) {
+    let walk = walk_of(exact, lane);
+    walk.status = Status::Stop(Stop::DepthLimit);
+    walk.stop_at = at;
+}
 
 pub(crate) const PARAMETER_VALUE: f64 = 0.025;
 
