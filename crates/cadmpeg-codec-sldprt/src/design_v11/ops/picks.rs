@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
-    PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
+    PathStep, PickContext, PickTarget, Picked, Picks, PrincipalEntity, Selection, StepRef,
 };
 use cadmpeg_ir::ids::Identity;
 
@@ -106,6 +106,17 @@ impl<'a> Reader<'a> {
                         part: None,
                     })
                 });
+            }
+            WalkedEntity::Axis(source) => {
+                let (_, feature) = self.preceding(*source)?;
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), TEMPORARY_AXIS_CLASS);
+                return Some(Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Curve,
+                    feature: feature.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: None,
+                    index: None,
+                })));
             }
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
@@ -247,7 +258,9 @@ impl<'a> Reader<'a> {
     ) -> Option<Picked> {
         match entity {
             WalkedEntity::SketchPoint { sketch, slot, held } => {
-                self.sketch_point(*sketch, *slot, point_m.or(*held)?)
+                let point = point_m.or(*held);
+                let point = point.and_then(|point| self.sketch_point(*sketch, *slot, point));
+                point.or_else(|| self.origin_point(*sketch))
             }
             _ => self.entity(entity),
         }
@@ -290,6 +303,27 @@ impl<'a> Reader<'a> {
         });
         let line = lines.next().filter(|_| lines.next().is_none())?;
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
+    }
+
+    /// The pick of the point of the origin feature, where `source` is its number.
+    /// The feature is a datum of the design where the design holds it.
+    fn origin_point(&self, source: u32) -> Option<Picked> {
+        let record = self.context.read.record_of_source(source)?;
+        if record.input_class.as_deref() != Some("moOriginProfileFeature_c") {
+            return None;
+        }
+        let datum = |feature: &FeatureId| PickTarget::Datum {
+            feature: feature.clone(),
+            part: None,
+        };
+        let feature = self.context.features.get(&record.id);
+        Some(Picked::new(feature.map_or(
+            PickTarget::Principal {
+                entity: PrincipalEntity::Origin,
+                container: None,
+            },
+            datum,
+        )))
     }
 
     /// Where several points lie there, the one that `slot`, the position of its
@@ -590,6 +624,9 @@ fn through<K: ConstructionKind>(
     };
     Construction::new(vec![input], None)
 }
+
+/// The class of a reference to the axis that a feature turns about.
+const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
 
 const NATIVE_TO_IR: f64 = 1000.0;
 const EPS_SKETCH_POINT: f64 = 1.0e-5;

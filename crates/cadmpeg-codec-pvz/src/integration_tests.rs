@@ -23,6 +23,7 @@ use crate::test_support::{
 use crate::PvzCodec;
 
 mod curved_solids;
+mod hostile;
 
 fn inspect(bytes: &[u8]) -> ContainerSummary {
     PvzCodec
