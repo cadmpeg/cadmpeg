@@ -467,6 +467,9 @@ pub(crate) enum F3dLossCode {
     DesignSketchDerivationHistoryAssumed,
     DesignSketchDerivationModeNative,
     SketchDerivationUndecoded,
+    /// Derivation records with different content claim one sketch entity; the
+    /// first record states its derivation.
+    SketchDerivationConflict,
     SketchSpatialConstructionAssumed,
     DesignScopeBodyUnspanned,
     DesignSketchDimensionUnbound,
@@ -1491,6 +1494,7 @@ impl F3dLossCode {
             }
             Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
             Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
+            Self::SketchDerivationConflict => "sketch.derivation-conflict",
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
@@ -2968,6 +2972,7 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
+            | Self::SketchDerivationConflict
             | Self::DesignSketchDimensionUnbound
             | Self::SketchRelationFinalByteAssumed
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
@@ -3787,6 +3792,7 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
+            | Self::SketchDerivationConflict
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
             | Self::DesignIntentUnreadable => LossTaxonomy::DecodeDiagnostic,
@@ -4312,6 +4318,7 @@ mod tests {
                 "design.sketch-derivation-history-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
+                "sketch.derivation-conflict",
                 "sketch.spatial-construction-assumed",
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
