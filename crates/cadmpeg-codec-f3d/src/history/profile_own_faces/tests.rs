@@ -331,3 +331,43 @@ fn the_faces_of_a_group_lie_on_one_plane() {
     assert!(stepped.named.is_empty());
     assert_eq!(stepped.losses.len(), 2);
 }
+
+#[test]
+fn members_with_the_same_names_take_all_the_faces_that_repeat_them() {
+    let taken = |heights: [f64; 2], records: &[u32], own: Option<i64>| {
+        let faces = [(100, heights[0]), (101, heights[1])];
+        let mut topology = on_planes(tetrahedron_topology(), &faces);
+        topology.persistent_subentity_tags = [100, 101]
+            .map(|face| face_name_tag(face, "face0", &[0]))
+            .to_vec()
+            .into();
+        let mut members = (0..)
+            .zip(records)
+            .map(|(ordinal, record)| {
+                let mut member = member(*record, ordinal);
+                member.recipe_nodes.pop();
+                member
+            })
+            .collect::<Vec<_>>();
+        if let Some(face) = own {
+            members[0].resolved_face_slots = vec![face];
+        }
+        bound(Case::of(topology), members)
+    };
+    let order = F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.kind();
+    for (own, faces) in [(None, [[100], [101]]), (Some(101), [[101], [100]])] {
+        let bound = taken([0.0, 0.0], &[110, 111], own);
+        assert!(!is_native(&bound));
+        assert_eq!(bound.faces, faces);
+        assert!(bound.losses.iter().any(|loss| loss.code == order));
+    }
+    for (heights, records) in [
+        ([0.0, 1.0], &[110, 111][..]),
+        ([0.0, 0.0], &[110, 111, 112]),
+        ([0.0, 0.0], &[110]),
+    ] {
+        let bound = taken(heights, records, None);
+        assert!(is_native(&bound), "{heights:?} {records:?}");
+        assert!(bound.faces.iter().all(Vec::is_empty));
+    }
+}

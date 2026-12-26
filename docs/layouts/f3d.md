@@ -14068,6 +14068,23 @@ Parsed by:
 | 36 | 4 | `reference_flag` | `u32` | little | spec | A marker-one `Move` prologue stores nine zero bytes · value `1` |
 | 40 | 11 | `group_reference` | `bytes[11]` | little | spec | A marker-one `Move` prologue stores nine zero bytes |
 
+## `move_scope_matrix_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 168 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `marker` | `u8` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `1` |
+| 21 | 4 | `zero_word` | `u32` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `0` |
+| 25 | 128 | `matrix` | `f64[16]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
+| 153 | 4 | `group_count` | `u32` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `1` |
+| 157 | 11 | `group_reference` | `bytes[11]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
+
 ## `move_transform_null_reference_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 176 B
