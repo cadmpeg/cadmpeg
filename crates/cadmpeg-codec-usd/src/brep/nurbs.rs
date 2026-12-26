@@ -3,8 +3,9 @@
 //! parameter segment.
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 
-const NEAREST_ITERATIONS: usize = 80;
+const NEAREST_ITERATIONS: u32 = 80;
 const DISTANCE_ITERATIONS: usize = 44;
 const INVERSE_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_8;
 const REMOVAL_CHECKS: usize = 8;
@@ -440,22 +441,13 @@ impl<const N: usize> Seeds<'_, N> {
     }
 
     pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
-        let distance = |t: f64| {
-            self.curve
-                .point_at(t)
-                .map(|point| squared_distance(point, target))
-        };
-        let (_, [mut left, mut right]) = self.bracket(target);
-        for _ in 0..NEAREST_ITERATIONS {
-            let first = left + (right - left) / 3.0;
-            let second = right - (right - left) / 3.0;
-            if distance(first)? <= distance(second)? {
-                right = second;
-            } else {
-                left = first;
-            }
-        }
-        Some(f64::midpoint(left, right))
+        let ((parameter, value), bracket) = self.bracket(target);
+        let sample = Minimum { parameter, value };
+        let least = narrowed(bracket, sample, NEAREST_ITERATIONS, 0.0, |t| {
+            let point = self.curve.point_at(t).ok_or(())?;
+            Ok::<_, ()>(squared_distance(point, target))
+        });
+        least.ok().map(|least| least.parameter)
     }
 
     #[cfg(test)]
