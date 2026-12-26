@@ -29,6 +29,7 @@ mod primitive_placement;
 mod revolve_direction;
 mod ring_traversal;
 mod shape_placement;
+mod transient_placement;
 mod sheet_metal;
 mod sheet_metal_corners_and_flats;
 mod sheet_metal_walls;

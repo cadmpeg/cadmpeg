@@ -12,7 +12,7 @@ pub(crate) fn placement_matrix(
     property: &PropertyRecord,
 ) -> Result<Option<FiniteFrame>, CodecError> {
     match placement_matrix_value(property) {
-        Ok(value) => Ok(Some(value)),
+        Ok(value) => Ok(value),
         Err(issue) => Err(CodecError::malformed(format_args!(
             "placement property {} {issue}",
             property.id
@@ -49,22 +49,31 @@ impl std::fmt::Display for PlacementIssue {
     }
 }
 
-fn placement_matrix_value(property: &PropertyRecord) -> Result<FiniteFrame, PlacementIssue> {
-    let values = FiniteVector::from(placement_value_components(property)?);
-    placement_components_admitted(values).ok_or(PlacementIssue::Rotation)
+fn placement_matrix_value(
+    property: &PropertyRecord,
+) -> Result<Option<FiniteFrame>, PlacementIssue> {
+    placement_value_components(property)?
+        .map(|values| {
+            placement_components_admitted(FiniteVector::from(values))
+                .ok_or(PlacementIssue::Rotation)
+        })
+        .transpose()
 }
 
 /// The components `px, py, pz, qx, qy, qz, qw` a placement property stores,
 /// with an axis and angle as its quaternion.
 pub(crate) fn placement_values(property: &PropertyRecord) -> Option<[FiniteReal; 7]> {
-    placement_value_components(property).ok()
+    placement_value_components(property).ok().flatten()
 }
 
 fn placement_value_components(
     property: &PropertyRecord,
-) -> Result<[FiniteReal; 7], PlacementIssue> {
+) -> Result<Option<[FiniteReal; 7]>, PlacementIssue> {
     if property.type_name != "App::PropertyPlacement" {
         return Err(PlacementIssue::RuntimeType);
+    }
+    if property.is_transient() {
+        return Ok(None);
     }
     if property.values().len() != 1 {
         return Err(PlacementIssue::ValueCount);
@@ -108,11 +117,14 @@ fn placement_value_components(
     };
     let [px, py, pz] = position;
     let [q0, q1, q2, q3] = quaternion;
-    Ok([px, py, pz, q0, q1, q2, q3])
+    let components = [px, py, pz, q0, q1, q2, q3];
+    placement_components_admitted(FiniteVector::from(components))
+        .ok_or(PlacementIssue::Rotation)?;
+    Ok(Some(components))
 }
 
 pub(crate) fn placement_matrix_unreported(property: &PropertyRecord) -> Option<FiniteFrame> {
-    placement_matrix_value(property).ok()
+    placement_matrix_value(property).ok().flatten()
 }
 
 pub(crate) fn placement_components(values: &[f64]) -> Option<FiniteFrame> {
@@ -134,6 +146,7 @@ const EPS_PITCH_POLE: f64 = 16.0 * f64::EPSILON;
 /// The axis and the angle in radians that a placement property stores for
 /// its rotation (`Ox`, `Oy`, `Oz`, and `A`), where it stores them.
 pub(crate) fn placement_axis_angle(property: &PropertyRecord) -> Option<([f64; 3], f64)> {
+    let _ = placement_value_components(property).ok().flatten()?;
     let [value] = property.values() else {
         return None;
     };

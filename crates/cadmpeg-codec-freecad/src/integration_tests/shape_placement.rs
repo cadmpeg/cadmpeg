@@ -65,10 +65,14 @@ pub(super) fn decode_result(
     let mut data = String::new();
     for (name, kind, properties) in objects {
         write!(declarations, r#"<Object name="{name}" type="{kind}"/>"#).unwrap();
+        let transient = properties
+            .iter()
+            .filter(|property| property.starts_with("<_Property "))
+            .count();
         write!(
             data,
-            r#"<Object name="{name}"><Properties Count="{}">{}</Properties></Object>"#,
-            properties.len(),
+            r#"<Object name="{name}"><Properties Count="{}" TransientCount="{transient}">{}</Properties></Object>"#,
+            properties.len().checked_sub(transient).unwrap(),
             properties.concat()
         )
         .unwrap();

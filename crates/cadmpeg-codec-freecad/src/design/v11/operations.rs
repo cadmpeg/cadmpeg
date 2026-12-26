@@ -213,6 +213,8 @@ pub(super) struct Context<'a> {
     pub(super) texts: &'a super::text_outlines::TextOutlines,
     /// The current geometry, which holds the body that a feature stores.
     pub(super) geometry: &'a Topology,
+    pub(super) occurrences: &'a [cadmpeg_ir::products::Occurrence],
+    pub(super) definitions: &'a [cadmpeg_ir::products::ProductDefinition],
 }
 
 impl Context<'_> {
@@ -337,8 +339,27 @@ impl Stating<'_> {
     /// none, and `None` where it stores one with no rigid frame.
     fn placement(&self) -> Option<Transform> {
         match self.context.source.property(self.object, "Placement") {
-            Some(property) => crate::placement::placement_matrix_unreported(property)
-                .map(crate::native::frame::FiniteFrame::transform),
+            Some(property) => match crate::placement::placement_matrix(property).ok()? {
+                Some(frame) => Some(frame.transform()),
+                None if self.context.source.property(self.object, "Shape").is_none() => {
+                    Some(Transform::identity())
+                }
+                None => self
+                    .context
+                    .occurrences
+                    .iter()
+                    .find(|occurrence| {
+                        occurrence
+                            .native_ref
+                            .as_ref()
+                            .is_some_and(|id| id.as_str() == self.object)
+                            && self.context.definitions.iter().any(|definition| {
+                                definition.id == occurrence.prototype
+                                    && definition.native_ref == occurrence.native_ref
+                            })
+                    })
+                    .and_then(|occurrence| occurrence.transform),
+            },
             None => Some(Transform::identity()),
         }
     }

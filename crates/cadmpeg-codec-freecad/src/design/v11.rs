@@ -409,6 +409,8 @@ pub(crate) fn project(
         targets: &sketches.targets,
         texts: &texts,
         geometry: &ir.geometry,
+        occurrences: &ir.model.occurrences,
+        definitions: &ir.model.product_definitions,
     };
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {

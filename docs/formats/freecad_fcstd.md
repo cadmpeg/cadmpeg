@@ -156,6 +156,9 @@ from a substring of its name.
 A missing unrelated file attachment does not supply admitted side-entry data. A Geometry property needs only the side entry that holds its payload; for an exact shape, that is the entry its direct `Part` carrier names. A malformed link-property payload has source-only XML and no admitted values or links; no empty link or replacement scalar is inferred.
 
 A `Property` contains its runtime-type-specific value XML. A `_Property` has no persisted value.
+A transient `Placement` restores the rigid root location of the object's stored `Shape`, or the
+identity when the object has no `Shape`; a stored `LinkPlacement` or `Placement` alias supplies a
+link's placement.
 Status and dynamic-property metadata are optional record attributes. Property container dispatch
 does not depend on `SchemaVersion`, `FileVersion`, or `ProgramVersion`.
 
@@ -527,7 +530,7 @@ first/last-parameter bound names identify the same conic interval. A persisted p
 the sketch origin, normal, and in-plane axis by applying
 its normalized quaternion to the canonical sketch basis. Attachment support and mapping mode remain
 linked source state when their complete support-frame composition is not resolved.
-When a `Placement` or `AttachmentOffset` carrier is present, its runtime type is
+When a persisted `Placement` or `AttachmentOffset` carrier is present, its runtime type is
 `App::PropertyPlacement` and it has exactly one `PropertyPlacement` value. That value has finite
 `Px`, `Py`, and `Pz` plus either finite `Q0` through `Q3` or finite `A`, `Ox`, `Oy`, and `Oz`
 components. When `A` is present, its finite axis-angle components are authoritative; a zero-length
@@ -1065,8 +1068,8 @@ The element object's GUI visibility does not replace the array bit. `PlacementLi
 `ScaleList` are respectively `App::PropertyPlacementList` and `App::PropertyVectorList`, each
 with one `PlacementList` or `VectorList` root and at most one named side entry. For an array
 with hidden element objects, each list contributes a matrix only at indices it stores.
-`LinkPlacement`,
-`Placement`, and the inherited component placement are `App::PropertyPlacement` properties with
+Persisted `LinkPlacement`, `Placement`, and the inherited component placement are
+`App::PropertyPlacement` properties with
 one `PropertyPlacement` value. A named carrier with another runtime type, root tag, value count,
 or link count is malformed and cannot populate a neutral field. The built-in `LinkCopyOnChange`
 carrier is an `App::PropertyEnumeration` with one selected `Integer` value; its persisted index is
