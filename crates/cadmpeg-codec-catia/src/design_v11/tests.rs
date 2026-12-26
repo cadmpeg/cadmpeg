@@ -802,6 +802,31 @@ fn a_set_whose_kind_is_unread_is_an_unordered_geometrical_set() {
     assert_design_survives_cadir(ir);
 }
 
+/// A set in work has no position that a rollback states. A member of an
+/// unread set can have one (§5.2).
+#[test]
+fn an_in_work_set_has_no_unread_rollback() {
+    let rollback_unread = |in_work: u8| {
+        let mut records = part();
+        records[0].2[21] = 0x88;
+        records[0].2[19] = in_work;
+        records[3].1 = compact(0x0c, GSM_PLANE);
+        records[4].1 = compact(0x0c, GSM_PLANE);
+        let result = decode(
+            outer_container_catpart(&stream(&records)).0,
+            &DecodeOptions::default(),
+        );
+        assert!(matches!(
+            container(result.ir(), "catia:outer:container", 3),
+            Container::Unordered { .. }
+        ));
+        assert!(has_loss(&result, CatiaLossCode::DesignSetKindUnread, ""));
+        has_loss(&result, CatiaLossCode::DesignRollbackUnread, "")
+    };
+    assert!(!rollback_unread(0x84), "the set");
+    assert!(rollback_unread(0x86), "a member of the set");
+}
+
 /// A `HybridBody` that `MainTool` does not select and that lists a solid
 /// feature is a body: ordered, with the in-work object as its rollback, and
 /// no loss charges its kind (`catia.md` §7.3.2).
@@ -1072,11 +1097,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         Anchor::Pinned(Position::After(Member::Container(tool.id().clone())))
     );
     assert_eq!(body_results(&combine.tools.picks), [9]);
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignSetsUnlisted,
-        "(HybridBody, the tool of "
-    ));
+    assert!(!has_loss(&result, CatiaLossCode::DesignSetsUnlisted, ""));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
 
@@ -1117,29 +1138,21 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         CatiaLossCode::DesignBooleanToolUnread,
         "select different bodies"
     ));
-    assert!(!has_loss(
-        &conflict,
-        CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
-    ));
+    assert!(has_loss(&conflict, CatiaLossCode::DesignSetsUnlisted, ""));
 
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8a, 0x81, 0x8c, 0x81, 0xfe];
     let reversed = decode_records(&records);
     assert_unread_tool(&reversed);
-    assert!(!has_loss(
-        &reversed,
-        CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
-    ));
+    assert!(has_loss(&reversed, CatiaLossCode::DesignSetsUnlisted, ""));
 
     records[7].1 = compact(0x08, 0x46);
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8c, 0x81, 0x8a, 0x81, 0xfe];
     let geometrical_set = decode_records(&records);
     assert_unread_tool(&geometrical_set);
-    assert!(!has_loss(
+    assert!(has_loss(
         &geometrical_set,
         CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
+        ""
     ));
 }
 

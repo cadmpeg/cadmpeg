@@ -204,7 +204,6 @@ pub fn transfer_typed(
         withheld,
         undecoded_procedural_curve_edges,
         approximated_procedural_curve_edges,
-        order: _,
     } = brep;
     ir.model.attributes.extend(attributes);
 

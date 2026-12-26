@@ -26,7 +26,7 @@ use crate::reader::Cursor;
 
 const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
-const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
+pub(super) const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
 /// The first word of a type-2 list, read as one little-endian u32.
 const LIST_MARKER_WORD: u32 = 0x3000_0002;
 
@@ -276,6 +276,7 @@ impl SplineRecord {
             [references[first], references[last]],
             poles,
             curve.periodic(),
+            EPS_SPLINE_END_ON_POLE_CM,
             entities,
         )?;
         Ok(curve)
@@ -287,6 +288,7 @@ pub(super) fn verify_endpoint_points(
     ends: [PmDcReference; 2],
     poles: [[FiniteReal; 2]; 2],
     periodic: bool,
+    tolerance_cm: f64,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Result<(), CurveRefusal> {
     if ends[0] == ends[1] && !periodic {
@@ -313,7 +315,7 @@ pub(super) fn verify_endpoint_points(
         if !position
             .iter()
             .zip(pole.iter())
-            .all(|(a, b)| (a.get() - b.get()).abs() <= EPS_SPLINE_END_ON_POLE_CM)
+            .all(|(a, b)| (a.get() - b.get()).abs() <= tolerance_cm)
         {
             return Err(CurveRefusal::EndpointPosition);
         }

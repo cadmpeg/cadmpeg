@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the shared chart refinement.
 
+use crate::xt::emitted::blend_fit::{BlendGeometry, Side, SolvedSpines};
 use crate::xt::emitted::evaluate;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -630,6 +631,64 @@ fn a_chart_that_ends_at_the_apex_of_a_dome_refines_onto_both() {
         assert!(
             (p.z - (6.0 * v - 2.0 * v * v)).abs() < 5.0e-5,
             "{at}: {p:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chart_beside_a_contact_track_is_not_on_its_supports() {
+    // A ball of radius 2 rolls along y in the corner of the floor `z = 0` and
+    // the wall `x = 0`, and touches the floor on the line `x = 2`. A chart on
+    // the floor 0.005 beside that line leaves the pipe by 0.005^2 / 4, within
+    // the linear resolution.
+    let floor = floor();
+    let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(vec![
+        Point3::new(2.0, 0.0, 2.0),
+        Point3::new(2.0, 10.0, 2.0),
+    ])));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solved_spines = SolvedSpines::default();
+    let ball = BlendGeometry::new(
+        &ctx,
+        &spine,
+        [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+        2.0,
+        &solved_spines,
+    )
+    .unwrap();
+    let supports = [Support::Analytic(&floor), Support::Track(&ball, 0)];
+    let along = |x: f64| polyline(vec![Point3::new(x, 0.25, 0.0), Point3::new(x, 0.75, 0.0)]);
+
+    let on = |chart: &NurbsCurve| {
+        super::stored_on_supports_with_feet(&ctx, chart, supports)
+            .unwrap()
+            .0
+    };
+    assert!(on(&along(2.0)));
+    let beside = along(2.005);
+    assert!(!on(&beside));
+
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(beside));
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for (parameter, y) in [(0.0, 0.25), (0.5, 0.5), (1.0, 0.75)] {
+        let point = evaluate::curve_point(&ctx, &solved, parameter)
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(
+            point.distance(Point3::new(2.0, y, 0.0)) <= super::REFINED_CHORD_TOLERANCE_MM,
+            "{point:?}"
         );
     }
 }

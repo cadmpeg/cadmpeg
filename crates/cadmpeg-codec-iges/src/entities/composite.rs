@@ -26,7 +26,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Point;
+use cadmpeg_ir::topology::{Point, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
@@ -1069,22 +1069,56 @@ fn anchor_analytic_nurbs_endpoint_poles(
         .map(|()| nurbs))
 }
 
-fn project_native_composite(
-    ir: &mut CadIr,
-    index: &mut CompositeIndex,
-    entry: &DirectoryEntry,
+type ChildEnds = (FinitePoint3, FinitePoint3);
+
+/// The senses in which the children of a composite join end to start within
+/// `tolerance`, where the stated senses do not join them. Of two such choices,
+/// the one with fewer reversed children holds, and then the one that keeps the
+/// first child. A child whose two ends coincide has no sense, so it gives none.
+fn joining_senses(endpoints: &[ChildEnds], tolerance: f64) -> Option<Vec<Sense>> {
+    let meet = |left: FinitePoint3, right: FinitePoint3| {
+        close_with_tolerance(left.get(), right.get(), Some(tolerance))
+    };
+    let (&(first_start, first_end), rest) = endpoints.split_first()?;
+    if rest.is_empty() || endpoints.iter().any(|&(start, end)| meet(start, end)) {
+        return None;
+    }
+    let chain = |first: Sense| {
+        let mut senses = vec![first];
+        let mut reached = match first {
+            Sense::Forward => first_end,
+            Sense::Reversed => first_start,
+        };
+        for &(start, end) in rest {
+            let (sense, next) = match (meet(reached, start), meet(reached, end)) {
+                (true, false) => (Sense::Forward, end),
+                (false, true) => (Sense::Reversed, start),
+                _ => return None,
+            };
+            senses.push(sense);
+            reached = next;
+        }
+        Some(senses)
+    };
+    let reversed = |senses: &Vec<Sense>| {
+        senses
+            .iter()
+            .filter(|sense| **sense == Sense::Reversed)
+            .count()
+    };
+    [Sense::Forward, Sense::Reversed]
+        .into_iter()
+        .filter_map(chain)
+        .min_by_key(reversed)
+}
+
+fn native_child_ends(
+    ir: &CadIr,
+    index: &CompositeIndex,
     child_curves: &[CurveId],
     join_tolerance: f64,
     ctx: &DecodeContext<'_>,
-    sequences: &mut super::geometry::SourceSequences,
-) -> Result<Option<EdgeId>, CodecError> {
-    if child_curves
-        .iter()
-        .any(|curve_id| !index.curve_positions.contains_key(curve_id))
-    {
-        return Ok(None);
-    }
-
+) -> Result<Option<Vec<ChildEnds>>, CodecError> {
     let mut endpoints = Vec::new();
     for curve_id in child_curves {
         let Some(endpoint) = curve_endpoints(ctx, ir, curve_id, index, join_tolerance)? else {
@@ -1092,6 +1126,30 @@ fn project_native_composite(
         };
         endpoints.push(endpoint);
     }
+    Ok(Some(endpoints))
+}
+
+fn project_native_composite(
+    ir: &mut CadIr,
+    index: &mut CompositeIndex,
+    carrier: CompositeCarrier<'_>,
+    children: impl IntoIterator<Item = (ChildEnds, Sense)>,
+    ctx: &DecodeContext<'_>,
+    sequences: &mut super::geometry::SourceSequences,
+) -> Result<Option<EdgeId>, CodecError> {
+    let CompositeCarrier {
+        entry,
+        child_curves,
+        join_tolerance,
+        ..
+    } = carrier;
+    let (endpoints, senses): (Vec<_>, Vec<_>) = children
+        .into_iter()
+        .map(|((start, end), sense)| match sense {
+            Sense::Forward => ((start, end), sense),
+            Sense::Reversed => ((end, start), sense),
+        })
+        .unzip();
     let (Some(start), Some(end)) = (
         endpoints.first().map(|pair| pair.0),
         endpoints.last().map(|pair| pair.1),
@@ -1099,10 +1157,10 @@ fn project_native_composite(
         return Ok(None);
     };
     let mut segments = Vec::new();
-    for (position, curve) in child_curves.iter().enumerate() {
+    for (position, (curve, sense)) in child_curves.iter().zip(senses).enumerate() {
         segments.push(CompositeCurveSegment {
             curve: curve.clone(),
-            same_sense: true,
+            same_sense: sense == Sense::Forward,
             transition: if close_with_tolerance(
                 endpoints[position].1.get(),
                 endpoints[(position + 1) % endpoints.len()].0.get(),
@@ -1187,12 +1245,99 @@ fn project_degraded_composite(
     sequences: &mut super::geometry::SourceSequences,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<EdgeId>, CodecError> {
+    let edge = project_ordered_composite(ir, index, carrier, &reason, ctx, sequences, losses)?;
+    if edge.is_some() {
+        charge_degraded_composite(losses, carrier.entry, reason);
+    }
+    Ok(edge)
+}
+
+const UNJOINED: &str = "child endpoints do not join within the Global minimum resolution";
+
+/// Charges a composite whose children do not join as the source states them.
+pub(super) fn charge_unjoined_composite(losses: &mut Vec<LossNote>, entry: &DirectoryEntry) {
+    charge_degraded_composite(losses, entry, UNJOINED);
+}
+
+fn charge_degraded_composite(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    reason: impl fmt::Display,
+) {
+    super::push_attributed_loss(
+        losses,
+        entry,
+        IgesLossCode::CompositeCarrierDegraded,
+        format_args!(
+            "IGES Type 102 entity D{} has no admitted concatenated carrier because {reason}; \
+             the ordered native composite carrier was retained",
+            entry.sequence
+        ),
+    );
+}
+
+/// The composite of the children in their stated order and senses. Where none
+/// can be constructed, the entity is given up for `reason`.
+fn project_ordered_composite(
+    ir: &mut CadIr,
+    index: &mut CompositeIndex,
+    carrier: CompositeCarrier<'_>,
+    reason: impl fmt::Display,
+    ctx: &DecodeContext<'_>,
+    sequences: &mut super::geometry::SourceSequences,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<EdgeId>, CodecError> {
+    let edge =
+        match native_child_ends(ir, index, carrier.child_curves, carrier.join_tolerance, ctx)? {
+            Some(ends) => project_native_composite(
+                ir,
+                index,
+                carrier,
+                ends.into_iter().map(|ends| (ends, Sense::Forward)),
+                ctx,
+                sequences,
+            )?,
+            None => None,
+        };
+    if edge.is_none() {
+        super::push_geometry_loss_needing(
+            losses,
+            carrier.entry,
+            carrier.missing_child,
+            Cause::Undecoded,
+            format_args!("{reason}, and no ordered native composite carrier can be constructed"),
+        );
+    }
+    Ok(edge)
+}
+
+/// The composite whose children join when the senses of [`joining_senses`]
+/// replace the stated ones, `None` where no such senses exist.
+fn project_reversed_child_composite(
+    ir: &mut CadIr,
+    index: &mut CompositeIndex,
+    carrier: CompositeCarrier<'_>,
+    ctx: &DecodeContext<'_>,
+    sequences: &mut super::geometry::SourceSequences,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<EdgeId>, CodecError> {
+    let Some(ends) =
+        native_child_ends(ir, index, carrier.child_curves, carrier.join_tolerance, ctx)?
+    else {
+        return Ok(None);
+    };
+    let Some(senses) = joining_senses(&ends, carrier.join_tolerance) else {
+        return Ok(None);
+    };
+    let reversed = senses
+        .iter()
+        .filter(|sense| **sense == Sense::Reversed)
+        .count();
     let edge = project_native_composite(
         ir,
         index,
-        carrier.entry,
-        carrier.child_curves,
-        carrier.join_tolerance,
+        carrier,
+        ends.into_iter().zip(senses),
         ctx,
         sequences,
     )?;
@@ -1200,20 +1345,13 @@ fn project_degraded_composite(
         super::push_attributed_loss(
             losses,
             carrier.entry,
-            IgesLossCode::CompositeCarrierDegraded,
+            IgesLossCode::CompositeChildSenseAssumed,
             format_args!(
-                "IGES Type 102 entity D{} has no admitted concatenated carrier because \
-                 {reason}; the ordered native composite carrier was retained",
-                carrier.entry.sequence
+                "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
+                 of {} run backward, and are read so",
+                carrier.entry.sequence,
+                carrier.child_curves.len(),
             ),
-        );
-    } else {
-        super::push_geometry_loss_needing(
-            losses,
-            carrier.entry,
-            carrier.missing_child,
-            Cause::Undecoded,
-            format_args!("{reason}, and no ordered native composite carrier can be constructed"),
         );
     }
     Ok(edge)
@@ -1655,16 +1793,29 @@ fn project_with_type_130_policy(
                 );
                 continue;
             }
-            let edge = project_degraded_composite(
+            if let Some(edge) = project_reversed_child_composite(
                 ir,
                 &mut index,
                 carrier,
-                "child endpoints do not join within the Global minimum resolution",
+                ctx,
+                sequences,
+                &mut losses,
+            )? {
+                wire_edges.push(edge);
+                decoded.insert(entry.sequence);
+                continue;
+            }
+            let edge = project_ordered_composite(
+                ir,
+                &mut index,
+                carrier,
+                UNJOINED,
                 ctx,
                 sequences,
                 &mut losses,
             )?;
             if let Some(edge) = edge {
+                sequences.record_unjoined_composite(entry.sequence);
                 wire_edges.push(edge);
                 decoded.insert(entry.sequence);
                 continue;

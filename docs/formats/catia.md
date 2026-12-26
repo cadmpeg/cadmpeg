@@ -833,7 +833,7 @@ An identity-free freeform face core does not directly bind an external NURBS car
 **Section edges.** An edge that takes no curve from a record lies on the section of its two adjacent carriers. An edge with more than two carriers takes the section of the first pair of them whose section lies on the others within `0.1` mm. The display triangles (§5.3) give the points of the edge in order: the common boundary of the triangles of its two faces, from the start vertex to the end vertex. When the two faces have no such boundary, the points come from the only displayed edge between the vertices. These points select the branch and the arc of the section. A carrier is an evaluated surface, or an extrusion, revolution, rolling-ball, or offset construction that evaluates without a solved surface. The decoder uses the first of these forms that applies:
 
 1. The lift of a stored support pcurve of the edge, when its ends are within `0.1` mm of the vertices and it is within `0.1` mm of both carriers. An edge without display points also takes the lift of the pcurve of one of its coedges. The points of a lift that runs from the end vertex to the start vertex, or of a lift that does not fit, select forms 2 and 3. When they give no form, the display points select it.
-2. The exact section: a line, a circle about a common axis, the ellipse of a plane and a cylinder or of two cylinders, the conic of a plane and a cone as a rational quadratic arc, or an isoparametric curve of a NURBS carrier. An exact form is admitted when it is within `1e-5` mm of both carriers at points between the display points. An isoparametric curve along which the carriers touch is admitted within `1e-2` mm. When the carriers cross at both vertices, a line between the vertices needs no display points. The section of an edge whose vertices are at most `0.2` mm apart also needs none: such an edge can be a point of the display mesh, and the section is the arc nearest to the chord. A longer edge without display points takes the same arc. An edge without display points whose carriers touch takes the line between its vertices or another exact form that both carriers hold. When none of these gives a curve, such an edge takes the border of a NURBS carrier that passes both vertices within `2e-3` mm and lies on the other carrier within `1e-2` mm. This holds also where the border starts at a corner at which the carrier shrinks to a point. In these three cases, the vertices do not fix the curve, and the decoder counts the edges in `geometry.edge-section-assumed`.
+2. The exact section: a line, a circle about a common axis, the great circle between two sides of one sphere when the display points and the center lie on one plane within `1e-5` mm, the ellipse of a plane and a cylinder or of two cylinders, the conic of a plane and a cone as a rational quadratic arc, or an isoparametric curve of a NURBS carrier. An exact form is admitted when it is within `1e-5` mm of both carriers at points between the display points. An isoparametric curve along which the carriers touch is admitted within `1e-2` mm. When the carriers cross at both vertices, a line between the vertices needs no display points. The section of an edge whose vertices are at most `0.2` mm apart also needs none: such an edge can be a point of the display mesh, and the section is the arc nearest to the chord. A longer edge without display points takes the same arc. An edge without display points whose carriers touch takes the line between its vertices or another exact form that both carriers hold. When none of these gives a curve, such an edge takes the border of a NURBS carrier that passes both vertices within `2e-3` mm and lies on the other carrier within `1e-2` mm. This holds also where the border starts at a corner at which the carrier shrinks to a point. In these three cases, the vertices do not fix the curve, and the decoder counts the edges in `geometry.edge-section-assumed`.
 3. A cubic spline with a continuous tangent through the section points nearest to the display points. The decoder splits a span until the section is within `5e-5` mm at the quarters of the span, or until the split limit.
 4. The polyline of the display points, when a carrier is not resolved and form 1 does not apply on the other carrier, when a display point is more than `0.1` mm from the section, or when the distance of the spline is more than `0.1` mm. An edge that has no display points, no section, and vertices at most `0.2` mm apart is the segment between its vertices. The decoder reports these edges as `geometry.point-run-edge-sampled`.
 
@@ -1043,7 +1043,9 @@ Payload: `degU` and `K_U` (`4n+1` codes), array marker (forms below), `K_U` dist
 The array marker is `0x0c` or `0x08` followed by one canonical one-byte
 `4n+1` compact value (`0 ≤ n ≤ 63`). A sheet-owned surface admits every
 such compact value. A non-owned surface restricts the compact value to
-decoded integers one through five.
+decoded integers one through five. The value *n* is the count of knots before
+the first patch of the axis. It is zero for the marker `0x0c`. These knots
+belong to the extrapolated part of the surface.
 
 The three-byte weight-row prefix stores its command and row control:
 
@@ -1077,6 +1079,15 @@ Sheet-owned tails are length-closed by their descriptor suffix. Their total leng
 
 The sheet-owned tail suffix stores one extrapolation descriptor per axis in U, V order, followed by `07 07`. Each descriptor contains one compact unsigned count, one presence byte, and a second compact unsigned count when presence is `01`. Presence `00` ends the descriptor after the first count. The presence bytes and compact widths determine the suffix length. Both descriptors can contain a second count.
 The pole grid and its increasing knot vectors define the carrier chart.
+
+The four identifiers of an A5 tail are the lower and the upper patch of U, and
+then of V. A patch identifier counts from one. A limit is an offset from the
+first knot of its patch: `t = K[n + patch − 1] + local`, where *n* is the count
+of the array marker. The limits thus select a part of the knot domain. The
+faces of the surface lie in that part, and their loops trim the surface. The
+neutral surface keeps its full knot domains. A limit that is not at an end of a
+patch, or a map that is not the identity, charges
+`geometry.surface-parameters-not-transferred`.
 
 The 6-byte `b2 03 2e 01 05 05` record following an `a5 03 34` core is a standalone object.
 
@@ -1218,7 +1229,7 @@ Class-`0x20` (`A_20` and `B_20`) `u32le`-headed quintic UV jet pcurves store `<s
 
 A `b2 03 18` UV line pcurve with a one-byte `support_ref` and marker `00 00` has a fixed 51-byte payload `<support_ref:u8> <marker:00 00> <u0:f64le> <v0:f64le> <du:f64le> <dv:f64le> <t0:f64le> <t1:f64le>` with `t0 < t1`, defining `(u(t), v(t)) = (u0 + t*du, v0 + t*dv)` on `[t0, t1]`.
 
-An uncompressed `u32le`-headed `A_34` (`a5 03 34`) NURBS surface stores U then V axes, `[mode:u16le]` (`0` polynomial, `1` rational), `u_count * v_count` XYZ poles (`3×f64le`), optional `u_count * v_count` positive `f64le` weights when rational, and a tail of at least 152 bytes. Each axis stores `<degree:u32le> <distinct_count:u32le>` (`1 <= degree <= 64`, `distinct_count >= 2`), knot marker `0x04` (or `0x00` plus `<flag:u32le>`), `distinct_count` strictly increasing `f64le` distinct knots, and multiplicity mode `0x01` (standard clamped interior multiplicity `1` for degrees `1..=3` or two knots, `2` for degree `4`, `3` for degree `5`, and `degree-2` for a higher degree) or `0x00` plus `distinct_count` explicit `u32le` multiplicities in `1..=degree+1`. Implied multiplicities of an axis with more than two distinct knots charge `geometry.nurbs-degree4-interior-inferred` for degree 4 and `geometry.nurbs-interior-multiplicity-inferred` for a degree above 5. A 152-byte `A_34` tail stores the knot ordinals `<u_lo,u_hi,v_lo,v_hi:u16le[4]>` at `+0`, `<u_min,u_max,v_min,v_max,u_scale,u_shift,v_scale,v_shift:f64le[8]>` at `+8`, 76 reserved bytes at `+72`, and one `u16le` terminal per axis at `+148` (or in the final four bytes of any tail of 152 or more bytes). Terminal `fffe` states an open axis and `0000` a closed axis. The word after a `0x00` knot marker counts the knots before the active range. Each stored limit is an offset from the knot that its ordinal selects, by the rule for swept surfaces in §6.5. The surface keeps its full knot domains, and its pcurves use the knot parameters. Limits that do not reach the first and last knot, a scale other than 1, and a shift other than 0 charge `geometry.surface-parameters-not-transferred`.
+An uncompressed `u32le`-headed `A_34` (`a5 03 34`) NURBS surface stores U then V axes, `[mode:u16le]` (`0` polynomial, `1` rational), `u_count * v_count` XYZ poles (`3×f64le`), optional `u_count * v_count` positive `f64le` weights when rational, and a tail of at least 152 bytes. Each axis stores `<degree:u32le> <distinct_count:u32le>` (`1 <= degree <= 64`, `distinct_count >= 2`), knot marker `0x04` (or `0x00` plus `<flag:u32le>`), `distinct_count` strictly increasing `f64le` distinct knots, and multiplicity mode `0x01` (standard clamped interior multiplicity `1` for degrees `1..=3` or two knots, `2` for degree `4`, `3` for degree `5`, and `degree-2` for a higher degree) or `0x00` plus `distinct_count` explicit `u32le` multiplicities in `1..=degree+1`. Implied multiplicities of an axis with more than two distinct knots charge `geometry.nurbs-degree4-interior-inferred` for degree 4 and `geometry.nurbs-interior-multiplicity-inferred` for a degree above 5. A 152-byte `A_34` tail stores the knot ordinals `<u_lo,u_hi,v_lo,v_hi:u16le[4]>` at `+0`, `<u_min,u_max,v_min,v_max,u_scale,u_shift,v_scale,v_shift:f64le[8]>` at `+8`, 76 reserved bytes at `+72`, and one `u16le` terminal per axis at `+148` (or in the final four bytes of any tail of 152 or more bytes). Terminal `fffe` states an open axis and `0000` a closed axis. The word after a `0x00` knot marker counts the knots before the active range. Each stored limit is an offset from the knot that its ordinal selects, by the rule for swept surfaces in §6.5. The surface keeps its full knot domains, and its pcurves use the knot parameters. The loops of a face trim the surface where its limits do not reach the first and last knot. A limit that is not at an end of a patch, a scale other than 1, and a shift other than 0 charge `geometry.surface-parameters-not-transferred`.
 
 When the `op1` support identity equals the persistent record identifier of exactly one class-`19` analytic circle and the pcurve has constant V with the same arc-length U range, that circle is the pcurve's support. Repeated class-`19` records carrying the identity leave the support unresolved. Without an identity match, the same chart invariants bind a circle only when exactly one class-`19` record satisfies them.
 
@@ -2845,9 +2856,9 @@ The following `7C02` schema catalog stores UTF-8 strings. The file states no oth
 
 #### 7.3.1 Geometric tolerance records
 
-A tolerance-family entity has an inline body `03 <schema0> <schema1> EA <entity_id:u32le> <declarations>`. Schemas use the compact form `34..FF`, which selects ordinal `byte − 0x34`, or the fixed form `32 <ordinal+1:u32le>`. The catalog entry of `schema1` is the entity type: `CATTPSToleranceWithDRF`, `CATTPSToleranceWithoutDRF`, `CATTPSReferenceFrame`, `CATTPSDatum`, or `CATMmrTTRS`.
+A tolerance-family entity has an inline body `03 <schema0> <schema1> EA <entity_id:u32le> <declarations>`. Schemas use the compact form `34..FF`, which selects ordinal `byte − 0x34`, or the fixed form `32 <ordinal+1:u32le>`. The catalog entry of `schema1` is the entity type: `CATTPSToleranceWithDRF`, `CATTPSToleranceWithoutDRF`, `CATTPSReferenceFrame`, `CATTPSDatum`, `CATMmrTTRS`, or `CATMmrRGE`.
 
-The entity's paired object record has the inline field body `10 <identity> <field_count:identity> <field>{field_count}`. A field is `<schema0> <schema1> <references> <parameters> <roles:u8>`. Each group is `<0x81+count:u8>` followed by `count` items. An item is `FE` for a null slot, `E5 <length:u32le> <bytes[length]> 81` for an opaque slot, or one identity. `roles` is `0`, `2`, `4`, or `6`; bit `2` admits a nonempty reference group and bit `4` admits a nonempty parameter group. The field count equals the number of fields, and the selected schema pair names exactly one field. The named fields are `TolBloc`/`CATTPSToleranceData`, `TolWiDRF`/`CATTPSToleranceWiDRFData`, `FrameBloc`/`CATTPSFrameData`, `LabelBloc`/`CATTPSCkeData`, and `TTRSBloc`/`CATTPSTTRSData`.
+The entity's paired object record has the inline field body `<owner> <field_count:identity> <field>{field_count}`, where `owner` is `10 <identity>` or, for no owner, `00`. A field is `<schema0> <schema1> <references> <parameters> <roles:u8>`. Each group is `<0x81+count:u8>` followed by `count` items. An item is `FE` for a null slot, `E5 <length:u32le> <bytes[length]> 81` for an opaque slot, or one identity. `roles` is `0`, `2`, `4`, or `6`; bit `2` admits a nonempty reference group and bit `4` admits a nonempty parameter group. The field count equals the number of fields, and the selected schema pair names exactly one field. The named fields are `TolBloc`/`CATTPSToleranceData`, `TolWiDRF`/`CATTPSToleranceWiDRFData`, `FrameBloc`/`CATTPSFrameData`, `LabelBloc`/`CATTPSCkeData`, `TTRSBloc`/`CATTPSTTRSData`, `AnnotBloc`/`CATTPSAnnotDataUpgrade01`, `UnitBasisBloc`/`CATTPSTolUnitBasisData`, `ShiftedProfBloc`/`CATTPSShiftedProfData`, `TolWithDRFProjExtBloc`/`CATTPSDatumProjectedModifierData`, `Components`/`RGESpecObject`, and `AgregatedGeom`/`RGEComponent`.
 
 A scalar declaration for a selected field is `<schema0> <schema1> <0x81+n> <identity>{n} 81 81 <0x81+a> <identity>{a} 81 81 <02|12> D5 00 82 82 <key>`, where the schema pair equals the field's pair and `key` is `81` for no key or `80 <key:u32le>`. The declaration ends the body or precedes the schema pair of the field that follows the selected field in the field body.
 
@@ -2874,6 +2885,8 @@ A `TolBloc` declaration has five scalars. Its first scalar and the entity type g
 
 A tolerance with another first scalar stays native (DI-28).
 
+The high byte of the third scalar gives the material condition: `0` and `8` none, `9` maximum material, and `10` least material. The fourth scalar is `0` for a tolerance in the free state and `1` for one that is not. The last scalar of a `TolWiDRF` declaration is `1` for a tangent plane tolerance and `0` for another one.
+
 The `TolBloc` parameter group holds a `TolNumValue` magnitude and a `TolTabValue` tabulation. A parameter entity has lead `2`, a definition prefix of two lead bytes (`00`/`10` then `00`, `04`, `08`, or `0C`; or `01 04`; or `08 08`) and two selectors that name the value type (`LENGTH` for a magnitude, `String` for a tabulation or label) and the role, and a paired object frame `14 01 <class:compact> <owner:identity> 7C 0A 07 00 00 00 FE` whose owner is the tolerance entity. Its definition suffix ends with `03 <class:compact>` exactly once. When the declaration stores a key, the magnitude or exactly one entity of the reference group carries it. A parameter entity carries a key where its definition suffix holds `80 <key:u32le> 80 <u32le> (81 | 82)` or `80 <key:u32le> 80 <u32le> 80 <u32le>` immediately before that ending, exactly once. An inline entity, such as a `CATMmrTTRS`, carries a key where its body continues `EA <entity_id:u32le> 81 80 <key:u32le>`. A tolerance whose key has another carrier stays native.
 
 A magnitude record suffix is `<atom>{3} <schema=LENGTH> <value> 81 <trailer>`, with `trailer` in `92`, `93`, `9B`, and `DB`. `E6 <bits:u64le>` is a finite length in millimetres. An unset magnitude, `E7`, is `1` mm, and the control `E8` is `0` mm. A tolerance whose magnitude has another value form, or a negative value, transfers without a magnitude. A tabulation has the value payload `FE` and the suffix `<atom>{3} <schema=String> <37 | 32 <entry:u32le>> 81 <trailer>`.
@@ -2882,7 +2895,54 @@ A `TolWiDRF` field selects the datum frame with a one-item reference group namin
 
 A `TolWiDRF` declaration has four scalars. Scalar `1` is the number of leading frame datums that a secondary tolerance uses; `0` leaves the secondary values inactive. The `TolWiDRF` parameter group holds a `RefTolNumValue` magnitude and a `RefTolTabValue` tabulation with the productions above, and the secondary takes the characteristic of its owner. The secondary is the lower segment of a composite frame, and the tolerance of the `TolBloc` field is its upper segment. When the `TolWiDRF` declaration stores a key, one member of the field's reference or parameter group carries it, with the key productions of the `TolBloc` field. Every entity member of the field must resolve before the carrier is known. The secondary value transfers in each case. Open item DI-28 records a key that zero or several distinct members carry, or a field with a member that fails to resolve.
 
-A `TTRSBloc` field references the `CATMmrTTRS` roots of a tolerance or datum. Each root is a source shape aspect. Open item DI-28 records its face and edge relation.
+**Shape aspects.** A `TTRSBloc` field references the `CATMmrTTRS` roots of a tolerance or datum. Each root is a source shape aspect. Its `Components` field has no parameter and references its members, which are other `CATMmrTTRS` aspects and `CATMmrRGE` components. The `AgregatedGeom` field of a component has no reference, and its one parameter is a selection record. That record is a `FeatureRSUR` or `FeatureFSUR` record, or a `BRepFtrWithContract` record with a `Label` of the same form. The annotation applies to the current faces, edges, or plane that the selections of all components name (§7.7), each one time. A component whose selection names none of these transfers with its own identity as an unresolved target, and the part reports `attributes.pmi-topology-target-unresolved`. A component with an empty `AgregatedGeom` field is a constructed element, such as the axis or the plane between two features. Its `ReferencedGeom` field relates it to other aspects, but they are not its geometry (DI-28).
+
+**Stored lengths.** Three fields of a tolerance store lengths in millimetres. The parameter entities have the productions of the `TolBloc` parameters.
+
+| Field | Content |
+| --- | --- |
+| `UnitBasisBloc` | The declaration has two scalars. The second one is the shape of the unit basis: `1` a circle, `2` a length, `3` a rectangle. The third and fourth parameters are `UnitBasisLength1` and `UnitBasisLength2`. The first is the length, the diameter, or the first side. The second is the second side of a rectangle and has no use for another shape |
+| `ShiftedProfBloc` | The first parameter, `ProfNumValue`, is the displacement of an unequally disposed zone |
+| `TolWithDRFProjExtBloc` | The references are `TPSCGExtendedCylinder` records (§7.3.2), one for each projected element. The fields `Length` and `Offset` of each select a `LENGTH` entity: the extent of the projected zone and its distance from the reference plane |
+
+A tolerance also keeps lengths that it does not use, so a stored length alone does not state a unit basis or a displacement. The displayed control frame tells which of them apply.
+
+**Control frame.** The one opaque reference of an `AnnotBloc` field links the annotation to the drawing record that displays it: `11 03 <uid[16]> 07 00 00 00 05 00 09 <entity_id:u32le> 05 "CATIA"`, and then bytes without a known meaning. The entity is a `DftGDT` record of a drawing graph. It has these properties (§7.3.3):
+
+| Property | Content |
+| --- | --- |
+| `BoxNumber` | the number of boxes of each row, in order. A tolerance has one row, and a composite tolerance has one row for each segment |
+| `StringList` | the text of each box, row by row, and then blank texts |
+| `UpperText`, `LowerText` | the texts above and below the frame |
+
+The field `IndicatorRows` lists `AnnIndicatorsRow` records, whose fields `Indicators` and `Indication` list the indicators beside the frame. A `DrwLeader` record whose owner is the frame has the property `SymbolTypeTail` only where its tail has a symbol; the value `1` is the all-around circle.
+
+A nonempty text is `{<group>{n}}`. A group is a font table `{\fonttbl{...}}`, a color table `{\colortbl...}`, or a run. A run is `{<format> <content>}`, where the format is a list of the control words `\ql`, `\fs`, `\f`, `\cf`, and `\expnd`, each with an optional number. The content is plain text, in which CR LF `\par` breaks a line, or one symbol `\symb <NAME>`. Underscores can precede `<`, and `__` and a font name can follow `>`.
+
+The first box of a row holds the tolerance, and each other box holds the datums of one precedence:
+
+```text
+tolerance := [["S"] DIAMETER] number [unit] modifier*
+unit      := "/" (number | DIAMETER number | number "X" number)
+modifier  := MAXMATERIAL | LEASTMATERIAL | FREESTATE | TANGENTPLANE | ST
+           | PROJTOLZONE number | Unequally number
+datums    := label condition* ("-" label condition*)*
+condition := MAXMATERIAL | LEASTMATERIAL | FREESTATE
+```
+
+`DIAMETER` states a cylindrical or circular zone, and `S` before it a spherical zone. `ST` states a statistical tolerance, `PROJTOLZONE` a projected zone, and `Unequally` an unequally disposed zone.
+
+The box states the form of the tolerance and the modifiers. Every length that transfers is a stored length, never a number of the text. A row has a statement only where all of these conditions hold:
+
+- the frame has one row for each segment of the tolerance, and every token of the row is in the grammar;
+- the datum boxes have the labels and the precedences of the datum frame;
+- in the first row, the material, free state, and tangent plane modifiers are those of the scalars;
+- a stored length exists for each displayed unit, displacement, and projection, the shape of the unit is the stored shape, and all `TPSCGExtendedCylinder` records of the tolerance have one `Length` and a zero `Offset`;
+- all numbers of the tolerance box show the stored magnitude and lengths in one unit, either millimetres or inches, with an error below one unit of the last displayed place.
+
+The projection applies to each segment that displays one. The unit basis and the displacement belong to the upper segment. The modifiers of a datum are on its reference in the datum system. The datum systems of two tolerances that share a `CATTPSReferenceFrame` can have different modifiers, so a system with modifiers takes its identity from its tolerance.
+
+The text `SEP REQT` above or below the frame is a separate requirement, and an all-around leader applies to every segment. Another text without a symbol transfers as a note on the tolerances of the frame. A tolerance without a statement transfers without modifiers, zones, and unit. It reports `attributes.pmi-semantics-unresolved`, and so does a tolerance whose frame has a text with a symbol, an indicator, or a leader tail with another value.
 
 #### 7.3.2 Compact record form and feature-tree membership
 
@@ -2978,13 +3038,15 @@ The part root's other segments are its remaining fields:
 
 | Root field | Value | Selects |
 |---|---|---|
-| `CurrentFeature` | entity | the in-work object: a member of a body or set, or a body |
+| `CurrentFeature` | entity | the in-work object: a member of a body or set, a body, or a set |
 | `MainTool` | entity | the main body |
 | `_ReferencePlanes` | list | the principal planes |
 
+A set that is itself the in-work object builds each of its members, and no rollback states it. An in-work object that is a member of a set whose kind is unread, or that no stated body or set lists, reports `design.rollback-unread`.
+
 The root's other fields, such as `PartAlgoConfigs`, have the same segment form. The `_ReferencePlanes` list selects the same three `GSMPlane` records as the first three members of the root's `_FtrList`. The list order is the xy plane, the yz plane, and the zx plane. Each of these records states its plane by name: its class is `GSMPlane` and its second name is `xy-plane`, `yz-plane`, or `zx-plane`, or its class is that name. The normal of the xy plane is +z, of the yz plane +x, and of the zx plane +y. A record with one of these definitions transfers as that principal plane.
 
-A Boolean feature's `_FtrList` starts with the result record. The list can end after the result or carry a second member. When that member is a body, it is the Boolean's tool. `ToolList` lists the tool body independently of the result list. In the two-member form it can repeat the second member. The tool body stands outside the set member lists. `SecondOperand` selects the tool by a `field-of` value that selects the `ResultOUT` field of the tool body. `ToolList` can also list one solid feature, such as a `ThickSurface` or a `CloseSurface`. The tool is then the solid of that feature. All fields that select a body select the same one. A `Remove` can also store a record of class `Boolean` as the second member. A Boolean feature listed by a body targets that body.
+A Boolean feature's `_FtrList` starts with the result record. The list can end after the result or carry a second member. When that member is a body, it is the Boolean's tool. `ToolList` lists the tool body independently of the result list. In the two-member form it can repeat the second member. The tool body stands outside the set member lists. A Boolean feature that a body lists gives the place of its tool body in the tree. The decoder states the tool body as a root of the scope and the Boolean feature as its user. A set that no list holds and that no such Boolean feature selects reports `design.sets-unlisted`. `SecondOperand` selects the tool by a `field-of` value that selects the `ResultOUT` field of the tool body. `ToolList` can also list one solid feature, such as a `ThickSurface` or a `CloseSurface`. The tool is then the solid of that feature. All fields that select a body select the same one. A `Remove` can also store a record of class `Boolean` as the second member. A Boolean feature listed by a body targets that body.
 
 A body can store `ResultOUT`. A `field-of` value selects the `ResultOUT` field of the member that produced the body's current solid. A token value selects a `Solid` record. Where the body stores no `ResultOUT`, the current solid is the result of the last member at the rollback that produces a solid: a solid feature, a pattern, a loft, a sheet-metal feature, a `Solid` record, or a `Manifold Solid` record. A member that neither adds material nor changes the body's material is not that result.
 
@@ -3155,9 +3217,12 @@ An `AxisSystem` stores its result in the twelve values of `_Coord`: the origin, 
 
 A `GSMAxisExplicit` record is the X, Y, or Z axis of the part's own frame, for the values 1, 2, and 3 of the property `AxisReferenceNumber`.
 
-No definition record stores the position of its element. The decoder evaluates a `GSMPlaneOffset` from a plane, a `GSMPlaneOffsetPt`, a `GSMLinePtPt` without extensions, a `GSMPointCoord`, and a `GSMPointOnPlane` with `Position` and without `RefPoint` where the positions of the elements that they select are known. Elsewhere the position of a plane is the placement of a sketch that `GenerElts` puts on it, the position of a displayed element is that of its symbol (§3.6), and the position of another element is its stored geometry (§7.7, Tagged groups). An element whose results have two different geometries of its kind takes no position from them. An equation states no horizontal direction, so a position that the decoder evaluates from a `GSMPlaneEquation` is assumed. A `GSMLinePtDir` with the value zero of `Orientation` and a direction of three components (the property `DirType` one) also has a position: its ends lie at the two lengths `Values` from `RefPoint` along the direction. These definitions also have a settled reading:
+No definition record stores the position of its element. The decoder evaluates a `GSMPlaneOffset` from a plane, a `GSMPlaneOffsetPt`, a `GSMLinePtPt` without extensions, a `GSMPointCoord`, a `GSMPointOnPlane` with `Position` and without `RefPoint`, a `GSMPointBetween` at the fraction one half, and a `GSMPointOnCurve` at a length of zero from its `RefPoint` where the positions of the elements that they select are known. The last of these is at the position of `RefPoint`, and it has a position only where `Support` is a line through that point. Elsewhere the position of a plane is the placement of a sketch that `GenerElts` puts on it, the position of a displayed element is that of its symbol (§3.6), and the position of another element is its stored geometry (§7.7, Tagged groups). An edge, a vertex, or a `GSMIntersect` that a definition selects has the position of its stored line or point. The stored plane of a selected face does not position a definition, because its normal is the outward normal of the face. An element whose results have two different geometries of its kind takes no position from them. An equation states no horizontal direction, so a position that the decoder evaluates from a `GSMPlaneEquation` is assumed. A `GSMLinePtDir` with the value zero of `Orientation` and a direction of three components (the property `DirType` one) also has a position: its ends lie at the two lengths `Values` from `RefPoint` along the direction. These definitions also have a settled reading:
 
 - a `GSMPlaneOffset` from a face of a body, a `GSMPointCenter`, and a `GSMPlaneEquation` with `RefPoint`;
+- a `GSMPlaneBetween` or a `GSMPointBetween` whose `Ratio` is one half, because that fraction is the same from each end;
+- a `GSMPointOnCurve` with `RefPoint` whose one value of `Values` is zero, because `Orientation` then has no effect;
+- a `GSMAxisLine` whose `Element` selects a face: the stored line is the axis of the surface of that face;
 - a `GSMPlane2Lines`, and a `GSMPlaneNormal` with `RefPoint` where `Ratio` is zero or absent; neither states the sense of the normal, so a position that the decoder evaluates from them is assumed;
 - a `GSMExtremum` with the value one of `ExtremumType`, a direction of three components, and neither `Direction2` nor `Direction3`: the point of `Reference` that is farthest along the direction.
 
@@ -3185,7 +3250,9 @@ A `Thread` selects its cylinder with `FaceSupport` and its start face with `Face
 
 The property `SplitType` zero of a `Split` keeps the side that the normal of the tool points to, and one keeps the other side. The part reports `design.surface-side-assumed` (DI-4565G).
 
-The side of a wall thickness and of an offset is assumed, and the part reports `design.thickness-side-assumed` (DI-4565A). The sense of a draft angle is assumed, and the part reports `design.operand-sense-assumed` (DI-4565A).
+`IntOffset` of a `Shell` lies inside the boundary of the solid. The inner face that the name key `1` states (§7.7) is its source face moved by `IntOffset` against the outward normal of that face, and it faces the opposite way. The side of another wall thickness and of an offset is assumed, and the part reports `design.thickness-side-assumed` (DI-4565A). A `Shell` reports it only where `ExtOffset` is not zero.
+
+A positive `Angle` of a `Draft` tilts the outward normal of each drafted face toward `PullDir`, and a negative one tilts it away. Thus a positive angle removes material on the pull side of the neutral element. The property `Orientation` of the `PullDir` record does not change this: the three stored components already have the sense of the pull. A `Draft` without a read `PullDir`, or with a nonzero `BothSidesType`, `Mode`, `Mode2`, or `Variation`, has an assumed sense, and the part reports `design.operand-sense-assumed` (DI-4565A).
 
 **Patterns.** `ListSpec` and `Item` select the features that a pattern repeats. A pattern without them repeats the body that lists it.
 
@@ -3196,7 +3263,11 @@ The side of a wall thickness and of an offset is assumed, and the part reports `
 | `Mirror` | the plane `SymPlane` |
 | `UserPattern` | the feature `Item`; the points `VertexList`, one for each instance but the seed; the point `AnchorPoint` of the seed that lies on each point |
 
-A `RectPattern` has a run only for a direction that it selects. A stored seed position starts at one. When the property `CompleteCrown` of a `CircPattern` is one, the count divides a full turn, and the stored step is not used. The `ListSpec` of a `UserPattern` selects no feature: it selects the sketch or the points that `VertexList` names. A record without `VertexList` has an instance at each point of `ListSpec`, and the part reports `design.surface-reading-assumed` (DI-4565H). The properties `Sens1` and `Sens2` transfer as options, because their sense is not settled, and the part reports `design.operand-sense-assumed` (DI-4565A).
+A `RectPattern` has a run only for a direction that it selects. A stored seed position starts at one. When the property `CompleteCrown` of a `CircPattern` is one, the count divides a full turn, and the stored step is not used. The `ListSpec` of a `UserPattern` selects no feature: it selects the sketch or the points that `VertexList` names. A record without `VertexList` has an instance at each point of `ListSpec`, and the part reports `design.surface-reading-assumed` (DI-4565H). The properties `Sens1` and `Sens2` transfer as options, because their relation to the element that `Line1` or `Line2` selects is not settled (DI-4565A).
+
+The copies in the current body state the direction of a `RectPattern` run. The name of a copied face holds its steps from the seed (§7.7). Two faces that copy one face, and that differ by `n` steps along one run only, are one translation apart: `n` times the stored step along the direction of the run. Two parallel planes give the component of that translation along their normal, and two parallel cylinders give the two components across their axis. The direction is stated where at least two independent components fix a unit vector and all the pairs agree with it. A pattern with a run that no copy fixes reports `design.operand-sense-assumed` (DI-4565A).
+
+A `CircPattern` whose `AngularNumber` times `AngularStep` is a full turn has the same copies in both senses. Any other `CircPattern` without a `CompleteCrown` of one has an assumed sense, and the part reports `design.operand-sense-assumed` (DI-4565A).
 
 **Sheet-metal features.** The bend radius of each feature is the radius of the inner face of its bend, and the outer face has that radius plus the thickness.
 
@@ -3318,7 +3389,12 @@ The decoder charges `design.surface-reading-assumed` (DI-4565H) for each `FaceFi
 - a `GSMCircle` with a center;
 - a `GSMProject`;
 - a `GSMExtract` or a `GSMBoundary` whose property states how its selection extends;
-- a `GSMSplit`, a `GSMOffset`, or a `GSMCurvePar` that reports its side.
+- a `GSMSplit`, a `GSMOffset`, or a `GSMCurvePar` that reports its side;
+- a `GSMAssemble` without `SubElementsToRemove`;
+- a `GSMIntersect` with both elements, where `IntersectSolid`, `IntExtendMode`, `IntExtrapolateMode`, and `IntIntersectMode` are zero or have no value;
+- a `GSMFill` whose boundaries select no `Support`, where `Continuity` is zero or has no value.
+
+For the last three classes the naming report (§7.7) confirms the roles. The sources of the stored result are the elements of `Elements`, of `ToIntersect1` and `ToIntersect2`, or of `Boundary`, in the stored order. An element that is a feature of a body stands for the solid that this feature leaves.
 
 These stored numbers have an assumed reading:
 
@@ -3572,7 +3648,7 @@ The complete four-byte slot spans core offsets eleven through fourteen. Its low 
 
 A selection of a face, an edge, or a vertex has a record whose class name starts with `Feature`, such as `FeatureREDGE`, `FeatureFEDGE`, `FeatureRSUR`, or `FeatureFSUR`. The field `Label` of the record selects a `BrpRsur` record for a face or a `BrpIRedge` record for an edge between two faces. A `FeatureIntersectionEdge` record selects another selection record with `AreteInit`, and it names the edge of that record. A `FeatureAXIS` record selects the `FeatureFSUR` record of a face with `Support`, and it names the face that has the axis.
 
-A `BrpRsur` record selects one `ShortBrpLocation` record with `_Support`. A `BrpIRedge` record selects the two `BrpRsur` records of the faces beside the edge, with `_LeftSupport` and `_RightSupport` or with the list `_Supports`. The lists `_Limits`, `_BeginLimits`, and `_EndLimits` hold the faces that limit the selected part. Their exact meaning is not settled. The decoder states the edge or face without them, and the part reports `design.pick-limits-unread` (DI-4565D).
+A `BrpRsur` record selects one `ShortBrpLocation` record with `_Support`. A `BrpIRedge` record selects the two `BrpRsur` records of the faces beside the edge, with `_LeftSupport` and `_RightSupport` or with the list `_Supports`. The lists `_Limits`, `_BeginLimits`, and `_EndLimits` hold the faces that limit the selected part. For a selection that a feature reads, their exact meaning is not settled. The decoder states the edge or face without them, and the part reports `design.pick-limits-unread` (DI-4565D). A selection of the current geometry uses the `_Limits` list of a `BrpRsur` record as given below.
 
 The other selections have these records:
 
@@ -3740,6 +3816,14 @@ A value is a parameter of its curve. The circle in a chart has the parameter arc
 A `Solid`, `GSMBiDim`, `GSMMonoDim`, or `GSMZeroDim` feature names each body of a current state that is its result. Where a body that lists a `Solid` record lists no other member that makes or changes material, the current solid of that body is the result of the record. Where only the count of solids joins the solid to that body, the part reports `design.stored-result-assumed`. A stored result that a later feature changes, that a Boolean absorbs, or that has no transferred body names no body, and the part reports `design.stored-result-unlinked` (DI-4565K).
 
 **Transfer.** A label does not have the features that only changed a face. A selection of a body feature names a face of the state that enters the feature. A sketch or a feature that makes no material reads the state that enters the first body feature that depends on it or that owns it. It reads the current state when no body feature does. A report before version 12 does not tell which solid a feature reads, so a selection of a body feature has only its label there. When the members of that state with the label have one name, that name transfers, with the features that changed the face. In all other cases the label transfers without them. An edge between two faces transfers by the two faces beside it, and a label with the same face two times is not read. A vertex of faces transfers by its faces. An edge or a vertex of a wire or a border transfers by its own node. The name states the face that the source selects. It does not state that the current body still has that face.
+
+**Selection of the current geometry.** An annotation or a property applies to the faces and the edges of the current body. Its selection finds each current face whose member of the naming report has the same stored name. A stored name is the record that makes the entity, the key, and the stored names of the sources in order. The comparison does not need the meaning of a key. These rules make a label and a member comparable:
+
+- an entity with an empty key and one source keeps the name of the source, unless the source is a sketch or a `Skt2DWire` record;
+- an entity with an empty key and several sources, made by a body feature, a pattern, or a Boolean, or without a maker, has the set of the names of its sources. A source that is such a set adds its members;
+- the key of a `T` node applies to its one child `E` when that child has an empty key. Another `T` node has no stored name.
+
+Several current faces have one stored name when a later feature divides a face. A `BrpRsur` record without limits selects all of them. A record with the list `_Limits` selects one piece. A piece is a group of faces with the stored name that shared edges connect. It is the one piece that shares an edge with a face of each limit; when no piece or more than one does, the selection finds nothing. A `BrpIRedge` record without limits selects the edges between a face of one side and a face of the other side, where these edges are one connected chain. A `BrpRsur` record whose label is one node with an empty key, made by a plane feature, selects that plane.
 
 The faces of the current body transfer in the name table with their tag and, where it is read, their name. The part uses the single valid naming report that has a `Solid` result, or, when none has one, the single valid naming report, using its other result rows in reverse order. A face that no feature makes has only the tag. A name that is not read stays native, and so does the name of a face of a body that no result of the history holds; the part reports `design.names-unstated` (DI-4565E). A name also stays native when it mentions a feature on which the current state does not depend. A part has no name table when more than one valid naming report has a `Solid` result, or when none has one and the part holds more than one valid naming report. The part reports `design.names-unstated` for these reports, and for each naming report that has another version or a row that does not close.
 

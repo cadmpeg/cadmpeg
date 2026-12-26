@@ -6,9 +6,10 @@ use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
     body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
-    next_named_object, objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT,
-    PMARK, REVOLVE_HEAD_REACH,
+    next_named_object, objat, u32s, units_after_head, ver_or, BODY_SELECTOR_IDS, M12345,
+    PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
 };
+use crate::carchive::reader::WalkedEntity;
 use crate::carchive::reader::{
     bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, WalkedMirror, V,
 };
@@ -286,6 +287,9 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
     let circular = reader
         .last_class()
         .is_some_and(|class| &*class == "moCirPattern_c");
+    let table = reader
+        .last_class()
+        .is_some_and(|class| &*class == "moTablePattern_c");
     let opened = reader.counter;
     match featpattern_body(reader) {
         Ok(value) => {
@@ -304,7 +308,7 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
                 .iter()
                 .skip(lists)
                 .any(|list| Some(list.at) == owner && list.body_sources.is_some());
-            if circular && !body {
+            if (circular && !body) || table {
                 reader.pattern_seeds.truncate(lists);
             } else if body {
                 reader.note_pattern_parameters(from, opened);
@@ -319,6 +323,21 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
     let count = feature(reader, class)?;
     let hd = bodyhead(reader, class)?;
     units_after_head(reader, &hd)?;
+    if class == "moTablePattern_c"
+        && reader
+            .pu16(reader.p)
+            .is_ok_and(|n| n > 0 && u32::from(n) <= BODY_SELECTOR_IDS)
+        && isclass(reader, reader.p + 2, &["moCompSolidBody_c"])?
+    {
+        let n = reader.u16()?;
+        for _ in 0..n {
+            reader.ptr(Some(&["moCompSolidBody_c"]))?;
+        }
+        body_selector(reader)?;
+        if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, PMARK)? {
+            reader.skip(4);
+        }
+    }
     let axis_list = reader.eq(reader.p, &[0, 0]) && isclass(reader, reader.p + 2, &["suObList"])?;
     if !isclass(reader, reader.p, PMARK)? && !axis_list {
         let Some(at) = (reader.p..reader.p + REVOLVE_HEAD_REACH)
@@ -347,6 +366,7 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
                 other_sources: false,
                 mirror_plane: None,
                 reverse: None,
+                table_pattern: None,
             });
         }
     }
@@ -360,17 +380,20 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = &*class;
     let (count, seeds) = seed_head(reader, class)?;
     reader.ptr(Some(&["suObList"]))?;
-    if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, &["suObArray"])? {
-        reader.skip(4);
-        reader.ptr(Some(&["suObArray"]))?;
-        reader.expect_bytes(&[1, 0, 0, 0, 0], "pattern instance array tail")?;
-    } else if reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
-        || reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
-    {
-        reader.skip(11);
-    } else {
-        return Err(bad(format!("pattern head at +{}", reader.p)));
-    }
+    let has_skipped_instances =
+        if reader.eq(reader.p, &[1, 0, 0, 0]) && isclass(reader, reader.p + 4, &["suObArray"])? {
+            reader.skip(4);
+            let items = reader.ptr(Some(&["suObArray"]))?;
+            reader.expect_bytes(&[1, 0, 0, 0, 0], "pattern instance array tail")?;
+            matches!(items.value(), Some(V::List(entries)) if !entries.is_empty())
+        } else if reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+            || reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
+        {
+            reader.skip(11);
+            false
+        } else {
+            return Err(bad(format!("pattern head at +{}", reader.p)));
+        };
     reader.st.sk.set_body_list(true);
     let bodies_at = reader.p;
     let bodies = reader.ptr(Some(&["suObList"]));
@@ -380,20 +403,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         ("moCirPattern_c", Some(count)) => pattern_body_block(reader, count)?,
         _ => None,
     };
+    if class == "moCirPattern_c" {
+        note_body_seeds(reader, &seeds, body_count, bodies_at);
+    }
     let mut body_ids = None;
     let mut later = false;
     if let Some(block) = body_block {
         if let Some(helper_byte) = block.helper_byte {
             reader.note_pattern_body_helper(helper_byte);
-        }
-        if matches!(seeds.value(), Some(V::List(entries)) if entries.is_empty()) {
-            if let Some(count) = body_count {
-                reader.note_pattern_body_sources(bodies_at, count);
-                reader.layout_assumptions.push(
-                    "circular pattern: assume the framed body list supplies the body seeds"
-                        .to_owned(),
-                );
-            }
         }
         body_ids = block.body_ids;
         reader.skip(block.length);
@@ -428,7 +445,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
              that follows its third list, which no fourth list and no fixed block follow"
                 .to_owned(),
         );
-        return pattern_fields(reader, class, count, later, body_ids.as_deref());
+        return pattern_fields(
+            reader,
+            class,
+            count,
+            later,
+            body_ids.as_deref(),
+            has_skipped_instances,
+        );
     } else {
         let block = if class == "moCirPattern_c" { 228 } else { 192 };
         let short = (reader.p..reader.p + block)
@@ -439,7 +463,25 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.ptr(Some(&["suObList"]))?;
     pattern_list_end(reader, class)?;
-    pattern_fields(reader, class, count, later, body_ids.as_deref())
+    pattern_fields(
+        reader,
+        class,
+        count,
+        later,
+        body_ids.as_deref(),
+        has_skipped_instances,
+    )
+}
+
+/// Keep the body list at `at` as the seeds of a circular pattern whose seed list is empty.
+fn note_body_seeds(reader: &mut Reader<'_>, seeds: &Ptr, count: Option<usize>, at: usize) {
+    let empty = matches!(seeds.value(), Some(V::List(entries)) if entries.is_empty());
+    if let Some(count) = count.filter(|_| empty) {
+        reader.note_pattern_body_sources(at, count);
+        reader.layout_assumptions.push(
+            "circular pattern: assume the framed body list supplies the body seeds".to_owned(),
+        );
+    }
 }
 
 /// The zero bytes behind a pattern's fourth `suObList`: eleven zero bytes, or
@@ -470,20 +512,61 @@ fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
     Ok(())
 }
 
+/// The feature whose temporary axis `reference` names, a reference that stands at `at` and was the
+/// last object that `reader` read. A component in a context names a feature of another part.
+pub(super) fn own_turned_axis(
+    reader: &Reader<'_>,
+    at: usize,
+    reference: &Ptr,
+) -> Option<WalkedEntity> {
+    let read = reader.trace.iter().rev();
+    let mut read = read.take_while(|object| object.at > at);
+    if read.any(|object| &*object.class == "moContextChainComponent_c") {
+        return None;
+    }
+    turned_axis(reference)
+}
+
+/// The feature whose temporary axis the reference `reference` (`moTempAxisRef_w`) names.
+pub(super) fn turned_axis(reference: &Ptr) -> Option<WalkedEntity> {
+    if reference.obj_class() != Some("moTempAxisRef_w") {
+        return None;
+    }
+    let value = reference.value()?;
+    let component = match value.as_list() {
+        Some(values) => values.first()?,
+        None => value,
+    };
+    let V::Ptr(component) = component else {
+        return None;
+    };
+    if component.obj_class() != Some("moCompBodyFeature_c") {
+        return None;
+    }
+    let feature = component.value()?.get("fid").as_int()?;
+    u32::try_from(feature).ok().map(WalkedEntity::Axis)
+}
+
 fn pattern_fields(
     reader: &mut Reader<'_>,
     class: &str,
     count: V,
     later: bool,
     body_ids: Option<&[V]>,
+    has_skipped_instances: bool,
 ) -> Res<V> {
+    if class == "moTablePattern_c" {
+        return super::table_pattern::table_pattern_fields(reader, count, has_skipped_instances);
+    }
     display_objects(reader)?;
     if class == "moLPattern_c" {
         let flags = linear_pattern_reverse(reader)?;
         reader.note_pattern_reverse(flags);
         let first = reader.p;
         let d1 = reader.ptr(None)?;
-        let entity = reader.entity_from(first);
+        let entity = reader
+            .entity_from(first)
+            .or_else(|| own_turned_axis(reader, first, &d1));
         reader.note_pattern_direction(0, entity);
         item1(reader, &d1)?;
         axistail(reader)?;
@@ -493,7 +576,9 @@ fn pattern_fields(
         let second = reader.p;
         let d2 = reader.ptr(None)?;
         if d2.is_obj() {
-            let entity = reader.entity_from(second);
+            let entity = reader
+                .entity_from(second)
+                .or_else(|| own_turned_axis(reader, second, &d2));
             reader.note_pattern_direction(1, entity);
             axistail(reader)?;
         }
@@ -735,3 +820,36 @@ const CIRPATTERN_FLAGS_MIN: usize = 8;
 const CIRPATTERN_FLAGS_MAX: usize = 16;
 
 const CIRPATTERN_VALUES: usize = 48;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_core::decode::test_support::service_decode_context;
+    use std::collections::HashMap;
+
+    #[test]
+    fn the_body_list_is_the_seeds_only_where_no_feature_is_a_seed() {
+        let list = |entries| Ptr::Obj {
+            class: "suObList".into(),
+            value: V::List(entries),
+        };
+        let seed = Ptr::Ref {
+            index: 9,
+            class: None,
+        };
+        for (seeds, count, expected) in [
+            (vec![], Some(1), Some((40, 1))),
+            (vec![], None, None),
+            (vec![V::from(seed)], Some(1), None),
+        ] {
+            let ctx = service_decode_context();
+            let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+            reader.open.push(("moCirPattern_c".into(), 100));
+            let seeds = list(seeds);
+            reader.note_pattern_seeds(&seeds);
+            note_body_seeds(&mut reader, &seeds, count, 40);
+            assert_eq!(reader.pattern_seeds[0].body_sources, expected);
+            assert_eq!(reader.layout_assumptions.is_empty(), expected.is_none());
+        }
+    }
+}
