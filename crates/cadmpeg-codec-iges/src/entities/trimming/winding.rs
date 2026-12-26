@@ -5,7 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -30,6 +30,9 @@ const PROCEDURAL_SEED_GRID: u32 = 5;
 const PROCEDURAL_FOOT_STEPS: usize = 24;
 
 const PROCEDURAL_FOOT_TRIALS: usize = 8;
+
+// resource-cap: PROCEDURAL_FOOT_STARTS = 4
+const PROCEDURAL_FOOT_STARTS: usize = 4;
 
 const PARAMETER_RING_CLOSURE_FRACTION: f64 = 1.0e-2;
 
@@ -812,11 +815,13 @@ fn invert_model_points_on_surface(
             let solve_from = |target: Point3,
                               seed: [FiniteReal; 2]|
              -> Result<Option<[FiniteReal; 2]>, CodecError> {
-                let foot = surface_foot::<CodecError>(&search, target, seed, |[u, v]| {
-                    Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
-                    )?)?
-                    .map(FootJet::from))
+                let foot = surface_foot(&search, target, seed, |[u, v], _| {
+                    Ok::<_, CodecError>(
+                        finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                            evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
+                        )?)?
+                        .map(FootJet::from),
+                    )
                 })?;
                 Ok(foot
                     .filter(|foot| foot.distance <= fit_tolerance)
@@ -830,12 +835,12 @@ fn invert_model_points_on_surface(
                     None => None,
                 };
                 if found.is_none() {
-                    let best_seed = grid
-                        .iter()
-                        .min_by(|a, b| a.1.distance(point).total_cmp(&b.1.distance(point)))
-                        .map(|(uv, _)| *uv);
-                    if let Some(seed) = best_seed {
-                        found = solve_from(point, seed)?;
+                    let starts = grid.iter().map(|(uv, place)| (place.distance(point), *uv));
+                    for start in nearest_starts(starts, PROCEDURAL_FOOT_STARTS) {
+                        found = solve_from(point, start)?;
+                        if found.is_some() {
+                            break;
+                        }
                     }
                 }
                 let Some(parameters) = found else {
