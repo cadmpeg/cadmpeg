@@ -624,7 +624,8 @@ A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6
 geometry (`StoredOrigin::Base`). The decoder links each feature to the body
 identifier whose `CLSID_JMPartOwner` body record (§12.3) names the
 feature object as creator. It retains the record kind and body key in
-`solidedge:body-kind` and `solidedge:body-key`. When no owner record matches,
+`solidedge:body-kind` and `solidedge:body-key`, and the function name in
+`solidedge:body-function`. When no owner record matches,
 when the owner record lists additional features besides the creator (so the
 stored body holds the state after those features rather than after this
 feature), or when the body key is not decoded in the primary partition,
