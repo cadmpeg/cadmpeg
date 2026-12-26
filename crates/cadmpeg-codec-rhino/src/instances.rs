@@ -1002,18 +1002,18 @@ fn apply_idef_alternative_path(
                     || item.application_uuid == Some(OPENNURBS5_APPLICATION))
         })
     {
-        let (path, relative) = match parse_idef_alternative_path(ctx, data, item, archive, warnings)
-        {
-            Ok(value) => value,
-            Err(error @ FramingError::Resource(_)) => return Err(error),
-            Err(error) => {
-                degraded = true;
-                warnings.push(format_args!(
-                    "instance-definition alternate-path userdata at offset {} was dropped: {error}",
-                    item.range.start
-                ));
-                continue;
-            }
+        let parsed = parse_idef_alternative_path(ctx, data, item, archive, warnings);
+        let Some((path, relative)) = warnings.optional(
+            parsed,
+            None,
+            format_args!(
+                "instance-definition alternate-path userdata at offset {} was dropped",
+                item.range.start
+            ),
+        )?
+        else {
+            degraded = true;
+            continue;
         };
 
         let Some(path) = NonBlankString::new(path.trim()) else {

@@ -174,7 +174,7 @@ pub(crate) fn decode(
         if let Some(range) = cache_range {
             payload_children.push(range);
         }
-        match read_mesh_cache(
+        let parsed = read_mesh_cache(
             expand,
             data,
             &mut reader,
@@ -185,19 +185,14 @@ pub(crate) fn decode(
             },
             mesh_budget,
             &mut warnings,
-        ) {
-            Ok(meshes) => meshes,
-            Err(error @ GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(_))) => {
-                return Err(error);
-            }
-            Err(cache_error) => {
-                warnings.push(format_args!("extrusion mesh cache dropped: {cache_error}"));
-                reader.skip(reader.remaining())?;
-                Vec::new()
-            }
+        );
+        let meshes = warnings.optional(parsed, None, "extrusion mesh cache dropped")?;
+        if meshes.is_none() {
+            reader.skip(reader.remaining())?;
         }
+        meshes
     } else {
-        match read_v5_mesh_cache(
+        let parsed = read_v5_mesh_cache(
             expand,
             data,
             ExtrusionFormat {
@@ -208,19 +203,10 @@ pub(crate) fn decode(
             userdata,
             mesh_budget,
             &mut warnings,
-        ) {
-            Ok(meshes) => meshes,
-            Err(error @ GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(_))) => {
-                return Err(error);
-            }
-            Err(cache_error) => {
-                warnings.push(format_args!(
-                    "V5 extrusion mesh cache dropped: {cache_error}"
-                ));
-                Vec::new()
-            }
-        }
-    };
+        );
+        warnings.optional(parsed, None, "V5 extrusion mesh cache dropped")?
+    }
+    .unwrap_or_default();
     for mesh in &meshes {
         warnings.extend(mesh.warnings.iter().cloned());
     }

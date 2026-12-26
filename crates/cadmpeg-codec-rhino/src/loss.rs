@@ -78,6 +78,32 @@ impl Diagnostics {
     }
 }
 
+/// An error of a part that the rest of the record does not need.
+pub(crate) trait PartError: std::fmt::Display {
+    /// Whether a decode limit refused the part. No later part is read then.
+    fn is_limit(&self) -> bool;
+}
+
+impl Diagnostics {
+    /// The part that `parsed` holds, or nothing and the warning
+    /// `label: error`. A decode limit ends the read.
+    pub(crate) fn optional<T, E: PartError>(
+        &mut self,
+        parsed: Result<T, E>,
+        code: impl Into<Option<RhinoLossCode>>,
+        label: impl std::fmt::Display,
+    ) -> Result<Option<T>, E> {
+        match parsed {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.is_limit() => Err(error),
+            Err(error) => {
+                self.push_coded(code, format_args!("{label}: {error}"));
+                Ok(None)
+            }
+        }
+    }
+}
+
 impl std::ops::Deref for Diagnostics {
     type Target = [RhinoDiagnostic];
 

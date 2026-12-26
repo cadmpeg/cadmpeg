@@ -200,6 +200,12 @@ impl fmt::Display for FramingError {
 
 impl std::error::Error for FramingError {}
 
+impl crate::loss::PartError for FramingError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Resource(_))
+    }
+}
+
 impl crate::wire::DecoderBound for FramingError {
     fn decoder_bound(self) -> Self {
         match self {

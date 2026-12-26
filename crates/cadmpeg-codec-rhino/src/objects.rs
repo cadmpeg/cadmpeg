@@ -132,6 +132,23 @@ impl AttributeUserdataDescriptor {
     }
 }
 
+/// The first known record of a class and item, from `application` where it is stated.
+pub(crate) fn first_userdata(
+    descriptors: &[AttributeUserdataDescriptor],
+    class_uuid: Uuid,
+    item_uuid: Uuid,
+    application_uuid: Option<Uuid>,
+) -> Option<&AttributeUserdata> {
+    descriptors
+        .iter()
+        .filter_map(AttributeUserdataDescriptor::known)
+        .find(|descriptor| {
+            descriptor.class_uuid == class_uuid
+                && descriptor.item_uuid == item_uuid
+                && (application_uuid.is_none() || descriptor.application_uuid == application_uuid)
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorSource {
     Layer,
@@ -1298,8 +1315,13 @@ pub(crate) fn parse_attribute_userdata(
                 range: item.range(),
             });
         } else {
-            match parse_userdata(bytes, &item, archive, warnings) {
-                Ok(UserdataDescriptor::Known(ClassUserdata {
+            let parsed = parse_userdata(bytes, &item, archive, warnings);
+            match warnings.optional(
+                parsed,
+                None,
+                format_args!("attribute userdata at {} degraded", item.header_start),
+            )? {
+                Some(UserdataDescriptor::Known(ClassUserdata {
                     range,
                     class_uuid,
                     item_uuid,
@@ -1318,14 +1340,10 @@ pub(crate) fn parse_attribute_userdata(
                         payload_range,
                     }));
                 }
-                Ok(UserdataDescriptor::UnknownVersion { range, .. }) => {
+                Some(UserdataDescriptor::UnknownVersion { range, .. }) => {
                     result.push(AttributeUserdataDescriptor::Unknown { range });
                 }
-                Err(error @ FramingError::Resource(_)) => return Err(error),
-                Err(error) => warnings.push(format_args!(
-                    "attribute userdata at {} degraded: {error}",
-                    item.header_start
-                )),
+                None => {}
             }
         }
         offset = item.next_offset();
@@ -1361,14 +1379,12 @@ fn parse_obsolete_custom_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == OBSOLETE_CUSTOM_MESH_USERDATA
-                && descriptor.item_uuid == OBSOLETE_CUSTOM_MESH_USERDATA
-        })
-    else {
+    let Some(descriptor) = first_userdata(
+        descriptors,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        None,
+    ) else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
@@ -1386,17 +1402,14 @@ fn parse_obsolete_custom_mesh_userdata(
         mesh.generation.compute_curvature = false;
         Ok::<_, FramingError>(mesh)
     })();
-    match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "obsolete custom mesh userdata at {} dropped: {error}",
-                descriptor.range.start
-            ));
-            Ok(None)
-        }
-    }
+    warnings.optional(
+        parsed,
+        None,
+        format_args!(
+            "obsolete custom mesh userdata at {} dropped",
+            descriptor.range.start
+        ),
+    )
 }
 
 fn parse_per_object_mesh_userdata(
@@ -1405,14 +1418,12 @@ fn parse_per_object_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == PER_OBJECT_MESH_PARAMETERS_USERDATA
-                && descriptor.item_uuid == PER_OBJECT_MESH_PARAMETERS_USERDATA
-        })
-    else {
+    let Some(descriptor) = first_userdata(
+        descriptors,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        None,
+    ) else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
@@ -1459,17 +1470,14 @@ fn parse_per_object_mesh_userdata(
         mesh.generation.compute_curvature = false;
         Ok::<_, FramingError>(mesh)
     })();
-    match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "per-object mesh userdata at {} dropped: {error}",
-                descriptor.range.start
-            ));
-            Ok(None)
-        }
-    }
+    warnings.optional(
+        parsed,
+        None,
+        format_args!(
+            "per-object mesh userdata at {} dropped",
+            descriptor.range.start
+        ),
+    )
 }
 
 fn resolve_identity(
@@ -1743,7 +1751,7 @@ pub(crate) fn parse_object_record(
         ));
     }
     let mut attributes = if let Some(chunk) = attributes_chunk.as_ref() {
-        match parse_attributes(
+        let parsed = parse_attributes(
             ctx,
             bytes,
             chunk.body(),
@@ -1751,17 +1759,16 @@ pub(crate) fn parse_object_record(
             archive,
             writer_version,
             &mut warnings,
-        ) {
-            Ok(value) => AttributeState::Parsed(Box::new(value)),
-            Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
-            Err(error) => {
-                warnings.push(format_args!(
-                    "object attributes at {} degraded: {error}",
-                    chunk.body().start
-                ));
-                AttributeState::Degraded
-            }
-        }
+        );
+        warnings
+            .optional(
+                parsed,
+                None,
+                format_args!("object attributes at {} degraded", chunk.body().start),
+            )?
+            .map_or(AttributeState::Degraded, |value| {
+                AttributeState::Parsed(Box::new(value))
+            })
     } else {
         AttributeState::Missing
     };

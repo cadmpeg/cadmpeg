@@ -321,7 +321,8 @@ pub(crate) fn decode(
                 vertex_count,
                 face_count,
                 &mut decoded.warnings,
-            )?;
+            )?
+            .unwrap_or_default();
         }
     }
     let mut double_vertices = None;
@@ -387,17 +388,20 @@ pub(crate) fn decode(
                         || value.application_uuid == Some(OPENNURBS4))
             })
         {
-            match read_v4v5_ngon_userdata(data, extra, archive, vertex_count, face_count) {
-                Ok(Some(count)) => ngon_count = count,
-                Ok(None) => decoded.warnings.push(format_args!(
+            match decoded.warnings.optional(
+                read_v4v5_ngon_userdata(data, extra, archive, vertex_count, face_count),
+                None,
+                format_args!(
+                    "V4/V5 mesh n-gon userdata at offset {} was dropped",
+                    extra.range.start
+                ),
+            )? {
+                Some(Some(count)) => ngon_count = count,
+                Some(None) => decoded.warnings.push(format_args!(
                     "V4/V5 mesh n-gon userdata at offset {} was rejected; grouping omitted",
                     extra.range.start
                 )),
-                Err(error @ GeometryError::Codec(_)) => return Err(error),
-                Err(error) => decoded.warnings.push(format_args!(
-                    "V4/V5 mesh n-gon userdata at offset {} was dropped: {error}",
-                    extra.range.start
-                )),
+                None => {}
             }
         }
     }
@@ -422,17 +426,20 @@ pub(crate) fn decode(
                     && value.item_uuid == V5_MESH_DOUBLE_VERTICES
             })
         {
-            match read_v5_double_vertices( data, extra, archive, &decoded.vertices) {
-                Ok(Some(values)) => double_vertices = Some(values),
-                Ok(None) => decoded.warnings.push_coded(crate::loss::RhinoLossCode::RedundantFieldRepaired, format_args!(
+            match decoded.warnings.optional(
+                read_v5_double_vertices(data, extra, archive, &decoded.vertices),
+                crate::loss::RhinoLossCode::RedundantFieldRepaired,
+                format_args!(
+                    "redundant V5 mesh double-precision userdata at offset {} was dropped",
+                    extra.range.start
+                ),
+            )? {
+                Some(Some(values)) => double_vertices = Some(values),
+                Some(None) => decoded.warnings.push_coded(crate::loss::RhinoLossCode::RedundantFieldRepaired, format_args!(
                     "redundant V5 mesh double-precision userdata at offset {} was rejected; using float vertices",
                     extra.range.start
                 )),
-                Err(error @ GeometryError::Codec(_)) => return Err(error),
-                Err(error) => decoded.warnings.push_coded(crate::loss::RhinoLossCode::RedundantFieldRepaired, format_args!(
-                    "redundant V5 mesh double-precision userdata at offset {} was dropped: {error}",
-                    extra.range.start
-                )),
+                None => {}
             }
         }
     }
@@ -747,11 +754,7 @@ fn read_raw_channels(
     }
     let normal_bytes = read_counted_raw(reader, vertices, 12, "normals", warnings)?;
     if let Some(bytes) = normal_bytes {
-        match parse_f32_vectors(bytes) {
-            Ok(value) => *normals = Some(value),
-            Err(error @ GeometryError::Codec(_)) => return Err(error),
-            Err(_) => warnings.push(format_args!("normals channel contains nonfinite values")),
-        }
+        *normals = warnings.optional(parse_f32_vectors(bytes), None, "normals channel dropped")?;
     }
     let uv = read_counted_raw(reader, vertices, 8, "UV", warnings)?;
     if let Some(bytes) = uv {
@@ -847,13 +850,13 @@ fn read_compressed_channels(
             MeshChannelAction::Vertices => {
                 decoded.vertices = parse_f32_points(&bytes)?;
             }
-            MeshChannelAction::Normals => match parse_f32_vectors(&bytes) {
-                Ok(value) => decoded.normals = Some(value),
-                Err(error @ GeometryError::Codec(_)) => return Err(error),
-                Err(_) => decoded
-                    .warnings
-                    .push("normals channel contains nonfinite values".to_string()),
-            },
+            MeshChannelAction::Normals => {
+                decoded.normals = decoded.warnings.optional(
+                    parse_f32_vectors(&bytes),
+                    None,
+                    "normals channel dropped",
+                )?;
+            }
             MeshChannelAction::Raw(kind) => {
                 decoded.channels.push(channel(
                     kind,
@@ -1030,7 +1033,6 @@ fn read_buffer<'a>(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{name} compressed-buffer CRC mismatch"),
         );
-        return Ok(None);
     }
     Ok(Some(bytes))
 }
@@ -1080,11 +1082,10 @@ fn inflate<'a>(
 fn read_sidecar_chunk<T>(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-    checksum_label: &str,
-    version_refusal: &str,
+    label: &str,
     warnings: &mut Diagnostics,
     read: impl FnOnce(&mut BoundedReader<'_>, i32) -> Result<T, GeometryError>,
-) -> Result<T, GeometryError> {
+) -> Result<Option<T>, GeometryError> {
     let chunk = chunk_at(
         reader.backing_bytes(),
         reader.position(),
@@ -1092,21 +1093,26 @@ fn read_sidecar_chunk<T>(
         archive,
         false,
     )?;
-    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, checksum_label, warnings)?;
+    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, label, warnings)?;
     let mut child =
         BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = child.i32()?;
-    let minor = child.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::unsupported(
-            child.position() - 8,
-            version_refusal,
-        ));
-    }
-    let value = read(&mut child, minor)?;
-    child.skip_remaining()?;
     reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(value)
+    let parsed = (|| {
+        let major = child.i32()?;
+        let minor = child.i32()?;
+        if major != 1 || minor < 0 {
+            return Err(GeometryError::unsupported(
+                child.position() - 8,
+                "unsupported version",
+            ));
+        }
+        read(&mut child, minor)
+    })();
+    warnings.optional(
+        parsed,
+        None,
+        format_args!("{label} at offset {} dropped", chunk.header_start),
+    )
 }
 
 fn read_ngons(
@@ -1115,45 +1121,37 @@ fn read_ngons(
     vertices: usize,
     faces: usize,
     warnings: &mut Diagnostics,
-) -> Result<usize, GeometryError> {
-    read_sidecar_chunk(
-        reader,
-        archive,
-        "mesh ngon",
-        "unsupported ngon version",
-        warnings,
-        |child, _| {
-            let count = checked_u32(child, 1 << 20)?;
+) -> Result<Option<usize>, GeometryError> {
+    read_sidecar_chunk(reader, archive, "mesh ngon", warnings, |child, _| {
+        let count = checked_u32(child, 1 << 20)?;
 
-            for _ in 0..count {
-                let boundary = checked_u32(child, vertices)?;
-                if boundary == 0 {
-                    continue;
-                }
-                let face_count = checked_u32(child, faces)?;
-
-                for _ in 0..boundary {
-                    checked_u32(child, vertices)?;
-                }
-                for _ in 0..face_count {
-                    checked_u32(child, faces)?;
-                }
+        for _ in 0..count {
+            let boundary = checked_u32(child, vertices)?;
+            if boundary == 0 {
+                continue;
             }
-            Ok(count)
-        },
-    )
+            let face_count = checked_u32(child, faces)?;
+
+            for _ in 0..boundary {
+                checked_u32(child, vertices)?;
+            }
+            for _ in 0..face_count {
+                checked_u32(child, faces)?;
+            }
+        }
+        Ok(count)
+    })
 }
 
 fn read_mapping_tag(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(), GeometryError> {
+) -> Result<Option<()>, GeometryError> {
     read_sidecar_chunk(
         reader,
         archive,
         "mesh mapping tag",
-        "unsupported mapping-tag version",
         warnings,
         |child, minor| {
             uuid(child)?;
@@ -1194,43 +1192,46 @@ fn read_double_chunk<'a>(
     )?;
     let mut child =
         BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = child.i32()?;
-    let minor = child.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::unsupported(
-            child.position() - 8,
-            "unsupported double-vertex version",
-        ));
-    }
-    let count = checked_u32(&mut child, MAX_MESH_COUNT)?;
-    let expected = count
-        .checked_mul(24)
-        .ok_or_else(|| error(child.position(), "double-vertex size overflow"))?;
-    let buffer_start = child.position();
-    let nested_buffer = (reader.backing_bytes().get(buffer_start + 8).copied() == Some(1))
-        .then(|| {
-            chunk_at(
-                reader.backing_bytes(),
-                buffer_start + 9,
-                chunk.body().end,
-                archive,
-                false,
-            )
-            .map(|child| child.range())
-        })
-        .transpose()?;
-    let bytes = read_buffer(
-        expand,
-        &mut child,
-        MeshBufferSpec {
-            expected,
-            name: "double vertices",
-        },
-        warnings,
-        document_budget,
-        archive,
-    )?;
-    child.skip_remaining()?;
+    let mut nested_buffer = None;
+    let parsed = (|| {
+        let major = child.i32()?;
+        let minor = child.i32()?;
+        if major != 1 || minor < 0 {
+            return Err(GeometryError::unsupported(
+                child.position() - 8,
+                "unsupported double-vertex version",
+            ));
+        }
+        let count = checked_u32(&mut child, MAX_MESH_COUNT)?;
+        let expected = count
+            .checked_mul(24)
+            .ok_or_else(|| error(child.position(), "double-vertex size overflow"))?;
+        let buffer_start = child.position();
+        nested_buffer = (reader.backing_bytes().get(buffer_start + 8).copied() == Some(1))
+            .then(|| {
+                chunk_at(
+                    reader.backing_bytes(),
+                    buffer_start + 9,
+                    chunk.body().end,
+                    archive,
+                    false,
+                )
+                .map(|child| child.range())
+            })
+            .transpose()?;
+        let bytes = read_buffer(
+            expand,
+            &mut child,
+            MeshBufferSpec {
+                expected,
+                name: "double vertices",
+            },
+            warnings,
+            document_budget,
+            archive,
+        )?;
+        Ok((count, bytes))
+    })();
     let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), nested_buffer.as_slice())?;
     if matches!(
         crate::chunks::verify_checksum_ranges(reader.backing_bytes(), &chunk, &direct)?,
@@ -1245,10 +1246,16 @@ fn read_double_chunk<'a>(
         );
     }
     reader.skip(chunk.next_offset() - reader.position())?;
-    if count != vertex_count {
-        return Ok((count, None));
-    }
-    Ok((count, bytes))
+    Ok(warnings
+        .optional(
+            parsed,
+            crate::loss::RhinoLossCode::RedundantFieldRepaired,
+            format_args!(
+                "redundant mesh double vertices at offset {} dropped",
+                chunk.header_start
+            ),
+        )?
+        .unwrap_or((vertex_count, None)))
 }
 
 fn read_v5_double_vertices(
@@ -2289,6 +2296,111 @@ mod tests {
             &mut Diagnostics::new(),
         )
         .expect("ngon");
+    }
+
+    #[test]
+    fn a_damaged_side_record_leaves_the_mesh() {
+        let words = |values: &[u32]| {
+            values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect::<Vec<_>>()
+        };
+        let mapping = |last: f64| {
+            let mut body = words(&[1, 0, 0, 0, 0, 0, 0]);
+            body.extend(
+                [1.0; 15]
+                    .into_iter()
+                    .chain([last])
+                    .flat_map(f64::to_le_bytes),
+            );
+            chunk(&body)
+        };
+        let ngon = |face: u32| chunk(&words(&[1, 0, 1, 3, 1, 0, 1, 2, face]));
+        let doubles = |major: u32, value: f64| {
+            let points = [0.0, 0.0, 0.0, value, 0.0, 0.0, 0.0, 1.0, 0.0];
+            let mut body = words(&[major, 0, 3]);
+            body.extend(buffer(&points.map(f64::to_le_bytes).concat(), 0));
+            chunk(&body)
+        };
+        let exact = 1.0 + 2_f64.powi(-25);
+        for (case, records, x, warned) in [
+            (
+                "whole",
+                [mapping(1.0), ngon(0), doubles(1, exact)],
+                exact,
+                0,
+            ),
+            (
+                "mapping",
+                [mapping(f64::NAN), ngon(0), doubles(1, exact)],
+                exact,
+                1,
+            ),
+            (
+                "polygon",
+                [mapping(1.0), ngon(9999), doubles(1, exact)],
+                exact,
+                1,
+            ),
+            (
+                "doubles",
+                [mapping(1.0), ngon(0), doubles(2, exact)],
+                1.0,
+                1,
+            ),
+        ] {
+            let [mapping, ngon, doubles] = records;
+            let mut bytes = compressed_mesh();
+            bytes[0] = 0x37;
+            bytes.extend([0; 4 + 16 + 4]);
+            bytes.extend(mapping);
+            bytes.extend([0, 0, 0, 1]);
+            bytes.extend(ngon);
+            bytes.push(1);
+            bytes.extend(doubles);
+            let decoded = with_expand_bytes(&bytes, |expand| {
+                let mut options = record_options("synthetic:test:tessellation#side", &[]);
+                options.writer_version = Some(200_912_010);
+                decode(
+                    expand,
+                    &bytes,
+                    0..bytes.len(),
+                    ArchiveVersion::V8,
+                    options,
+                    &mut MeshBudget::new(),
+                )
+            })
+            .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            assert_eq!(decoded.tessellation.vertices()[1].x, x, "{case}");
+            assert_eq!(decoded.tessellation.triangles().len(), 1, "{case}");
+            assert_eq!(
+                decoded.warnings.len(),
+                warned,
+                "{case}: {:?}",
+                decoded.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn a_wrong_buffer_checksum_keeps_the_vertices() {
+        let mut bytes = compressed_mesh();
+        let vertices = 1.0_f32.to_le_bytes();
+        let first = bytes.len() - 16 - 36;
+        assert_eq!(bytes[first + 12..first + 16], vertices);
+        bytes[first - 2] ^= 1;
+        let decoded = decode_record(
+            &bytes,
+            bytes.len(),
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#checksum",
+            &[],
+        )
+        .expect("the vertices have their stated length");
+        assert_eq!(decoded.tessellation.vertices()[1].x, 1.0);
+        let codes = decoded.warnings.iter().map(|loss| loss.code);
+        assert!(codes.eq([Some(crate::loss::RhinoLossCode::IntegrityFailure)]));
     }
 
     #[test]

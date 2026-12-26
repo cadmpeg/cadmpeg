@@ -3093,8 +3093,9 @@ The outer CRC covers the uncompressed bytes. The anonymous method-1 chunk has
 its own chunk CRC after the compressed stream. The chunk declaration provides
 the compressed-input boundary; the zlib stream consumes its entire chunk body.
 Inflated output has exactly the declared size. Unknown methods, wrong method-1
-chunk type, zlib failure, truncation, trailing compressed bytes, and outer CRC
-failure make the buffer invalid.
+chunk type, zlib failure, truncation, and trailing compressed bytes make the
+buffer invalid. A wrong outer CRC or a wrong chunk CRC keeps the bytes and has a
+`container.integrity-failure` loss.
 
 ## 11. Class UUID registry
 
@@ -5368,7 +5369,8 @@ if double_vertex_count != 0:
 ```
 
 The double-vertex count equals mesh vertex count and every value is finite.
-Vertex and face indices are in range.
+Vertex and face indices are in range. A mapping, ngon, or double-vertex chunk
+that breaks these rules is dropped alone with a loss, and the mesh stays.
 
 Archive versions 4 and 5 do not have the inline minor-6 n-gon chunk. Their
 legacy n-gon grouping, when present, is the section 7.2.4 class-userdata item.

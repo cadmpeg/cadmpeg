@@ -259,6 +259,12 @@ impl GeometryError {
     }
 }
 
+impl crate::loss::PartError for GeometryError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Codec(CodecError::ResourceLimit(_)))
+    }
+}
+
 impl crate::wire::DecoderBound for GeometryError {
     fn decoder_bound(self) -> Self {
         match self {
