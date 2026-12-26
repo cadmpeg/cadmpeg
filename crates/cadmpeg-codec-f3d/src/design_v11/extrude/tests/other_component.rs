@@ -97,7 +97,7 @@ fn limited(form: Form, group: DesignConstructionOperandGroup, z: f64) -> Documen
 fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
     let stated = to_other_component(17.0).stated();
     assert!(stated.complete(), "{:?}", stated.losses);
-    let [pick] = picks(target(limits(&stated).1).0) else {
+    let [pick] = selected(target(limits(&stated).1).0) else {
         panic!("one pick")
     };
     let Some(PickContext::InContext {
@@ -132,7 +132,7 @@ fn a_target_in_another_occurrence_of_the_same_component_states_both_occurrences(
         }
         let stated = document.stated();
         assert!(stated.complete(), "{target_key}: {:?}", stated.losses);
-        let [pick] = picks(target(limits(&stated).1).0) else {
+        let [pick] = selected(target(limits(&stated).1).0) else {
             panic!("one pick")
         };
         assert!(pick.witness.is_some());
@@ -168,7 +168,7 @@ fn a_target_of_an_extrude_whose_component_the_design_does_not_confirm_keeps_no_p
             let mut document = to_other_component(z);
             document.component.clone_from(&component);
             let stated = document.stated();
-            let [pick] = picks(target(limits(&stated).1).0) else {
+            let [pick] = selected(target(limits(&stated).1).0) else {
                 panic!("one pick")
             };
             assert!(pick.context.is_some() && pick.witness.is_some(), "{pick:?}");
@@ -191,7 +191,7 @@ fn a_target_in_an_occurrence_that_the_design_does_not_hold_stays_native() {
         .extrude_limit_faces[0]
         .target = place("3", 1.7);
     let stated = document.stated();
-    let [pick] = picks(target(limits(&stated).1).0) else {
+    let [pick] = selected(target(limits(&stated).1).0) else {
         panic!("one pick")
     };
     assert_eq!((pick.context.as_ref(), pick.witness.as_ref()), (None, None));
@@ -208,7 +208,7 @@ fn a_face_by_its_own_name_is_charged_where_the_pick_states_it() {
         limit.target = place(key, 1.7);
         limit.by_own_name = true;
         let stated = document.stated();
-        let [pick] = picks(target(limits(&stated).1).0) else {
+        let [pick] = selected(target(limits(&stated).1).0) else {
             panic!("one pick")
         };
         assert_eq!(usize::from(pick.witness.is_some()), count, "{key}");
