@@ -590,6 +590,9 @@ pub(crate) enum F3dLossCode {
     /// The prefix byte `1` before the operation of an Extrude is assumed to
     /// keep the fields behind it (DR-4586).
     FeatureExtrudePrefixByteAssumed,
+    /// The byte `1` before the measurement word of a thin Extrude is assumed to
+    /// keep the thin-wall block behind it (DR-4208B).
+    FeatureExtrudeWallBlockFlagAssumed,
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
@@ -1655,6 +1658,7 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
             Self::FeatureExtrudePrefixByteAssumed => "feature.extrude-prefix-byte-assumed",
+            Self::FeatureExtrudeWallBlockFlagAssumed => "feature.extrude-wall-block-flag-assumed",
             Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
                 "feature.extrude-shape-target-ordinal-assumed"
             }
@@ -2709,6 +2713,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -3470,6 +3475,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
             | Self::FeatureExtrudePrefixByteAssumed
+            | Self::FeatureExtrudeWallBlockFlagAssumed
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
@@ -4458,6 +4464,7 @@ mod tests {
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",
                 "feature.extrude-prefix-byte-assumed",
+                "feature.extrude-wall-block-flag-assumed",
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",

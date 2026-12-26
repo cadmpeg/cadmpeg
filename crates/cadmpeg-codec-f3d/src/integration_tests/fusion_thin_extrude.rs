@@ -8,17 +8,26 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use serde_json::Value;
 
+use super::configuration_wire::replaced;
+use crate::loss::F3dLossCode;
+use crate::test_support::assembly_fixture::f3z_archive;
 use crate::test_support::design_facts::{operation, picks, rows, scalar, wire};
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::zip_fixture::with_scan;
 use crate::F3dCodec;
 
-fn decoded(bytes: &[u8]) -> Value {
-    let result = F3dCodec
+fn decode(bytes: &[u8]) -> DecodeResult {
+    F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
-    validated_wire(result.ir())
+        .expect("decode the corpus file")
+}
+
+fn decoded(bytes: &[u8]) -> Value {
+    validated_wire(decode(bytes).ir())
 }
 
 fn validated_wire(ir: &cadmpeg_ir::CadIr) -> Value {
@@ -141,6 +150,105 @@ fn a_thin_extrude_states_the_wall_of_each_side() {
             .as_object()
             .is_none_or(|options| !options.keys().any(|key| key.contains("Wall"))));
         assert!(feature["unstated"].is_null(), "{feature}");
+    }
+}
+
+#[test]
+fn a_thin_extrude_in_an_archive_states_its_wall() {
+    for (document, side, start) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_center.f3d")[..],
+            None,
+            None,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_open_side2.f3d")[..],
+            Some("right"),
+            None,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_two_sided.f3d")[..],
+            Some("inside"),
+            Some("outside"),
+        ),
+    ] {
+        let ir = decoded(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        let (feature, extrude) = thin_extrude(&ir);
+        let body = &extrude["output"]["body"];
+        let stated = wall(&ir, &body["thickness"]);
+        assert!(
+            stated.1.as_deref() == side && (stated.2 - 1.0).abs() < 1e-9,
+            "{stated:?}, expected {side:?}: {extrude}"
+        );
+        let second = body.get("start").map(|start| wall(&ir, start));
+        assert!(
+            second.as_ref().and_then(|second| second.1.as_deref()) == start
+                && second.is_none_or(|second| (second.2 - 2.0).abs() < 1e-9),
+            "{extrude}"
+        );
+        assert!(feature["unstated"].is_null(), "{feature}");
+    }
+}
+
+/// `document` with the byte before the measurement word of its Extrude set to
+/// `flag`.
+fn with_wall_block_flag(document: &[u8], flag: u8) -> Vec<u8> {
+    let scopes = f3d_native(decode(document).ir()).design_parameter_scopes;
+    let mut walls = scopes.iter().filter_map(|scope| match scope.payload() {
+        DesignScopePayload::Extrude(Some(extrude)) => extrude.extrude_walls,
+        _ => None,
+    });
+    let thin_at = usize::try_from(walls.next().expect("a wall block").thin_offset).unwrap();
+    assert!(walls.next().is_none(), "one wall block");
+    with_scan(document, |scan| {
+        let entry = scan
+            .entries
+            .iter()
+            .find(|entry| {
+                scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
+            })
+            .expect("a Design stream");
+        let mut stream = scan.entry_bytes(&entry.name).unwrap().to_vec();
+        assert_eq!(stream[thin_at - 5..thin_at], [0; 5]);
+        stream[thin_at - 5] = flag;
+        replaced(document, &entry.name, &stream)
+    })
+}
+
+fn flag_charges(result: &DecodeResult) -> usize {
+    let code = F3dLossCode::FeatureExtrudeWallBlockFlagAssumed.kind();
+    let losses = result.report().losses.iter();
+    losses.filter(|loss| loss.code == code).count()
+}
+
+#[test]
+fn a_solid_extrude_behind_a_set_flag_byte_is_solid() {
+    let document = include_bytes!("../../../../corpus/f3d/thin_extrude_off.f3d");
+    let result = decode(&with_wall_block_flag(document, 1));
+    let ir = validated_wire(result.ir());
+    let (_, extrude) = extrude(&ir);
+    assert_eq!(extrude["output"]["body"]["kind"], "solid", "{extrude}");
+    assert_eq!(flag_charges(&result), 0);
+}
+
+#[test]
+fn a_wall_block_behind_a_set_flag_byte_keeps_its_meaning() {
+    let document = &include_bytes!("../../../../corpus/f3d/thin_extrude_center.f3d")[..];
+    for (flag, read, charged) in [(0, true, false), (1, true, true), (2, false, false)] {
+        let result = decode(&with_wall_block_flag(document, flag));
+        let ir = validated_wire(result.ir());
+        let (_, extrude) = thin_extrude(&ir);
+        let thickness = &extrude["output"]["body"]["thickness"];
+        if read {
+            let stated = wall(&ir, thickness);
+            assert!(
+                stated.0 == "symmetric" && (stated.2 - 1.0).abs() < 1e-9,
+                "{flag}: {extrude}"
+            );
+        } else {
+            assert_eq!(thickness["kind"], "native", "{flag}: {extrude}");
+        }
+        assert_eq!(flag_charges(&result), usize::from(charged), "{flag}");
     }
 }
 
