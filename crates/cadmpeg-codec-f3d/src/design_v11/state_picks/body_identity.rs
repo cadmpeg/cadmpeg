@@ -196,7 +196,7 @@ pub(super) fn creators(
         } else {
             slots.previous_state(creator, None).and_then(|previous| {
                 slots
-                    .unique_history_state_pair(state, previous)
+                    .unique_history_state_pair(&creator.id, state, previous)
                     .map(|(history, index, _)| (&slots.histories[history], index))
             })
         };

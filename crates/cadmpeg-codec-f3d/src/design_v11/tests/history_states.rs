@@ -219,7 +219,7 @@ fn a_scope_whose_states_the_walk_does_not_reach_charges_a_loss() {
 }
 
 #[test]
-fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_binds() {
+fn an_archive_reads_a_combine_in_the_one_history_of_its_document_that_holds_its_states() {
     use crate::loss::F3dLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
@@ -261,8 +261,10 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
     let mut member_history = root_history.clone();
     member_history.id = "f3d:A.f3d@BREP.test:asm-history#1".into();
     let scope_histories = HashMap::from([(combine.id.clone(), root_history.id.clone())]);
+    let mut sibling_history = root_history.clone();
+    sibling_history.id = "f3d:BREP.sibling:asm-history#1".into();
     let history_owners = HashMap::new();
-    let projected = |bound: bool| {
+    let projected = |bound: bool, other: &cadmpeg_f3d_native::history_records::AsmHistory| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let root = crate::tree::file_root_id();
         ir.model.product_definitions.push(definition(
@@ -279,9 +281,16 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
         let fidelity =
             cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b""));
         let empty = HashMap::new();
+        let bindings = if bound { &scope_histories } else { &empty };
+        let mut decoded = super::super::records::Records {
+            design_parameter_scopes: vec![combine.clone()],
+            histories: vec![root_history.clone(), other.clone()],
+            ..Default::default()
+        };
+        decoded.compact_histories(&[], Some(bindings));
         let walk = crate::design_v11::Walk {
             histories: crate::design_v11::states::HistorySource::Member(&scan),
-            scope_histories: if bound { &scope_histories } else { &empty },
+            scope_histories: bindings,
             history_owners: &history_owners,
             fidelity: &fidelity,
         };
@@ -299,13 +308,6 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             std::slice::from_ref(&combine),
         )
         .unwrap();
-        namespace
-            .set_arena(
-                &ctx,
-                crate::design_v11::records::HISTORIES,
-                &[root_history.clone(), member_history.clone()],
-            )
-            .unwrap();
         let mut losses = Vec::new();
         super::super::project(
             &ctx,
@@ -316,8 +318,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             crate::design_v11::Reads {
                 document: None,
                 walk: Some(&walk),
-                retain_member_scopes: false,
-                member_scope_histories: None,
+                history_facts: decoded.take_history_facts(),
                 ..Default::default()
             },
             &mut losses,
@@ -339,8 +340,14 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             noted(F3dLossCode::FeatureCombineKeptToolsJoinAssumed),
         )
     };
-    assert_eq!(projected(true), (BooleanOp::Cut, true, false));
-    assert_eq!(projected(false), (BooleanOp::Join, false, true));
+    for (bound, other, expected) in [
+        (true, &member_history, (BooleanOp::Cut, true, false)),
+        (false, &member_history, (BooleanOp::Cut, true, false)),
+        (true, &sibling_history, (BooleanOp::Cut, true, false)),
+        (false, &sibling_history, (BooleanOp::Join, false, true)),
+    ] {
+        assert_eq!(projected(bound, other), expected, "{bound} {}", other.id);
+    }
 }
 
 #[test]

@@ -331,12 +331,12 @@ impl<'a> Index<'a> {
                     if !scope_histories.contains_key(&scope.id) {
                         records
                             .body_slots
-                            .unique_history_state_pair(state_id, previous)?;
+                            .unique_history_state_pair(&scope.id, state_id, previous)?;
                     }
                 }
                 let deleted = crate::history::feature_outputs::combine_deletes_solid(
                     scope,
-                    &records.histories,
+                    records.histories_of(&scope.id),
                     scope_histories,
                 )?;
                 Some((scope.id.clone(), deleted))
@@ -1330,10 +1330,10 @@ impl<'a> Read<'a> {
         if !scope_histories.contains_key(&scope.id) && records.body_slots.is_populated() {
             records
                 .body_slots
-                .unique_history_state_pair(current, previous)?;
+                .unique_history_state_pair(&scope.id, current, previous)?;
         }
         let (history, state, before) = unique_history_state_pair(
-            histories_of_scope(&scope.id, scope_histories, &records.histories),
+            histories_of_scope(&scope.id, scope_histories, records.histories_of(&scope.id)),
             current,
             previous,
         )?;
