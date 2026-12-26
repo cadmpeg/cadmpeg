@@ -401,3 +401,67 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
         .expect("graph summary note");
     assert!(entity_pos < param_pos && param_pos < ref_pos, "{notes:#?}");
 }
+
+#[test]
+fn spline_tokens_are_cleared_after_projection_and_summary_count_is_preserved() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = owned_test_file(&[
+        OwnedTestEntity::new(
+            126,
+            0,
+            "BSPCRV",
+            "00000000",
+            "126,1,1,0,0,1,0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,1.0;",
+        ),
+        OwnedTestEntity::new(
+            128,
+            0,
+            "BSP_SURF",
+            "00000000",
+            "128,1,1,1,1,0,0,1,0,0,0.0,0.0,1.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,0.0,1.0,1.0,0.0,0.0,1.0,0.0,1.0;",
+        ),
+        OwnedTestEntity::new(110, 0, "LINE", "00000000", "110,0,0,0,1,0,0;"),
+    ]);
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+        .expect("decode context");
+    let mut parsed = super::PhysicalParse::run(&bytes, &ctx).expect("parse physical IGES");
+    let pre_clear_tokens: usize = parsed
+        .parameters
+        .iter()
+        .map(|record| record.tokens().len())
+        .sum();
+    assert!(pre_clear_tokens > 0);
+    assert!(parsed
+        .parameters
+        .iter()
+        .all(|record| !record.tokens().is_empty()));
+
+    super::clear_spline_tokens_after_projection(
+        &parsed.directory,
+        &mut parsed.parameters,
+        &parsed.trailing,
+    );
+
+    // Type 126 (D1) and Type 128 (D3) tokens are cleared; Type 110 (D5) is retained.
+    assert!(parsed.parameters[0].tokens().is_empty());
+    assert!(parsed.parameters[1].tokens().is_empty());
+    assert!(!parsed.parameters[2].tokens().is_empty());
+
+    let expected_note = format!("parameter_tokens={pre_clear_tokens}");
+    assert!(
+        crate::parameter::summary_notes(&parsed.parameters).contains(&expected_note),
+        "summary_notes must preserve pre-clear count: {:?}",
+        crate::parameter::summary_notes(&parsed.parameters)
+    );
+
+    let decoded = decode(bytes);
+    assert!(
+        decoded.report().notes.contains(&expected_note),
+        "decoded report notes must preserve pre-clear count: {:?}",
+        decoded.report().notes
+    );
+}

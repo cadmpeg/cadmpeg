@@ -39,9 +39,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -222,17 +226,10 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     let site = View::u32_le_at(bytes, assembly_reference::SITE)
         .ok_or_else(|| "the site identifier is unreadable".to_owned())?;
     let site_check = |site| {
-        let object = cluster
-            .object(site)
-            .ok_or_else(|| format!("the site object {site:#x} is not in the cluster"))?;
-        if types
-            .class_name(object.form, object.flags)
-            .is_some_and(|name| SITE_CLASSES.contains(&name))
-        {
-            Ok(())
-        } else {
-            Err(format!("the object {site:#x} is not a site"))
-        }
+        cluster
+            .object_of_classes(types, site, &SITE_CLASSES)
+            .map(|_| ())
+            .ok_or_else(|| format!("the object {site:#x} is not a site of the cluster"))
     };
     let (site, transform, shifted_tail) = match site_check(site) {
         Ok(()) => (
@@ -322,14 +319,9 @@ pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<Moniker
     if !up_ok {
         return None;
     }
-    let length = usize::try_from(View::u32_le_at(
-        bytes,
-        at.checked_add(file_moniker::PATH_LEN)?,
-    )?)
-    .ok()?;
-    let start = at.checked_add(file_moniker::LEN)?;
-    let end = start.checked_add(length)?;
-    let (terminator, text) = bytes.get(start..end)?.split_last()?;
+    let (text, end) = crate::counted_span(bytes, at.checked_add(file_moniker::PATH_LEN)?, 1)?;
+    let length = text.len();
+    let (terminator, text) = text.split_last()?;
     if *terminator != 0 || text.contains(&0) {
         return None;
     }
@@ -396,28 +388,21 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
         base.checked_add(file_moniker_extension::SIZE)?,
     )?)
     .ok()?;
-    let count = usize::try_from(View::u32_le_at(
+    let (raw, end) = crate::counted_rows(
         bytes,
         base.checked_add(file_moniker_extension::PATH_BYTES)?,
-    )?)
-    .ok()?;
-    if size != count.checked_add(EXTENSION_FIXED)? || count % 2 != 0 {
+        base.checked_add(file_moniker_extension::LEN)?,
+        1,
+    )?;
+    if size != raw.len().checked_add(EXTENSION_FIXED)? || raw.len() % 2 != 0 {
         return None;
     }
-    let start = base.checked_add(file_moniker_extension::LEN)?;
-    let end = start.checked_add(count)?;
-    let raw = bytes.get(start..end)?;
-    let mut units = Vec::with_capacity(raw.len() / 2);
-    for pair in raw.chunks_exact(2) {
-        units.push(View::u16_le_at(pair, 0)?);
-    }
-    while units.last() == Some(&0) {
-        units.pop();
-    }
-    if units.contains(&0) {
+    let text = crate::utf16le(raw)?;
+    let text = text.trim_end_matches('\0');
+    if text.contains('\0') {
         return None;
     }
-    let path = NonBlankString::new(String::from_utf16(&units).ok()?)?;
+    let path = NonBlankString::new(text)?;
     Some((path, end))
 }
 
@@ -444,11 +429,30 @@ fn link_path(bytes: &[u8]) -> Option<LinkPath> {
 
 type StructureItem = (u32, Option<u32>);
 
-fn property_list_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let body = count.checked_mul(occurrence_structure_property::LEN)?;
-    let end = at.checked_add(4)?.checked_add(body)?;
-    (end <= bytes.len()).then_some(end)
+pub(super) fn push_timeline_container(
+    ir: &mut CadIr,
+    root: &ProductDefinitionId,
+    key: IdentityKey,
+    features: Vec<Feature>,
+) {
+    let id = ContainerId::from(Identity::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+        key,
+    ));
+    ir.design.containers.push(Container::Ordered {
+        id: id.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    ir.scope_entry(root).roots.push(id);
+    ir.design.features.extend(features);
 }
 
 /// The item at `at` in `bytes` and the offset after it (§9.4), or `None` where
@@ -491,7 +495,8 @@ fn structure_item(
         next = end;
     }
     if detail & PROPERTY_LIST_FLAG != 0 {
-        let Some(end) = property_list_end(bytes, next) else {
+        let Some((_, end)) = crate::counted_span(bytes, next, occurrence_structure_property::LEN)
+        else {
             return Ok(None);
         };
         next = end;
@@ -568,10 +573,7 @@ fn hidden_occurrences<'a>(
     snapshot: &DocStreams<'_, 'a>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<BTreeSet<u32>>, CodecError> {
-    let Some(view) = snapshot
-        .stream(VISIBILITY_STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-    else {
+    let Some(view) = snapshot.read(ctx, VISIBILITY_STREAM)? else {
         return Ok(None);
     };
     let Some(visibility) = visibility::read(ctx, view.window())? else {
@@ -665,11 +667,9 @@ pub(crate) fn project(
     }
     let use_collection = listing.entries.len() == listing.declared
         && listing.entries.iter().all(|entry| {
-            cluster.object(entry.object).is_some_and(|object| {
-                types
-                    .class_name(object.form, object.flags)
-                    .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
-            })
+            cluster
+                .object_of_classes(types, entry.object, &REFERENCE_CLASSES)
+                .is_some()
         });
     let mut names = BTreeMap::new();
     for entry in &listing.entries {
@@ -780,14 +780,12 @@ pub(crate) fn project(
     if occurrences.is_empty() {
         return Ok(());
     }
-    let structure = match snapshot
-        .stream(STRUCTURE_STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-    {
+    let has_structure = snapshot.stream(STRUCTURE_STREAM).is_some();
+    let structure = match snapshot.read(ctx, STRUCTURE_STREAM)? {
         Some(view) => structure_flags(ctx, view.window())?,
         None => None,
     };
-    let hidden = if snapshot.stream(STRUCTURE_STREAM).is_none() {
+    let hidden = if structure.is_none() {
         hidden_occurrences(ctx, snapshot, losses)?
     } else {
         None
@@ -801,6 +799,12 @@ pub(crate) fn project(
             }
         }
         (None, Some(hidden)) => {
+            if has_structure {
+                losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
+                    "the occurrence structure list does not read; occurrence visibility comes \
+                     from IOT/Default and suppression is not stated",
+                ));
+            }
             for (id, occurrence) in &mut occurrences {
                 occurrence.visible = Some(!hidden.contains(id));
             }

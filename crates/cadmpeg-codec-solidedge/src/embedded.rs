@@ -99,11 +99,9 @@ struct Objects<'o> {
 
 impl<'o> Objects<'o> {
     fn of_class(&self, id: u32, classes: &[&str]) -> Option<&'o [u8]> {
-        let object = self.cluster.object(id)?;
-        self.types
-            .class_name(object.form, object.flags)
-            .is_some_and(|name| classes.contains(&name))
-            .then_some(object.bytes)
+        self.cluster
+            .object_of_classes(self.types, id, classes)
+            .map(|object| object.bytes)
     }
 
     fn all<'q>(&'q self, class: &'q str) -> impl Iterator<Item = (u32, &'o [u8])> + 'q {

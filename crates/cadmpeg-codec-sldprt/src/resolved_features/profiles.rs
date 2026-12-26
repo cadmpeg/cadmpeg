@@ -511,6 +511,17 @@ impl ExactProfiles {
         .map(|held| &held.references[..])
     }
 
+    /// The one point reference that ends in `span` of the lane `lane`.
+    pub(crate) fn point_reference(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::WalkedPoint> {
+        sole::sole_in(&self.walks.get(lane)?.point_references, |point| {
+            span.contains(&point.end)
+        })
+    }
+
     pub(crate) fn mirror_plane(
         &self,
         lane: &str,

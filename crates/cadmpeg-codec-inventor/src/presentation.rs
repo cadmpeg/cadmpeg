@@ -349,13 +349,14 @@ fn project_face_bindings(
     }
     let mut collections = std::collections::HashMap::new();
     for collection in &inventory.graphics_style_collections {
-        collections
-            .entry((
+        cadmpeg_core::decode::insert_unique(
+            &mut collections,
+            (
                 collection.identity.segment_token.as_str(),
                 collection.identity.record_ordinal,
-            ))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(collection));
+            ),
+            collection,
+        );
     }
     let mut styles = std::collections::HashMap::new();
     for style in &inventory.graphics_primary_color_styles {

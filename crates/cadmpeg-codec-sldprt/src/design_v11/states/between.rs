@@ -32,7 +32,7 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::parameter::DesignParameter;
@@ -89,6 +89,9 @@ pub(in crate::design_v11) struct Between {
     pub(in crate::design_v11) corners_unproven: BTreeMap<FeatureId, &'static str>,
     pub(in crate::design_v11) regions: Vec<Regions>,
     pub(in crate::design_v11) hole_start_carriers: Vec<HoleStartCarriers>,
+    /// The features whose input state another configuration stores too. None of them takes an
+    /// entity of the active state.
+    pub(in crate::design_v11) stored_elsewhere: HashSet<FeatureId>,
 }
 
 struct CornerSolid {
@@ -179,7 +182,15 @@ impl Between {
         self.corner_solids.clear();
     }
 
-    fn settle(&mut self, active: Option<&ConfigurationId>, others: &[Evaluation]) {
+    /// Drops what the pass resolved in a state that another configuration stores too. `inputs` holds
+    /// the features whose input state another configuration stores, which can stand after another
+    /// feature there.
+    fn settle(
+        &mut self,
+        active: Option<&ConfigurationId>,
+        others: &[Evaluation],
+        inputs: &HashSet<FeatureId>,
+    ) {
         let elsewhere = others
             .iter()
             .chain(&self.evaluations)
@@ -188,7 +199,7 @@ impl Between {
             .map(|evaluation| &evaluation.of)
             .collect::<HashSet<_>>();
         self.resolved.retain_mut(|resolved| {
-            if !elsewhere.contains(&resolved.at) {
+            if !elsewhere.contains(&resolved.at) && !inputs.contains(&resolved.feature) {
                 return true;
             }
             let Some((operation, derived)) = resolved.geometry_only.take() else {
@@ -206,9 +217,16 @@ impl Between {
             .collect::<HashSet<_>>();
         self.blend_unavailable
             .retain(|entry| entry.from_active || !active_failures.contains(&entry.feature));
+        // The regions come from the state after the feature.
         self.regions.retain(|entry| !elsewhere.contains(&entry.at));
+        self.stored_elsewhere.clone_from(inputs);
+        let starts = self.hole_start_carriers.iter();
+        let starts = starts.filter(|entry| elsewhere.contains(&entry.at));
+        self.stored_elsewhere
+            .extend(starts.map(|entry| entry.feature.clone()));
+        let stored = &self.stored_elsewhere;
         self.hole_start_carriers
-            .retain(|entry| !elsewhere.contains(&entry.at));
+            .retain(|entry| !stored.contains(&entry.feature));
         let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
         for resolved in &self.resolved {
             for field in &resolved.derived {
@@ -223,6 +241,26 @@ impl Between {
         }
         self.annotations = annotations.build();
     }
+}
+
+/// Those of `features`, each with whether it is stateless, whose input state is in `states`. The
+/// state before a feature stands after the last feature before it that is not stateless.
+fn stored_inputs<'a>(
+    timeline: &ContainerId,
+    features: &[(&'a FeatureId, bool)],
+    states: &HashSet<&Evaluated>,
+) -> impl Iterator<Item = &'a FeatureId> {
+    let mut input = Evaluated::State(Position::Start(timeline.clone()));
+    let mut stored = Vec::new();
+    for &(feature, stateless) in features {
+        if states.contains(&input) {
+            stored.push(feature);
+        }
+        if !stateless {
+            input = Evaluated::State(Position::After(Member::Feature(feature.clone())));
+        }
+    }
+    stored.into_iter()
 }
 
 pub(in crate::design_v11) fn current_faces<'a>(
@@ -243,6 +281,7 @@ pub(in crate::design_v11) fn current_faces<'a>(
 pub(in crate::design_v11) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[HoleStartCarriers],
+    elsewhere: &HashSet<FeatureId>,
     current: &CurrentFaces<'_>,
     sketches: &[Sketch],
     entities: &[SketchEntity<Planar>],
@@ -254,7 +293,7 @@ pub(in crate::design_v11) fn apply_plane_starts(
             faces: &start.faces,
         })
         .collect::<Vec<_>>();
-    hole_start::apply_plane_starts(features, &carriers, current, sketches, entities)
+    hole_start::apply_plane_starts(features, &carriers, elsewhere, current, sketches, entities)
 }
 
 pub(in crate::design_v11) fn apply_radius_laws(
@@ -549,7 +588,25 @@ pub(in crate::design_v11) fn states(
         current_carriers.as_deref(),
         &scope.resolver.design.parameters,
     );
-    between.settle(scope.active, latest.evaluations);
+    let mut stored = BTreeMap::<_, HashSet<_>>::new();
+    for evaluation in latest.evaluations.iter().chain(&between.evaluations) {
+        let configuration = evaluation.configuration.as_ref();
+        if configuration != scope.active && evaluation.content.is_some() {
+            let states = stored.entry(configuration).or_default();
+            states.insert(&evaluation.of);
+        }
+    }
+    let mut inputs = HashSet::new();
+    for (configuration, states) in stored {
+        let features = scope.features.iter();
+        let features = features.map(|feature| {
+            let stateless = resolved_stateless(scope.resolver, feature, configuration)?;
+            Ok((&feature.id, stateless))
+        });
+        let features = features.collect::<Result<Vec<_>, CodecError>>()?;
+        inputs.extend(stored_inputs(scope.timeline, &features, &states).cloned());
+    }
+    between.settle(scope.active, latest.evaluations, &inputs);
     between.records += between
         .evaluations
         .iter()

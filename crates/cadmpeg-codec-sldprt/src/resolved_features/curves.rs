@@ -2025,10 +2025,7 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
         else {
             continue;
         };
-        cells
-            .entry(cell)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(*marker));
+        cadmpeg_core::decode::insert_unique(&mut cells, cell, *marker);
     }
     let corners = cells
         .iter()
