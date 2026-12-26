@@ -1,4 +1,6 @@
-use crate::decode::analytic::carriers::transfer_topology_bound_planes;
+use crate::decode::analytic::carriers::{
+    retain_unresolved_surface_carriers, transfer_topology_bound_planes,
+};
 use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{
     agreed_plane, agreed_plane_surface, agreed_topology_bound_plane, analytic_boundary_line,
@@ -297,6 +299,42 @@ fn unique_native_conic_loop_places_its_plane_surface() {
     let normal = plane_surface.frame().axis().as_raw();
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(origin.z, 4.0);
+
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
+    ir.geometry.surfaces.clear();
+    crate::decode::with_service_context(|ctx| {
+        carriers.admit_surface(
+            ctx,
+            &mut ir,
+            Surface {
+                id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 5),
+                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                    [0.0, 0.0, 9.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                )),
+                source_object: None,
+            },
+        )?;
+        transfer_topology_bound_planes(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &std::collections::BTreeSet::new(),
+            &mut carriers,
+        )?;
+        retain_unresolved_surface_carriers(ctx, &scan, &mut ir, &mut annotations, &mut carriers)
+    })
+    .expect("a stored plane that contradicts its boundary");
+    let [conflict] = ir.geometry.surfaces.as_slice() else {
+        panic!("one surface for one identity: {:?}", ir.geometry.surfaces);
+    };
+    assert!(matches!(
+        conflict.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+    ));
 
     scan.curves
         .topology_rows
