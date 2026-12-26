@@ -120,6 +120,8 @@ pub(crate) struct BrowserNodePayload {
 /// Parses a Fusion browser-node payload starting at its LP-UTF16 GUID offset
 /// `guid_at`: 36-unit hyphenated GUID, `[hidden @ (0 | 1), flag2 @ (0 | 1)]`,
 /// local body-entity reference, and optional local creating-scope reference.
+/// Files that cadmpeg 0.7.17 and older wrote end the body-entity reference
+/// after its target.
 pub(crate) fn parse_browser_node_from_guid(
     bytes: &[u8],
     guid_at: usize,
@@ -132,7 +134,13 @@ pub(crate) fn parse_browser_node_from_guid(
     let &[hidden @ (0 | 1), 0 | 1] = bytes.get(after_guid..cursor)? else {
         return None;
     };
-    let (entity_suffix, _) = take_reference(bytes, &mut cursor)?.into_local()?;
+    let entity_suffix = if let Some(reference) = take_reference(bytes, &mut cursor) {
+        reference.into_local()?.0
+    } else {
+        let target = View::u64_le_at(bytes, cursor + 1).filter(|_| bytes[cursor] == 1)?;
+        cursor += 9;
+        target
+    };
     let mut end_offset = cursor;
     let creating_scope = take_reference(bytes, &mut cursor)
         .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
@@ -1535,6 +1543,26 @@ mod tests {
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].material, None);
         assert_eq!(presentations[0].name, None);
+    }
+
+    #[test]
+    fn a_browser_node_whose_body_reference_ends_after_its_target_is_read() {
+        const GUID: &str = "11111111-2222-8333-A444-555555555555";
+        let mut bytes = Vec::new();
+        lp_ascii(&mut bytes, "256");
+        bytes.extend_from_slice(&43u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 10]);
+        lp_utf16(&mut bytes, GUID);
+        bytes.extend_from_slice(&[1, 1, 1]);
+        bytes.extend_from_slice(&42u64.to_le_bytes());
+        let meta = meta_of(
+            vec![browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43])],
+            vec![primary_record(43, 0)],
+        );
+        let nodes = super::browser_node_records(&bytes, &meta).expect("valid browser node");
+        assert_eq!(nodes.len(), 1);
+        assert!(nodes[0].hidden);
+        assert_eq!(nodes[0].entity_suffix, 42);
     }
 
     #[test]
