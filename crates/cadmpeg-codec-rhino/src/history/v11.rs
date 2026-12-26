@@ -28,18 +28,18 @@ use super::{
     HistoryPolyEdge, HistoryRecord, ObjectReference, SubdEdgeChain, Value,
 };
 use crate::chunks::ArchiveVersion;
-use crate::curves::{DecodedGeometry, GeometryError};
+use crate::curves::DecodedGeometry;
+use crate::geometry_error::GeometryError;
 use crate::loss::RhinoLossCode;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::surfaces::DecodedSurface;
-use crate::wire::Uuid;
+use crate::wire::{is_unset, Uuid};
 
 mod objects;
 pub(crate) mod options;
 
 pub(crate) use objects::{NativeObject, PendingNative};
-pub(crate) use options::is_unset;
 
 use options::{boolean, codec_name, integer, pick, real_list, scalar, unset, uuid, Options, Space};
 
