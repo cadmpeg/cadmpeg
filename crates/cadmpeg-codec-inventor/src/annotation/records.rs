@@ -527,6 +527,33 @@ fn decimal(text: &str) -> Option<f64> {
         .filter(|value| value.is_finite() && *value > 0.0)
 }
 
+fn plain_hole_prefix(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> Option<usize> {
+    let mut cursor = Cursor::new(View::over_retained(tail));
+    cursor.u32_array::<6>("hole-note prefix controls").ok()?;
+    let link = cursor.reference("hole-note prefix reference").ok()?;
+    if !link.qualified() || segment.target_type(link).is_none() {
+        return None;
+    }
+    cursor.utf16_max(ctx, "hole-note prefix text", 64).ok()?;
+    cursor.u32_array::<2>("hole-note prefix words").ok()?;
+    if cursor.u8("hole-note prefix state").ok()? != 0 {
+        return None;
+    }
+    crate::pmdc::reference_list(&mut cursor, 2, "hole-note prefix list").ok()?;
+    cursor.u32("hole-note prefix scalar header").ok()?;
+    for _ in 0..5 {
+        let bits = cursor.u32("hole-note prefix scalar").ok()?;
+        if !f32::from_bits(bits).is_finite() {
+            return None;
+        }
+    }
+    cursor.u32_array::<4>("hole-note prefix tail words").ok()?;
+    if cursor.u8("hole-note prefix trailer").ok()? != 0 {
+        return None;
+    }
+    Some(cursor.position())
+}
+
 pub(super) fn hole_tolerance(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -549,21 +576,29 @@ pub(super) fn hole_tolerance(
         (0..4).all(|index| View::u32_le_at(tail, offset + 16 + 4 * index) == Some(plain[index]))
     };
     let candidate = |offset: &usize| (0..4).all(|index| parameter_at(offset + 4 * index));
-    let first = (0..tail.len())
-        .find(candidate)
-        .ok_or_else(|| CodecError::malformed("Inventor hole note has no hole parameters"))?;
-    let start = match (first..tail.len())
-        .filter(candidate)
-        .find(|offset| plain_at(*offset))
+    let (start, assumed) = match plain_hole_prefix(ctx, segment, tail)
+        .filter(|offset| candidate(offset) && plain_at(*offset))
     {
-        Some(start)
-            if (first..start)
+        Some(offset) => (offset, false),
+        None => {
+            let first = (0..tail.len()).find(candidate).ok_or_else(|| {
+                CodecError::malformed("Inventor hole note has no hole parameters")
+            })?;
+            let start = match (first..tail.len())
                 .filter(candidate)
-                .all(|earlier| (start - earlier) % 4 != 0) =>
-        {
-            start
+                .find(|offset| plain_at(*offset))
+            {
+                Some(start)
+                    if (first..start)
+                        .filter(candidate)
+                        .all(|earlier| (start - earlier) % 4 != 0) =>
+                {
+                    start
+                }
+                _ => first,
+            };
+            (start, start != first)
         }
-        _ => first,
     };
     let mut hole = Cursor::new(View::over_retained(tail.get(start..).unwrap_or_default()));
     for _ in 0..4 {
@@ -596,7 +631,7 @@ pub(super) fn hole_tolerance(
         HOLE_DEVIATION => TOLERANCE_DEVIATION,
         _ => TOLERANCE_UNKNOWN,
     };
-    Ok((form, upper, lower, start != first))
+    Ok((form, upper, lower, assumed))
 }
 
 pub(super) fn tolerance_owner(

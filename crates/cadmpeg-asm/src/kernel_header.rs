@@ -55,7 +55,7 @@ impl KernelFamily {
 }
 
 /// Integer and reference payload width of a kernel stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RefWidth {
     /// Four-byte signed integers and references.
     Four,

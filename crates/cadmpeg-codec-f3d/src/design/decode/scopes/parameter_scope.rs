@@ -42,7 +42,7 @@ use super::direct_face::exact_scale_operation;
 use super::direct_face::marked_move_transform_loss;
 use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
-use super::draft::exact_draft_operation_with_owners;
+use super::draft::{earlier_draft_control_loss, exact_draft_operation_with_owners};
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
@@ -59,7 +59,7 @@ use super::hole::exact_hole_construction;
 use super::path_feature::{
     exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
     loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
-    three_flag_loft_settings_loss,
+    sweep_lead_flag_loss, three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -1198,6 +1198,12 @@ fn decode_header_chunk(
             {
                 losses.extend(referenced_revolve_reference_loss(bytes, &scope, value));
             }
+            if let cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Sweep(
+                value,
+            ) = &construction
+            {
+                losses.extend(sweep_lead_flag_loss(bytes, &scope, value));
+            }
             match (scope.payload_mut(), construction) {
                 (
                     scope::DesignScopePayloadMut::Revolve(slot),
@@ -1290,11 +1296,20 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction =
-                exact_draft_operation_with_owners(bytes, records, &scope, parameter_owners);
+            let type_version = class_types
+                .get(&scope.class_tag.code())
+                .map(|row| row.version);
+            let construction = exact_draft_operation_with_owners(
+                bytes,
+                records,
+                &scope,
+                type_version,
+                parameter_owners,
+            );
             if let scope::DesignScopePayloadMut::Draft(slot) = scope.payload_mut() {
                 *slot = construction;
             }
+            losses.extend(earlier_draft_control_loss(&scope, type_version));
         }
         {
             let construction = exact_circular_pattern_construction_with_owners(

@@ -376,6 +376,28 @@ impl ParameterRecord {
         base.max(floor)
     }
 
+    pub(crate) fn decimal_token_rounding_uncertainty(
+        &self,
+        index: usize,
+        value: f64,
+        precision: RealPrecision,
+    ) -> f64 {
+        let base = self.number_uncertainty(index, value, precision);
+        let Some(token) = self.token(index) else {
+            return base;
+        };
+        if !matches!(token.value, TokenValue::Real(_)) {
+            return base;
+        }
+        let Some(bytes) = self.bytes.get(token.span.clone()) else {
+            return base;
+        };
+        let Some(written) = decimal_token_half_ulp(bytes) else {
+            return base;
+        };
+        base.max(written)
+    }
+
     fn number_significance_with(&self, index: usize, precision: RealPrecision) -> Option<u32> {
         let token = self.token(index)?;
         if !matches!(token.value, TokenValue::Real(_)) {
@@ -388,7 +410,56 @@ impl ParameterRecord {
             Some(precision.single_significance)
         }
     }
+}
 
+fn decimal_token_half_ulp(bytes: &[u8]) -> Option<f64> {
+    let trimmed = bytes
+        .iter()
+        .copied()
+        .skip_while(|byte| *byte == b' ')
+        .collect::<Vec<_>>();
+    let end = trimmed
+        .iter()
+        .rposition(|byte| *byte != b' ')
+        .map_or(0, |index| index + 1);
+    let slice = &trimmed[..end];
+    let slice = slice
+        .strip_prefix(b"+")
+        .or_else(|| slice.strip_prefix(b"-"))
+        .unwrap_or(slice);
+    let (mantissa, exponent) = match slice
+        .iter()
+        .position(|byte| matches!(byte, b'E' | b'e' | b'D' | b'd'))
+    {
+        Some(pos) => {
+            let exp_str = std::str::from_utf8(&slice[pos + 1..]).ok()?;
+            (&slice[..pos], exp_str.parse::<i32>().ok()?)
+        }
+        None => (slice, 0_i32),
+    };
+    let dot = mantissa.iter().position(|byte| *byte == b'.')?;
+    let int_part = &mantissa[..dot];
+    let frac_part = &mantissa[dot + 1..];
+    if !int_part.iter().all(u8::is_ascii_digit) || !frac_part.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let frac_len = i32::try_from(frac_part.len()).ok()?;
+    let power = exponent.checked_sub(frac_len)?;
+    if power > -7 {
+        return None;
+    }
+    let digits: Vec<u8> = int_part.iter().chain(frac_part.iter()).copied().collect();
+    let first_nonzero = digits.iter().position(|byte| *byte != b'0')?;
+    let last_nonzero = digits.iter().rposition(|byte| *byte != b'0')?;
+    let min_significant = if power <= -9 { 4 } else { 5 };
+    if last_nonzero + 1 - first_nonzero < min_significant {
+        return None;
+    }
+    let half_ulp = 0.5 * 10.0_f64.powi(power);
+    (half_ulp.is_finite() && half_ulp > 0.0).then_some(half_ulp)
+}
+
+impl ParameterRecord {
     pub(crate) fn string(&self, index: usize) -> Option<&[u8]> {
         self.value(index)?.as_string()
     }
@@ -2138,19 +2209,38 @@ fn hollerith(
     bytes: &[u8],
     card_boundaries: &[usize],
     start: usize,
+    parameter_delimiter: u8,
+    record_delimiter: u8,
     global_table: GlobalTable,
 ) -> Result<Option<(Token, usize)>, TokenizeFailure> {
     let Some(string) = counted_string(bytes, start) else {
         return Ok(None);
     };
-    if card_boundary_within(card_boundaries, start, string.header_end - 1) {
+    let header_end = string.header_end;
+    if card_boundary_within(card_boundaries, start, header_end - 1) {
         return Err(TokenizeFailure::Defect(
             ParameterDefect::HollerithHeaderCrossesCard,
             start,
         ));
     }
-    let payload =
-        string_payload(string).map_err(|defect| TokenizeFailure::Defect(defect, start))?;
+    let payload = match string_payload(string) {
+        Ok(payload) => payload,
+        Err(ParameterDefect::HollerithCountZero)
+            if bytes
+                .get(header_end)
+                .copied()
+                .is_some_and(|byte| byte == parameter_delimiter || byte == record_delimiter) =>
+        {
+            return Ok(Some((
+                Token {
+                    value: TokenValue::Unreadable(ParameterDefect::HollerithCountZero),
+                    span: start..header_end,
+                },
+                header_end,
+            )));
+        }
+        Err(defect) => return Err(TokenizeFailure::Defect(defect, start)),
+    };
     let end = payload.end;
     let payload = &bytes[payload];
     if payload
@@ -2624,9 +2714,14 @@ fn tokenize_with_limits(
             cursor += 1;
             continue;
         }
-        let (token, end) = if let Some(value) =
-            hollerith(bytes, card_boundaries, cursor, global_table)?
-        {
+        let (token, end) = if let Some(value) = hollerith(
+            bytes,
+            card_boundaries,
+            cursor,
+            parameter_delimiter,
+            record_delimiter,
+            global_table,
+        )? {
             value
         } else {
             let end = bytes[cursor..]

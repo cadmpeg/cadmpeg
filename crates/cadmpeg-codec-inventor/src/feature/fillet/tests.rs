@@ -285,6 +285,9 @@ pub(crate) fn project_inventory_fixture(
         directions: Vec::new(),
         constraints: Vec::new(),
         text_members: Vec::new(),
+        patterns: Vec::new(),
+        block_definitions: Vec::new(),
+        block_folders: Vec::new(),
         issues: Vec::new(),
     };
     let arena = cadmpeg_core::decode::DecodeArena::new();

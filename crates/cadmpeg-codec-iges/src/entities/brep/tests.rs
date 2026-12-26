@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{assert_resolution_bracket, decode};
+use crate::loss::IgesLossCode;
+use crate::test_support::{
+    assert_lossless, assert_single_loss, assert_valid_model, decode, mentions,
+};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::ResourceDimension;
@@ -14,7 +17,7 @@ use cadmpeg_ir::CadIr;
 use crate::test_support::test_drawing_and_trimming::{
     explicit_multi_pcurve_loop_file_with_first_edge, reversed_face_use_multi_pcurve_loop_file,
 };
-use crate::test_support::test_owned::explicit_void_solid_file;
+use crate::test_support::test_owned::{explicit_void_solid_file, owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
     explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_with_options,
     explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file_with_outer_flag,
@@ -24,24 +27,149 @@ use crate::IgesCodec;
 
 const EPS_EDGE_ENDPOINT_MATCH: f64 = 1.0e-9;
 
+/// `bytes` with the parameter text `from` replaced by `to`.
+fn with_parameters(mut bytes: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
+    let width = from.len().max(to.len());
+    let padded = format!("{from:<width$}");
+    let start = bytes
+        .windows(padded.len())
+        .position(|window| window == padded.as_bytes())
+        .expect("the parameter text");
+    bytes[start..start + padded.len()].copy_from_slice(format!("{to:<width$}").as_bytes());
+    bytes
+}
+
+fn vertex_tolerances(ir: &CadIr) -> Vec<f64> {
+    ir.geometry
+        .vertices
+        .iter()
+        .filter_map(|vertex| vertex.tolerance)
+        .map(cadmpeg_ir::scalar::PositiveLength::get)
+        .collect()
+}
+
+const ENDPOINTS_DISAGREE: &str = "edge curve endpoints disagree with the vertex-list points";
+
 #[test]
-fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
-    for (end_x, decoded) in [("1.000999", true), ("1.001001", false)] {
-        let edge = format!("110,0,0,0,{end_x},0,0;");
-        let result = decode(explicit_multi_pcurve_loop_file_with_first_edge(&edge));
-        let holds_carrier = result
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .any(|body| body.id.as_str() == "iges:model:body#D27");
-        assert_resolution_bracket(
-            &result,
-            holds_carrier,
-            "edge curve endpoints disagree with the vertex-list points",
-            decoded,
-            end_x,
+fn a_vertex_apart_from_its_edge_curve_takes_the_distance_as_its_tolerance() {
+    for (end_x, tolerance) in [
+        ("1.000999", None),
+        ("1.001001", Some(0.001_001)),
+        ("1.05", Some(0.05)),
+    ] {
+        let result = decode(with_parameters(
+            explicit_tetrahedron_solid_file(),
+            "110,0,0,0,1,0,0;",
+            &format!("110,0,0,0,{end_x},0,0;"),
+        ));
+        let tolerances = vertex_tolerances(result.ir());
+        match tolerance {
+            Some(tolerance) => {
+                assert_single_loss(&result, IgesLossCode::EdgeVertexDisagrees);
+                assert_eq!(tolerances.len(), 1, "{end_x}");
+                assert!((tolerances[0] - tolerance).abs() < EPS_EDGE_ENDPOINT_MATCH);
+            }
+            None => {
+                assert_lossless(&result);
+                assert!(tolerances.is_empty(), "{end_x}");
+            }
+        }
+        assert_eq!(result.ir().geometry.faces.len(), 4, "{end_x}");
+        assert_valid_model(result.ir());
+    }
+}
+
+#[test]
+fn a_vertex_apart_from_its_edge_curve_keeps_the_parameter_curves_of_the_loop() {
+    let result = decode(explicit_multi_pcurve_loop_file_with_first_edge(
+        "110,0,0,0,1.05,0,0;",
+    ));
+    assert_single_loss(&result, IgesLossCode::EdgeVertexDisagrees);
+    assert_eq!(vertex_tolerances(result.ir()).len(), 1);
+    assert_eq!(result.ir().geometry.pcurves.len(), 2);
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn closed_shell_loops_about_the_face_use_normals_are_read_so() {
+    let stated = decode(explicit_tetrahedron_solid_file());
+    let first_support_flipped = with_parameters(
+        explicit_tetrahedron_solid_file(),
+        "123,0,0,-1;",
+        "123,0,0,1;",
+    );
+    let result = decode(with_parameters(
+        first_support_flipped,
+        "514,4,45,1,47,1,49,1,51,1;",
+        "514,4,45,0,47,1,49,1,51,1;",
+    ));
+
+    assert_single_loss(&result, IgesLossCode::LoopOrientationAssumed);
+    assert_valid_model(result.ir());
+    let (stated, read) = (&stated.ir().geometry, &result.ir().geometry);
+    assert_eq!(read.coedges, stated.coedges);
+    assert_eq!(read.loops, stated.loops);
+    let senses = read.faces.iter().map(|face| face.sense).collect::<Vec<_>>();
+    assert_eq!(
+        senses,
+        [
+            Sense::Reversed,
+            Sense::Forward,
+            Sense::Forward,
+            Sense::Forward
+        ]
+    );
+}
+
+#[test]
+fn a_vertex_tolerance_that_covers_an_edge_is_refused() {
+    for (end_x, decoded) in [("1.4", true), ("2.01", false)] {
+        let result = decode(with_parameters(
+            explicit_tetrahedron_solid_file(),
+            "110,0,0,0,1,0,0;",
+            &format!("110,0,0,0,{end_x},0,0;"),
+        ));
+        assert_eq!(!result.ir().geometry.faces.is_empty(), decoded, "{end_x}");
+        assert_eq!(
+            mentions(result.report(), ENDPOINTS_DISAGREE),
+            !decoded,
+            "{end_x}"
         );
+        assert_valid_model(result.ir());
+    }
+}
+
+#[test]
+fn a_vertex_tolerance_that_covers_the_middle_of_a_closed_edge_is_refused() {
+    for (vertex_x, decoded) in [("1.05", true), ("-0.1", false)] {
+        let result = decode(owned_test_file(&[
+            OwnedTestEntity::new(116, 0, "LOCATION", "00010000", "116,0,0,0,0;"),
+            OwnedTestEntity::new(123, 0, "NORMAL", "00010000", "123,0,0,1;"),
+            OwnedTestEntity::new(190, 0, "SURFACE", "00010000", "190,1,3;"),
+            OwnedTestEntity::new(100, 0, "CIRCLE", "00010000", "100,0,0,0,1,0,1,0;"),
+            OwnedTestEntity::new(
+                502,
+                1,
+                "VERTICES",
+                "00010000",
+                format!("502,1,{vertex_x},0,0;"),
+            ),
+            OwnedTestEntity::new(504, 1, "EDGES", "00010001", "504,1,7,9,1,9,1;"),
+            OwnedTestEntity::new(508, 1, "LOOP", "00010000", "508,1,0,11,1,1,0;"),
+            OwnedTestEntity::new(510, 1, "FACE", "00010000", "510,5,1,1,13;"),
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,15,1;"),
+        ]));
+        assert_eq!(
+            !result.ir().geometry.faces.is_empty(),
+            decoded,
+            "{vertex_x}"
+        );
+        assert_eq!(
+            mentions(result.report(), ENDPOINTS_DISAGREE),
+            !decoded,
+            "{vertex_x}"
+        );
+        assert_valid_model(result.ir());
     }
 }
 
@@ -801,4 +929,78 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
         ),
         "{err:?}"
     );
+}
+
+#[test]
+fn type508_reversed_edge_use_admits_pcurve_in_edge_curve_direction_and_refuses_forward_mismatch() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let build = |orientation_flag: i64, pcurve_params: &str| {
+        owned_test_file(&[
+            // D1: Vertex list (0,0,0), (2,0,0), (0,2,0)
+            OwnedTestEntity::new(502, 1, "VERTS", "00010000", "502,3,0,0,0,2,0,0,0,2,0;"),
+            // D3, D5, D7: Model-space edges
+            OwnedTestEntity::new(110, 0, "E1", "00010000", "110,2,0,0,0,0,0;"),
+            OwnedTestEntity::new(110, 0, "E2", "00010000", "110,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,2,0,0,0,0;"),
+            // D9: Edge list: E1 runs v2->v1, E2 runs v2->v3, E3 runs v3->v1
+            OwnedTestEntity::new(
+                504,
+                1,
+                "EDGES",
+                "00010000",
+                "504,3,3,1,2,1,1,5,1,2,1,3,7,1,3,1,1;",
+            ),
+            // D11: Planar NURBS surface [0,2]x[0,2] -> (u, v, 0)
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURF",
+                "00010000",
+                "128,1,1,1,1,0,0,1,0,0,0,0,2,2,0,0,2,2,1,1,1,1,0,0,0,2,0,0,0,2,0,2,2,0,0,2,0,2;",
+            ),
+            // D13: Pcurve for E1 (parameterized in E1 forward direction v2->v1: (2,0)->(0,0))
+            OwnedTestEntity::new(110, 0, "PC1", "00010500", pcurve_params),
+            // D15: Pcurve for E2: (2,0)->(0,2)
+            OwnedTestEntity::new(110, 0, "PC2", "00010500", "110,2,0,0,0,2,0;"),
+            // D17: Pcurve for E3: (0,2)->(0,0)
+            OwnedTestEntity::new(110, 0, "PC3", "00010500", "110,0,2,0,0,0,0;"),
+            // D19: Loop: E1 with orientation_flag (0=reversed v1->v2), E2 forward (v2->v3), E3 forward (v3->v1)
+            OwnedTestEntity::new(
+                508,
+                1,
+                "LOOP",
+                "00010000",
+                format!("508,3,0,9,1,{orientation_flag},1,0,13,0,9,2,1,1,0,15,0,9,3,1,1,0,17;"),
+            ),
+            // D21: Face
+            OwnedTestEntity::new(510, 1, "FACE", "00010000", "510,11,1,1,19;"),
+            // D23: Open shell (Form 2)
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,21,1;"),
+        ])
+    };
+
+    // OF=0 (reversed edge-use v1->v2) with pcurve running in edge-curve direction (v2->v1)
+    let reversed_ok = decode(build(0, "110,2,0,0,0,0,0;"));
+    assert_eq!(
+        reversed_ok.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        reversed_ok.report().losses
+    );
+    assert!(
+        reversed_ok.report().losses.is_empty(),
+        "losses={:#?}",
+        reversed_ok.report().losses
+    );
+    let validation =
+        cadmpeg_ir::validate_neutral(reversed_ok.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+
+    // OF=1 (forward edge-use) with backward pcurve remains refused
+    let forward_bad = decode(build(1, "110,0,0,0,2,0,0;"));
+    assert!(forward_bad.ir().geometry.faces.is_empty());
+    assert!(forward_bad.report().losses.iter().any(|loss| {
+        crate::test_support::reports(loss, crate::loss::IgesLossCode::GeometryNotProjected)
+    }));
 }

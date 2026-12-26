@@ -23,7 +23,7 @@ use std::borrow::Cow;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 
-use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::annotations::{ProvenanceBatch, StreamHandle};
 use cadmpeg_ir::native::NativeToken;
 
 use cadmpeg_core::container::ContainerRole;
@@ -2145,17 +2145,19 @@ impl<'a> F3dDecodeSession<'a> {
             }
         }
         for brep in container::history_breps(scan) {
-            let bytes = scan.entry_bytes(&brep.name)?;
-            let Some(start) =
-                crate::history::partition_start(bytes).filter(|_| !brep.empty_history)
-            else {
+            let start = scan.with_entry_bytes(&brep.name, |bytes| {
+                Ok(crate::history::partition_start(bytes)
+                    .filter(|_| !brep.empty_history)
+                    .map(|start| (start, bytes.len())))
+            })?;
+            let Some((start, len)) = start else {
                 continue;
             };
             self.given_up.push(scan.give_up_entry_span(
                 self.ctx,
                 &brep.name,
                 design_intent::HISTORY_PART,
-                start..bytes.len(),
+                start..len,
                 [ArenaClass::Design],
                 (cause, error()),
             )?);
@@ -3062,6 +3064,7 @@ pub(crate) struct StandalonePrepared<'a> {
     body_tails: ProjectionTails,
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
+    history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3109,6 +3112,7 @@ pub(crate) fn start_standalone<'h>(
         body_tails,
         histories,
         annotation_streams,
+        history_pool: std::sync::Arc::clone(scan.history_pool()),
     })
 }
 
@@ -3124,24 +3128,27 @@ pub(crate) fn finish_standalone(
         body_tails,
         histories,
         annotation_streams,
+        history_pool,
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
-    let mut decoded = project_document(
-        ctx,
-        token,
-        decoded,
-        body_tails,
-        crate::design_v11::states::HistorySource::Standalone(&histories),
-        pre_compact,
-    )?;
+    let mut decoded = crate::archive_pool::with_active_pool(&history_pool, "", || {
+        project_document(
+            ctx,
+            token,
+            decoded,
+            body_tails,
+            crate::design_v11::states::HistorySource::Standalone(&histories),
+            pre_compact,
+        )
+    })?;
     drop(histories);
     decoded.clear_projection_inputs();
     if ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
         || ctx.wants(Product::StoredStates)
     {
-        decoded.retain_image(source_image)?;
+        decoded.retain_image_with_ctx(ctx, source_image, None)?;
     }
     if !full_native {
         compact_source_backed_native_with_streams(
@@ -3171,15 +3178,18 @@ pub(crate) fn decode_scanned_single(
         body_tails.as_deref().unwrap_or(&[]),
         Some(&decoded.scope_histories),
     );
-    let mut decoded = project_document(
-        ctx,
-        token,
-        decoded,
-        body_tails,
-        crate::design_v11::states::HistorySource::Member(scan),
-        None,
-    )?;
-    decoded.retain_image(scan.source_image)?;
+    let mut decoded =
+        crate::archive_pool::with_active_pool(scan.history_pool(), scan.pool_scope(), || {
+            project_document(
+                ctx,
+                token,
+                decoded,
+                body_tails,
+                crate::design_v11::states::HistorySource::Member(scan),
+                None,
+            )
+        })?;
+    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     Ok(decoded.into_decoded())
 }
 
@@ -3396,7 +3406,7 @@ pub(crate) fn decode_archive_member<'a>(
         Some(&decoded.scope_histories),
     );
     decoded.tail_nodes = tail_nodes;
-    decoded.retain_image(scan.source_image)?;
+    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
         token,
@@ -4528,9 +4538,16 @@ impl AuthoredDecoded {
         self.joints = Vec::new();
     }
 
-    fn retain_image(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
-        self.source_fidelity
-            .retain_unknown_records("f3d", [preserve_source_image(bytes)])?;
+    fn retain_image_with_ctx(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+        member_arc: Option<&std::sync::Arc<[u8]>>,
+    ) -> Result<(), CodecError> {
+        self.source_fidelity.retain_unknown_records(
+            "f3d",
+            [preserve_source_image_with_ctx(ctx, bytes, member_arc)],
+        )?;
         self.source_fidelity.mark_untyped(
             cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
             std::mem::take(&mut self.untyped),
@@ -4730,11 +4747,23 @@ fn file_definition(
     }
 }
 
-pub(crate) fn preserve_source_image(bytes: &[u8]) -> UnknownRecord {
+pub(crate) fn preserve_source_image_with_ctx(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    member_arc: Option<&std::sync::Arc<[u8]>>,
+) -> UnknownRecord {
+    let shared = member_arc
+        .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
+        .or_else(|| {
+            ctx.source_image().filter(|arc| {
+                std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
+            })
+        })
+        .map_or_else(|| std::sync::Arc::from(bytes), std::sync::Arc::clone);
     UnknownRecord::retained_arc(
         cadmpeg_f3d_native::ids::file_source_image_id(),
         0,
-        std::sync::Arc::from(bytes),
+        shared,
         Vec::new(),
     )
 }
@@ -4772,6 +4801,44 @@ fn note_source_annotation(
     {
         annotations.note(key, stream, None, Some(tag));
     }
+}
+
+/// Rows of one source family below which a worker batch is not split.
+const NOTE_FAMILY_CHUNK: usize = 4096;
+
+/// Notes the source provenance of each row of one family as
+/// [`note_source_annotation`] notes the rows in order: worker batches carry
+/// each row's position, and the tables merge them once, the last note of a
+/// key winning.
+fn note_source_family<R: Sync>(
+    annotations: &mut AnnotationBuilder,
+    streams: &std::collections::HashMap<String, StreamHandle>,
+    rows: &[R],
+    tag: &str,
+    id: impl Fn(&R) -> &str + Sync,
+    min_chunk: usize,
+) -> Result<(), CodecError> {
+    let workers = cadmpeg_core::parallelism();
+    let chunk = rows.len().div_ceil(workers).max(min_chunk).max(1);
+    let batches = Schedule::at_once(workers).map(rows.len().div_ceil(chunk), |index| {
+        let start = index * chunk;
+        let rows = &rows[start..rows.len().min(start + chunk)];
+        let mut batch = ProvenanceBatch::with_capacity(rows.len());
+        for (offset, row) in rows.iter().enumerate() {
+            let source_id = id(row);
+            let key = cadmpeg_ir::ids::Identity::new(source_id).map_err(CodecError::malformed)?;
+            if let Some(stream) = cadmpeg_f3d_native::ids::record_stream(source_id)
+                .and_then(|scope| streams.get(scope))
+            {
+                batch.note(u64_from_index(start + offset), key, stream, None, Some(tag));
+            }
+        }
+        batch.sort();
+        Ok::<_, CodecError>(batch)
+    });
+    let batches = batches.into_iter().collect::<Result<Vec<_>, _>>()?;
+    annotations.note_batches(batches);
+    Ok(())
 }
 
 fn mark_planar_z_noise_fields(
@@ -4933,25 +5000,16 @@ fn finish_annotations(
         .collect::<std::collections::HashSet<_>>();
 
     macro_rules! note_family {
-        ($family:expr, $tag:literal) => {{
-            let rows = &$family;
-            let workers = cadmpeg_core::parallelism();
-            let chunk = rows.len().div_ceil(workers).max(4096);
-            let parts = Schedule::at_once(workers).map(rows.len().div_ceil(chunk), |index| {
-                let mut local = AnnotationBuilder::new();
-                for entity in &rows[index * chunk..rows.len().min((index + 1) * chunk)] {
-                    let key = cadmpeg_ir::ids::Identity::new(&entity.id)
-                        .map_err(CodecError::malformed)?;
-                    note_source_annotation(&mut local, &streams, key, &entity.id, $tag);
-                }
-                Ok::<_, CodecError>(local.build().provenance)
-            });
-            let mut tables = annotations.build();
-            for part in parts {
-                tables.provenance.extend(part?);
-            }
-            annotations = AnnotationBuilder::resume(tables);
-        }};
+        ($family:expr, $tag:literal) => {
+            note_source_family(
+                &mut annotations,
+                &streams,
+                &$family,
+                $tag,
+                |entity| entity.id.as_str(),
+                NOTE_FAMILY_CHUNK,
+            )?
+        };
     }
     macro_rules! note {
         ($id:expr, $tag:expr $(,)?) => {{
@@ -6303,9 +6361,11 @@ fn try_decode_brep(
         Ok(header) => header,
         Err(failure) => return Ok((Err(failure), None)),
     };
-    let bytes = match solved {
-        Some(bytes) => bytes,
-        None => scan.entry_bytes(&brep_entry.name)?,
+    let Some(bytes) = solved else {
+        return scan.with_entry_bytes(&brep_entry.name, |bytes| {
+            decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1)
+                .map(|decoded| (decoded, None))
+        });
     };
     decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
 }
@@ -7320,5 +7380,100 @@ mod deferred_annotation_parity_tests {
         assert!(deferred_standalone_annotation_tag("design_parameters").is_none());
         assert!(deferred_standalone_annotation_tag("asm_histories").is_none());
         assert!(deferred_standalone_annotation_tag("asm_delta_states").is_none());
+    }
+}
+
+#[cfg(test)]
+mod bulk_provenance_tests {
+    use super::*;
+
+    struct Row {
+        id: String,
+    }
+
+    fn streams() -> std::collections::HashMap<String, StreamHandle> {
+        ["f3d:alpha", "f3d:gamma"]
+            .into_iter()
+            .map(|name| {
+                let stream = cadmpeg_ir::StreamName::try_from(name.to_owned()).expect("stream");
+                (name.to_owned(), StreamHandle::new(stream))
+            })
+            .collect()
+    }
+
+    fn seeded(streams: &std::collections::HashMap<String, StreamHandle>) -> AnnotationBuilder {
+        let mut builder = AnnotationBuilder::new();
+        let key = cadmpeg_ir::ids::Identity::new("f3d:alpha:recipe#1").expect("identity");
+        builder.note(&key, &streams["f3d:gamma"], 7, Some("seed"));
+        builder.exactness(&key, cadmpeg_ir::Exactness::Inferred);
+        builder
+    }
+
+    fn rows(ids: &[&str]) -> Vec<Row> {
+        ids.iter()
+            .map(|id| Row {
+                id: (*id).to_owned(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_bulk_family_notes_what_notes_in_row_order_note() {
+        let streams = streams();
+        let family = rows(&[
+            "f3d:alpha:recipe#3",
+            "f3d:alpha:recipe#1",
+            "f3d:beta:recipe#2",
+            "f3d:gamma:recipe#0",
+            "f3d:alpha:recipe#3",
+            "f3d:gamma:recipe#9",
+            "f3d:alpha:recipe#1",
+        ]);
+        let mut expected = seeded(&streams);
+        for row in &family {
+            let key = cadmpeg_ir::ids::Identity::new(&row.id).expect("identity");
+            note_source_annotation(&mut expected, &streams, key, &row.id, "construction_recipe");
+        }
+        let expected = expected.build();
+        assert_eq!(expected.provenance.len(), 4);
+        assert_eq!(
+            expected.provenance["f3d:alpha:recipe#1"].tag.as_deref(),
+            Some("construction_recipe")
+        );
+        assert!(!expected.exactness().is_empty());
+
+        for min_chunk in [1, 2, 3, NOTE_FAMILY_CHUNK] {
+            let mut bulk = seeded(&streams);
+            note_source_family(
+                &mut bulk,
+                &streams,
+                &family,
+                "construction_recipe",
+                |row| row.id.as_str(),
+                min_chunk,
+            )
+            .expect("valid ids");
+            assert_eq!(bulk.build(), expected, "chunk {min_chunk}");
+        }
+    }
+
+    #[test]
+    fn a_bulk_family_refuses_an_invalid_id_as_the_row_notes_do() {
+        let streams = streams();
+        let family = rows(&["f3d:alpha:recipe#0", "f3d:alpha:two words#1"]);
+        let mut builder = seeded(&streams);
+        let error = note_source_family(
+            &mut builder,
+            &streams,
+            &family,
+            "construction_recipe",
+            |row| row.id.as_str(),
+            1,
+        )
+        .expect_err("the second id is not an identity");
+        let row_error = cadmpeg_ir::ids::Identity::new(family[1].id.as_str())
+            .map_err(CodecError::malformed)
+            .expect_err("the row notes refuse it too");
+        assert_eq!(error.to_string(), row_error.to_string());
     }
 }

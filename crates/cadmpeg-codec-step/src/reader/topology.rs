@@ -1614,6 +1614,11 @@ fn build_geometric_set(
             continue;
         };
         let Some(set_type) = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
+            if set.partial("AXIS2_PLACEMENT_3D").is_some()
+                || set.partial("AXIS2_PLACEMENT_2D").is_some()
+            {
+                continue;
+            }
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} skipped non-set member #{set_id}"
             )));
@@ -1820,14 +1825,12 @@ fn curve_bounded_face_loops(
     };
     let support = entity_parameter(record, "CURVE_BOUNDED_SURFACE", 1)
         .and_then(Value::reference)
-        .and_then(|support| {
+        .map(|support| SurfaceId::from(ids::data(kind!("surface"), support)))
+        .filter(|support| {
             sources
                 .index
-                .surfaces(
-                    SurfaceId::from(ids::data(kind!("surface"), support)).as_str(),
-                    cadmpeg_ir::index::StandardIndex,
-                )
-                .and_then(|surface| surface.geometry.solved())
+                .surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some()
         });
     let implicit_outer = entity_parameter(record, "CURVE_BOUNDED_SURFACE", 3)
         .and_then(Value::logical)
@@ -1844,7 +1847,7 @@ fn curve_bounded_face_loops(
             .records()
             .get(boundary_step)
             .is_some_and(|boundary| boundary.partial("OUTER_BOUNDARY_CURVE").is_some());
-        let area = match support {
+        let area = match support.as_ref() {
             Some(support) => boundary_parameter_area(support, &segments, sources)?,
             None => None,
         };
@@ -1961,10 +1964,32 @@ fn boundary_segments(
 }
 
 fn boundary_parameter_area(
-    support: &SolvedSurfaceGeometry,
+    support_id: &SurfaceId,
     segments: &[BoundarySegment],
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<f64>, CodecError> {
+    let Some(surface) = sources
+        .index
+        .surfaces(support_id.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return Ok(None);
+    };
+    let solved = surface.geometry.solved();
+    let periods = solved.map_or_else(
+        || procedural_surface_periods(sources.index, support_id),
+        SolvedSurfaceGeometry::parameter_periods,
+    );
+    let domains = if solved.is_some() {
+        [None, None]
+    } else {
+        surface_selection_parameter_domains(
+            sources.index,
+            support_id,
+            &surface.geometry,
+            sources.ctx,
+        )?
+    };
+    let mut previous_uv: Option<[f64; 2]> = None;
     let mut uvs: Vec<Point2> = Vec::new();
     for segment in segments {
         for step in 0..BOUNDARY_WINDING_SAMPLES {
@@ -1987,14 +2012,22 @@ fn boundary_parameter_area(
                 }
                 Err(_) => return Ok(None),
             };
-            let Some(uv) = cadmpeg_ir::eval::analytic_surface_parameters_solved(support, point)
-            else {
-                return Ok(None);
+            let uv = if let Some(uv) =
+                solved.and_then(|s| cadmpeg_ir::eval::analytic_surface_parameters_solved(s, point))
+            {
+                uv.get()
+            } else {
+                let Some(uv) =
+                    boundary_surface_foot(support_id, domains, point, previous_uv, sources)?
+                else {
+                    return Ok(None);
+                };
+                uv
             };
-            uvs.push(uv.get());
+            previous_uv = Some([uv.u, uv.v]);
+            uvs.push(uv);
         }
     }
-    let periods = support.parameter_periods();
     unwrap_lane(periods, &mut uvs);
     let (Some(first), Some(last)) = (uvs.first(), uvs.last()) else {
         return Ok(None);
@@ -2004,6 +2037,124 @@ fn boundary_parameter_area(
         return Ok(None);
     }
     Ok(polygon_area_twice(&uvs).map(cadmpeg_ir::scalar::FiniteReal::get))
+}
+
+fn procedural_surface_periods(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> [Option<f64>; 2] {
+    match index
+        .procedural_surface_for_surface(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+    {
+        Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => [Some(std::f64::consts::TAU), None],
+        _ => [None, None],
+    }
+}
+
+fn boundary_surface_foot(
+    surface_id: &SurfaceId,
+    domains: [Option<[f64; 2]>; 2],
+    target: Point3,
+    previous: Option<[f64; 2]>,
+    sources: CurveBoundedSources<'_, '_>,
+) -> Result<Option<Point2>, CodecError> {
+    let [Some(u_dom), Some(v_dom)] = domains else {
+        return Ok(None);
+    };
+    let axes = [
+        cadmpeg_ir::eval::foot::FootAxis::between(u_dom),
+        cadmpeg_ir::eval::foot::FootAxis::between(v_dom),
+    ];
+    let bound = sources.tolerance.max(COINCIDENCE_TOLERANCE);
+    let search = cadmpeg_ir::eval::foot::FootSearch {
+        axes,
+        reach: bound * 0.1,
+        steps: 24,
+        trials: 8,
+    };
+    let eval_jet = |params: [FiniteReal; 2]| -> Result<Option<cadmpeg_ir::eval::foot::FootJet<2>>, CodecError> {
+        let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx);
+        let point = match model_surface_point_by_id(
+            admission,
+            sources.index,
+            surface_id,
+            params[0].get(),
+            params[1].get(),
+        ) {
+            Ok(point) => point,
+            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => return Ok(None),
+        };
+        let partials = match model_surface_partials_by_id(
+            admission,
+            sources.index,
+            surface_id,
+            params[0].get(),
+            params[1].get(),
+        ) {
+            Ok(partials) => Some([partials.du, partials.dv]),
+            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => None,
+        };
+        Ok(Some(cadmpeg_ir::eval::foot::FootJet { point, partials }))
+    };
+    let try_seed = |seed: [f64; 2]| -> Result<Option<(f64, Point2)>, CodecError> {
+        let (Some(u), Some(v)) = (FiniteReal::new(seed[0]), FiniteReal::new(seed[1])) else {
+            return Ok(None);
+        };
+        let Some(foot) = cadmpeg_ir::eval::foot::surface_foot(&search, target, [u, v], eval_jet)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            foot.distance,
+            Point2::new(foot.parameters[0].get(), foot.parameters[1].get()),
+        )))
+    };
+    if let Some(prev) = previous {
+        if let Some((dist, uv)) = try_seed(prev)? {
+            if dist <= bound {
+                return Ok(Some(uv));
+            }
+        }
+    }
+    let mut best: Option<(f64, Point2)> = None;
+    for iu in 0..=4 {
+        let fu = f64::from(iu) / 4.0;
+        let u = u_dom[0] + (u_dom[1] - u_dom[0]) * fu;
+        for iv in 0..=4 {
+            let fv = f64::from(iv) / 4.0;
+            let v = v_dom[0] + (v_dom[1] - v_dom[0]) * fv;
+            let Some(point) = (match model_surface_point_by_id(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx),
+                sources.index,
+                surface_id,
+                u,
+                v,
+            ) {
+                Ok(p) => Some(p.get()),
+                Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                    return Err(CodecError::ResourceLimit(limit));
+                }
+                Err(_) => None,
+            }) else {
+                continue;
+            };
+            let d = point.distance(target);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, Point2::new(u, v)));
+            }
+        }
+    }
+    let Some((_, seed)) = best else {
+        return Ok(None);
+    };
+    let Some((dist, uv)) = try_seed([seed.u, seed.v])? else {
+        return Ok(None);
+    };
+    Ok((dist <= bound).then_some(uv))
 }
 
 fn stage_boundary_loop(
@@ -4408,7 +4559,7 @@ fn select_associated_pcurve(
         let middle = || edge_middle(ctx, index, exchange, edge, witness);
         pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
-    let is_proved = edge
+    let is_proved = match edge
         .curve()
         .and_then(|curve| curve_carrier_record(curve, exchange))
         .and_then(|curve| {
@@ -4416,10 +4567,21 @@ fn select_associated_pcurve(
                 ids::data(kind!("curve"), curve).as_str(),
                 cadmpeg_ir::index::StandardIndex,
             )
-        })
-        .is_some_and(|curve| {
-            pcurve_identity::is_curve(&surface.geometry, geometry, &curve.geometry, bound)
-        });
+        }) {
+        Some(curve) => pcurve_identity::is_curve_in_model(
+            &pcurve_identity::PcurveModelProof {
+                index,
+                surface_id: &surface_id,
+                surface: &surface.geometry,
+                pcurve: geometry,
+                pcurve_ends: [endpoint.start_parameter, endpoint.end_parameter],
+                curve: &curve.geometry,
+                bound,
+            },
+            ctx,
+        )?,
+        None => false,
+    };
     Ok(SelectedPcurve {
         id: candidate,
         curve_interval,
