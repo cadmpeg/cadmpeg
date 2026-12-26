@@ -2318,6 +2318,9 @@ impl Graph {
         if !standalone(&fields) {
             return false;
         }
+        let Some(edge) = fields.edge else {
+            return false;
+        };
         let Some(other_xmt) = fields
             .other
             .map(u32::from)
@@ -2328,8 +2331,11 @@ impl Graph {
         self.fin_fields_of(other_xmt).is_some_and(|partner| {
             standalone(&partner)
                 && partner.other.map(u32::from) == Some(fin_xmt)
-                && partner.edge == fields.edge
-                && partner.sense != fields.sense
+                && partner.edge == Some(edge)
+                && matches!(
+                    (fields.sense, partner.sense),
+                    (Sense::Forward, Sense::Reversed) | (Sense::Reversed, Sense::Forward)
+                )
         })
     }
 
