@@ -1544,3 +1544,44 @@ fn every_configuration_of_a_document_is_charged() {
         2 * u64::try_from(PIN.len() * 5 + 4).expect("small")
     );
 }
+
+#[test]
+fn many_declared_classes_do_not_slow_each_entry_down() {
+    const COUNT: u16 = 20_000;
+    let mut sections = Assembly {
+        stated: Some(2 + 2 * COUNT),
+        ..assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN), at("Pin-2", 0.0, SHOWN)])
+    }
+    .sections();
+    let end = sections[1]
+        .1
+        .windows(14)
+        .position(|window| window == b"moUnitsTable_c")
+        .expect("the end of the entries");
+    // The declaration has six bytes before the class name.
+    let units = sections[1].1.split_off(end - 6);
+    let stream = &mut sections[1].1;
+    for index in 0..2 * COUNT {
+        if index < COUNT {
+            put_class_declaration(stream, 1, "moFtrFolder_c");
+        } else {
+            put_reference(stream, 0x7000, true);
+        }
+        stream.extend([0x8b, 0x80]);
+        put_cstring(stream, "Bolts");
+        put_words(stream, &[0, 0x4000_0000, 1000 + u32::from(index)]);
+        stream.extend([0; 24]);
+        put_words(stream, &[0x65]);
+        stream.push(0);
+        stream.extend([0x5a; 30]);
+        put_cstring(stream, "");
+    }
+    stream.extend(units);
+    let projection = project(&sections);
+    assert_eq!(projection.occurrences().len(), 2);
+    // The second component gives the number of its class, so each later class
+    // is one of a folder. Each other entry is a folder, so none is left out.
+    assert!(!codes(&projection)
+        .iter()
+        .any(|code| code == "assembly.placement-unresolved"));
+}

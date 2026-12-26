@@ -103,6 +103,7 @@ pub(super) fn read(
         native,
         owner,
         virtual_documents: virtual_documents(&documents, &root.name, sections.virtual_components),
+        first_numbers: first_numbers(&documents),
         documents,
         states,
         external: BTreeMap::new(),
@@ -140,12 +141,14 @@ struct Project<'a> {
     native: NativeAssembly,
     owner: ProductDefinitionId,
     documents: documents::Documents,
+    /// The first number of the document that each number gives.
+    first_numbers: BTreeMap<u32, u32>,
     /// The documents of virtual components, by document number.
     virtual_documents: BTreeMap<u32, VirtualDocument>,
     states: states::States,
-    /// The external documents by their case-folded path, with the
-    /// configurations that are charged.
-    external: BTreeMap<String, (Arc<str>, BTreeSet<String>)>,
+    /// The external documents by their first number, with the configurations
+    /// that are charged.
+    external: BTreeMap<u32, (Arc<str>, BTreeSet<String>)>,
     /// The definitions of the virtual components by document number.
     local: BTreeMap<u32, ProductDefinitionId>,
     claimed: BTreeSet<u32>,
@@ -211,6 +214,7 @@ impl Project<'_> {
         placed: &Placed,
     ) -> Result<(NativePrototype, String), CodecError> {
         let stated = placed.document.and_then(|number| {
+            let number = *self.first_numbers.get(&number)?;
             let path = self.documents.get(&number)?;
             (!path.trim().is_empty()).then_some((number, path))
         });
@@ -218,9 +222,9 @@ impl Project<'_> {
             self.tally.undocumented.push(name.to_owned());
             return Ok((NativePrototype::Unresolved, format!("component {id}")));
         };
-        let model = |document: &str| format!("{document}\n{}", placed.configuration);
+        // The number stands for the path, which many components can share.
+        let model = format!("document {number}\n{}", placed.configuration);
         if let Some(own) = self.virtual_documents.get(&number) {
-            let model = model(&format!("document {number}"));
             let definition = match (self.local.get(&number), own.clone()) {
                 (Some(known), _) => Some(known.clone()),
                 (None, VirtualDocument::Held(site)) => {
@@ -251,11 +255,9 @@ impl Project<'_> {
                 model,
             ));
         }
-        let folded = folded(path);
-        let model = model(&folded);
         let (document, configurations) = self
             .external
-            .entry(folded)
+            .entry(number)
             .or_insert_with(|| (path.as_str().into(), BTreeSet::new()));
         if !configurations.contains(&placed.configuration) {
             self.ctx
@@ -367,6 +369,15 @@ impl Project<'_> {
         }
         Some(native)
     }
+}
+
+/// The first number of the document that each number gives.
+fn first_numbers(documents: &documents::Documents) -> BTreeMap<u32, u32> {
+    let mut first = BTreeMap::new();
+    documents
+        .iter()
+        .map(|(number, path)| (*number, *first.entry(folded(path)).or_insert(*number)))
+        .collect()
 }
 
 /// Paths that differ only in case are one document.

@@ -2,9 +2,9 @@
 //! The classes of the entries that the root of an assembly lists.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::text::Tag;
-use crate::sole::sole;
 
 /// The classes of an entry that is a component.
 const COMPONENT_CLASSES: [&str; 2] = ["moReference_c", "moReferencePattern_c"];
@@ -15,7 +15,7 @@ const FOLDER_CLASSES: [&str; 3] = [
     "moPosGroupFolder_c",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
     Component,
     Folder,
@@ -61,6 +61,8 @@ pub(super) struct Opened {
 #[derive(Default)]
 pub(super) struct Classes {
     declared: Vec<Kind>,
+    /// The places of the classes of each kind, in their order.
+    places: BTreeMap<Kind, Vec<usize>>,
     numbers: BTreeMap<u32, usize>,
 }
 
@@ -70,12 +72,16 @@ impl Classes {
     /// them is possible.
     pub(super) fn opened(&mut self, opener: Opener, placed: bool) -> Opened {
         match opener {
-            Opener::Declaration(kind) => self.declared.push(kind),
+            Opener::Declaration(kind) => {
+                self.places
+                    .entry(kind)
+                    .or_default()
+                    .push(self.declared.len());
+                self.declared.push(kind);
+            }
             Opener::Number(number) if placed && !self.numbers.contains_key(&number) => {
-                let components = self
-                    .places(number, self.declared.len())
-                    .filter(|(_, kind)| *kind == Kind::Component);
-                if let Some((place, _)) = sole(components) {
+                let possible = self.possible(number, self.declared.len());
+                if let [place] = *self.of_kind(Kind::Component, &possible) {
                     self.numbers.insert(number, place);
                 }
             }
@@ -88,8 +94,8 @@ impl Classes {
         }
     }
 
-    /// The declared classes that can have `number`, by their place.
-    fn places(&self, number: u32, declared: usize) -> impl Iterator<Item = (usize, Kind)> + '_ {
+    /// The places of the first `declared` classes that can have `number`.
+    fn possible(&self, number: u32, declared: usize) -> Range<usize> {
         let after = self
             .numbers
             .range(..number)
@@ -100,12 +106,15 @@ impl Classes {
             .range(number..)
             .next()
             .map_or(declared, |(_, place)| *place);
-        self.declared
-            .iter()
-            .copied()
-            .enumerate()
-            .take(before.min(declared))
-            .skip(after)
+        after..before.min(declared)
+    }
+
+    /// The places in `range` that have a class of `kind`.
+    fn of_kind(&self, kind: Kind, range: &Range<usize>) -> &[usize] {
+        let places = self.places.get(&kind).map_or(&[][..], Vec::as_slice);
+        let start = places.partition_point(|place| *place < range.start);
+        let end = places.partition_point(|place| *place < range.end);
+        places.get(start..end).unwrap_or_default()
     }
 
     pub(super) fn kind(&self, entry: Opened) -> Kind {
@@ -119,10 +128,12 @@ impl Classes {
         if let Some(place) = self.numbers.get(&number) {
             return self.declared.get(*place).copied().unwrap_or(Kind::Unknown);
         }
-        let mut kinds = self.places(number, entry.declared).map(|(_, kind)| kind);
-        kinds
-            .next()
-            .filter(|first| kinds.all(|kind| kind == *first))
+        let possible = self.possible(number, entry.declared);
+        self.declared
+            .get(possible.start)
+            .copied()
+            .filter(|kind| self.of_kind(*kind, &possible).len() == possible.len())
+            .filter(|_| !possible.is_empty())
             .unwrap_or(Kind::Unknown)
     }
 }
