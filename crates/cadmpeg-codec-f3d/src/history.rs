@@ -54,6 +54,7 @@ pub(crate) mod scope_graph;
 pub(crate) mod scope_histories;
 pub(crate) mod scope_identities;
 pub(crate) mod sketch_derivations;
+pub(crate) mod start_face;
 pub(crate) mod stored_states;
 pub(crate) mod swept_selections;
 pub(crate) mod topology_rows;
