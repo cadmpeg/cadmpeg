@@ -1367,7 +1367,7 @@ fn parse_legacy_design_parameter(
         let source_kind_at = expression_end + 5;
         let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
         let unit_at = source_kind_end;
-        let (unit, unit_end) = parameter_text!(payload, unit_at, 1..=64);
+        let (unit, unit_end) = parameter_text!(payload, unit_at, 0..=64);
         let name_at = unit_end;
         let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
         let evaluated_value = View::f64_le_at(payload, name_end)?;
@@ -1386,7 +1386,7 @@ fn parse_legacy_design_parameter(
             expression,
             expression_offset: FrameRelative(i128::from(u64_from_index(expression_at + 4))),
             source_kind_offset: FrameRelative(i128::from(u64_from_index(source_kind_at + 4))),
-            unit: Some(ParsedParameterUnit {
+            unit: (!unit.is_empty()).then(|| ParsedParameterUnit {
                 value: unit,
                 offset: FrameRelative(i128::from(u64_from_index(unit_at + 4))),
             }),
@@ -1934,7 +1934,7 @@ fn parse_parameter_owner_with(
                     f64::from(View::u32_le_at(frame, scalar_start + 2)?),
                     scalar_start + 2,
                 ),
-                5 if scalar.first() == Some(&0) && variant.is_none() => (
+                5 if scalar.first() == Some(&0) => (
                     f64::from(View::u32_le_at(frame, scalar_start + 1)?),
                     scalar_start + 1,
                 ),

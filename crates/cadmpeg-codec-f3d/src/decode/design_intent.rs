@@ -2575,7 +2575,7 @@ fn extend_related_design_records(
         scan,
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,
-        &design.design_record_headers,
+        (&design.design_record_headers, &prereqs.design_types),
         &prereqs.design_parameter_owners,
         &prereqs.construction_recipes,
     )?;

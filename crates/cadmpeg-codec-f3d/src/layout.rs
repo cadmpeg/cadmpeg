@@ -12407,6 +12407,28 @@ pub(crate) mod sketch_item_geometry_member_run_head {
     pub(crate) const MEMBER_COUNT: usize = 1;
 }
 
+/// Byte offsets for the `sketch_item_placement_transform` record.
+///
+/// Spec §Records of a Sketch item. Record length 106 B.
+///
+/// ```text
+/// Offsets are relative to the transform's indexed header. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+/// ```
+pub(crate) mod sketch_item_placement_transform {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 106;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const ORIGIN: usize = 22;
+    /// Offset of `first_axis` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const FIRST_AXIS: usize = 46;
+    /// Offset of `second_axis` (`f64[3]`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SECOND_AXIS: usize = 70;
+    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER: usize = 94;
+}
+
 /// Byte offsets for the `sketch_curve_members_v7` record.
 ///
 /// Spec §3.1. Record length 8 B.
