@@ -644,7 +644,10 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                     )
                 });
                 let (origin, axis, reference, radius) = match named {
-                    Some(CylinderRotationFrame::Admitted(frame)) => (
+                    Some(
+                        CylinderRotationFrame::Admitted(frame)
+                        | CylinderRotationFrame::CompleteRow(frame),
+                    ) => (
                         frame.frame().origin(),
                         frame.frame().axis(),
                         frame.frame().ref_direction(),

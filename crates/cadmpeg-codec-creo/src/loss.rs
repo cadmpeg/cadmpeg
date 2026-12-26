@@ -71,6 +71,7 @@ pub(crate) enum CreoLossCode {
     PlaneAngularFrameUnresolved,
     AngularEndpointLiteralUnresolved,
     CylinderRotationEnvelopeUnresolved,
+    CylinderPointOutlineAssumed,
     ActiveBoundaryPlaneUnresolved,
     RevolutionCarrierUnresolved,
     RevolutionBoundaryIntervalUnresolved,
@@ -263,6 +264,7 @@ impl CreoLossCode {
             Self::PlaneEnvelopeUnresolved => "geometry.plane-envelope-unresolved",
             Self::PlaneCarrierUnresolved => "geometry.plane-carrier-unresolved",
             Self::PrototypeLocalSystemUnresolved => "geometry.prototype-local-system-unresolved",
+            Self::CylinderPointOutlineAssumed => "geometry.cylinder-point-outline-assumed",
             Self::CylinderRotationFrameUnresolved => "geometry.cylinder-rotation-frame-unresolved",
             Self::TwoChartScalarFrameUnresolved => "geometry.two-chart-scalar-frame-unresolved",
             Self::PcurveScalarFrameUnresolved => "geometry.pcurve-scalar-frame-unresolved",
@@ -456,6 +458,7 @@ impl CreoLossCode {
             | Self::PlaneAngularFrameUnresolved
             | Self::AngularEndpointLiteralUnresolved
             | Self::CylinderRotationEnvelopeUnresolved
+            | Self::CylinderPointOutlineAssumed
             | Self::ActiveBoundaryPlaneUnresolved
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
@@ -649,9 +652,9 @@ impl CreoLossCode {
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
             | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
-            Self::CountFramedCurveCarrierUnverified | Self::PeriodicTwinCarrierAssumed => {
-                LossTaxonomy::CarrierAxisInferred
-            }
+            Self::CountFramedCurveCarrierUnverified
+            | Self::PeriodicTwinCarrierAssumed
+            | Self::CylinderPointOutlineAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
             | Self::TopologyNonBodyComponent
@@ -814,6 +817,7 @@ mod tests {
                 "geometry.plane-angular-frame-unresolved",
                 "geometry.angular-endpoint-literal-unresolved",
                 "geometry.cylinder-rotation-envelope-unresolved",
+                "geometry.cylinder-point-outline-assumed",
                 "geometry.active-boundary-plane-unresolved",
                 "geometry.revolution-carrier-unresolved",
                 "geometry.revolution-boundary-interval-unresolved",

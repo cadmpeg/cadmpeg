@@ -615,16 +615,10 @@ fn a_level_function_describes_the_layer_of_its_level() {
 }
 
 #[test]
-fn a_level_function_of_a_level_without_geometry_is_charged() {
+fn a_level_function_describes_a_level_without_geometry() {
     let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", 7)]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(
-        unread,
-        [
-            "level function D3: no stated body, face, or carrier lies on level 7, so the level \
-          has no layer to describe"
-        ]
-    );
+    assert_eq!(layers, [layer("5", None), layer("7", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
 }
 
 fn differs(sequence: u32, other: u32) -> String {
@@ -651,14 +645,11 @@ fn a_level_function_on_definition_levels_describes_each_listed_level() {
         (1, "406,2,5,7;", 0),
         (3, "406,2,0,5HBOLTS;", -3),
     ]));
-    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
     assert_eq!(
-        unread,
-        [
-            "level function D5: no stated body, face, or carrier lies on level 7, so the level \
-          has no layer to describe"
-        ]
+        layers,
+        [layer("5", Some("BOLTS")), layer("7", Some("BOLTS"))]
     );
+    assert!(unread.is_empty(), "{unread:?}");
 }
 
 #[test]

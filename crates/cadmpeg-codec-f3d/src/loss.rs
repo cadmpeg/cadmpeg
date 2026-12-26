@@ -228,6 +228,10 @@ pub(crate) enum F3dLossCode {
     AssemblyJointMotionAssumedRigid,
     AssemblyJointAngularLimitsNative,
     AssemblyJointLimitsUnread,
+    /// than the joint record, and which state the range of the joint record.
+    /// Also joint features with a range or a rest whose coordinate depends on
+    /// the angle offset or on another freedom, stated as stored, or whose
+    /// frames have no known sense, stated for aligned frames.
     AssemblyJointLimitsAssumed,
     AssemblyJointOffsetAssumed,
     AssemblyJointDriveNative,
@@ -333,6 +337,9 @@ pub(crate) enum F3dLossCode {
     /// The plane selection of a Mirror binds no plane that is read, so the plane
     /// is the frame that the selection stores.
     FeatureMirrorPlaneStoredFrameAssumed,
+    /// The plane faces that a Mirror adds select its plane among the planes of the
+    /// faces that its selection names.
+    FeatureMirrorPlaneResultAssumed,
     /// The plane of a Mirror is not resolved.
     FeatureMirrorPlaneUnresolved,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
@@ -351,6 +358,7 @@ pub(crate) enum F3dLossCode {
     FeatureCircularPatternAxisLinksNative,
     FeatureRectangularPatternConstructionNative,
     FeatureDesignOperandOmitted,
+    FeatureParameterValueUnbound,
     FeatureDesignOperandNative,
     FeatureDeriveSourceVersionAssumed,
     FeatureBodyTailUnbound,
@@ -393,6 +401,9 @@ pub(crate) enum F3dLossCode {
     HoleTerminationUnresolved,
     HoleStartFaceAssumed,
     HoleEdgeFractionAssumed,
+    /// Direction control `1` of a Hole of type version 3 or 4 is read as in the
+    /// later versions, as travel along the carrier normal.
+    HoleDirectionControlAssumed,
     HoleTappedDiameterStored,
     HoleThreadMinorDiameterAssumed,
     HoleTaperTappedBoreCylindrical,
@@ -588,9 +599,6 @@ pub(crate) enum F3dLossCode {
     /// along the Sketch: its caps decide no side, or the Sketch is not known to
     /// belong to its component (DR-4697).
     FeatureExtrudeOpposedNormalAssumed,
-    /// An Extrude of a spatial Sketch is assumed to start at the plane of its
-    /// curves, which is not the Sketch plane (DR-4750).
-    FeatureExtrudeSpatialProfileStartAssumed,
     FeatureExtrudeTargetOffsetAssumed,
     /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
     FeatureExtrudeTargetDirectionAssumed,
@@ -1319,6 +1327,7 @@ impl F3dLossCode {
             Self::FeatureMirrorPlaneStoredFrameAssumed => {
                 "feature.mirror-plane-stored-frame-assumed"
             }
+            Self::FeatureMirrorPlaneResultAssumed => "feature.mirror-plane-result-assumed",
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
@@ -1347,6 +1356,7 @@ impl F3dLossCode {
                 "feature.rectangular-pattern-construction-native"
             }
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
+            Self::FeatureParameterValueUnbound => "feature.parameter-value-unbound",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
             Self::FeatureDeriveSourceVersionAssumed => "feature.derive-source-version-assumed",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
@@ -1435,6 +1445,7 @@ impl F3dLossCode {
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
             Self::HoleStartFaceAssumed => "feature.hole-start-face-assumed",
             Self::HoleEdgeFractionAssumed => "feature.hole-edge-fraction-assumed",
+            Self::HoleDirectionControlAssumed => "feature.hole-direction-control-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
             Self::HoleTappedDiameterStored => "feature.hole-tapped-diameter-stored",
             Self::HoleTaperTappedBoreCylindrical => "feature.hole-taper-tapped-bore-cylindrical",
@@ -1656,9 +1667,6 @@ impl F3dLossCode {
                 "feature.extrude-direction-by-caps-assumed"
             }
             Self::FeatureExtrudeOpposedNormalAssumed => "feature.extrude-opposed-normal-assumed",
-            Self::FeatureExtrudeSpatialProfileStartAssumed => {
-                "feature.extrude-spatial-profile-start-assumed"
-            }
             Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
             Self::FeatureExtrudeTargetDirectionAssumed => {
                 "feature.extrude-target-direction-assumed"
@@ -2481,6 +2489,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
@@ -2492,6 +2501,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
+            | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
@@ -2524,6 +2534,7 @@ impl F3dLossCode {
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleEdgeFractionAssumed
+            | Self::HoleDirectionControlAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -2698,7 +2709,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
-            | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
             | Self::FeatureExtrudeSameSideShapeAssumed
@@ -3237,6 +3247,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureMirrorPlaneStoredFrameAssumed
+            | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
@@ -3249,6 +3260,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
+            | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
@@ -3302,6 +3314,7 @@ impl F3dLossCode {
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleEdgeFractionAssumed
+            | Self::HoleDirectionControlAssumed
             | Self::HoleTappedDiameterStored
             | Self::HoleThreadMinorDiameterAssumed
             | Self::HoleTaperTappedBoreCylindrical
@@ -3455,7 +3468,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
-            | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
             | Self::FeatureExtrudeSameSideShapeAssumed
@@ -4214,6 +4226,7 @@ mod tests {
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",
                 "feature.mirror-plane-stored-frame-assumed",
+                "feature.mirror-plane-result-assumed",
                 "feature.mirror-plane-unresolved",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
@@ -4224,6 +4237,7 @@ mod tests {
                 "feature.circular-pattern-axis-links-native",
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
+                "feature.parameter-value-unbound",
                 "feature.design-operand-native",
                 "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
@@ -4266,6 +4280,7 @@ mod tests {
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
                 "feature.hole-edge-fraction-assumed",
+                "feature.hole-direction-control-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
                 "feature.hole-taper-tapped-bore-cylindrical",
@@ -4439,7 +4454,6 @@ mod tests {
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
                 "feature.extrude-opposed-normal-assumed",
-                "feature.extrude-spatial-profile-start-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
                 "feature.extrude-same-side-shape-assumed",

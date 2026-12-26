@@ -115,19 +115,25 @@ fn a_piece_count_that_free_ends_do_not_account_for_is_that_of_a_changed_line() {
     }
 }
 
-/// The bottom side also has another piece count, so half of the curves of the
-/// ring were changed.
+/// One curve of the ring must keep its place.
 #[test]
-fn piece_counts_of_half_of_the_curves_keep_the_native_pick() {
-    let mut ring = LEFT_PART;
-    ring[0].2 = [1, 3];
-    ring[1].2 = [1, 3];
-    let bound = bind(&divided((2.0, 0.0), (2.0, 6.0)), &LOOP, &ring, false);
-    assert_eq!(region(&bound), None);
-    assert!(!holds(
-        &bound.losses,
-        F3dLossCode::FeatureProfileChangedCurveAssumed
-    ));
+fn piece_counts_of_every_curve_keep_the_native_pick() {
+    for (changed, assumed) in [(3, true), (4, false)] {
+        let mut ring = LEFT_PART;
+        for member in &mut ring[..changed] {
+            member.2 = [1, 3];
+        }
+        let bound = bind(&divided((2.0, 0.0), (2.0, 6.0)), &LOOP, &ring, false);
+        assert_eq!(region(&bound).is_some(), assumed, "{changed} curves");
+        assert_eq!(
+            holds(
+                &bound.losses,
+                F3dLossCode::FeatureProfileChangedCurveAssumed
+            ),
+            assumed,
+            "{changed} curves"
+        );
+    }
 }
 
 fn sector(ends: [(f64, f64); 2], ring: &[Member]) -> Bound {

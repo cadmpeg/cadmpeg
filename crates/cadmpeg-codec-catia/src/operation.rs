@@ -296,6 +296,8 @@ pub(crate) struct Slope {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DirectedRun {
     pub(crate) direction: Target,
+    /// The direction that the copies in the current geometry fix.
+    pub(crate) measured: Option<UnitVector3>,
     pub(crate) run: PatternRun<Length>,
 }
 

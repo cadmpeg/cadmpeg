@@ -358,6 +358,7 @@ fn end_target(
 
 const FACE_REFERENCE: &str = "moSingleFaceRef_w";
 const POINT_REFERENCE: &str = "moPointRef_w";
+const END_POINT_REFERENCE: &str = "moEndPointRef_w";
 
 fn target_of(
     r: &Reader<'_>,
@@ -407,7 +408,10 @@ fn target_of(
             .then(|| r.entity_in(at..end))
             .flatten()
             .and_then(|entity| match entity {
-                WalkedEntity::Vertex(_) => Some(entity),
+                WalkedEntity::Vertex(_) | WalkedEntity::Corner(_) => Some(entity),
+                edge if class == END_POINT_REFERENCE && edge.is_edge() => {
+                    Some(WalkedEntity::End(Box::new(edge)))
+                }
                 WalkedEntity::SketchPoint { sketch, slot, .. } => Some(WalkedEntity::SketchPoint {
                     sketch,
                     slot,
@@ -734,7 +738,7 @@ pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
 const END_REFERENCES: &[&str] = &[
     FACE_REFERENCE,
     POINT_REFERENCE,
-    "moEndPointRef_w",
+    END_POINT_REFERENCE,
     "moPlaneRef_w",
     "moSolidRef_w",
     "moConstSurfRef_w",

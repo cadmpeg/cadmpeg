@@ -589,6 +589,56 @@ fn a_plane_with_an_angular_d1_is_typed_and_named() {
     assert!(!message.contains("\"Plane1\""), "{message}");
 }
 
+/// The constraints of a plane give its references with their relations. The
+/// angle is that of `D1` where the dimension holds it. A reference to a feature
+/// that the part does not hold leaves the plane as it was.
+#[test]
+fn a_plane_that_constraints_place_states_its_references() {
+    use crate::carchive::reader::{PlaneRelation, WalkedEntity, WalkedPlane, WalkedPlaneReference};
+
+    let placed = |angle: f64, second: u32| {
+        let mut part = part();
+        let reference = |relation, source| WalkedPlaneReference {
+            relation: Some(relation),
+            entity: Some(WalkedEntity::Datum(source)),
+        };
+        let plane = WalkedPlane {
+            name: "Plane5".to_owned(),
+            references: vec![
+                reference(PlaneRelation::Angle(angle), 30),
+                reference(PlaneRelation::Coincident, second),
+            ],
+        };
+        let mut exact = ExactProfiles::default();
+        exact.insert_plane_references(&part.native.feature_input_lanes[0].id, vec![plane]);
+        part.walked = Some(exact);
+        let (timeline, _, _) = part.typed();
+        let DatumElement::Plane(plane) = element(&timeline, "Plane5") else {
+            panic!("a plane")
+        };
+        plane.inputs.clone()
+    };
+    let relation =
+        |input: &ConstructionInput| input.role.as_ref().map(|role| role.relation.clone());
+    let inputs = placed(30.0_f64.to_radians(), 31);
+    let [angle, axis] = &inputs[..] else {
+        panic!("two references")
+    };
+    assert_eq!(relation(angle), Some(Relation::Angle));
+    assert!(matches!(
+        angle.value,
+        Some(ScalarDimension::Angle(Dimension::Parameter(_)))
+    ));
+    assert!(matches!(pick(angle).target, PickTarget::Datum { .. }));
+    assert_eq!(relation(axis), Some(Relation::Coincident));
+    let other = placed(0.2, 31);
+    assert!(matches!(
+        other[0].value,
+        Some(ScalarDimension::Angle(Dimension::Literal(_)))
+    ));
+    assert_unread(&placed(0.2, 999));
+}
+
 #[test]
 fn a_datum_states_its_geometry_in_a_configuration() {
     let part = part();

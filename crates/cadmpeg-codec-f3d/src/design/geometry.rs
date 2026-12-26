@@ -499,6 +499,16 @@ impl ProfileGeometryWork {
         work
     }
 
+    /// Counts the selections that `other` finished as selections of this work.
+    pub(super) fn count_notes_of(&self, other: &Self) {
+        if let Some(limit) = other.join_envelope_limit.get() {
+            self.note_join_envelope_capped(limit);
+        }
+        for (count, add) in self.counters().into_iter().zip(other.counters()) {
+            count.set(count.get() + add.get());
+        }
+    }
+
     pub(super) fn note_skips_of(&self, other: &Self) {
         for (flag, skipped) in [
             (&self.arrangement_skipped, &other.arrangement_skipped),
@@ -1324,8 +1334,9 @@ impl ProfileGeometryWork {
         }
         let arrangement = self.arrangement_skipped_selections.get();
         if arrangement != 0 {
+            use counted_incidence::named_pieces::MAX_CHANGED_RING_CHOICES;
             losses.push(F3dLossCode::FeatureProfileArrangementCapped.note(format!(
-                "{arrangement} extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK})."
+                "{arrangement} extrude profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES ({MAX_CHANGED_RING_CHOICES}) choices of pieces."
             )));
         }
         let densification = self.densification_skipped_selections.get();

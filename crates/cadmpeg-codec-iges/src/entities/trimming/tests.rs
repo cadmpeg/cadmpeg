@@ -410,20 +410,21 @@ fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
 }
 
 #[test]
-fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
-    let result = decode(subrange_nurbs_surface_boundary_file(3));
-    assert!(!result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(
-        reported_count(
-            result.report(),
-            IgesLossCode::BoundaryPcurveOutsideSupportDomain
-        ) > 0
-    );
+fn the_model_curve_on_the_support_replaces_an_out_of_domain_parameter_curve() {
+    for preference in [0, 1, 3] {
+        let result = decode(subrange_nurbs_surface_boundary_file(preference));
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(
+            code_count(
+                result.report(),
+                IgesLossCode::BoundaryPcurveOutsideSupportDomain
+            ) > 0
+        );
+        let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
+        assert!(coedge.pcurves.is_empty());
+        let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the model");
+        assert!(validation.is_ok(), "{:#?}", validation.findings);
+    }
 }
 
 #[test]
@@ -640,6 +641,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             pcurves: &pcurves,
             sense: Sense::Forward,
             tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+            pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
             parameter_curves_authoritative: true,
             reversal: super::PairedSegmentReversal::None,
         },
@@ -673,6 +675,7 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
                 pcurves: &[],
                 sense: Sense::Forward,
                 tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
                 parameter_curves_authoritative: false,
                 reversal: super::PairedSegmentReversal::None,
             },
@@ -727,7 +730,7 @@ fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
     );
     let index = cadmpeg_ir::index::ModelIndex::build(&ir);
     assert!(matches!(
-        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), &ctx),
+        super::mapped_pcurve_ends(&index, &surface_id, &(line, [0.0, 1.0]), 1.0e-3, &ctx),
         Err(cadmpeg_core::CodecError::ResourceLimit(limit))
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
     ));
@@ -801,6 +804,7 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
                 pcurves: &[(pcurve, [0.0, std::f64::consts::TAU])],
                 sense: Sense::Reversed,
                 tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
+                pcurve_tolerance: EPS_BOUNDARY_ENDPOINT_MATCH,
                 parameter_curves_authoritative: true,
                 reversal: super::PairedSegmentReversal::None,
             },
@@ -1075,8 +1079,12 @@ fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
 }
 
 #[test]
-fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution() {
-    for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
+fn decode_brackets_curve_on_surface_carrier_agreement_by_resolution_and_boundary_size() {
+    for (shift, decoded, apart) in [
+        ("0.000999", true, 0),
+        ("0.001001", true, 1),
+        ("0.01", false, 0),
+    ] {
         let shifted_one = 1.0 + shift.parse::<f64>().unwrap();
         let shifted_outer =
             format!("106,1,5,0,{shift},0,{shifted_one},0,{shifted_one},1,{shift},1,{shift},0;");
@@ -1095,6 +1103,11 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
             "carriers disagree beyond the minimum resolution",
             decoded,
             shift,
+        );
+        assert_eq!(
+            reported_count(result.report(), IgesLossCode::BoundaryCurvesApart),
+            apart,
+            "{shift}"
         );
     }
 }
@@ -1162,8 +1175,12 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
 }
 
 #[test]
-fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
-    for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
+fn decode_brackets_type_141_pcurve_agreement_by_resolution_and_boundary_size() {
+    for (shift, decoded, apart) in [
+        ("0.000999", true, 0),
+        ("0.001001", true, 1),
+        ("0.01", false, 0),
+    ] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,1,1,0,0,1,0,0,1;");
         let result = decode(multi_pcurve_boundary_file_with_first_pcurve(&shifted));
         let holds_carrier = result
@@ -1178,6 +1195,11 @@ fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
             "curve-on-surface carriers disagree beyond the minimum resolution",
             decoded,
             shift,
+        );
+        assert_eq!(
+            reported_count(result.report(), IgesLossCode::BoundaryCurvesApart),
+            apart,
+            "{shift}"
         );
     }
 }
@@ -1382,6 +1404,7 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }
 
+mod lone_edge;
 mod parallel;
 mod sewing;
 
