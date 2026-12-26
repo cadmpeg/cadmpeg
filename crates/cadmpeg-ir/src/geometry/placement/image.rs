@@ -13,6 +13,7 @@ use crate::geometry::analytic::{
 };
 use crate::geometry::sampled::GeometryLayoutError;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
@@ -276,9 +277,10 @@ fn solved_curve_image(
             let shift = if similar_in_plane(major, minor, radii) {
                 0.0
             } else {
-                0.5 * (-2.0 * major.dot(minor) / (major.dot(major) + minor.dot(minor))).atanh()
+                0.5 * (-2.0 * major.dot(minor) / (major.dot(major) + minor.dot(minor)))
+                    .portable_atanh()
             };
-            let (sinh, cosh) = (shift.sinh(), shift.cosh());
+            let (sinh, cosh) = (shift.portable_sinh(), shift.portable_cosh());
             let major_image = major.scale(cosh) + minor.scale(sinh);
             let minor_image = major.scale(sinh) + minor.scale(cosh);
             let (axis, reference) = unit_frame(major_image.cross(minor_image), major_image)?;

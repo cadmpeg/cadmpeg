@@ -21,6 +21,7 @@ use super::pcurve::{
     TrimmedPcurve,
 };
 use super::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::scalar::PositiveReal;
 use crate::transform::{Transform, Transform2};
@@ -304,7 +305,7 @@ pub fn placed_surface(
 /// angle and the sense of a turn.
 fn proper_similarity_2d(transform: Transform2) -> Option<PositiveReal> {
     let [[a, b, _], [c, d, _]] = transform.affine_rows();
-    let length = a.hypot(c);
+    let length = a.portable_hypot(c);
     let scale = if (length - 1.0).abs() <= EPS_PROPER_SIMILARITY_2D {
         1.0
     } else {
