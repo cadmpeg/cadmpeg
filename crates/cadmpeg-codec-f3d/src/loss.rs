@@ -174,6 +174,15 @@ pub(crate) enum F3dLossCode {
     ComponentBodyOwnerPlacementAgreed,
     StoredFrameOccurrence,
     LocalOccurrenceInstanceNameAssumed,
+    /// A fixed local occurrence frame with a source reference states the
+    /// occurrence key or places a component of a frame of another form, places
+    /// the owner of a posed external occurrence, or stands in the occurrence
+    /// chain of a component path. The other frame, the pose and the path are
+    /// assumed to hold.
+    LocalOccurrenceCarrierAssumed,
+    /// Fixed local occurrence frames are assumed to store a source reference
+    /// before their repeated component reference.
+    LocalOccurrenceSourceFrameAssumed,
     LocalOccurrenceOwnerCycle,
     LocalOccurrenceExpansionLimit,
     FeatureOccurrencePathUnresolved,
@@ -1135,6 +1144,10 @@ impl F3dLossCode {
             Self::StoredFrameOccurrence => "assembly.stored-frame-occurrence",
             Self::LocalOccurrenceInstanceNameAssumed => {
                 "assembly.local-occurrence-instance-name-assumed"
+            }
+            Self::LocalOccurrenceCarrierAssumed => "assembly.local-occurrence-carrier-assumed",
+            Self::LocalOccurrenceSourceFrameAssumed => {
+                "assembly.local-occurrence-source-frame-assumed"
             }
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
             Self::ComponentBodyOwnerRosterAssumed => "assembly.component-body-owner-roster-assumed",
@@ -2397,6 +2410,8 @@ impl F3dLossCode {
             | Self::ComponentBodyOwnerFallback
             | Self::StoredFrameOccurrence
             | Self::LocalOccurrenceInstanceNameAssumed
+            | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceOwnerUnbound
             | Self::LocalOccurrenceOwnerCycle
             | Self::LocalOccurrenceExpansionLimit
@@ -3785,6 +3800,8 @@ impl F3dLossCode {
             | Self::ComponentInsertLegacyFrameAssumed
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
+            | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceTypeUnregistered
             | Self::LocalOccurrenceEnvelopeNative
             | Self::LocalComponentPathNative
@@ -4106,6 +4123,8 @@ mod tests {
                 "assembly.component-body-owner-placement-agreed",
                 "assembly.stored-frame-occurrence",
                 "assembly.local-occurrence-instance-name-assumed",
+                "assembly.local-occurrence-carrier-assumed",
+                "assembly.local-occurrence-source-frame-assumed",
                 "assembly.local-occurrence-owner-cycle",
                 "assembly.local-occurrence-expansion-limit",
                 "feature.occurrence-path-unresolved",
