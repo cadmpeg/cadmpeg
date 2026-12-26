@@ -18,16 +18,15 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
+use crate::pmi_words;
 
 use super::pmi::Aspects;
 use super::product::ProductData;
+use super::representation::item_value;
 use super::source_entities::SourceEntity;
 use super::{
-    decode_text, measures, named_parameter, representation, string_text, RecordExt, StageOutcome,
-    ValueExt,
+    decode_text, measures, representation, string_text, RecordExt, StageOutcome, ValueExt,
 };
-
-const SEMANTIC_TEXT: &str = "semantic text";
 
 const PART_COUNT: &str = "part user attributes";
 
@@ -95,12 +94,7 @@ fn holders(
             }),
         });
     }
-    let usage = exchange
-        .records()
-        .get(owner)
-        .and_then(|record| named_parameter(record, "PRODUCT_DEFINITION_SHAPE", 2)?.reference())
-        .unwrap_or(owner);
-    let occurrence = aspects.occurrence(usage);
+    let occurrence = aspects.occurrence(owner);
     Ok(Holders {
         missing: occurrence.is_none().then(|| {
             format!(
@@ -115,7 +109,7 @@ fn holders(
     })
 }
 
-fn record_name(exchange: &Exchange, id: u64) -> String {
+pub(super) fn record_name(exchange: &Exchange, id: u64) -> String {
     match exchange.records().get(id) {
         Some(record) => format!("{} #{id}", record.partials.first().name),
         None => format!("#{id}"),
@@ -158,19 +152,7 @@ pub(super) fn decode(
         by_shape: &products.product_definition_ids_by_shape,
         by_definition: &products.prototypes_by_definition,
     };
-    let mut relations = BTreeMap::<u64, Vec<(u64, Option<u64>)>>::new();
-    for (relation, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
-        let Some(partial) = record.partial("PROPERTY_DEFINITION_REPRESENTATION") else {
-            continue;
-        };
-        if let Some(property) = partial.parameters.first().and_then(ValueExt::reference) {
-            let representation = partial.parameters.get(1).and_then(ValueExt::reference);
-            relations
-                .entry(property)
-                .or_default()
-                .push((relation, representation));
-        }
-    }
+    let relations = representation::of_properties(exchange);
 
     let mut associations = BTreeMap::<u64, Vec<(u64, u64, Option<String>)>>::new();
     for (association, record) in exchange.entities("GENERAL_PROPERTY_ASSOCIATION") {
@@ -233,7 +215,7 @@ pub(super) fn decode(
             }
             _ => continue,
         };
-        if name.trim().is_empty() || name.eq_ignore_ascii_case(SEMANTIC_TEXT) {
+        if name.trim().is_empty() || pmi_words::is_semantic_text(&name) {
             continue;
         }
         let unread = |reason: &str| {
@@ -389,25 +371,6 @@ fn context_unit(exchange: &Exchange, representation: u64, measure: &str) -> Opti
         [unit] => Some(unit),
         _ => None,
     }
-}
-
-fn item_value<'a>(record: &'a RawRecord, partial: &str, literals: &[&str]) -> Option<&'a Value> {
-    let own = record.partial(partial)?;
-    if record.partials.len() == 1 {
-        return match own.parameters.as_slice() {
-            [_, value] => Some(value),
-            _ => None,
-        };
-    }
-    if let [value] = own.parameters.as_slice() {
-        return Some(value);
-    }
-    literals.iter().find_map(
-        |literal| match record.partial(literal)?.parameters.as_slice() {
-            [value] => Some(value),
-            _ => None,
-        },
-    )
 }
 
 const INTEGER_LITERALS: [&str; 2] = ["INT_LITERAL", "LITERAL_NUMBER"];
