@@ -699,17 +699,6 @@ fn scale_topology(
     for pcurve in &mut geometry.pcurves {
         let scales = pcurve_scales.get(&pcurve.id).copied().unwrap_or([1.0, 1.0]);
         if scales != [1.0, 1.0] {
-            if let PcurveGeometry::PolarNurbs { nurbs } = &mut pcurve.geometry {
-                if scales[0] == 1.0 && scales[1].is_finite() && scales[1] > 0.0 {
-                    match scale_polar_nurbs_axial(nurbs, scales[1]) {
-                        Ok(next) => {
-                            *nurbs = next;
-                            continue;
-                        }
-                        Err(msg) => return Ok(Err(format!("pcurve scale refused: {msg}"))),
-                    }
-                }
-            }
             let dummy = PcurveGeometry::Line(
                 cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
                     cadmpeg_ir::math::Point2::new(0.0, 0.0),
@@ -780,35 +769,6 @@ fn scale_topology(
     }
 
     Ok(Ok(()))
-}
-
-pub(crate) fn scale_polar_nurbs_axial(
-    nurbs: &cadmpeg_ir::geometry::pcurve::PolarPcurveNurbs,
-    v_scale: f64,
-) -> Result<cadmpeg_ir::geometry::pcurve::PolarPcurveNurbs, String> {
-    use cadmpeg_ir::geometry::pcurve::{PolarNurbsPole, PolarPcurveNurbs};
-    // Radial coordinates only feed atan2(v, u), which is scale-invariant; axial
-    // coordinates carry length along the cylinder axis and scale linearly.
-    let poles = nurbs
-        .poles()
-        .into_iter()
-        .map(|pole| {
-            let axial = cadmpeg_ir::scalar::FiniteReal::new(pole.axial.get() * v_scale)
-                .ok_or_else(|| "non-finite scaled polar pcurve axial pole".to_owned())?;
-            Ok(PolarNurbsPole {
-                radial: pole.radial,
-                axial,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    PolarPcurveNurbs::from_checked_lanes(
-        nurbs.degree(),
-        nurbs.knots().clone(),
-        poles,
-        nurbs.weights(),
-        nurbs.periodic(),
-    )
-    .map_err(|e| format!("{e:?}"))
 }
 
 fn scale_tolerance(tol: &mut Option<PositiveLength>, scale: PositiveReal) {
