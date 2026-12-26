@@ -54,11 +54,12 @@ pub(super) fn surface_family(kind: crate::surface::SurfaceKind) -> &'static str 
         crate::surface::SurfaceKind::TorusOrSphere => "torus_or_sphere",
         crate::surface::SurfaceKind::Spline => "spline",
         crate::surface::SurfaceKind::Fillet => "fillet",
+        crate::surface::SurfaceKind::Revolution => "revolution",
         crate::surface::SurfaceKind::Extrusion(_) => "extrusion",
     }
 }
 
-pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 7] = [
+pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 8] = [
     crate::surface::SurfaceKind::Plane,
     crate::surface::SurfaceKind::Cylinder,
     crate::surface::SurfaceKind::Cone,
@@ -66,6 +67,7 @@ pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 7] = [
     crate::surface::SurfaceKind::Spline,
     crate::surface::SurfaceKind::Fillet,
     crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+    crate::surface::SurfaceKind::Revolution,
 ];
 
 const fn surface_family_index(kind: crate::surface::SurfaceKind) -> usize {
@@ -77,6 +79,7 @@ const fn surface_family_index(kind: crate::surface::SurfaceKind) -> usize {
         crate::surface::SurfaceKind::Spline => 4,
         crate::surface::SurfaceKind::Fillet => 5,
         crate::surface::SurfaceKind::Extrusion(_) => 6,
+        crate::surface::SurfaceKind::Revolution => 7,
     }
 }
 
@@ -86,8 +89,8 @@ pub(in crate::decode) struct SurfaceTransferCoverage {
     transferred_rows: usize,
     retained_unknown_rows: usize,
     ambiguous_rows: usize,
-    by_family: [(usize, usize); 7],
-    unknown_by_family: [usize; 7],
+    by_family: [(usize, usize); 8],
+    unknown_by_family: [usize; 8],
 }
 
 impl SurfaceTransferCoverage {
@@ -523,6 +526,7 @@ pub(super) fn surface_transfer_coverage(
                         || (matches!(
                             row.kind,
                             crate::surface::SurfaceKind::Fillet
+                                | crate::surface::SurfaceKind::Revolution
                                 | crate::surface::SurfaceKind::Extrusion(_)
                         ) && *kind == crate::surface::SurfaceKind::Spline)
                 })
