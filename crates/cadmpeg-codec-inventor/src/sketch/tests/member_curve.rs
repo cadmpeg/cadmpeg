@@ -185,6 +185,16 @@ fn a_reference_member_is_the_kernel_curve_of_its_key() {
 }
 
 #[test]
+fn a_referent_that_ends_at_the_first_point_is_reversed() {
+    let inventory = square_with_reference(5, 4, [0.0; 3]);
+    assert!(crate::sketch::curve::native_losses(&inventory.entities).is_empty());
+    assert_eq!(
+        member(&inventory).curve.ends,
+        Some([[20.0, 0.0], [0.0, 0.0]])
+    );
+}
+
+#[test]
 fn a_referent_within_its_fit_tolerance_of_the_end_points_is_the_member_curve() {
     let inventory = square_with_reference(4, 5, [0.0, 0.0005, 0.0]);
     assert!(member(&inventory).curve.planar.is_some());
@@ -198,7 +208,6 @@ fn a_referent_off_the_plane_or_the_end_points_leaves_the_member_native() {
     for (ends, shift) in [
         ([4, 5], [0.0, 0.01, 0.0]),
         ([4, 5], [0.0, 0.0, 0.01]),
-        ([5, 4], [0.0; 3]),
         ([4, 4], [0.0; 3]),
     ] {
         let inventory = square_with_reference(ends[0], ends[1], shift);

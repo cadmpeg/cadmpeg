@@ -139,6 +139,44 @@ fn a_step_that_changes_the_sole_part_solid_states_its_result() {
 }
 
 #[test]
+fn a_step_that_makes_the_sole_body_states_its_result() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    for (keys_before, stored_key, stated) in [
+        (vec![], None, true),
+        (vec![4], None, true),
+        (vec![9], None, false),
+        (vec![], Some(11), false),
+    ] {
+        let mut index = StateIndex::default();
+        for (state_id, body_keys) in [(0, keys_before.clone()), (1, vec![9])] {
+            index.states.push(IndexedState {
+                state_id,
+                body_keys,
+            });
+        }
+        let records = [record("composite", "composite", Some(0), stored_key)];
+        let mut requested = Vec::new();
+        let mut outcome = Outcome::default();
+        result_requests(
+            &records,
+            &index,
+            &BTreeMap::new(),
+            &mut requested,
+            &mut outcome,
+        );
+        let found = requested
+            .iter()
+            .map(|want| (want.role, want.key, want.stated))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [(Role::Result, 9, stated)],
+            "before {keys_before:?} stored key {stored_key:?}"
+        );
+    }
+}
+
+#[test]
 fn requests_over_the_cap_are_counted_as_bounded() {
     let records = (0..=MAX_HISTORY_BODIES)
         .map(|index| record(BASE_TAG, &format!("base{index}"), Some(0), Some(7)))

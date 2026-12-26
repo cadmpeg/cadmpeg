@@ -218,6 +218,11 @@ fn result_requests(
                 _ => continue,
             },
         };
+        let made = row
+            .state_before
+            .and_then(|ordinal| index.states.get(usize::try_from(ordinal).ok()?))
+            .is_some_and(|before| before.body_keys.binary_search(&key).is_err());
+        let changed = step_effects.get(&row.feature) == Some(&StepEffect::ChangesSolid);
         requested.push(Want {
             index: requested.len(),
             record,
@@ -228,8 +233,7 @@ fn result_requests(
             result_key_absent: role == Role::Result && row.body_key.is_some(),
             stated: role == Role::LinkedResult
                 || row.result_key.is_some()
-                || (row.body_key.is_none()
-                    && step_effects.get(&row.feature) == Some(&StepEffect::ChangesSolid)),
+                || (row.body_key.is_none() && (made || changed)),
         });
         outcome.requested += 1;
     }

@@ -21,8 +21,8 @@ const MM_PER_CM: f64 = 10.0;
 const EPS_REFERENT_IN_PLANE_CM: f64 = 1.0e-6;
 const EPS_REFERENT_CLOSED_CM: f64 = 1.0e-6;
 
-/// A planar curve in centimetres of the sketch plane, directed from the first
-/// point reference of its member to the second.
+/// A planar curve in centimetres of the sketch plane, in the direction of its
+/// kernel record.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Referent {
     pub(super) curve: PcurveNurbs,
@@ -224,17 +224,26 @@ impl MemberCurveRecord {
         } else {
             referent.curve.clone()
         };
-        let ends = ends(&curve)?;
-        verify_endpoint_points(
-            entity,
-            [*first, *last],
-            ends,
-            curve.periodic(),
-            tolerance_cm,
-            entities,
-        )
-        .ok()?;
-        Some(curve)
+        let meets = |curve: &PcurveNurbs| {
+            let ends = ends(curve)?;
+            let periodic = curve.periodic();
+            verify_endpoint_points(
+                entity,
+                [*first, *last],
+                ends,
+                periodic,
+                tolerance_cm,
+                entities,
+            )
+            .ok()
+        };
+        if meets(&curve).is_some() {
+            return Some(curve);
+        }
+        let mut reversed = curve;
+        reversed.reverse_parameterization_in_range(FiniteReal::ZERO, FiniteReal::ZERO)?;
+        meets(&reversed)?;
+        Some(reversed)
     }
 }
 
