@@ -332,8 +332,33 @@ impl<'ir> NurbsChart<'ir> {
                 self.surface,
                 [u, v],
                 self.domain,
-                self.placement,
+                &self.placement,
                 span_hint,
+            )? {
+                return Ok(fast);
+            }
+        }
+        self.evaluated_partials(eval, u, v)
+    }
+
+    pub(super) fn partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        patch: &mut Option<super::column::LocalSurfacePatch>,
+    ) -> Measure<Partials> {
+        let [u, v] = self.in_domain([u, v]);
+        if self.evaluation.is_none() {
+            if let Some(fast) = super::column::nurbs_surface_partials_fast_in_domain_patched(
+                eval,
+                self.surface,
+                [u, v],
+                self.domain,
+                &self.placement,
+                span_hint,
+                patch,
             )? {
                 return Ok(fast);
             }
@@ -367,7 +392,7 @@ impl<'ir> NurbsChart<'ir> {
                 self.surface,
                 [u, v],
                 self.domain,
-                self.placement,
+                &self.placement,
                 span_hint,
             )? {
                 return Ok(fast);
@@ -391,14 +416,14 @@ impl<'ir> NurbsChart<'ir> {
             self.surface,
             u,
             v,
-            self.placement,
+            &self.placement,
         )? {
             return Ok(Some(fast));
         }
         let local = eval.work.evaluate(eval.ctx, |admission| {
             cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
         })?;
-        let placement = self.placement;
+        let placement = &self.placement;
         Ok(Some(SecondPartials {
             first: placement.partials(local.point, local.du, local.dv),
             second: [local.duu, local.duv, local.dvv].map(|vector| placement.vector(vector.get())),
@@ -424,8 +449,10 @@ impl<'ir> NurbsChart<'ir> {
             reach: 0.0,
         };
         let mut span_hint: Option<(usize, usize)> = None;
+        let mut patch: Option<super::column::LocalSurfacePatch> = None;
         let foot = surface_foot(&search, point, [u, v], |[u, v]| {
-            let partials = self.partials_with_hint(eval, u.get(), v.get(), &mut span_hint)?;
+            let partials =
+                self.partials_with_patch(eval, u.get(), v.get(), &mut span_hint, &mut patch)?;
             Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
                 FootJet {
                     point,
@@ -665,6 +692,7 @@ impl Chart<'_> {
         }
     }
 
+    #[inline]
     pub(crate) fn partials_unless_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -1367,17 +1395,40 @@ impl Chart<'_> {
             .chain(collapsed.into_iter().flatten())
     }
 
+    #[inline]
     pub(crate) fn singular_at(&self, point: Point3, tolerance: f64) -> bool {
-        if let Self::Torus(torus) = self {
-            if torus.horn {
-                let offset = point.vector_from(torus.center);
-                let ring = offset.dot(torus.e1).hypot(offset.dot(torus.e2));
-                let reach = 2.0 * (torus.minor.abs() * tolerance).sqrt() + tolerance;
-                return ring <= tolerance && offset.dot(torus.axis).abs() <= reach;
+        match self {
+            Self::Plane(_) | Self::Cylinder(_) | Self::Procedural(_) | Self::Canal(_) => false,
+            Self::Nurbs(nurbs) => nurbs
+                .collapsed_v
+                .into_iter()
+                .flatten()
+                .any(|singular| singular.distance(point) <= tolerance),
+            Self::Cone(_) => self
+                .apex()
+                .is_some_and(|(_, apex)| apex.distance(point) <= tolerance),
+            Self::Sphere(_) => self
+                .poles()
+                .into_iter()
+                .flatten()
+                .any(|(_, pole)| pole.distance(point) <= tolerance),
+            Self::Torus(torus) => {
+                if torus.horn {
+                    let offset = point.vector_from(torus.center);
+                    let ring = offset.dot(torus.e1).hypot(offset.dot(torus.e2));
+                    let reach = 2.0 * (torus.minor.abs() * tolerance).sqrt() + tolerance;
+                    ring <= tolerance && offset.dot(torus.axis).abs() <= reach
+                } else {
+                    self.poles()
+                        .into_iter()
+                        .flatten()
+                        .any(|(_, pole)| pole.distance(point) <= tolerance)
+                        || self
+                            .horn_center()
+                            .is_some_and(|center| center.distance(point) <= tolerance)
+                }
             }
         }
-        self.singular_points()
-            .any(|singular| singular.distance(point) <= tolerance)
     }
 
     pub(crate) fn closed_span(&self) -> Option<f64> {
