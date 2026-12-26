@@ -677,7 +677,7 @@ pub(super) fn validate_face_group_member_resolution(
             )
         })
         .collect::<std::collections::HashSet<_>>();
-    let native_profiles = scopes
+    let sketch_profiles = scopes
         .iter()
         .flat_map(|scope| {
             let stream = design_stream(&scope.id);
@@ -685,11 +685,12 @@ pub(super) fn validate_face_group_member_resolution(
                 .extrude_native_profiles()
                 .into_iter()
                 .flatten()
+                .chain(scope.extrude_profile())
                 .map(move |profile| (stream, scope.record_index, profile.record_index))
         })
         .collect::<HashSet<_>>();
     for member in face_group_members {
-        if !native_profiles.contains(&member)
+        if !sketch_profiles.contains(&member)
             && !face_operand_records.contains(&member)
             && !identity_group_members.contains(&member)
             && !entity_selection_records.contains(&member)

@@ -431,7 +431,8 @@ current levels require those matrices and representative fixtures.
   tangent (including ellipse and line), parallel, perpendicular, symmetric,
   equal-distance, horizontal, vertical, or midpoint constraint, or one aligned
   or directed distance (including line length as the distance between its
-  standing or minted end points, aligned or along a sketch axis), angle (with
+  standing or minted end points, aligned or along a sketch axis, and the
+  shortest distance of a circle and another operand), angle (with
   its directed sector from `CstAttr_Orientation` and `CstAttr_Side`), circle
   radius, or ellipse major or minor radius, whether `ftype` uses an entity name
   or the stated prefixed name. Each transferred dimensional constraint binds its
@@ -439,7 +440,8 @@ current levels require those matrices and representative fixtures.
   kind and value, and marks a bound literal parameter driven when `mode_integer`
   is `2`. `catia.md` §7.3 states the types and their operands. The
   operands are transferred points, lines, circles, arcs, and ellipses of the roster and
-  of its projected elements,
+  of its projected elements, for a fixed or a coincident constraint also a
+  projected element without a curve,
   and the axes that the `SketchSupport` lists. Any other compact constraint
   stays native, and the sketch reports `design.sketch-constraints-unstated`.
   The first octet of the `MngFlgs` property states the construction and axis

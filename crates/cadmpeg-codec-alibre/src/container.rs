@@ -19,6 +19,7 @@ pub(crate) const PARAMETER_STREAM: &str = "DESIGN_PARAMETER_DATA";
 pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
 pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
 pub(crate) const LIGHT_CONFIGURATION_STREAM: &str = "LIGHT_CONFIGURATION_DATA";
+pub(crate) const HOLE_STREAM: &str = "HOLE_OPERATIONS_DATA";
 const GLOBAL_CACHE_STREAM: &str = "GLOBAL_PARAMETER_DATA_CACHE";
 pub(crate) const PROPERTIES_STREAM: &str = "PROP_DATA";
 pub(crate) const VERSION_STREAM: &str = "VERSION";
@@ -43,7 +44,7 @@ const EMPTY_FORMS: [(&str, &[u8]); 5] = [
     ("CUSTOM_ITEM_PROP_DATA", &PROPERTY_EMPTY),
     ("STANDARD_DESIGN_PROP_DATA", &PROPERTY_EMPTY),
     ("EXTERNAL_THREAD_OPERATIONS_DATA", &THREAD_EMPTY),
-    ("HOLE_OPERATIONS_DATA", &HOLE_EMPTY),
+    (HOLE_STREAM, &HOLE_EMPTY),
 ];
 
 pub(crate) fn is_empty_form(name: &str, bytes: &[u8]) -> bool {
