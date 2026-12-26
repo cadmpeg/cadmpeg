@@ -105,6 +105,32 @@ impl SketchTable {
     }
 }
 
+/// The record arrays of a lane's sketches and the array that each handle tag
+/// addresses in this lane, as its records and declarations state it.
+#[derive(Debug, Default)]
+pub(crate) struct LaneHandles {
+    sketches: Vec<SketchTable>,
+    kinds: HashMap<HandleTag, ArrayKind>,
+}
+
+impl LaneHandles {
+    pub(crate) fn new(payload: &[u8]) -> Self {
+        let sketches = lane_tables(payload);
+        let kinds = tag_kinds_with_declarations([(payload, &sketches[..])], None);
+        Self { sketches, kinds }
+    }
+
+    pub(crate) fn kind(&self, tag: u16) -> Option<ArrayKind> {
+        self.kinds.get(&HandleTag::Class(tag)).copied()
+    }
+
+    pub(crate) fn records(&self, kind: ArrayKind, slot: u16) -> impl Iterator<Item = usize> + '_ {
+        self.sketches
+            .iter()
+            .filter_map(move |sketch| sketch.record(kind, slot))
+    }
+}
+
 pub(crate) fn row_id(lane_key: &str, offset: usize) -> String {
     format!("sldprt:model:sketch-constraint#relation-row:{lane_key}:{offset}")
 }

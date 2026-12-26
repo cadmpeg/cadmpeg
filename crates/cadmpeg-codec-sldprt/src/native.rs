@@ -702,6 +702,8 @@ impl SldprtNative {
                     .or_default()
                     .push(entity);
             }
+            let handles =
+                crate::resolved_features::relation_table::LaneHandles::new(&lane.native_payload);
             for scalar in &lane.scalars {
                 let resolved_operands =
                     crate::resolved_features::operands::resolve_scalar_operand_markers(
@@ -711,6 +713,7 @@ impl SldprtNative {
                             .flatten()
                             .copied(),
                         &scalar.operands,
+                        &handles,
                     );
                 for (operand, resolved) in scalar.operands.iter().zip(resolved_operands) {
                     if let Some(entity_ref) = operand.entity_ref.as_deref() {

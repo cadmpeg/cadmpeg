@@ -1,5 +1,6 @@
 //! Scalar operand marker resolution over the link graph.
 
+use super::relation_table::{ArrayKind, LaneHandles};
 use super::selections::{
     operand_accepts_marker, operand_allows_compatible_ordinal_fallback,
     operand_uses_compatible_ordinal,
@@ -14,37 +15,44 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn resolve_scalar_operand_markers<'a>(
     entities: impl IntoIterator<Item = &'a SketchInputEntity>,
     operands: &[FeatureInputOperand],
+    handles: &LaneHandles,
 ) -> Vec<Option<&'a SketchInputEntity>> {
     let entities = entities.into_iter().collect::<Vec<_>>();
+    let resolve = |operand: &FeatureInputOperand, excluded: &dyn Fn(&str) -> bool| {
+        let (kind, address) = (operand.kind, operand.entity_index);
+        let stated = stated_array(kind, handles);
+        if let Some(marker) =
+            stated.and_then(|array| record_marker(&entities, handles, array, address))
+        {
+            return Some(marker).filter(|marker| !excluded(marker.id()));
+        }
+        resolve_operand_marker_excluding(&entities, kind, address, excluded).filter(|marker| {
+            let point = matches!(
+                marker.kind(),
+                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+            );
+            stated.is_none_or(|array| point == (array == ArrayKind::Point))
+        })
+    };
     let mut resolved = Vec::with_capacity(operands.len());
     let mut cache = HashMap::new();
     for operand in operands {
         let key = (operand.kind, operand.entity_index);
-        resolved.push(*cache.entry(key).or_insert_with(|| {
-            resolve_operand_marker_excluding(&entities, operand.kind, operand.entity_index, |_| {
-                false
-            })
-        }));
+        resolved.push(
+            *cache
+                .entry(key)
+                .or_insert_with(|| resolve(operand, &|_| false)),
+        );
     }
     if let ([first_operand, second_operand], [Some(first), Some(second)]) =
         (operands, resolved.as_slice())
     {
         if first.id() == second.id() && first_operand.entity_index != second_operand.entity_index {
             let alternatives = [
-                resolve_operand_marker_excluding(
-                    &entities,
-                    first_operand.kind,
-                    first_operand.entity_index,
-                    |id| id == second.id(),
-                )
-                .map(|alternative| [alternative, *second]),
-                resolve_operand_marker_excluding(
-                    &entities,
-                    second_operand.kind,
-                    second_operand.entity_index,
-                    |id| id == first.id(),
-                )
-                .map(|alternative| [*first, alternative]),
+                resolve(first_operand, &|id| id == second.id())
+                    .map(|alternative| [alternative, *second]),
+                resolve(second_operand, &|id| id == first.id())
+                    .map(|alternative| [*first, alternative]),
             ];
             let mut alternatives = alternatives
                 .into_iter()
@@ -62,15 +70,50 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
     }
     for (operand, target) in operands.iter().zip(&mut resolved) {
         if target.is_none() {
-            *target = resolve_operand_marker_excluding(
-                &entities,
-                operand.kind,
-                operand.entity_index,
-                |id| resolved_siblings.contains(id),
-            );
+            *target = resolve(operand, &|id| resolved_siblings.contains(id));
         }
     }
     resolved
+}
+
+/// The record array that the lane states for the tag of an operand, where the
+/// fixed reading of the tag does not know that array. A tag is a class number
+/// of its lane, so the lane decides.
+fn stated_array(kind: FeatureInputOperandKind, handles: &LaneHandles) -> Option<ArrayKind> {
+    let tag = match kind {
+        FeatureInputOperandKind::D6 => 0x80d6,
+        FeatureInputOperandKind::E1 => 0x80e1,
+        FeatureInputOperandKind::Native(tag) => tag.value(),
+    };
+    let point = match kind {
+        FeatureInputOperandKind::Native(NativeOperandTag::TAG_810F) => Some(false),
+        FeatureInputOperandKind::Native(NativeOperandTag::TAG_814C) => Some(true),
+        _ => {
+            let point = operand_accepts_marker(kind, SketchInputKind::Point);
+            (point != operand_accepts_marker(kind, SketchInputKind::LineOrCircle)).then_some(point)
+        }
+    };
+    handles
+        .kind(tag)
+        .filter(|array| point != Some(*array == ArrayKind::Point))
+}
+
+fn record_marker<'a>(
+    entities: &[&'a SketchInputEntity],
+    handles: &LaneHandles,
+    array: ArrayKind,
+    slot: u16,
+) -> Option<&'a SketchInputEntity> {
+    let records = handles
+        .records(array, slot)
+        .filter_map(|record| u64::try_from(record).ok())
+        .collect::<Vec<_>>();
+    sole(
+        entities
+            .iter()
+            .copied()
+            .filter(|entity| records.contains(&entity.offset())),
+    )
 }
 
 #[cfg(test)]

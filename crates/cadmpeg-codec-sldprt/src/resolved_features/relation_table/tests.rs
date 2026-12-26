@@ -118,6 +118,62 @@ fn chain_and_arc() -> (Lane, [usize; 3]) {
     (lane, [horizontal, tangent, coincident])
 }
 
+#[test]
+fn a_scalar_operand_takes_the_record_of_the_array_that_its_lane_gives_the_tag() {
+    use crate::records::operand_tag::NativeOperandTag;
+    use crate::records::{FeatureInputOperand, FeatureInputOperandKind, SketchInputKind};
+    use crate::resolved_features::operands::resolve_scalar_operand_markers;
+
+    let (lane, _) = chain_and_arc();
+    let sketch = &lane_tables(&lane.payload)[0];
+    let marker = |kind, slot: usize, record: usize| {
+        let index = u32::try_from(slot).unwrap();
+        SketchInputEntity::new(
+            &format!("{kind:?}-{slot}"),
+            "lane",
+            index,
+            u64::try_from(record).unwrap(),
+            kind,
+        )
+        .with_test_identity(Some(index), None)
+    };
+    let markers = [
+        (SketchInputKind::Point, &sketch.points),
+        (SketchInputKind::LineOrCircle, &sketch.lines),
+        (SketchInputKind::Arc, &sketch.arcs),
+    ]
+    .into_iter()
+    .flat_map(|(kind, records)| {
+        records
+            .iter()
+            .enumerate()
+            .map(move |(slot, &record)| marker(kind, slot, record))
+    })
+    .collect::<Vec<_>>();
+    let operand = |tag: u16, slot| FeatureInputOperand {
+        kind: FeatureInputOperandKind::Native(NativeOperandTag::try_from(tag).unwrap()),
+        entity_index: slot,
+        offset: 0,
+        reference_ref: "reference".into(),
+        entity_ref: None,
+    };
+    let operands = [operand(LINE_TAG, 1), operand(ARC_TAG, 0)];
+    let named = |handles: &LaneHandles| {
+        resolve_scalar_operand_markers(&markers, &operands, handles)
+            .into_iter()
+            .map(|marker| marker.map(SketchInputEntity::id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named(&LaneHandles::new(&lane.payload)),
+        [Some("LineOrCircle-1"), Some("Arc-0")]
+    );
+    assert_ne!(
+        named(&LaneHandles::default()),
+        [Some("LineOrCircle-1"), Some("Arc-0")]
+    );
+}
+
 mod projection {
     use super::*;
     use crate::design_read::sketches::SketchGeometry;

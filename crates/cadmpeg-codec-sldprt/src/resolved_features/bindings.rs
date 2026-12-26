@@ -12,6 +12,7 @@ use super::markers::{
 };
 use super::operands::resolve_scalar_operand_markers;
 use super::relation_records::{feature_intervals, relation_instances};
+use super::relation_table::LaneHandles;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::selections::{
     compact_body_selections, compact_edge_selections, compact_surface_selections,
@@ -217,6 +218,7 @@ pub(crate) fn finalize_lane_bindings(
             entities.push(entity);
         }
     }
+    let handles = LaneHandles::new(&lane.native_payload);
     for scalar in &mut lane.scalars {
         let Some(entities) = scalar
             .feature_ref
@@ -225,7 +227,8 @@ pub(crate) fn finalize_lane_bindings(
         else {
             continue;
         };
-        let resolved = resolve_scalar_operand_markers(entities.iter().copied(), &scalar.operands);
+        let resolved =
+            resolve_scalar_operand_markers(entities.iter().copied(), &scalar.operands, &handles);
         for (operand, resolved) in scalar.operands.iter_mut().zip(resolved) {
             operand.entity_ref = resolved.map(|entity| entity.id().to_owned());
         }
