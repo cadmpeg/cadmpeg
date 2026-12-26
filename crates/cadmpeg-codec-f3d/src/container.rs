@@ -38,6 +38,8 @@ use crate::dialect::F3dDialect;
 use crate::manifest;
 use cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex;
 
+pub(crate) mod archive_pool;
+
 // resource-cap: MAX_ARCHIVE_BYTES = N
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 #[cfg(test)]
@@ -317,7 +319,7 @@ fn cached_entry<T>(
 pub(crate) struct ContainerScan<'a> {
     pub(crate) source_image: &'a [u8],
     pub(crate) source_image_arc: Option<Arc<[u8]>>,
-    pub(crate) history_pool: Arc<crate::history::archive_pool::HistoryArchivePool>,
+    pub(crate) history_pool: Arc<archive_pool::HistoryArchivePool>,
     pub(crate) entries: Vec<ContainerEntry>,
     pub(crate) archive_member_sizes: Vec<u64>,
     pub(crate) breps: Vec<BrepFacts>,
@@ -411,7 +413,7 @@ impl<'a> ContainerScan<'a> {
         }
     }
 
-    pub(crate) fn history_pool(&self) -> &Arc<crate::history::archive_pool::HistoryArchivePool> {
+    pub(crate) fn history_pool(&self) -> &Arc<archive_pool::HistoryArchivePool> {
         &self.history_pool
     }
 
@@ -424,7 +426,7 @@ impl<'a> ContainerScan<'a> {
             return Ok(Arc::from(view.window()));
         }
         if let Some(checkpoint) = self.deferred_breps.get(name) {
-            let key = crate::history::archive_pool::RawBufferKey::new(self.pool_scope(), name);
+            let key = archive_pool::RawBufferKey::new(self.pool_scope(), name);
             let archive = self
                 .archive
                 .as_ref()
@@ -456,8 +458,7 @@ impl<'a> ContainerScan<'a> {
                 (self.deferred_breps.get(&facts.name), self.archive.as_ref())
             {
                 let len = usize::try_from(facts.uncompressed_len).unwrap_or(0);
-                let raw_key =
-                    crate::history::archive_pool::RawBufferKey::new(self.pool_scope(), &facts.name);
+                let raw_key = archive_pool::RawBufferKey::new(self.pool_scope(), &facts.name);
                 sources.insert(
                     facts.name.clone(),
                     BrepSource::deferred_pooled(
@@ -667,7 +668,7 @@ impl<'a> ContainerScan<'a> {
                 .archive
                 .as_ref()
                 .ok_or_else(|| CodecError::malformed("F3D archive snapshot is absent"))?;
-            let key = crate::history::archive_pool::RawBufferKey::new(self.pool_scope(), name);
+            let key = archive_pool::RawBufferKey::new(self.pool_scope(), name);
             let lease = self.history_pool.lease_raw_bytes(
                 key,
                 cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
@@ -871,7 +872,7 @@ pub(crate) fn scan_member_in_pool<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
     path: &str,
-    pool: Arc<crate::history::archive_pool::HistoryArchivePool>,
+    pool: Arc<archive_pool::HistoryArchivePool>,
 ) -> Result<ContainerScan<'a>, CodecError> {
     let stream = StreamName::try_from(path.to_owned())
         .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
@@ -925,7 +926,7 @@ pub(crate) fn scan_member_history_breps_in_pool<'a>(
     root: View<'a>,
     path: &str,
     workers: usize,
-    pool: Arc<crate::history::archive_pool::HistoryArchivePool>,
+    pool: Arc<archive_pool::HistoryArchivePool>,
 ) -> Result<ContainerScan<'a>, CodecError> {
     let stream = StreamName::try_from(path.to_owned())
         .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
@@ -1013,8 +1014,8 @@ pub(crate) struct DeferredBrep<'h> {
     len: usize,
     retained: Option<RetainedHistorySlot>,
     pool: Option<(
-        Arc<crate::history::archive_pool::HistoryArchivePool>,
-        crate::history::archive_pool::RawBufferKey,
+        Arc<archive_pool::HistoryArchivePool>,
+        archive_pool::RawBufferKey,
     )>,
 }
 
@@ -1066,8 +1067,8 @@ impl<'h> BrepSource<'h> {
         name: String,
         checkpoint: DecodeCheckpoint,
         len: usize,
-        pool: Arc<crate::history::archive_pool::HistoryArchivePool>,
-        raw_key: crate::history::archive_pool::RawBufferKey,
+        pool: Arc<archive_pool::HistoryArchivePool>,
+        raw_key: archive_pool::RawBufferKey,
     ) -> Self {
         Self::Deferred(Box::new(DeferredBrep {
             archive,
@@ -1323,7 +1324,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     mut buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
     expand_arena: Option<&'a DecodeArena>,
     workers: usize,
-    pooled: Option<Arc<crate::history::archive_pool::HistoryArchivePool>>,
+    pooled: Option<Arc<archive_pool::HistoryArchivePool>>,
 ) -> Result<ContainerScan<'a>, CodecError> {
     const WAVE_BYTES: u64 = 128 * 1024 * 1024;
     const WAVE_ENTRIES: usize = 128;
@@ -1333,8 +1334,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     let defer_member_history = pooled.is_some()
         && stream.is_some()
         && matches!(scope, ScanScope::HistoryBreps | ScanScope::Full);
-    let history_pool =
-        pooled.unwrap_or_else(|| Arc::new(crate::history::archive_pool::HistoryArchivePool::new()));
+    let history_pool = pooled.unwrap_or_else(|| Arc::new(archive_pool::HistoryArchivePool::new()));
     let pool_scope = stream.map_or("", StreamName::as_str);
     let source_image_arc = ctx
         .source_image()
@@ -1551,8 +1551,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     Payload::Stored(bytes) => Some(bytes),
                     Payload::Expanded(bytes) => Some(target_arena.alloc(bytes)),
                     Payload::PooledMemberHistory(full) => {
-                        let raw_key =
-                            crate::history::archive_pool::RawBufferKey::new(pool_scope, &name);
+                        let raw_key = archive_pool::RawBufferKey::new(pool_scope, &name);
                         history_pool.cache_raw_bytes(raw_key, full);
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
@@ -1698,9 +1697,8 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                                 let view = archive.open(local, &name)?;
                                 let facts = inspect_brep_history(view.window());
                                 if facts.has_history() {
-                                    let raw_key = crate::history::archive_pool::RawBufferKey::new(
-                                        pool_scope, &name,
-                                    );
+                                    let raw_key =
+                                        archive_pool::RawBufferKey::new(pool_scope, &name);
                                     history_pool.cache_raw_bytes(raw_key, Arc::from(view.window()));
                                     deferred_breps.insert(name.clone(), checkpoint.clone());
                                 } else {
@@ -1734,8 +1732,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                             let facts =
                                 inspect_brep_with_header(view.window(), cache_history_header);
                             let full: Arc<[u8]> = Arc::from(view.window());
-                            let raw_key =
-                                crate::history::archive_pool::RawBufferKey::new(pool_scope, &name);
+                            let raw_key = archive_pool::RawBufferKey::new(pool_scope, &name);
                             history_pool.cache_raw_bytes(raw_key, Arc::clone(&full));
                             deferred_breps.insert(name.clone(), checkpoint.clone());
                             pooled_member_brep = Some(full);

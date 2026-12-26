@@ -172,7 +172,7 @@ fn wants_at(wanted: &BTreeSet<Want>, state: i64) -> impl Iterator<Item = &Want> 
 }
 
 enum UnboundHistory<'b> {
-    Pooled(super::archive_pool::PooledArchiveLease<'b>),
+    Pooled(crate::container::archive_pool::PooledArchiveLease<'b>),
     Fallback(
         Vec<DeltaStateView<'static>>,
         cadmpeg_f3d_native::history_records::CachedRecordArchive,
@@ -207,15 +207,15 @@ fn acquire_unbound_history<'b>(
     blob: &Blob<'b>,
     max_workers: usize,
 ) -> Result<Result<UnboundHistory<'b>, String>, CodecError> {
-    let (pool, scope) = match super::archive_pool::active_pool() {
+    let (pool, scope) = match crate::container::archive_pool::active_pool() {
         Some((pool, scope)) => (pool, scope),
         None => (
-            std::sync::Arc::new(super::archive_pool::HistoryArchivePool::new()),
+            std::sync::Arc::new(crate::container::archive_pool::HistoryArchivePool::new()),
             String::new(),
         ),
     };
-    let identity = super::archive_pool::ArchiveIdentity {
-        raw: super::archive_pool::RawBufferKey::new(scope, blob.stream),
+    let identity = crate::container::archive_pool::ArchiveIdentity {
+        raw: crate::container::archive_pool::RawBufferKey::new(scope, blob.stream),
         width: blob.width,
         history_boundary: blob.history_boundary,
     };
@@ -225,7 +225,7 @@ fn acquire_unbound_history<'b>(
         blob.bytes,
         cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
     )? {
-        super::archive_pool::PooledArchiveOutcome::Built(lease)
+        crate::container::archive_pool::PooledArchiveOutcome::Built(lease)
             if !lease.archive().unbound_parse_trace().is_refused() =>
         {
             Some(lease)
@@ -766,7 +766,7 @@ impl StateReader {
                 };
                 archived_ids_owned = raw.archived_ids().collect::<Vec<i64>>();
                 let lease = pooled_guard.lease()?;
-                let Ok(subtypes) = super::archive_pool::subtype_table_from_lease(
+                let Ok(subtypes) = crate::container::archive_pool::subtype_table_from_lease(
                     &lease,
                     pooled_guard.ledger(),
                     cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
@@ -2947,7 +2947,7 @@ impl StateDecoder<'_> {
 }
 
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
-    let index = match super::archive_pool::active_pool() {
+    let index = match crate::container::archive_pool::active_pool() {
         Some((pool, scope)) => pool.header_index(&scope, blob.stream, blob.width, 0, blob.bytes)?,
         None => cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex::read(
             blob.bytes, blob.width, 0,

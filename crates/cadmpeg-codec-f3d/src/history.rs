@@ -30,7 +30,6 @@ use cadmpeg_f3d_native::history_records::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod added_cylinders;
-pub(crate) mod archive_pool;
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
 pub(crate) mod datum_inputs;
@@ -241,11 +240,11 @@ pub(crate) fn decode_with_budget_from(
     history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, HistoryFailure> {
-    let pool = archive_pool::active_pool();
+    let pool = crate::container::archive_pool::active_pool();
     let (pool, scope) = match pool {
         Some((pool, scope)) => (pool, scope),
         None => (
-            std::sync::Arc::new(archive_pool::HistoryArchivePool::new()),
+            std::sync::Arc::new(crate::container::archive_pool::HistoryArchivePool::new()),
             String::new(),
         ),
     };
@@ -270,7 +269,7 @@ pub(crate) fn decode_with_budget_from_pool(
     stream: &str,
     width: RefWidth,
     history_boundary: usize,
-    pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
+    pool: &std::sync::Arc<crate::container::archive_pool::HistoryArchivePool>,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, HistoryFailure> {
     decode_framed_in_pool(
@@ -310,7 +309,7 @@ fn decode_framed(
     history_boundary: usize,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
-    let pool = std::sync::Arc::new(archive_pool::HistoryArchivePool::new());
+    let pool = std::sync::Arc::new(crate::container::archive_pool::HistoryArchivePool::new());
     decode_framed_in_pool(
         ctx,
         bytes,
@@ -332,15 +331,15 @@ fn decode_framed_in_pool(
     stream: &str,
     width: RefWidth,
     history_boundary: usize,
-    pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
+    pool: &std::sync::Arc<crate::container::archive_pool::HistoryArchivePool>,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, cadmpeg_core::CodecError> {
-    let identity = archive_pool::ArchiveIdentity {
-        raw: archive_pool::RawBufferKey::new(scope, stream),
+    let identity = crate::container::archive_pool::ArchiveIdentity {
+        raw: crate::container::archive_pool::RawBufferKey::new(scope, stream),
         width,
         history_boundary,
     };
-    if let archive_pool::PooledArchiveOutcome::Built(pooled) =
+    if let crate::container::archive_pool::PooledArchiveOutcome::Built(pooled) =
         pool.get_or_build(ctx, &identity, bytes, ExecutionAuthority::GlobalCoordinator)?
     {
         let archive = pooled.archive();

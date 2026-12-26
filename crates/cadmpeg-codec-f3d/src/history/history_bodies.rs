@@ -21,8 +21,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::BodyKind;
 
-use super::archive_pool::{subtype_table_from_lease, HistoryArchivePool};
 use super::brep_source::is_history_of_blob;
+use crate::container::archive_pool::{subtype_table_from_lease, HistoryArchivePool};
 use crate::container::{self, ContainerScan};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};

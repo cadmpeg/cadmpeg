@@ -3724,7 +3724,7 @@ impl<'r> Reader<'r, '_> {
                 outer_workers.max(1)
             };
             let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
-            let active_pool = crate::history::archive_pool::active_pool();
+            let active_pool = crate::container::archive_pool::active_pool();
 
             if use_heavy_first {
                 let heavy_work = reader.work.remaining();
@@ -3737,7 +3737,7 @@ impl<'r> Reader<'r, '_> {
                     &heavy_indices,
                     |&index| u64_from_index(histories[index].blob.len()),
                     |ctx, &index| {
-                        crate::history::archive_pool::with_optional_active_pool(
+                        crate::container::archive_pool::with_optional_active_pool(
                             active_pool.as_ref(),
                             || {
                                 active_outer.fetch_add(1, Relaxed);
@@ -3795,7 +3795,7 @@ impl<'r> Reader<'r, '_> {
                             wave_slice,
                             |&index| u64_from_index(histories[index].blob.len()),
                             |ctx, &index| {
-                                crate::history::archive_pool::with_optional_active_pool(
+                                crate::container::archive_pool::with_optional_active_pool(
                                     active_pool.as_ref(),
                                     || {
                                         active_outer.fetch_add(1, Relaxed);
@@ -3921,7 +3921,7 @@ impl<'r> Reader<'r, '_> {
                         &indices[start..end],
                         |&index| u64_from_index(histories[index].blob.len()),
                         |ctx, &index| {
-                            crate::history::archive_pool::with_optional_active_pool(
+                            crate::container::archive_pool::with_optional_active_pool(
                                 active_pool.as_ref(),
                                 || {
                                     active_outer.fetch_add(1, Relaxed);
@@ -5215,9 +5215,9 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
             }
         }
     }
-    let active_pool = crate::history::archive_pool::active_pool();
+    let active_pool = crate::container::archive_pool::active_pool();
     let ids = Schedule::default().map(blobs.len(), |at| {
-        crate::history::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
+        crate::container::archive_pool::with_optional_active_pool(active_pool.as_ref(), || {
             let blob = &blobs[at];
             if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
                 return Some(states.clone());

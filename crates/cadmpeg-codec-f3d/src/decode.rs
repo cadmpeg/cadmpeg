@@ -3064,7 +3064,7 @@ pub(crate) struct StandalonePrepared<'a> {
     body_tails: ProjectionTails,
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
-    history_pool: std::sync::Arc<crate::history::archive_pool::HistoryArchivePool>,
+    history_pool: std::sync::Arc<crate::container::archive_pool::HistoryArchivePool>,
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3132,7 +3132,7 @@ pub(crate) fn finish_standalone(
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
-    let mut decoded = crate::history::archive_pool::with_active_pool(&history_pool, "", || {
+    let mut decoded = crate::container::archive_pool::with_active_pool(&history_pool, "", || {
         project_document(
             ctx,
             token,
@@ -3178,7 +3178,7 @@ pub(crate) fn decode_scanned_single(
         body_tails.as_deref().unwrap_or(&[]),
         Some(&decoded.scope_histories),
     );
-    let mut decoded = crate::history::archive_pool::with_active_pool(
+    let mut decoded = crate::container::archive_pool::with_active_pool(
         scan.history_pool(),
         scan.pool_scope(),
         || {

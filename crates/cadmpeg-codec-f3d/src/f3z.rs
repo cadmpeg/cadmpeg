@@ -470,7 +470,7 @@ fn finalize_result(
                         &sources,
                         &empty_records,
                     );
-                    crate::history::archive_pool::with_active_pool(
+                    crate::container::archive_pool::with_active_pool(
                         &session.archive.history_pool,
                         &session.model_root,
                         || {
@@ -658,7 +658,7 @@ fn finalize_result(
                         fidelity: &source_fidelity,
                     };
                     let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::history::archive_pool::with_active_pool(
+                    crate::container::archive_pool::with_active_pool(
                         &session.archive.history_pool,
                         &job.path,
                         || {
@@ -871,7 +871,7 @@ fn finalize_result(
                         fidelity: &source_fidelity,
                     };
                     let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::history::archive_pool::with_active_pool(
+                    crate::container::archive_pool::with_active_pool(
                         &session.archive.history_pool,
                         &job.path,
                         || {

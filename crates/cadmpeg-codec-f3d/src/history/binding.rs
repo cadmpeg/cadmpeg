@@ -333,7 +333,7 @@ pub(super) fn bind_with_archive(
     };
     let archived_ids: Vec<i64> = archive.archived_ids().collect();
     let Ok(source_subtypes) =
-        super::archive_pool::subtype_table_from_lease(lease, ledger, authority)
+        crate::container::archive_pool::subtype_table_from_lease(lease, ledger, authority)
     else {
         return Ok(Statistics::default());
     };
