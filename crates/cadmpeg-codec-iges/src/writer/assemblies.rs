@@ -3,12 +3,13 @@
 
 use super::{
     append_part, degrade, joined_parts, named_presentation, number, reference_marker,
-    rigid_placement, writable_name, DirectoryColor, Entity, EntityStatus, Placement, Synthesis,
-    WrittenPart,
+    rigid_placement, with_references, writable_name, DirectoryColor, Entity, EntityStatus,
+    Placement, Synthesis, WrittenPart,
 };
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -18,6 +19,7 @@ use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -74,9 +76,9 @@ impl<'a> Graph<'a> {
         let mut bodies = BTreeSet::new();
         for definition in graph.definitions.values() {
             for body in &definition.bodies {
-                if !ir.geometry.bodies.iter().any(|item| &item.id == body) || !bodies.insert(body) {
+                if !bodies.insert(body) {
                     return Err(CodecError::malformed(format_args!(
-                        "IGES definition {} has missing or multiply owned body {body}",
+                        "IGES definition {} has the multiply owned body {body}",
                         definition.id
                     )));
                 }
@@ -136,19 +138,21 @@ pub(super) fn synthesize(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, CodecError> {
-    let graph = Graph::new(ctx, ir)?;
     let mut metadata = metadata_losses(ir);
     if ir.model.occurrences.is_empty() && ir.model.product_definitions.len() <= 1 {
         let mut synthesis = degrade::synthesize_dropping(ctx, token, ir, version)?;
         synthesis.losses.append(&mut metadata);
         return Ok(synthesis);
     }
+    let graph = Graph::new(ctx, ir)?;
     let mut writer = AssemblyWriter {
         ctx,
         token,
         ir,
         version,
         graph,
+        records: BodyRecords::new(ctx, ir)?,
+        part_document: ir.clone(),
         part: WrittenPart {
             entities: Vec::new(),
             presentations: BTreeMap::new(),
@@ -230,17 +234,13 @@ pub(super) fn synthesize(
             writer.occurrence(occurrence)?;
         }
     }
-    let owned = ir
+    let reached = writer.records.of(ir
         .model
         .product_definitions
         .iter()
-        .flat_map(|d| &d.bodies)
-        .collect::<BTreeSet<_>>();
-    let bodies = owned.into_iter().cloned().collect::<Vec<_>>();
-    let reached = body_records(ctx, ir, &bodies)?;
-    let mut free = ir.clone();
-    free.geometry = ir.geometry.subset(|id| !reached.contains(id));
-    writer.geometry(&free)?;
+        .flat_map(|definition| &definition.bodies));
+    let free = ir.geometry.subset(|id| !reached.contains(id));
+    writer.geometry(free)?;
     let mut synthesis = joined_parts(ctx, token, ir, vec![writer.part], version)?;
     synthesis.split_bodies = writer.split_bodies;
     Ok(synthesis)
@@ -252,15 +252,22 @@ struct AssemblyWriter<'a, 'c> {
     ir: &'a CadIr,
     version: crate::IgesVersion,
     graph: Graph<'a>,
+    records: BodyRecords<'a>,
+    /// The document with the geometry of the bodies in hand.
+    part_document: CadIr,
     part: WrittenPart,
     definitions: BTreeMap<&'a ProductDefinitionId, usize>,
     depths: BTreeMap<&'a ProductDefinitionId, usize>,
     split_bodies: BTreeMap<BodyId, BodyId>,
 }
 
-impl AssemblyWriter<'_, '_> {
-    fn geometry(&mut self, ir: &CadIr) -> Result<Vec<usize>, CodecError> {
-        let parts = degrade::parts_dropping(self.ctx, self.token, ir, self.version)?;
+impl<'a> AssemblyWriter<'a, '_> {
+    /// Writes `geometry` and returns the entities that no other of its
+    /// entities names. The others state parts of these.
+    fn geometry(&mut self, geometry: Topology) -> Result<Vec<usize>, CodecError> {
+        self.part_document.geometry = geometry;
+        let parts =
+            degrade::parts_dropping(self.ctx, self.token, &self.part_document, self.version)?;
         self.part.losses.extend(parts.losses);
         self.split_bodies.extend(parts.split_bodies);
         let start = self.part.entities.len();
@@ -270,25 +277,35 @@ impl AssemblyWriter<'_, '_> {
             self.part.losses.append(&mut part.losses);
             append_part(&mut self.part.entities, &mut self.part.presentations, part)?;
         }
+        let named = RefCell::new(BTreeSet::new());
+        for entity in &self.part.entities[start..] {
+            with_references(&entity.parameter_body, |index| {
+                named.borrow_mut().insert(index);
+                Ok(reference_marker(index))
+            })?;
+        }
+        let named = named.into_inner();
         Ok((start..self.part.entities.len())
-            .filter(|&i| !self.part.entities[i].status.is_physically_dependent())
+            .filter(|index| {
+                !named.contains(index)
+                    && !self.part.entities[*index].status.is_physically_dependent()
+            })
             .collect())
     }
 
     fn bodies(
         &mut self,
-        bodies: &[BodyId],
+        bodies: &'a [BodyId],
         transform: Option<Transform>,
         blank: bool,
     ) -> Result<Vec<usize>, CodecError> {
         if bodies.is_empty() {
             return Ok(Vec::new());
         }
-        let reached = body_records(self.ctx, self.ir, bodies)?;
-        let mut placed = self.ir.clone();
-        placed.geometry = self.ir.geometry.subset(|id| reached.contains(id));
+        let reached = self.records.of(bodies);
+        let mut placed = self.ir.geometry.subset(|id| reached.contains(id));
         let mut refused = BTreeSet::new();
-        for body in &mut placed.geometry.bodies {
+        for body in &mut placed.bodies {
             let composed =
                 transform.and_then(|t| t.compose(body.transform.unwrap_or_default()).ok());
             match composed {
@@ -305,15 +322,12 @@ impl AssemblyWriter<'_, '_> {
             }
         }
         if !refused.is_empty() {
-            let remaining = bodies
-                .iter()
-                .filter(|id| !refused.contains(*id))
-                .cloned()
-                .collect::<Vec<_>>();
-            let keep = body_records(self.ctx, self.ir, &remaining)?;
-            placed.geometry = placed.geometry.subset(|id| keep.contains(id));
+            let keep = self
+                .records
+                .of(bodies.iter().filter(|id| !refused.contains(*id)));
+            placed = placed.subset(|id| keep.contains(id));
         }
-        let members = self.geometry(&placed)?;
+        let members = self.geometry(placed)?;
         if blank {
             self.blank(&members);
         }
@@ -436,48 +450,57 @@ impl AssemblyWriter<'_, '_> {
     }
 }
 
-fn body_records(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    bodies: &[BodyId],
-) -> Result<BTreeSet<String>, CodecError> {
-    let index = BodyIndex::new(&ir.geometry);
-    let mut reached = bodies
-        .iter()
-        .flat_map(|id| index.reach(UsedRecord::Body(id)))
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>();
-    let mut support = BTreeMap::new();
-    macro_rules! links {
-        ($($arena:ident),*) => {$(
-            for record in &ir.geometry.$arena {
-                let mut names = BTreeSet::new();
-                record.visit_references(ctx, &mut |id| {
-                    names.insert(id.to_owned());
-                    Ok(())
-                })?;
-                support.insert(record.id.as_str(), names);
-            }
-        )*};
+/// The geometry records that each body uses.
+struct BodyRecords<'a> {
+    index: BodyIndex<'a>,
+    /// The records that a carrier names.
+    support: BTreeMap<&'a str, BTreeSet<String>>,
+}
+
+impl<'a> BodyRecords<'a> {
+    fn new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
+        let mut support = BTreeMap::new();
+        macro_rules! links {
+            ($($arena:ident),*) => {$(
+                for record in &ir.geometry.$arena {
+                    let mut names = BTreeSet::new();
+                    record.visit_references(ctx, &mut |id| {
+                        names.insert(id.to_owned());
+                        Ok(())
+                    })?;
+                    support.insert(record.id.as_str(), names);
+                }
+            )*};
+        }
+        links!(
+            curves,
+            surfaces,
+            pcurves,
+            procedural_curves,
+            procedural_surfaces
+        );
+        Ok(Self {
+            index: BodyIndex::new(&ir.geometry),
+            support,
+        })
     }
-    links!(
-        curves,
-        surfaces,
-        pcurves,
-        procedural_curves,
-        procedural_surfaces
-    );
-    let mut pending = reached.iter().cloned().collect::<Vec<_>>();
-    while let Some(id) = pending.pop() {
-        if let Some(names) = support.get(id.as_str()) {
-            for name in names {
+
+    fn of(&self, bodies: impl IntoIterator<Item = &'a BodyId>) -> BTreeSet<String> {
+        let mut reached = bodies
+            .into_iter()
+            .flat_map(|id| self.index.reach(UsedRecord::Body(id)))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        let mut pending = reached.iter().cloned().collect::<Vec<_>>();
+        while let Some(id) = pending.pop() {
+            for name in self.support.get(id.as_str()).into_iter().flatten() {
                 if reached.insert(name.clone()) {
                     pending.push(name.clone());
                 }
             }
         }
+        reached
     }
-    Ok(reached)
 }
 
 fn subfigure_placement(transform: Transform) -> Option<(Placement, [FiniteReal; 3], FiniteReal)> {
@@ -510,6 +533,12 @@ fn subfigure_placement(transform: Transform) -> Option<(Placement, [FiniteReal; 
 
 fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
     let mut losses = Vec::new();
+    let placed = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect::<BTreeSet<_>>();
     for definition in &ir.model.product_definitions {
         let mut fields = Vec::new();
         macro_rules! field {
@@ -548,12 +577,7 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
         if definition.active.is_some() {
             fields.push("active");
         }
-        let referenced = ir
-            .model
-            .occurrences
-            .iter()
-            .any(|o| o.prototype == definition.id);
-        if !referenced {
+        if !placed.contains(&definition.id) {
             if definition.source_name.is_some() {
                 fields.push("source_name");
             }

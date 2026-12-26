@@ -190,12 +190,20 @@ fn subfigures_have_canonical_status_depth_and_member_ownership_at_every_target()
             .any(|loss| refused.contains(&loss.code)));
         let definitions = arena(&read, "subfigure_definitions");
         assert_eq!(definitions.len(), 2);
-        assert_eq!(
-            definitions[0]["name"],
-            cadmpeg_ir::native::bytes::NativeBytes::<&[u8]>::from(b"shared part").to_string()
-        );
-        assert_eq!(definitions[0]["depth"], 0);
-        assert_eq!(definitions[1]["depth"], 1);
+        // A version without Type 186 states the cube as its six faces.
+        let cube = match version {
+            IgesVersion::V4_0 | IgesVersion::V5_0 => 6,
+            _ => 1,
+        };
+        for (name, depth, members) in [(b"shared part".as_slice(), 0, cube), (b"parent", 1, 2)] {
+            let name = cadmpeg_ir::native::bytes::NativeBytes::from(name).to_string();
+            let definition = definitions
+                .iter()
+                .find(|definition| definition["name"] == name)
+                .unwrap();
+            assert_eq!(definition["depth"], depth);
+            assert_eq!(definition["members"].as_array().unwrap().len(), members);
+        }
         let entities = arena(&read, "entities");
         for definition in &definitions {
             let entry = entities
