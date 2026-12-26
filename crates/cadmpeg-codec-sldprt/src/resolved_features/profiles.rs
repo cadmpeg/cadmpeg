@@ -159,6 +159,8 @@ pub(crate) struct ExactProfiles {
     split_lines: HashMap<String, Vec<crate::carchive::reader::WalkedSplitLine>>,
     /// The wraps that the walk of each lane read.
     wraps: HashMap<String, Vec<crate::carchive::reader::WalkedWrap>>,
+    /// The drafts that the walk of each lane read.
+    drafts: HashMap<String, Vec<crate::carchive::reader::WalkedDraft>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
@@ -644,6 +646,26 @@ impl ExactProfiles {
         let wraps = self.wraps.get(lane)?.iter();
         let mut wraps = wraps.filter(|wrap| wrap.feature == feature);
         wraps.next().filter(|_| wraps.next().is_none())
+    }
+
+    /// Keep the drafts that the walk of the lane `lane` read.
+    pub(crate) fn insert_drafts(
+        &mut self,
+        lane: &str,
+        drafts: Vec<crate::carchive::reader::WalkedDraft>,
+    ) {
+        self.drafts.insert(lane.to_owned(), drafts);
+    }
+
+    /// The one draft of the lane `lane` whose feature has the number `feature`.
+    pub(crate) fn draft(
+        &self,
+        lane: &str,
+        feature: u32,
+    ) -> Option<&crate::carchive::reader::WalkedDraft> {
+        let drafts = self.drafts.get(lane)?.iter();
+        let mut drafts = drafts.filter(|draft| draft.feature == feature);
+        drafts.next().filter(|_| drafts.next().is_none())
     }
 
     pub(crate) fn insert_mirrors(

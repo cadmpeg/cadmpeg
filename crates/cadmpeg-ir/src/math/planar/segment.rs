@@ -14,7 +14,14 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const EPS_FULL_TURN: f64 = 1.0e-9;
 
+/// The error of a crossing in units of the radius, and the depth of a chord
+/// that counts as a tangent in units of the distance from the origin.
 const EPS_CROSSING: f64 = 128.0 * f64::EPSILON;
+
+/// The error of a crossing in units of the distance of its circle from the
+/// origin. A coordinate of a crossing is the coordinate of the center plus two
+/// offsets, and each of the two sums rounds by half a unit in the last place.
+const EPS_COORDINATE_SUM: f64 = f64::EPSILON;
 
 /// A bounded line, or a circular arc from one angle to another. An arc whose
 /// end angle is below its start angle runs clockwise.
@@ -306,12 +313,14 @@ impl PlanarSegment {
         let Some(crossings) = line_circle_intersections(start, end, *center, radius) else {
             return Some(points);
         };
+        let crossings = crossings.map(|(_, crossing)| crossing);
+        let allowance = crossing_allowance(*center, radius, crossings.map(FinitePoint2::get));
         let chord = FinitePoint2::new(start).zip(FinitePoint2::new(end));
-        for (_, crossing) in crossings {
+        for crossing in crossings {
             let point = crossing.get();
             if chord.is_some_and(|(start, end)| {
-                point_segment_distance(crossing, start, end) <= EPS_CROSSING * radius
-            }) && (gap(point, *center) - radius).abs() <= EPS_CROSSING * radius
+                point_segment_distance(crossing, start, end) <= allowance
+            }) && (gap(point, *center) - radius).abs() <= allowance
                 && on_arc(point)
                 && !points.contains(&Some(point))
             {
@@ -416,6 +425,23 @@ fn chord_ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
         1
     } else {
         -1
+    }
+}
+
+/// The distance from a line and from a circle within which their computed
+/// `crossings` lie on both.
+///
+/// The rounding of the coordinates counts only where the line enters the circle
+/// deeper than a tangent can by the rounding of its inputs. The square of the
+/// half chord is at most twice the product of the radius and that depth.
+fn crossing_allowance(center: Point2, radius: f64, [first, second]: [Point2; 2]) -> f64 {
+    let own = EPS_CROSSING * radius;
+    let from_origin = center.u.portable_hypot(center.v);
+    let half_chord = 0.5 * gap(first, second) / radius;
+    if half_chord * half_chord > 2.0 * EPS_CROSSING * (from_origin / radius) {
+        EPS_COORDINATE_SUM.mul_add(from_origin, own)
+    } else {
+        own
     }
 }
 
