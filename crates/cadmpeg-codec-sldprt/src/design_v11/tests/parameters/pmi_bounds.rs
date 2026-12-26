@@ -288,6 +288,33 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
     );
 }
 
+/// The exact length of a helix is one of the equation manager. That of a
+/// sheet-metal template is a record of the object stream.
+#[test]
+fn an_exact_manager_length_names_the_dimension_whose_classes_disagree() {
+    let keywords = br#"<Keywords Name="Nut">
+            <Feature Name="Helix1" Type="Helix/Spiral" id="7">
+                <Dimension Name="Pitch">0.91</Dimension>
+            </Feature>
+        </Keywords>"#;
+    let stored = ("Helix1", "Pitch", 0.000_907_4);
+    for (manager, named) in [(vec![stored], true), (Vec::new(), false)] {
+        let (parameters, notes) = parameters_with_records(
+            keywords,
+            &manager,
+            &[stored],
+            false,
+            &[],
+            &[("Helix1", "Pitch")],
+            Some(2),
+        );
+        let (_, number) = kind_and_number(&parameters, "Pitch");
+        assert!((number.unwrap() - 0.9074).abs() < EPS_VALUE, "{number:?}");
+        let decided = note_of(&notes, SldprtLossCode::DesignParameterClassesDisagree);
+        assert_eq!(decided.is_some(), named);
+    }
+}
+
 #[test]
 fn the_manager_length_decides_a_dimension_whose_classes_disagree() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};

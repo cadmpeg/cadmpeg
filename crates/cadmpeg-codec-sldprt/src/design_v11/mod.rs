@@ -407,6 +407,14 @@ pub(crate) fn project(
     entries.shown = parameters::repeats::shown_records(histories, &edge_flanges);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
+    readings
+        .exact
+        .extend(parameters::helix_pitch::exact_lengths(
+            histories,
+            &timeline,
+            &entries,
+            &readings.manager,
+        ));
     entries.mark_configuration_only(
         configurations.active.as_ref(),
         configuration_samples,
