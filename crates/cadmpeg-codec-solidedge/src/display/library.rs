@@ -2,8 +2,6 @@
 //! Strict sequential parser for `Display/Styles/Library<n>` and
 //! `Display/Styles/DefaultStyles` (`docs/formats/solidedge.md` §16.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::View;
 
 use super::{read_f32, read_u32};
@@ -18,6 +16,8 @@ const KIND_FACE_10: u32 = 10;
 const COMMON_SIG: [u8; 12] = [
     0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f, 0x01, 0x00, 0xf0, 0xf0,
 ];
+const COMMON_OFFSET: usize = 8;
+const COMMON_SHORT_OFFSET: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StyleRecord {
@@ -86,16 +86,6 @@ pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
     Ok(records)
 }
 
-pub(crate) fn index_face_styles(records: Vec<StyleRecord>) -> BTreeMap<u32, StyleRecord> {
-    let mut out = BTreeMap::new();
-    for record in records {
-        if record.is_face_style() {
-            out.entry(record.key).or_insert(record);
-        }
-    }
-    out
-}
-
 fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), String> {
     let end = start
         .checked_add(hdr::LEN)
@@ -114,20 +104,9 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
     }
     let kind = read_u32(bytes, start + hdr::KIND)?;
     let key = read_u32(bytes, start + hdr::KEY)?;
-    let name_units = usize::try_from(read_u32(bytes, start + hdr::NAME_UNITS)?)
-        .map_err(|_| format!("style name length overflow at {start}"))?;
-    let name_bytes = name_units
-        .checked_mul(2)
-        .ok_or_else(|| format!("style name byte length overflow at {start}"))?;
-    let mut p = end;
-    let name_end = p
-        .checked_add(name_bytes)
-        .ok_or_else(|| format!("style name end overflow at {start}"))?;
-    let name_slice = bytes
-        .get(p..name_end)
-        .ok_or_else(|| format!("truncated style name at {p}"))?;
-    let name = decode_utf16le_trimmed(name_slice);
-    p = name_end;
+    let (name, mut p) = crate::counted_span(bytes, start + hdr::NAME_UNITS, 2)
+        .ok_or_else(|| format!("truncated style name at {end}"))?;
+    let name = decode_utf16le_trimmed(name);
 
     // 16 opaque bytes, five RGBA colour vectors (80 bytes), four scalars (16 bytes), one u32.
     let fixed_end = p
@@ -158,22 +137,26 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
             }
             p = skip_texture_slot(bytes, p, version, false)?;
         }
-        while !is_common_start(bytes, p) && !is_common_short(bytes, p) {
+        while !has_common_sig(bytes, p, COMMON_OFFSET)
+            && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
+        {
             if p.checked_add(16).is_none_or(|limit| limit > bytes.len()) {
                 return Err(format!("missing style common header at {p}"));
             }
             p = skip_counted_block(bytes, p)?;
         }
-    } else if !is_common_start(bytes, p) && !is_common_short(bytes, p) {
+    } else if !has_common_sig(bytes, p, COMMON_OFFSET)
+        && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
+    {
         p = skip_texture_slot(bytes, p, version, true)?;
     }
 
-    if !is_common_start(bytes, p) && is_common_short(bytes, p) {
+    if !has_common_sig(bytes, p, COMMON_OFFSET) && has_common_sig(bytes, p, COMMON_SHORT_OFFSET) {
         p = p
             .checked_sub(4)
             .ok_or_else(|| format!("short style common header at {p}"))?;
     }
-    if !is_common_start(bytes, p) {
+    if !has_common_sig(bytes, p, COMMON_OFFSET) {
         return Err(format!("missing style common header at {p}"));
     }
 
@@ -214,20 +197,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
                                 .ok_or_else(|| {
                                     format!("truncated view environment header at {p}")
                                 })?;
-                            let path_len_at = p
-                                .checked_add(72)
-                                .ok_or_else(|| format!("environment slot overflow at {p}"))?;
-                            let path_units = usize::try_from(read_u32(bytes, path_len_at)?)
-                                .map_err(|_| format!("environment path length overflow at {p}"))?;
-                            let path_bytes = path_units
-                                .checked_mul(2)
-                                .ok_or_else(|| format!("environment path byte overflow at {p}"))?;
-                            p = p
-                                .checked_add(76)
-                                .and_then(|v| v.checked_add(path_bytes))
-                                .and_then(|v| v.checked_add(56))
-                                .filter(|&limit| limit <= bytes.len())
-                                .ok_or_else(|| format!("truncated view environment slot at {p}"))?;
+                            p = skip_path(bytes, p, 56)?;
                         }
                         0 => {
                             p = p
@@ -261,17 +231,11 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
     ))
 }
 
-fn is_common_start(bytes: &[u8], at: usize) -> bool {
-    let (Some(start), Some(end)) = (at.checked_add(8), at.checked_add(20)) else {
+fn has_common_sig(bytes: &[u8], at: usize, offset: usize) -> bool {
+    let Some(start) = at.checked_add(offset) else {
         return false;
     };
-    bytes
-        .get(start..end)
-        .is_some_and(|slice| slice == COMMON_SIG)
-}
-
-fn is_common_short(bytes: &[u8], at: usize) -> bool {
-    let (Some(start), Some(end)) = (at.checked_add(4), at.checked_add(16)) else {
+    let Some(end) = start.checked_add(COMMON_SIG.len()) else {
         return false;
     };
     bytes
@@ -293,32 +257,25 @@ fn skip_texture_slot(
             .filter(|&limit| limit <= bytes.len())
             .ok_or_else(|| format!("truncated empty texture slot at {at}")),
         0 if version == 0 || allow_zero => Ok(p),
-        1 | 2 => {
-            let path_len_at = p
-                .checked_add(72)
-                .ok_or_else(|| format!("texture slot overflow at {at}"))?;
-            let path_units = usize::try_from(read_u32(bytes, path_len_at)?)
-                .map_err(|_| format!("texture path length overflow at {at}"))?;
-            let path_bytes = path_units
-                .checked_mul(2)
-                .ok_or_else(|| format!("texture path byte overflow at {at}"))?;
-            p.checked_add(76)
-                .and_then(|v| v.checked_add(path_bytes))
-                .and_then(|v| v.checked_add(4))
-                .filter(|&limit| limit <= bytes.len())
-                .ok_or_else(|| format!("truncated texture slot at {at}"))
-        }
+        1 | 2 => skip_path(bytes, p, 4),
         other => Err(format!("unknown texture slot tag {other} at {at}")),
     }
 }
 
+/// The offset after the image path of the slot at `at` and the `tail` bytes
+/// that follow the path.
+fn skip_path(bytes: &[u8], at: usize, tail: usize) -> Result<usize, String> {
+    at.checked_add(72)
+        .and_then(|count_at| crate::counted_span(bytes, count_at, 2))
+        .and_then(|(_, end)| end.checked_add(tail))
+        .filter(|&end| end <= bytes.len())
+        .ok_or_else(|| format!("truncated image slot at {at}"))
+}
+
 fn skip_counted_block(bytes: &[u8], at: usize) -> Result<usize, String> {
-    let len = usize::try_from(read_u32(bytes, at)?)
-        .map_err(|_| format!("counted block length overflow at {at}"))?;
-    at.checked_add(4)
-        .and_then(|v| v.checked_add(len))
-        .filter(|&limit| limit <= bytes.len())
-        .ok_or_else(|| format!("truncated counted block of {len} bytes at {at}"))
+    crate::counted_span(bytes, at, 1)
+        .map(|(_, end)| end)
+        .ok_or_else(|| format!("truncated counted block at {at}"))
 }
 
 fn decode_utf16le_trimmed(bytes: &[u8]) -> String {

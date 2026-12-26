@@ -267,7 +267,7 @@ pub(crate) struct BrepFacts {
     pub(crate) uncompressed_len: u64,
     pub(crate) kernel: Option<KernelFraming>,
     pub(crate) empty_history: bool,
-    pub(crate) sha256: Sha256Digest,
+    pub(crate) sha256: Option<Sha256Digest>,
     pub(crate) history_boundary: Option<usize>,
     pub(crate) cached_history_header: Option<CachedHistoryHeader>,
     pub(crate) lazy: bool,
@@ -885,6 +885,7 @@ pub(crate) fn scan_member_in_pool<'a>(
             buffers: None,
             expand_arena: None,
             pooled: Some(pool),
+            reuse_pooled_raw: false,
         },
     )
 }
@@ -919,6 +920,7 @@ pub(crate) fn scan_member_history_breps<'a>(
             buffers: None,
             expand_arena: Some(expand_arena),
             pooled: None,
+            reuse_pooled_raw: false,
         },
     )
 }
@@ -930,6 +932,7 @@ pub(crate) fn scan_member_history_breps_in_pool<'a>(
     path: &str,
     workers: usize,
     pool: Arc<crate::archive_pool::HistoryArchivePool>,
+    reuse_pooled_raw: bool,
 ) -> Result<ContainerScan<'a>, CodecError> {
     let stream = StreamName::try_from(path.to_owned())
         .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
@@ -943,6 +946,7 @@ pub(crate) fn scan_member_history_breps_in_pool<'a>(
             buffers: None,
             expand_arena: Some(expand_arena),
             pooled: Some(pool),
+            reuse_pooled_raw,
         },
     )
 }
@@ -1010,14 +1014,11 @@ pub(crate) enum BrepSource<'h> {
     Deferred(Box<DeferredBrep<'h>>),
 }
 
-type RetainedHistorySlot = Arc<std::sync::Mutex<Option<Arc<[u8]>>>>;
-
 pub(crate) struct DeferredBrep<'h> {
     archive: Arc<ArchiveSnapshot<'h>>,
     name: String,
     checkpoint: DecodeCheckpoint,
     len: usize,
-    retained: Option<RetainedHistorySlot>,
     pool: Option<(
         Arc<crate::archive_pool::HistoryArchivePool>,
         crate::archive_pool::RawBufferKey,
@@ -1031,7 +1032,6 @@ impl Clone for DeferredBrep<'_> {
             name: self.name.clone(),
             checkpoint: self.checkpoint.clone(),
             len: self.len,
-            retained: self.retained.clone(),
             pool: self
                 .pool
                 .as_ref()
@@ -1047,22 +1047,11 @@ impl<'h> BrepSource<'h> {
         checkpoint: DecodeCheckpoint,
         len: usize,
     ) -> Self {
-        Self::deferred_retained(archive, name, checkpoint, len, None)
-    }
-
-    pub(crate) fn deferred_retained(
-        archive: Arc<ArchiveSnapshot<'h>>,
-        name: String,
-        checkpoint: DecodeCheckpoint,
-        len: usize,
-        retained: Option<Arc<[u8]>>,
-    ) -> Self {
         Self::Deferred(Box::new(DeferredBrep {
             archive,
             name,
             checkpoint,
             len,
-            retained: retained.map(|bytes| Arc::new(std::sync::Mutex::new(Some(bytes)))),
             pool: None,
         }))
     }
@@ -1080,7 +1069,6 @@ impl<'h> BrepSource<'h> {
             name,
             checkpoint,
             len,
-            retained: None,
             pool: Some((pool, raw_key)),
         }))
     }
@@ -1114,12 +1102,6 @@ impl BrepSource<'_> {
                         },
                     )?;
                     return f(&lease);
-                }
-                if let Some(slot) = &deferred.retained {
-                    let taken = slot.lock().ok().and_then(|mut guard| guard.take());
-                    if let Some(bytes) = taken {
-                        return f(&bytes);
-                    }
                 }
                 let arena = DecodeArena::new();
                 let local = deferred.checkpoint.resume(&arena);
@@ -1198,7 +1180,7 @@ pub(crate) fn has_non_empty_history(buf: &[u8]) -> bool {
 
 struct InspectedBrep {
     kernel: Option<KernelFraming>,
-    sha: Sha256Digest,
+    sha: Option<Sha256Digest>,
     empty_history: bool,
     history_boundary: Option<usize>,
     cached_history_header: Option<CachedHistoryHeader>,
@@ -1222,16 +1204,75 @@ impl InspectedBrep {
 }
 
 fn inspect_brep(buf: &[u8]) -> InspectedBrep {
-    inspect_brep_with_header(buf, false)
+    inspect_brep_with_header(buf, false, false)
 }
 
 fn inspect_brep_metadata(buf: &[u8]) -> InspectedBrep {
     InspectedBrep {
         kernel: KernelFraming::of_header(buf),
-        sha: Sha256Digest::from_bytes([0; 32]),
+        sha: None,
         empty_history: false,
         history_boundary: None,
         cached_history_header: None,
+    }
+}
+
+const METADATA_BREP_PREFIX_BYTES: usize = 8192;
+
+fn try_open_metadata_brep_prefix(
+    ctx: &DecodeContext<'_>,
+    archive: &ArchiveSnapshot<'_>,
+    source_image: View<'_>,
+    file: &cadmpeg_container::EntryRecord,
+) -> Result<Option<InspectedBrep>, CodecError> {
+    if file.compression != cadmpeg_container::ZipCompression::Deflate
+        || file.encrypted
+        || file.uncompressed_size <= u64_from_index(METADATA_BREP_PREFIX_BYTES)
+    {
+        return Ok(None);
+    }
+    archive.validate_member(&file.name)?;
+    let stored = file.stored(source_image)?;
+    let probe_arena = DecodeArena::new();
+    match ctx.try_transaction(
+        &probe_arena,
+        |tx| -> Result<InspectedBrep, Option<CodecError>> {
+            let mut writer = tx
+                .begin_expand(cadmpeg_core::decode::ExpandSpec::Exact(u64_from_index(
+                    METADATA_BREP_PREFIX_BYTES,
+                )))
+                .map_err(|err| match err {
+                    limit @ CodecError::ResourceLimit(_) => Some(limit),
+                    _ => None,
+                })?;
+            let Some(prefix) = tx
+                .inflate_probe(stored, METADATA_BREP_PREFIX_BYTES, false)
+                .map_err(|err| match err {
+                    limit @ CodecError::ResourceLimit(_) => Some(limit),
+                    _ => None,
+                })?
+            else {
+                return Err(None);
+            };
+            if prefix.len() < METADATA_BREP_PREFIX_BYTES {
+                return Err(None);
+            }
+            writer.write(&prefix).map_err(|err| match err {
+                limit @ CodecError::ResourceLimit(_) => Some(limit),
+                _ => None,
+            })?;
+            let prefix = writer.finalize_owned().map_err(|err| match err {
+                limit @ CodecError::ResourceLimit(_) => Some(limit),
+                _ => None,
+            })?;
+            Ok(inspect_brep_metadata(&prefix))
+        },
+    ) {
+        Ok(facts) => Ok(Some(facts)),
+        Err(cadmpeg_core::decode::Rollback::Failed(Some(limit))) => Err(limit),
+        Err(
+            cadmpeg_core::decode::Rollback::Failed(None) | cadmpeg_core::decode::Rollback::Unfit,
+        ) => Ok(None),
     }
 }
 
@@ -1242,16 +1283,20 @@ fn inspect_brep_history(buf: &[u8]) -> InspectedBrep {
         history_boundary.and_then(|limit| buf.get(limit..)) == Some(EMPTY_HISTORY_TAIL.as_slice());
     InspectedBrep {
         kernel,
-        sha: Sha256Digest::from_bytes([0; 32]),
+        sha: None,
         empty_history,
         history_boundary,
         cached_history_header: None,
     }
 }
 
-fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> InspectedBrep {
+fn inspect_brep_with_header(
+    buf: &[u8],
+    cache_history_header: bool,
+    compute_sha256: bool,
+) -> InspectedBrep {
     let kernel = KernelFraming::of_stream(buf);
-    let sha = cadmpeg_ir::hash::digest::Sha256Digest::digest(buf);
+    let sha = compute_sha256.then(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(buf));
     let history_boundary = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
 
     let empty_history =
@@ -1297,8 +1342,6 @@ fn open_history_brep<'a>(
     Ok((facts, view))
 }
 
-const RETAINED_HISTORY_INFLATE_BUDGET_BYTES: u64 = 48 << 20;
-
 enum Payload<'a> {
     Discard,
     LazyBrep,
@@ -1307,12 +1350,14 @@ enum Payload<'a> {
     DeferredHistory { solved: Box<[u8]>, len: usize },
     RetainedHistory { full: Arc<[u8]>, solved_len: usize },
     PooledMemberHistory(Arc<[u8]>),
+    PooledMemberHistoryResident,
 }
 
 struct ScanPools<'a, 'b, 'h> {
     buffers: Option<&'b mut ProjectionBuffers<'a, 'h>>,
     expand_arena: Option<&'a DecodeArena>,
     pooled: Option<Arc<crate::archive_pool::HistoryArchivePool>>,
+    reuse_pooled_raw: bool,
 }
 
 fn scan_in<'a, 'h: 'a>(
@@ -1333,6 +1378,7 @@ fn scan_in<'a, 'h: 'a>(
             buffers,
             expand_arena: None,
             pooled: None,
+            reuse_pooled_raw: false,
         },
     )
 }
@@ -1351,7 +1397,9 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
         mut buffers,
         expand_arena,
         pooled,
+        reuse_pooled_raw,
     } = pools;
+    let compute_brep_sha256 = buffers.is_none();
     #[cfg(test)]
     crate::test_support::scan_counts::record(root);
     let source_image = View::over_retained(root.window());
@@ -1402,7 +1450,6 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     };
     let files = archive.entries();
     let defer_history = buffers.is_some() && !defer_members;
-    let mut retained_history_bytes: u64 = 0;
     let parallel_history = is_history_breps && expand_arena.is_some() && !defer_members;
     let workers = if (buffers.is_some() || parallel_history) && !defer_members {
         workers
@@ -1445,13 +1492,35 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         file.stored(source_image).ok()?;
                         return Some((local.take_trace(), Payload::LazyBrep, None));
                     }
+                    if is_history_breps
+                        && defer_member_history
+                        && reuse_pooled_raw
+                        && is_brep_role
+                        && file.compression != cadmpeg_container::ZipCompression::Stored
+                    {
+                        let raw_key =
+                            crate::archive_pool::RawBufferKey::new(pool_scope, &file.name);
+                        if let Some(cached) = history_pool.get_raw_bytes(&raw_key) {
+                            let facts = inspect_brep_history(&cached);
+                            let payload = if facts.has_history() {
+                                Payload::PooledMemberHistoryResident
+                            } else {
+                                Payload::Discard
+                            };
+                            return Some((local.take_trace(), payload, Some(facts)));
+                        }
+                    }
                     let view = archive.open(local, &file.name).ok()?;
                     let framing = is_brep_role.then(|| {
                         if is_history_breps {
                             inspect_brep_history(view.window())
                         } else {
                             let cache_history_header = scope == ScanScope::Full && wants_history;
-                            inspect_brep_with_header(view.window(), cache_history_header)
+                            inspect_brep_with_header(
+                                view.window(),
+                                cache_history_header,
+                                compute_brep_sha256,
+                            )
                         }
                     });
                     let payload = if is_history_breps {
@@ -1581,6 +1650,10 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
+                    Payload::PooledMemberHistoryResident => {
+                        deferred_breps.insert(name.clone(), checkpoint.clone());
+                        None
+                    }
                     Payload::LazyBrep
                     | Payload::DeferredHistory { .. }
                     | Payload::RetainedHistory { .. } => None,
@@ -1615,10 +1688,12 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     }
                     Payload::Expanded(bytes) if is_brep && geometry => {
                         solved = Some(SolvedBytes::Owned(bytes));
+                        deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
                     Payload::Expanded(bytes) if is_brep && defer_history => {
                         solved = Some(SolvedBytes::Owned(bytes));
+                        deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
                     Payload::DeferredHistory {
@@ -1640,44 +1715,33 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     }
                     Payload::RetainedHistory { full, solved_len } => {
                         let len = full.len();
-                        let len_u64 = u64_from_index(len);
-                        let keep = retained_history_bytes
-                            .checked_add(len_u64)
-                            .is_some_and(|sum| sum <= RETAINED_HISTORY_INFLATE_BUDGET_BYTES);
-                        if keep {
-                            retained_history_bytes += len_u64;
-                            solved = Some(SolvedBytes::Slice {
-                                bytes: Arc::clone(&full),
+                        let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, &name);
+                        let cached =
+                            history_pool.cache_raw_bytes(raw_key.clone(), Arc::clone(&full));
+                        solved = if cached {
+                            Some(SolvedBytes::Slice {
+                                bytes: full,
                                 len: solved_len,
-                            });
-                            buffers.breps.insert(
-                                name.clone(),
-                                BrepSource::deferred_retained(
-                                    Arc::clone(&archive),
-                                    name.clone(),
-                                    checkpoint.clone(),
-                                    len,
-                                    Some(full),
-                                ),
-                            );
+                            })
                         } else {
-                            solved = Some(SolvedBytes::Owned(full[..solved_len].into()));
-                            drop(full);
-                            buffers.breps.insert(
+                            Some(SolvedBytes::Owned(full[..solved_len].into()))
+                        };
+                        buffers.breps.insert(
+                            name.clone(),
+                            BrepSource::deferred_pooled(
+                                Arc::clone(&archive),
                                 name.clone(),
-                                BrepSource::deferred(
-                                    Arc::clone(&archive),
-                                    name.clone(),
-                                    checkpoint.clone(),
-                                    len,
-                                ),
-                            );
-                        }
+                                checkpoint.clone(),
+                                len,
+                                Arc::clone(&history_pool),
+                                raw_key,
+                            ),
+                        );
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
                     Payload::Expanded(bytes) => Some(buffers.design.alloc(bytes)),
-                    Payload::PooledMemberHistory(_) => None,
+                    Payload::PooledMemberHistory(_) | Payload::PooledMemberHistoryResident => None,
                 };
                 Ok(retained(bytes)?)
             } else {
@@ -1697,6 +1761,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                             let view = archive.open(local, &name)?;
                             let facts = inspect_brep(view.window());
                             solved = Some(SolvedBytes::Owned(facts.solved(view.window()).into()));
+                            deferred_breps.insert(name.clone(), checkpoint.clone());
                             framing = Some(facts);
                             Ok(None)
                         })
@@ -1708,8 +1773,17 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                             Ok(None)
                         } else {
                             ctx.with_arena(&temporary, |local| {
-                                let view = archive.open(local, &file.name)?;
-                                framing = Some(inspect_brep_metadata(view.window()));
+                                if let Some(prefix_facts) = try_open_metadata_brep_prefix(
+                                    local,
+                                    &archive,
+                                    source_image,
+                                    file,
+                                )? {
+                                    framing = Some(prefix_facts);
+                                } else {
+                                    let view = archive.open(local, &file.name)?;
+                                    framing = Some(inspect_brep_metadata(view.window()));
+                                }
                                 dropped_brep = true;
                                 Ok(None)
                             })
@@ -1718,12 +1792,23 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         if defer_member_history
                             && compression != cadmpeg_container::ZipCompression::Stored
                         {
+                            let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, &name);
+                            if reuse_pooled_raw {
+                                if let Some(cached) = history_pool.get_raw_bytes(&raw_key) {
+                                    let facts = inspect_brep_history(&cached);
+                                    if facts.has_history() {
+                                        deferred_breps.insert(name.clone(), checkpoint.clone());
+                                    } else {
+                                        dropped_brep = true;
+                                    }
+                                    framing = Some(facts);
+                                    return Ok(None);
+                                }
+                            }
                             ctx.with_arena(&temporary, |local| {
                                 let view = archive.open(local, &name)?;
                                 let facts = inspect_brep_history(view.window());
                                 if facts.has_history() {
-                                    let raw_key =
-                                        crate::archive_pool::RawBufferKey::new(pool_scope, &name);
                                     history_pool.cache_raw_bytes(raw_key, Arc::from(view.window()));
                                     deferred_breps.insert(name.clone(), checkpoint.clone());
                                 } else {
@@ -1754,8 +1839,11 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         ctx.with_arena(&temporary, |local| {
                             let view = archive.open(local, &file.name)?;
                             let cache_history_header = !geometry;
-                            let facts =
-                                inspect_brep_with_header(view.window(), cache_history_header);
+                            let facts = inspect_brep_with_header(
+                                view.window(),
+                                cache_history_header,
+                                compute_brep_sha256,
+                            );
                             let full: Arc<[u8]> = Arc::from(view.window());
                             let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, &name);
                             history_pool.cache_raw_bytes(raw_key, Arc::clone(&full));
@@ -1782,32 +1870,39 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                                 })?;
                                 let cache_history_header =
                                     scope == ScanScope::Full && wants_history;
-                                let facts =
-                                    inspect_brep_with_header(view.window(), cache_history_header);
+                                let facts = inspect_brep_with_header(
+                                    view.window(),
+                                    cache_history_header,
+                                    compute_brep_sha256,
+                                );
                                 if facts.has_history() {
                                     let bytes = view.window();
                                     let len = bytes.len();
                                     let solved_len = facts.solved(bytes).len();
-                                    let len_u64 = u64_from_index(len);
-                                    let keep = wants_history
-                                        && retained_history_bytes.checked_add(len_u64).is_some_and(
-                                            |sum| sum <= RETAINED_HISTORY_INFLATE_BUDGET_BYTES,
-                                        );
-                                    if keep {
+                                    if wants_history {
                                         let full: Arc<[u8]> = Arc::from(bytes);
-                                        retained_history_bytes += len_u64;
-                                        solved = Some(SolvedBytes::Slice {
-                                            bytes: Arc::clone(&full),
-                                            len: solved_len,
-                                        });
+                                        let raw_key = crate::archive_pool::RawBufferKey::new(
+                                            pool_scope, &name,
+                                        );
+                                        let cached = history_pool
+                                            .cache_raw_bytes(raw_key.clone(), Arc::clone(&full));
+                                        solved = if cached {
+                                            Some(SolvedBytes::Slice {
+                                                bytes: full,
+                                                len: solved_len,
+                                            })
+                                        } else {
+                                            Some(SolvedBytes::Owned(bytes[..solved_len].into()))
+                                        };
                                         buffers.breps.insert(
                                             name.clone(),
-                                            BrepSource::deferred_retained(
+                                            BrepSource::deferred_pooled(
                                                 Arc::clone(&archive),
                                                 name.clone(),
                                                 checkpoint.clone(),
                                                 len,
-                                                Some(full),
+                                                Arc::clone(&history_pool),
+                                                raw_key,
                                             ),
                                         );
                                     } else {
@@ -1828,6 +1923,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                                     Ok(None)
                                 } else if defer_history {
                                     solved = Some(SolvedBytes::Owned(view.window().into()));
+                                    deferred_breps.insert(name.clone(), checkpoint.clone());
                                     framing = Some(facts);
                                     Ok(None)
                                 } else {
@@ -1938,7 +2034,11 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     history_boundary,
                     cached_history_header,
                 } = framing.unwrap_or_else(|| {
-                    inspect_brep_with_header(buf, scope == ScanScope::Full && !geometry)
+                    inspect_brep_with_header(
+                        buf,
+                        scope == ScanScope::Full && !geometry,
+                        compute_brep_sha256,
+                    )
                 });
                 let solved_record_limit =
                     kernel.as_ref().and_then(KernelFraming::solved_record_limit);
@@ -1987,7 +2087,9 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                             .insert("history_partition_offset".to_owned(), "none".to_string());
                     }
                 }
-                attributes.insert("sha256".to_owned(), sha.as_str().to_owned());
+                if let Some(ref sha) = sha {
+                    attributes.insert("sha256".to_owned(), sha.as_str().to_owned());
+                }
 
                 breps.push(BrepFacts {
                     name: name.clone(),
@@ -2023,7 +2125,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     name: name.clone(),
                     uncompressed_len: uncompressed_size,
                     kernel: None,
-                    sha256: Sha256Digest::from_bytes([0; 32]),
+                    sha256: Some(Sha256Digest::from_bytes([0; 32])),
                     empty_history: false,
                     history_boundary: None,
                     cached_history_header: None,
@@ -2522,5 +2624,153 @@ mod tests {
         let refused_1t = run(1, 1).unwrap_err();
         let refused_4t = run(4, 1).unwrap_err();
         assert_eq!(refused_1t, refused_4t);
+    }
+
+    #[test]
+    fn projection_scan_skips_eager_brep_sha256_and_pools_standalone_history() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use std::io::Write;
+        let stream = crate::test_support::history_stream::DesignScale {
+            states: 8,
+            bodies: 8,
+            faces_per_body: 2,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        assert!(stream.len() > super::METADATA_BREP_PREFIX_BYTES);
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        let deflated = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        zip.start_file(
+            "FusionAssetName[Active]/Breps.BlobParts/BREP.h.smbh",
+            deflated,
+        )
+        .unwrap();
+        zip.write_all(&stream).unwrap();
+        let archive = zip.finish().unwrap().into_inner();
+
+        let arena = DecodeArena::new();
+        let design = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&archive, &arena, &DecodePolicy::default()).unwrap();
+
+        // Full container scan (inspect path) computes eager SHA-256.
+        let inspect_scan = super::scan(&ctx, root).unwrap();
+        let inspect_brep = super::history_breps(&inspect_scan).next().unwrap();
+        let expected_sha = cadmpeg_ir::hash::digest::Sha256Digest::digest(&stream);
+        assert_eq!(inspect_brep.sha256, Some(expected_sha));
+
+        // Projection scan skips eager SHA-256 and caches raw bytes in history_pool
+        // so multiple reads hit Tier 1 without re-inflating.
+        let mut buffers = super::ProjectionBuffers {
+            design: &design,
+            breps: std::collections::BTreeMap::default(),
+            solved: std::collections::BTreeMap::new(),
+        };
+        let proj_scan = super::scan_for_projection(&ctx, root, &mut buffers).unwrap();
+        let proj_brep = super::history_breps(&proj_scan).next().unwrap();
+        assert_eq!(proj_brep.sha256, None);
+        let raw_key = crate::archive_pool::RawBufferKey::new("", &proj_brep.name);
+        assert!(
+            proj_scan.history_pool().is_raw_resident(&raw_key),
+            "standalone history stream must be cached in Tier-1 pool during projection scan"
+        );
+        let source = buffers.breps.get(&proj_brep.name).unwrap();
+        for _ in 0..3 {
+            source
+                .with_bytes(|b| {
+                    assert_eq!(b, stream.as_slice());
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert!(
+            proj_scan.history_pool().stats().raw_hits >= 3,
+            "repeated standalone history reads must hit Tier-1 pool"
+        );
+
+        // Metadata scan uses bounded 8 KiB prefix inflate and matches full kernel header.
+        let meta_scan = super::scan_member_metadata(&ctx, root, "member.f3d").unwrap();
+        let meta_brep = super::history_breps(&meta_scan).next().unwrap();
+        assert_eq!(
+            meta_brep.kernel.as_ref().and_then(|k| k.asm_header()),
+            inspect_brep.kernel.as_ref().and_then(|k| k.asm_header())
+        );
+    }
+
+    #[test]
+    fn metadata_prefix_inflate_rolls_back_on_corrupt_deflate_under_tight_budget() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use std::io::Write;
+
+        // Build a synthetic `.smbh` larger than 8 KiB with Huffman-compressible
+        // data so corrupting compressed bytes near offset 256 causes `inflate_probe`
+        // to decode a partial prefix (< 8 KiB) before hitting a DEFLATE error and
+        // rolling back `try_transaction`.
+        let mut payload = Vec::new();
+        for i in 0..1_200_usize {
+            let line = format!("asm-record-{i:04}-payload-data\n");
+            payload.extend_from_slice(line.as_bytes());
+        }
+        assert!(payload.len() > super::METADATA_BREP_PREFIX_BYTES * 2);
+
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        let deflated = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
+        let brep_name = "FusionAssetName[Active]/Breps.BlobParts/BREP.corrupt.smbh";
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        zip.start_file(brep_name, deflated).unwrap();
+        zip.write_all(&payload).unwrap();
+        let mut archive = zip.finish().unwrap().into_inner();
+
+        // Locate the exact central-directory-validated stored span of the BREP
+        // entry and set RFC 1951 reserved block type (`BTYPE=11`, byte `0x06`)
+        // so `inflate_probe` fails and `try_transaction` must roll back cleanly
+        // before falling back to `archive.open`.
+        let data_start = {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&archive, &arena, &DecodePolicy::default()).unwrap();
+            let snap = cadmpeg_container::ArchiveSnapshot::new(&ctx, root).unwrap();
+            let entry = snap.entry(brep_name).unwrap();
+            let range = entry.stored_range().unwrap();
+            usize::try_from(range.start).unwrap()
+        };
+        archive[data_start] = 0x06;
+
+        // First measure how many bytes `scan_member_metadata` actually charges under
+        // an unlimited budget (this should reflect only the single fallback open,
+        // NOT 8192 + fallback!).
+        let unlimited_arena = DecodeArena::new();
+        let (unlimited_ctx, unlimited_root) =
+            DecodeContext::from_root_bytes(&archive, &unlimited_arena, &DecodePolicy::default())
+                .unwrap();
+        let unlimited_scan =
+            super::scan_member_metadata(&unlimited_ctx, unlimited_root, "corrupt.f3d").unwrap();
+        assert_eq!(unlimited_scan.given_up.len(), 1);
+        let entry = unlimited_scan
+            .entries
+            .iter()
+            .find(|e| e.name == brep_name)
+            .unwrap();
+        assert!(entry.attributes.contains_key("payload_error"));
+        let charged = unlimited_ctx.usage().decompressed;
+
+        // Re-run with `max_decompressed_bytes_total` tight enough to fit the single
+        // fallback `archive.open` charge (`payload.len()`) without room for an extra
+        // leaked 8192-byte prefix charge: must still succeed as a part-level give-up
+        // rather than fusing the session with `ResourceLimit(DecompressedBytes)`!
+        let mut tight = DecodePolicy::desktop();
+        let tight_total = charged.max(u64::try_from(payload.len()).unwrap());
+        tight.limits.max_decompressed_bytes_total = tight_total;
+        let tight_arena = DecodeArena::new();
+        let (tight_ctx, tight_root) =
+            DecodeContext::from_root_bytes(&archive, &tight_arena, &tight).unwrap();
+        let tight_scan =
+            super::scan_member_metadata(&tight_ctx, tight_root, "corrupt.f3d").unwrap();
+        assert_eq!(tight_scan.given_up.len(), 1);
+        assert!(tight_ctx.resource_refusal().is_none());
+        assert_eq!(tight_ctx.usage().decompressed, charged);
     }
 }

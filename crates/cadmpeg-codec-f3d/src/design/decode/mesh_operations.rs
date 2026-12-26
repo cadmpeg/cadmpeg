@@ -25,7 +25,7 @@ pub(crate) fn scope_bytes<'a>(
     scope: &DesignParameterScope,
 ) -> Option<(String, View<'a>)> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = cadmpeg_f3d_native::ids::decode_identity_key_component(stream)?;
+    let entry = cadmpeg_core::text::percent_decoded(stream)?;
     let bytes = scan.entry_view(&entry)?;
     Some((entry, bytes))
 }
@@ -933,10 +933,7 @@ impl<'a> MeshOperationRecords<'a> {
         let mut registrations = HashMap::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
             for &entity in row.entities.values() {
-                registrations
-                    .entry(entity)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(ordinal));
+                cadmpeg_core::decode::insert_unique(&mut registrations, entity, ordinal);
             }
         }
         Self {

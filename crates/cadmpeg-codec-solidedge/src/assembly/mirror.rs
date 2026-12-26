@@ -13,15 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::PlaneValue;
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::assembly::{
     mirrored_placement, MirrorComponents, MirrorOrientation, MirrorPivot, MirrorResult,
     MirrorReversal,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef,
@@ -103,10 +100,7 @@ fn read_ext_ref_reversal(
     ext_ref_id: u32,
     seed_transform: cadmpeg_ir::transform::Transform,
 ) -> Option<(MirrorReversal, bool)> {
-    let object = cluster.object(ext_ref_id)?;
-    if types.class_name(object.form, object.flags) != Some(EXT_REF_CLASS) {
-        return None;
-    }
+    let object = cluster.object_of_class(types, ext_ref_id, EXT_REF_CLASS)?;
     let bytes = object.bytes;
     if bytes.len() < EXT_REF_MIN_LEN {
         return None;
@@ -159,26 +153,15 @@ fn read_mirror(
     object: &Object<'_>,
 ) -> Option<DecodedMirror> {
     let bytes = object.bytes;
-    let count = usize::try_from(View::u32_le_at(bytes, header::NAME_UNITS)?).ok()?;
-    if count > MAX_COPY_NAME_UNITS {
+    let (name, end) = crate::counted_utf16(bytes, header::NAME_UNITS)?;
+    if end > header::LEN + 2 * MAX_COPY_NAME_UNITS {
         return None;
     }
-    let byte_len = count.checked_mul(2)?;
-    let end = header::LEN.checked_add(byte_len)?;
-    let raw = bytes.get(header::LEN..end)?;
-    let units = raw
-        .chunks_exact(2)
-        .map(|chunk| View::u16_le_at(chunk, 0))
-        .collect::<Option<Vec<_>>>()?;
-    let name = String::from_utf16(&units).ok()?;
     if View::u32_le_at(bytes, end)? != MIRROR_COPY_KIND {
         return None;
     }
     let plane_id = View::u32_le_at(bytes, end.checked_add(links::PLANE)?)?;
-    let plane_object = cluster.object(plane_id)?;
-    if types.class_name(plane_object.form, plane_object.flags) != Some(REF_PLANE_CLASS) {
-        return None;
-    }
+    let plane_object = cluster.object_of_class(types, plane_id, REF_PLANE_CLASS)?;
     let plane_construction = reference_planes::plane(&plane_object).ok()?;
     let plane_value: PlaneValue = plane_construction.resolved.clone()?;
     let zeros_start = end.checked_add(links::PLANE + 4)?;
@@ -186,32 +169,26 @@ fn read_mirror(
     if bytes.get(zeros_start..count_at)? != [0_u8; HEADER_ZERO_BYTES] {
         return None;
     }
-    let context_count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let mut cursor = count_at.checked_add(4)?;
-    if context_count > bytes.len().checked_sub(cursor)? / REF_BLOCK_LEN {
+    let (contexts, pairs_at) = crate::counted_span(bytes, count_at, REF_BLOCK_LEN)?;
+    for context in contexts.chunks_exact(REF_BLOCK_LEN) {
+        read_ref_block(context, 0)?;
+    }
+    let (pairs, _) = crate::counted_span(bytes, pairs_at, PAIR_ENTRY_LEN)?;
+    if pairs.is_empty() {
         return None;
     }
-    for _ in 0..context_count {
-        let (_, next) = read_ref_block(bytes, cursor)?;
-        cursor = next;
-    }
-    let pair_count = usize::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
-    cursor = cursor.checked_add(4)?;
-    if pair_count == 0 || pair_count > bytes.len().checked_sub(cursor)? / PAIR_ENTRY_LEN {
-        return None;
-    }
+    let pair_count = pairs.len() / PAIR_ENTRY_LEN;
     let mut seed_ids = Vec::with_capacity(pair_count);
     let mut copy_ids = Vec::with_capacity(pair_count);
     let mut seed_picks = Vec::with_capacity(pair_count);
     let mut results = Vec::with_capacity(pair_count);
     let mut seen_seeds = BTreeSet::new();
     let mut seen_copies = BTreeSet::new();
-    for _ in 0..pair_count {
-        let (seed_id, after_seed) = read_ref_block(bytes, cursor)?;
-        let copy_id = View::u32_le_at(bytes, after_seed)?;
-        let ext_ref_id = View::u32_le_at(bytes, after_seed.checked_add(4)?)?;
-        let (copy_repeat, next) = read_ref_block(bytes, after_seed.checked_add(8)?)?;
-        cursor = next;
+    for pair in pairs.chunks_exact(PAIR_ENTRY_LEN) {
+        let (seed_id, after_seed) = read_ref_block(pair, 0)?;
+        let copy_id = View::u32_le_at(pair, after_seed)?;
+        let ext_ref_id = View::u32_le_at(pair, after_seed.checked_add(4)?)?;
+        let (copy_repeat, _) = read_ref_block(pair, after_seed.checked_add(8)?)?;
         if copy_repeat != copy_id
             || seed_id == copy_id
             || !seen_seeds.insert(seed_id)
@@ -381,24 +358,12 @@ pub(super) fn project(
         created_copies.extend(item.copies);
         features.push(item.feature);
     }
-    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+    super::push_timeline_container(
+        ir,
+        root,
         cadmpeg_ir::identity_key!("assembly-mirrors"),
-    ));
-    ir.design.containers.push(Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: Vec::new(),
-        rollback: None,
-        placement: None,
-    });
-    ir.scope_entry(root).roots.push(id);
-    ir.design.features.extend(features);
+        features,
+    );
     created_copies
 }
 

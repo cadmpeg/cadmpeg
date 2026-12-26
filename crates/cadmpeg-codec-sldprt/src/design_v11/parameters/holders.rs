@@ -38,7 +38,9 @@ impl<'a> Decoded<'a> {
                 .iter()
                 .map(|name| (name.id.as_str(), name.value.as_str()))
                 .collect::<HashMap<_, _>>();
-            let borne = borne_once(lane.scalars.iter().filter_map(|scalar| scalar.object_id));
+            let borne = cadmpeg_core::decode::unique_keys(
+                lane.scalars.iter().filter_map(|scalar| scalar.object_id),
+            );
             for scalar in lane
                 .scalars
                 .iter()
@@ -153,17 +155,6 @@ impl<'a> Decoded<'a> {
             }
         }
     }
-}
-
-fn borne_once(numbers: impl Iterator<Item = u32>) -> HashSet<u32> {
-    let (mut once, mut again) = (HashSet::new(), HashSet::new());
-    for number in numbers {
-        if !once.insert(number) {
-            again.insert(number);
-        }
-    }
-    once.retain(|number| !again.contains(number));
-    once
 }
 
 struct Holders<'a>(Vec<(u32, &'a Feature)>);
