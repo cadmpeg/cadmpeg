@@ -49,12 +49,11 @@ fn a_contour_whose_direction_is_rounded_reads_its_span() {
             *direction = unit(tilt, 0.0, if reversed { -1.0 } else { 1.0 });
             let mut ir = part(&recorded);
             let losses = project_sketched(&mut ir, recorded, vec![sketch]);
-            let kind = match &ir.design.features[0].definition.operation {
-                FeatureOperation::SheetMetal(sheet) => sheet.kind.clone(),
-                other => panic!("sheet metal: {other:?}"),
-            };
-            let extent = match kind {
-                SheetMetalKind::ContourFlange { extent, .. } => extent,
+            let extent = match &ir.design.features[0].definition.operation {
+                FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
+                    SheetMetalKind::ContourFlange { extent, .. } => extent.clone(),
+                    _ => None,
+                },
                 _ => None,
             };
             (extent, losses.len())
