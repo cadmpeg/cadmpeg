@@ -94,25 +94,52 @@ impl StateDecoder<'_> {
     fn keyed_earlier(
         &self,
         states: &[DeltaStateView<'_>],
+        versions: &SlotVersions,
         working: &BTreeMap<BodyId, i64>,
     ) -> BTreeSet<BodyId> {
-        let keyed = |revision| {
-            let key = self.archive.get(revision).and_then(|body| body.chunk(1));
-            matches!(key, Some(Token::Long(key)) if *key >= 0)
-        };
-        working
-            .iter()
-            .filter(|(_, slot)| {
-                states
+        match self.archive {
+            super::table::StateArchive::Lease { lease, .. } => {
+                let archive = lease.archive();
+                working
                     .iter()
-                    .flat_map(|state| &state.changes)
-                    .any(|change| {
-                        matches!(change, EntityChange::Update { old, new }
-                            if new == *slot && keyed(*old))
+                    .filter(|(_, &slot)| {
+                        versions
+                            .get(slot)
+                            .and_then(|rev| archive.record_key(rev))
+                            .and_then(|key| archive.slot_of(key))
+                            .map_or_else(
+                                || {
+                                    archive
+                                        .slots_keyed_earlier()
+                                        .iter()
+                                        .any(|s| s.get() == slot)
+                                },
+                                |slot_id| archive.is_keyed_earlier(slot_id),
+                            )
                     })
-            })
-            .map(|(body, _)| body.clone())
-            .collect()
+                    .map(|(body, _)| body.clone())
+                    .collect()
+            }
+            super::table::StateArchive::Legacy(archive) => {
+                let keyed = |revision| {
+                    let key = archive.get(revision).and_then(|body| body.chunk(1));
+                    matches!(key, Some(Token::Long(key)) if *key >= 0)
+                };
+                working
+                    .iter()
+                    .filter(|(_, slot)| {
+                        states
+                            .iter()
+                            .flat_map(|state| &state.changes)
+                            .any(|change| {
+                                matches!(change, EntityChange::Update { old, new }
+                                    if new == *slot && keyed(*old))
+                            })
+                    })
+                    .map(|(body, _)| body.clone())
+                    .collect()
+            }
+        }
     }
 
     pub(super) fn read_head<'h>(
@@ -137,7 +164,7 @@ impl StateDecoder<'_> {
             HeadState {
                 held,
                 id,
-                key_lost: self.keyed_earlier(states, &found.working),
+                key_lost: self.keyed_earlier(states, versions, &found.working),
                 found,
             }
         }))

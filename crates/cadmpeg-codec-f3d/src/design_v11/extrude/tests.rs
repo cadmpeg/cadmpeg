@@ -20,8 +20,8 @@ use cadmpeg_ir::Exactness;
 use super::*;
 use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
-    Document, Stated, STREAM,
+    datum, entity, face_operand, group, names, noted_with, picks, reference, scope, state,
+    work_plane, Document, Stated, STREAM,
 };
 use crate::test_support::design_type_row;
 use crate::test_support::extrusion::prologue;
@@ -1049,6 +1049,121 @@ fn a_profile_names_the_regions_that_its_operand_selects() {
     assert_eq!(*stated, json::from_value(region).unwrap());
 }
 
+/// A body face that a profile group lists beside a sketch-profile operand is
+/// a source of the profile, at its place in the member order.
+#[test]
+fn a_profile_group_of_a_face_and_a_sketch_operand_names_both() {
+    for shown in [false, true] {
+        for face_first in [false, true] {
+            let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+            let sketch = add_sketch(&mut document);
+            let members: &[u32] = if face_first { &[121, 101] } else { &[101, 121] };
+            document.records.design_construction_operand_groups =
+                vec![group(0, 100, members, DesignOperandRole::PROFILE)];
+            document.records.design_parameter_scopes[0].swept_selection =
+                shown.then(|| DesignSweptSelection {
+                    profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+                    axis: None,
+                    axis_sense: None,
+                    inferred: false,
+                });
+            let stated = document.stated();
+            let [first, second] = picks(&extrude(&stated).profile) else {
+                panic!("expected two picks")
+            };
+            let (face, region) = if face_first {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert_eq!(face.target, PickTarget::Native { within: None });
+            assert!(face.witness.is_some());
+            assert_eq!(region.target, PickTarget::Sketch(sketch));
+            assert!(stated.complete());
+        }
+    }
+}
+
+/// A member of a profile group whose record is not read stays a native pick.
+#[test]
+fn an_unread_member_beside_a_sketch_operand_is_a_native_pick() {
+    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    let sketch = add_sketch(&mut document);
+    document.records.design_construction_operand_groups = vec![
+        group(0, 100, &[110, 101], DesignOperandRole::PROFILE),
+        group(1, 110, &[111], DesignOperandRole::PROFILE),
+    ];
+    document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+        profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+        axis: None,
+        axis_sense: None,
+        inferred: false,
+    });
+    let stated = document.stated();
+    let [sketch_pick, unread] = picks(&extrude(&stated).profile) else {
+        panic!("expected two picks")
+    };
+    assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
+    assert_eq!(
+        *unread,
+        crate::design_v11::read::named(PickTarget::Native { within: None }, 111u32)
+    );
+    assert!(stated.native("profile"));
+}
+
+/// A member that selects a design object beside a sketch-profile operand is
+/// read as a source of the profile. An object that is not found is a native
+/// pick.
+#[test]
+fn a_selected_object_beside_a_sketch_operand_is_named_as_an_assumption() {
+    for found in [true, false] {
+        let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+        let sketch = add_sketch(&mut document);
+        document.records.design_construction_operand_groups =
+            vec![group(0, 100, &[101, 131], DesignOperandRole::PROFILE)];
+        let plane = work_plane(40);
+        let target = if found {
+            datum(&plane)
+        } else {
+            PickTarget::Native { within: None }
+        };
+        if found {
+            document.records.design_parameter_scopes.push(plane);
+        }
+        let stated = document.entities([entity(131, 39, None)]).stated();
+        let [sketch_pick, selected] = picks(&extrude(&stated).profile) else {
+            panic!("expected two picks")
+        };
+        assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
+        assert_eq!(*selected, crate::design_v11::read::named(target, 131u32));
+        assert_eq!(stated.native("profile"), !found);
+        let assumed = F3dLossCode::FeatureExtrudeProfileMemberAssumed;
+        assert_eq!(noted_with(&stated, assumed, "[131]"), found);
+    }
+}
+
+/// Several sketch-profile operands and a face in a parent and a child group
+/// are all sources of the profile.
+#[test]
+fn several_sketch_operands_and_a_face_in_two_profile_groups_are_all_named() {
+    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    let extrude_scope = document.records.design_parameter_scopes[0]
+        .extrude_mut()
+        .unwrap();
+    let first = extrude_scope.extrude_profile.take().unwrap();
+    let mut second = first.clone();
+    second.record_index = 102;
+    extrude_scope.extrude_native_profiles = Some(vec![first, second]);
+    document.records.design_construction_operand_groups = vec![
+        group(0, 100, &[101, 102, 110], DesignOperandRole::PROFILE),
+        group(1, 110, &[121], DesignOperandRole::PROFILE),
+    ];
+    let stated = document.stated();
+    let profile = &extrude(&stated).profile;
+    assert_eq!(names(profile), [101, 102, 121]);
+    assert!(picks(profile)[2].witness.is_some());
+}
+
 fn charged(stated: &Stated, code: F3dLossCode) -> bool {
     stated.losses.iter().any(|loss| loss.code == code.kind())
 }
@@ -1577,6 +1692,7 @@ fn an_unread_extent_names_each_number_that_it_holds() {
 mod absent_limits;
 mod cut_taper;
 mod direction_to_target;
+mod mixed_profile_walls;
 mod opaque_walls;
 mod opposed_normal;
 mod other_component;

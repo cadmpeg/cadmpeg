@@ -72,6 +72,12 @@ pub(crate) const fn surface_family_keys(
             untransferred: UNTRANSFERRED_VISIBLE_FILLET_SURFACE_ROW_COUNT,
             retained_unknown: RETAINED_UNKNOWN_VISIBLE_FILLET_SURFACE_ROW_COUNT,
         },
+        crate::surface::SurfaceKind::Revolution => SurfaceFamilyCoverageKeys {
+            visible: VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
+            transferred: TRANSFERRED_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
+            untransferred: UNTRANSFERRED_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
+            retained_unknown: RETAINED_UNKNOWN_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
+        },
         crate::surface::SurfaceKind::Extrusion(_) => SurfaceFamilyCoverageKeys {
             visible: VISIBLE_EXTRUSION_SURFACE_ROW_COUNT,
             transferred: TRANSFERRED_VISIBLE_EXTRUSION_SURFACE_ROW_COUNT,
@@ -1034,6 +1040,8 @@ const RETAINED_UNKNOWN_VISIBLE_FILLET_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("retained_unknown_visible_fillet_surface_row_count");
 const RETAINED_UNKNOWN_VISIBLE_PLANE_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("retained_unknown_visible_plane_surface_row_count");
+const RETAINED_UNKNOWN_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT: CoverageKey =
+    CoverageKey::new("retained_unknown_visible_revolution_surface_row_count");
 const RETAINED_UNKNOWN_VISIBLE_SPLINE_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("retained_unknown_visible_spline_surface_row_count");
 const RETAINED_UNKNOWN_VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT: CoverageKey =
@@ -1046,6 +1054,8 @@ const TRANSFERRED_VISIBLE_EXTRUSION_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("transferred_visible_extrusion_surface_row_count");
 const TRANSFERRED_VISIBLE_FILLET_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("transferred_visible_fillet_surface_row_count");
+const TRANSFERRED_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT: CoverageKey =
+    CoverageKey::new("transferred_visible_revolution_surface_row_count");
 const TRANSFERRED_VISIBLE_SPLINE_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("transferred_visible_spline_surface_row_count");
 const TRANSFERRED_VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT: CoverageKey =
@@ -1072,6 +1082,8 @@ const UNTRANSFERRED_VISIBLE_EXTRUSION_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("untransferred_visible_extrusion_surface_row_count");
 const UNTRANSFERRED_VISIBLE_FILLET_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("untransferred_visible_fillet_surface_row_count");
+const UNTRANSFERRED_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT: CoverageKey =
+    CoverageKey::new("untransferred_visible_revolution_surface_row_count");
 const UNTRANSFERRED_VISIBLE_SPLINE_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("untransferred_visible_spline_surface_row_count");
 const UNTRANSFERRED_VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT: CoverageKey =
@@ -1084,6 +1096,8 @@ const VISIBLE_EXTRUSION_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("visible_extrusion_surface_row_count");
 const VISIBLE_FILLET_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("visible_fillet_surface_row_count");
+const VISIBLE_REVOLUTION_SURFACE_ROW_COUNT: CoverageKey =
+    CoverageKey::new("visible_revolution_surface_row_count");
 const VISIBLE_SPLINE_SURFACE_ROW_COUNT: CoverageKey =
     CoverageKey::new("visible_spline_surface_row_count");
 const VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT: CoverageKey =
@@ -1105,12 +1119,14 @@ const ALL: &[CoverageKey] = &[
     RETAINED_UNKNOWN_VISIBLE_EXTRUSION_SURFACE_ROW_COUNT,
     RETAINED_UNKNOWN_VISIBLE_FILLET_SURFACE_ROW_COUNT,
     RETAINED_UNKNOWN_VISIBLE_PLANE_SURFACE_ROW_COUNT,
+    RETAINED_UNKNOWN_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
     RETAINED_UNKNOWN_VISIBLE_SPLINE_SURFACE_ROW_COUNT,
     RETAINED_UNKNOWN_VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT,
     TRANSFERRED_VISIBLE_CONE_SURFACE_ROW_COUNT,
     TRANSFERRED_VISIBLE_CYLINDER_SURFACE_ROW_COUNT,
     TRANSFERRED_VISIBLE_EXTRUSION_SURFACE_ROW_COUNT,
     TRANSFERRED_VISIBLE_FILLET_SURFACE_ROW_COUNT,
+    TRANSFERRED_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
     TRANSFERRED_VISIBLE_SPLINE_SURFACE_ROW_COUNT,
     TRANSFERRED_VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT,
     UNRESOLVED_FEATURE_ARC_SEGMENT_GEOMETRY_COUNT,
@@ -1124,12 +1140,14 @@ const ALL: &[CoverageKey] = &[
     UNTRANSFERRED_VISIBLE_CONE_SURFACE_ROW_COUNT,
     UNTRANSFERRED_VISIBLE_EXTRUSION_SURFACE_ROW_COUNT,
     UNTRANSFERRED_VISIBLE_FILLET_SURFACE_ROW_COUNT,
+    UNTRANSFERRED_VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
     UNTRANSFERRED_VISIBLE_SPLINE_SURFACE_ROW_COUNT,
     UNTRANSFERRED_VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT,
     VISIBLE_CONE_SURFACE_ROW_COUNT,
     VISIBLE_CYLINDER_SURFACE_ROW_COUNT,
     VISIBLE_EXTRUSION_SURFACE_ROW_COUNT,
     VISIBLE_FILLET_SURFACE_ROW_COUNT,
+    VISIBLE_REVOLUTION_SURFACE_ROW_COUNT,
     VISIBLE_SPLINE_SURFACE_ROW_COUNT,
     VISIBLE_TORUS_OR_SPHERE_SURFACE_ROW_COUNT,
     BREP_REJECTED_FACE_AMBIGUOUS_BOUNDARY_CURVE_COUNT,
