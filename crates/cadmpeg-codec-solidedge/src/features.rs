@@ -1405,7 +1405,7 @@ pub(crate) fn sole_changing_feature(ir: &CadIr) -> Option<usize> {
         } else {
             others.extend(members.iter().filter_map(|member| match member {
                 Member::Feature(feature) => Some(feature),
-                _ => None,
+                Member::Container(_) => None,
             }));
         }
     }

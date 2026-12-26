@@ -1179,7 +1179,9 @@ mod tests {
 
     fn triangles(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<usize> {
         let meshes = result.ir().model.tessellations.iter();
-        meshes.map(|mesh| mesh.triangle_count()).collect()
+        meshes
+            .map(cadmpeg_ir::tessellation::Tessellation::triangle_count)
+            .collect()
     }
 
     fn unread(result: &cadmpeg_ir::codec::DecodeResult) -> usize {

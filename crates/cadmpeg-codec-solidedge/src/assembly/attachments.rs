@@ -31,7 +31,7 @@ const NAMED_OCC_TAIL_LEN: usize = 32;
 const MIN_SITE_LEN: usize = 16 + MATRIX_LEN + BOUNDS_LEN + 16 + OCC_TAIL_V5_LEN;
 const EPS_HOMO: f64 = 1e-9;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Attachments {
     paths: BTreeMap<u32, NonBlankString>,
 }

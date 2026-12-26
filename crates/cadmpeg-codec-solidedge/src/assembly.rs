@@ -117,7 +117,9 @@ fn site_definition(site: u32) -> ProductDefinitionId {
 pub(crate) struct SiteDocuments {
     /// Whether the document of each definition reads.
     known: BTreeMap<ProductDefinitionId, bool>,
-    attachments: Option<Option<attachments::Attachments>>,
+    /// The `Attachments` table once it was asked for. It is empty when the
+    /// stream is absent or does not read.
+    attachments: Option<attachments::Attachments>,
 }
 
 impl SiteDocuments {
@@ -174,9 +176,10 @@ impl SiteDocuments {
     ) -> Result<Option<NonBlankString>, CodecError> {
         if self.attachments.is_none() {
             let stream = streams.read(ctx, attachments::STREAM)?;
-            self.attachments = Some(stream.and_then(|view| attachments::read(view.window())));
+            let table = stream.and_then(|view| attachments::read(view.window()));
+            self.attachments = Some(table.unwrap_or_default());
         }
-        let table = self.attachments.iter().flatten().next();
+        let table = self.attachments.as_ref();
         Ok(table.and_then(|table| table.path(site)).cloned())
     }
 }

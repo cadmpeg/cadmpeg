@@ -392,7 +392,7 @@ fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Op
             let [a, b, c] = vertices.get(first..first.checked_add(3)?)? else {
                 return None;
             };
-            let side = if first % 2 == 0 { 1.0 } else { -1.0 };
+            let side = if first.is_multiple_of(2) { 1.0 } else { -1.0 };
             b.position
                 .vector_from(a.position)
                 .cross(c.position.vector_from(a.position))
