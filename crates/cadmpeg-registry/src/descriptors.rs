@@ -402,7 +402,7 @@ writable!(
     STEP,
     STEP_OUTPUT,
     cadmpeg_ir::format_id!("step"),
-    &["step", "stp"],
+    &["step", "stp", "stpz", "stpa"],
     || Box::new(cadmpeg_codec_step::StepCodec::default()),
     &["step", "stp"],
     OutputPhysics::Text,

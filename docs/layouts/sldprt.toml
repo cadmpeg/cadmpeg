@@ -10167,6 +10167,96 @@ anchor = "u32 `1` of its own"
 value = 1
 
 [[record]]
+name = "body_move_transform"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/body_move.rs", "crates/cadmpeg-codec-sldprt/src/resolved_features/direct_edits.rs"]
+kind = "byte"
+section = "2"
+anchor = "The transform block follows the bodies"
+size = 204
+endianness = "little"
+note = "Offsets begin after the last body of the moMoveCopyBodyData_c. Lengths use metres."
+
+[[record.field]]
+name = "rotation"
+offset = 0
+type = "f64[9]"
+source = "spec"
+anchor = "nine little-endian f64 of a 3 by 3 rotation"
+
+[[record.field]]
+name = "words"
+offset = 72
+type = "u32[2]"
+source = "spec"
+anchor = "two little-endian u32, the first `1` for the identity"
+
+[[record.field]]
+name = "shift"
+offset = 80
+type = "f64[3]"
+source = "spec"
+anchor = "the whole translation at +80"
+
+[[record.field]]
+name = "unit"
+offset = 104
+type = "f64"
+source = "spec"
+anchor = "f64 `1.0` at +104"
+value = 1.0
+
+[[record.field]]
+name = "zeros"
+offset = 112
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes at +112"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "center"
+offset = 120
+type = "f64[3]"
+source = "spec"
+anchor = "the center of the bodies at +120"
+
+[[record.field]]
+name = "zero"
+offset = 144
+type = "bytes[4]"
+source = "spec"
+anchor = "four zero bytes at +144"
+value = [0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "angles"
+offset = 148
+type = "f64[3]"
+source = "spec"
+anchor = "three angles in radians at +148"
+
+[[record.field]]
+name = "delta"
+offset = 172
+type = "f64[3]"
+source = "spec"
+anchor = "the stated translation at +172"
+
+[[record.field]]
+name = "copy"
+offset = 196
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 at +196"
+
+[[record.field]]
+name = "copies"
+offset = 200
+type = "u32"
+source = "spec"
+anchor = "the little-endian u32 count of the copies at +200"
+
+[[record]]
 name = "revolution_turn_block"
 parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs", "crates/cadmpeg-codec-sldprt/src/resolved_features/turn_sense.rs"]
 kind = "byte"

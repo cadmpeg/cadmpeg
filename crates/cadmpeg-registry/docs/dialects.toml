@@ -310,9 +310,9 @@ witness = "code:crates/cadmpeg-codec-iges/src/dialect.rs"
 # dialect". Code disagrees in one direction: it is not a read *dispatch* axis,
 # but the encoder's targets name dialect ids, so the schema rows must exist.
 # The RFC's `part21-clear-text` / `zip-packaged` /
-# `part28-xml` triple is not a partition: ZIP packaging is a container fact
-# whose `ISO-10303.p21` root still carries a FILE_SCHEMA and classifies into a
-# schema row (archive.rs:11, codec.rs:224-226), so it is not an identity row.
+# `part28-xml` triple is not a partition: ZIP or GZIP packaging is a container
+# fact whose root exchange still carries a FILE_SCHEMA and classifies into a
+# schema row (`archive::open`), so it is not an identity row.
 [format.step]
 complete = false
 aliases = ["stp"]
@@ -420,7 +420,7 @@ witness = "code:crates/cadmpeg-codec-step/src/options.rs:100"
 # mis-decode it. Structurally identified, semantic decode refused. The refusal
 # returns before any exchange structure or report exists. The error carries
 # this row's `DialectMatch` with `Admission::Refused`;
-# `AlternateEncoding` (dialect.rs) is where the three
+# `AlternateEncoding` (dialect.rs) is where the four
 # rows and their refusal messages are named.
 id = "step:part28-xml"
 title = "ISO 10303-28 edition 2 XML encoding"
@@ -435,6 +435,15 @@ id = "step:ap242-bo-model-xml"
 title = "AP242 Business Object Model XML sidecar"
 discriminants = { xml_root_namespace = "http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model | .../-ed-2/..." }
 witness = "code:crates/cadmpeg-codec-step/src/codec.rs:605"
+
+[[dialect]]
+# `is_ap242_domain_model_xml` (codec.rs), namespaces at
+# `DOMAIN_MODEL_NAMESPACES`. Refused by `refuse_alternate_encoding`
+# (dialect.rs).
+id = "step:ap242-domain-model-xml"
+title = "AP242 Domain Model XML encoding"
+discriminants = { xml_root_namespace = "http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model | http://.../-4442/ed-3/... | https://.../-4442/ed-4/... | https://.../-4442/ed-5/..." }
+witness = "code:crates/cadmpeg-codec-step/src/codec.rs:705"
 
 [[dialect]]
 # HDF5 signature at offset 0 or at doubling offsets from 512
