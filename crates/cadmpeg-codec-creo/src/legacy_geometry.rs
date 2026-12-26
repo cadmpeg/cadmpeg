@@ -12,7 +12,9 @@ use crate::legacy::{self, NumericPayload, ObjectRecord, ObjectTree, Persistence,
 use crate::surface::{self, SurfaceKind, SurfaceRow};
 
 /// Acceptance gate on the handedness of a legacy `local_sys` matrix.
-const EPS_LOCAL_SYSTEM_HANDEDNESS: f64 = 1.0e-9;
+/// A unit-length error of `1e-9`, which [`surface::PositionalFrame`] admits,
+/// gives twice that in the squared length.
+const EPS_LOCAL_SYSTEM_RIGID: f64 = 2.0e-9;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LegacyHermiteSpline {
@@ -682,12 +684,13 @@ fn local_system_frame(
 ) -> Option<surface::PositionalFrame> {
     let local_system = real_record(reals, parent, "local_sys")?;
     let slots = local_system_slots(local_system)?;
-    let first = [slots[0], slots[3], slots[6]];
-    let second = [slots[1], slots[4], slots[7]];
-    let third = [slots[2], slots[5], slots[8]];
-    valid_right_handed_local_system(first, second, third).then_some(())?;
-    let origin = [slots[9], slots[10], slots[11]];
-    surface::PositionalFrame::new(origin, third, first)
+    let frame = crate::vecmath::local_system_transform(slots)?;
+    (frame.rigid_mirrored(EPS_LOCAL_SYSTEM_RIGID) == Some(false)).then_some(())?;
+    surface::PositionalFrame::new(
+        [slots[9], slots[10], slots[11]],
+        [slots[2], slots[5], slots[8]],
+        [slots[0], slots[3], slots[6]],
+    )
 }
 
 fn extrusion_surface_carrier(
@@ -798,37 +801,6 @@ fn surface_row(row_object: &ObjectRecord, integers: &IntegerFieldIndex<'_>) -> O
     })
 }
 
-/// Whether the three columns of a `local_sys` matrix are a right-handed orthonormal basis.
-///
-/// A carrier keeps column two as its axis and column zero as its ref direction. Column one is
-/// read only here, where it proves the stored matrix is the right-handed completion of that
-/// pair; a record whose middle column disagrees states no carrier. Each column pair is admitted
-/// by the IR orthonormal-frame measurement, the one the carrier's frame holds. `handedness` is
-/// `NaN` or `+-inf` only for inputs the three orthonormality conjuncts have already refused.
-fn valid_right_handed_local_system(first: [f64; 3], second: [f64; 3], third: [f64; 3]) -> bool {
-    let cross = [
-        first[1] * second[2] - first[2] * second[1],
-        first[2] * second[0] - first[0] * second[2],
-        first[0] * second[1] - first[1] * second[0],
-    ];
-    let handedness = cross
-        .into_iter()
-        .zip(third)
-        .map(|(left, right)| left * right)
-        .sum::<f64>();
-    let orthonormal = |axis: [f64; 3], reference: [f64; 3]| {
-        cadmpeg_ir::units::OrthonormalFrame3::new(
-            cadmpeg_ir::math::Vector3::from(axis),
-            cadmpeg_ir::math::Vector3::from(reference),
-        )
-        .is_some()
-    };
-    orthonormal(third, first)
-        && orthonormal(third, second)
-        && orthonormal(first, second)
-        && (handedness - 1.0).abs() <= EPS_LOCAL_SYSTEM_HANDEDNESS
-}
-
 fn surface_carrier(
     row_object: &ObjectRecord,
     row: &SurfaceRow,
@@ -854,14 +826,7 @@ fn surface_carrier(
     };
     (primitive.name == expected_name).then_some(())?;
 
-    let local_system = real_record(reals, primitive.offset, "local_sys")?;
-    let slots = local_system_slots(local_system)?;
-    let first = [slots[0], slots[3], slots[6]];
-    let second = [slots[1], slots[4], slots[7]];
-    let third = [slots[2], slots[5], slots[8]];
-    valid_right_handed_local_system(first, second, third).then_some(())?;
-    let origin = [slots[9], slots[10], slots[11]];
-    let frame = surface::PositionalFrame::new(origin, third, first)?;
+    let frame = local_system_frame(reals, primitive.offset)?;
     let geometry = match family {
         AnalyticFamily::Plane => LegacySurfaceGeometry::Plane { frame },
         AnalyticFamily::Cylinder => LegacySurfaceGeometry::Cylinder {

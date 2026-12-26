@@ -27,6 +27,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::transform::Transform2;
 
 use super::EPS_TOPOLOGY_READ_EXACT_GEOMETRY;
 
@@ -168,20 +169,15 @@ fn image(surface: &SolvedSurfaceGeometry, pcurve: &PcurveGeometry) -> Option<Ima
         }
         (SolvedSurfaceGeometry::Plane(plane), PcurveGeometry::Circle(circle)) => {
             let [x, y] = [circle.x_axis().get(), circle.y_axis().get()];
-            let turn = x.u * y.v - x.v * y.u;
-            let deviation = [
-                x.u.hypot(x.v) - 1.0,
-                y.u.hypot(y.v) - 1.0,
-                x.u.mul_add(y.u, x.v * y.v),
-            ];
-            deviation
-                .iter()
-                .all(|deviation| deviation.abs() <= EPS_TOPOLOGY_READ_EXACT_GEOMETRY)
-                .then(|| Image::Circle {
+            let chart = Transform2::affine([[x.u, y.u, 0.0], [x.v, y.v, 0.0]])?;
+            let turn = chart.orientation()?;
+            (chart.rigid_deviation() <= 2.0 * EPS_TOPOLOGY_READ_EXACT_GEOMETRY).then(|| {
+                Image::Circle {
                     center: plane.point(circle.center().get()),
                     axis: plane.frame().axis().as_raw().scale(turn.signum()),
                     radius: circle.radius().get(),
-                })
+                }
+            })
         }
         (surface, PcurveGeometry::Line(line)) => {
             let (fixed, at, along) = constant_parameter(line)?;

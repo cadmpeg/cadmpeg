@@ -4357,23 +4357,8 @@ fn implicit_face_plane(
     {
         return None;
     }
-    let mut u_axis = None;
-    let mut u_axis_norm = 0.0;
-    for axis in [
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-    ] {
-        let projected = axis - normal.as_raw().scale(axis.dot(*normal.as_raw()));
-        let norm = projected.norm();
-        if norm > u_axis_norm {
-            u_axis_norm = norm;
-            u_axis = UnitVector3::normalized(projected);
-        }
-    }
-    let u_axis = u_axis?;
     let origin = cadmpeg_ir::units::FinitePoint3::new(origin)?;
-    let frame = OrthonormalFrame3::from_units(normal, u_axis)?;
+    let frame = OrthonormalFrame3::from_units(normal, normal.derived_reference())?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
     )))

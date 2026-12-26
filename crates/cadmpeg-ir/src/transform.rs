@@ -213,6 +213,16 @@ impl Transform {
             .then_some(Self { rows })
     }
 
+    /// The linear map that sends the x, y and z axes to `columns`.
+    #[must_use]
+    pub fn from_columns([x, y, z]: [Vector3; 3]) -> Option<Self> {
+        Self::affine([
+            [x.x, y.x, z.x, 0.0],
+            [x.y, y.y, z.y, 0.0],
+            [x.z, y.z, z.z, 0.0],
+        ])
+    }
+
     /// Build an affine transform from finite coefficients. Every coefficient
     /// is finite, so the rows keep the admission of [`Self::affine`] without
     /// a check.

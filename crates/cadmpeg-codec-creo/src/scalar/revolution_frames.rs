@@ -173,7 +173,7 @@ pub(crate) fn cylinder_prefix(
         },
     )?;
     repeated.then_some(())?;
-    super::orthogonal_plane_columns(&values)?;
+    super::has_orthonormal_columns(&values).then_some(())?;
     Some(
         complete_rotation(
             body,

@@ -115,12 +115,8 @@ fn decode_local_system(
 }
 
 fn valid_local_system(m: &[f64; 12]) -> bool {
-    cadmpeg_ir::transform::Transform::affine([
-        [m[0], m[1], m[2], m[9]],
-        [m[3], m[4], m[5], m[10]],
-        [m[6], m[7], m[8], m[11]],
-    ])
-    .is_some_and(|transform| transform.rigid_mirrored(EPS_FRAME_UNIT) == Some(false))
+    crate::vecmath::local_system_transform(*m)
+        .is_some_and(|transform| transform.rigid_mirrored(EPS_FRAME_UNIT) == Some(false))
 }
 
 fn direction_slot_scalar(

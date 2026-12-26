@@ -24,15 +24,8 @@ impl SurfacePlacement {
         let copy = CopyRecord::read(record)?;
         (copy.ordinals == [[1; 2]; 2]).then_some(())?;
         let [u, v] = copy.bounds.map(IncreasingParameterInterval::new);
-        let axis = |row: usize| {
-            [
-                copy.images[0][row],
-                copy.images[1][row],
-                copy.images[2][row],
-                copy.translation[row],
-            ]
-        };
-        let placement = Transform::affine([axis(0), axis(1), axis(2)])?
+        let placement = Transform::from_columns(copy.images.map(Vector3::from))?
+            .with_translation(FiniteVector3::new(copy.translation.into())?)
             .nearest_rigid(2.0 * EPS_PLACEMENT_AXIS)?
             .into();
         Some(Self {

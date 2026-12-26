@@ -27,6 +27,7 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -2826,14 +2827,15 @@ fn fixed_reference_plane_vectors(bytes: &[u8]) -> Option<(Point3, [Vector3; 3])>
     ))
 }
 
+/// Whether the axes, of either handedness, are unit within `tolerance` and
+/// perpendicular.
+fn is_orthonormal(axes: [Vector3; 3], tolerance: f64) -> bool {
+    Transform::from_columns(axes).is_some_and(|frame| frame.rigid_deviation() <= 2.0 * tolerance)
+}
+
 fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
     let (origin, [normal, u_axis, v_axis]) = fixed_reference_plane_vectors(bytes)?;
-    ([normal, u_axis, v_axis]
-        .into_iter()
-        .all(|vector| (vector.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE)
-        && normal.dot(u_axis).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE
-        && normal.dot(v_axis).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE
-        && u_axis.dot(v_axis).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE)
+    is_orthonormal([normal, u_axis, v_axis], REFERENCE_PLANE_FRAME_TOLERANCE)
         .then_some((origin, normal, u_axis))
 }
 
@@ -3045,13 +3047,10 @@ fn raw_angled_reference_plane_frame_candidates(
             if normal.x != 0.0
                 || scalar(bytes, 0)?.to_bits() != normal.z.to_bits()
                 || scalar(bytes, 8)?.to_bits() != normal.y.to_bits()
-                || [u_axis, normal, v_axis].into_iter().any(|vector| {
-                    (vector.norm() - 1.0).abs()
-                        > EPS_REFERENCE_GEOMETRY_ANGLED_REFERENCE_PLANE_FRAME_E9
-                })
-                || u_axis.dot(normal).abs() > EPS_REFERENCE_GEOMETRY_ANGLED_REFERENCE_PLANE_FRAME_E9
-                || u_axis.dot(v_axis).abs() > EPS_REFERENCE_GEOMETRY_ANGLED_REFERENCE_PLANE_FRAME_E9
-                || normal.dot(v_axis).abs() > EPS_REFERENCE_GEOMETRY_ANGLED_REFERENCE_PLANE_FRAME_E9
+                || !is_orthonormal(
+                    [u_axis, normal, v_axis],
+                    EPS_REFERENCE_GEOMETRY_ANGLED_REFERENCE_PLANE_FRAME_E9,
+                )
             {
                 return None;
             }
@@ -3106,22 +3105,14 @@ fn matrix_reference_plane_frame_candidates(
             let u_axis = Vector3::new(rows[0].x, rows[1].x, rows[2].x);
             let v_axis = Vector3::new(rows[0].y, rows[1].y, rows[2].y);
             let matrix_normal = Vector3::new(rows[0].z, rows[1].z, rows[2].z);
-            if [normal, u_axis, v_axis, matrix_normal]
-                .into_iter()
-                .any(|vector| {
-                    (vector.norm() - 1.0).abs()
-                        > EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
-                })
-                || u_axis.dot(v_axis).abs()
-                    > EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
-                || u_axis.dot(matrix_normal).abs()
-                    > EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
-                || v_axis.dot(matrix_normal).abs()
-                    > EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
+            let frame = Transform::from_columns([u_axis, v_axis, matrix_normal])?;
+            if (normal.norm() - 1.0).abs()
+                > EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
                 || normal.dot(matrix_normal)
                     < 1.0 - EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
-                || u_axis.cross(v_axis).dot(matrix_normal)
-                    < 1.0 - EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
+                || frame.rigid_mirrored(
+                    2.0 * EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9,
+                ) != Some(false)
             {
                 return None;
             }

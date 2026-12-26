@@ -752,18 +752,12 @@ where
         }) else {
             return None;
         };
-        let unit_rows = [
-            [u0_vec.x, u1_vec.x, u2_vec.x, 0.0],
-            [u0_vec.y, u1_vec.y, u2_vec.y, 0.0],
-            [u0_vec.z, u1_vec.z, u2_vec.z, 0.0],
-        ];
-        cadmpeg_ir::transform::Transform::affine(unit_rows)?
+        cadmpeg_ir::transform::Transform::from_columns([u0_vec, u1_vec, u2_vec])?
             .rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
-        let transform = cadmpeg_ir::transform::Transform::affine([
-            [img0[0], img1[0], img2[0], tr[0]],
-            [img0[1], img1[1], img2[1], tr[1]],
-            [img0[2], img1[2], img2[2], tr[2]],
-        ])?;
+        let transform = cadmpeg_ir::transform::Transform::from_columns(
+            [img0, img1, img2].map(cadmpeg_ir::math::Vector3::from),
+        )?
+        .with_translation(cadmpeg_ir::units::FiniteVector3::new(tr.into())?);
         let base_idx = (self.resolve)(support, base_ref)?;
         let base_rec = self.records.get(base_idx)?;
         if base_idx == support || base_rec.class() == 0x3d {
