@@ -524,6 +524,8 @@ pub(crate) enum SldprtLossCode {
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed,
+    /// A draft states its parting edges, and the word that can state the drafted side is native.
+    DesignDraftSideNative,
     /// Drafts whose pull the decoder takes to run along the normal of the plane
     /// or the face that gives it.
     DesignDraftPullSenseAssumed,
@@ -1026,6 +1028,7 @@ impl SldprtLossCode {
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
+            Self::DesignDraftSideNative => "design.draft-side-native",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
@@ -1428,6 +1431,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
@@ -1685,6 +1689,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
@@ -2375,6 +2380,7 @@ mod tests {
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
+                "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
                 "design.scale-center-assumed",

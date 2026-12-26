@@ -67,6 +67,8 @@ pub(super) struct Out {
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
+    /// The drafts whose object names parting edges and no face.
+    draft_edges: Vec<FeatureId>,
     /// The drafts whose pull runs along the normal of its reference.
     draft_pulls: Vec<FeatureId>,
     chamfer_orders: Vec<FeatureId>,
@@ -444,6 +446,15 @@ impl Out {
                  reads: {}. Assumed: the pull runs along the normal of the plane.",
                 self.draft_pulls.len(),
                 NamedCount::of(&self.draft_pulls),
+            )));
+        }
+        if !self.draft_edges.is_empty() {
+            let features = self.draft_edges.iter();
+            notes.push(SldprtLossCode::DesignDraftSideNative.note(format!(
+                "{} drafts take the faces beside their parting edges; the word of each edge, which \
+                 can state the side, is a native option: {}",
+                self.draft_edges.len(),
+                NamedCount::of(features),
             )));
         }
         if !self.draft_roles.is_empty() {
