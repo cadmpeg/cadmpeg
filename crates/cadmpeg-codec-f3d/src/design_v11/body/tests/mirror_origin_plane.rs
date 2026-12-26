@@ -30,6 +30,7 @@ fn a_mirror_plane_that_is_no_origin_of_its_own_component_is_an_assumption() {
                 FinitePoint3::ZERO,
                 cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
             ),
+            plane_frame: None,
             construction_plane_scope: None,
             assumed_plane_scope: None,
             combine: None,

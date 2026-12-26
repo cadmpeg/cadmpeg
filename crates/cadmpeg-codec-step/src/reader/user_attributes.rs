@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! User-defined attributes of parts: a `PROPERTY_DEFINITION` that a
-//! `GENERAL_PROPERTY` of the same name is associated with, whose
-//! representation holds the attribute's value.
+//! User-defined attributes: a `PROPERTY_DEFINITION` that a `GENERAL_PROPERTY`
+//! of the same name is associated with, whose representation holds the
+//! attribute's value. The owner is a part, an occurrence, or the geometry that
+//! a shape aspect identifies.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -10,21 +11,24 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, ProductDefinitionId};
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
+use crate::pmi_words;
 
-use super::{decode_text, string_text, RecordExt, StageOutcome, ValueExt};
-
-const SEMANTIC_TEXT: &str = "semantic text";
+use super::pmi::Aspects;
+use super::product::ProductData;
+use super::representation::item_value;
+use super::source_entities::SourceEntity;
+use super::{
+    decode_text, measures, representation, string_text, RecordExt, StageOutcome, ValueExt,
+};
 
 const PART_COUNT: &str = "part user attributes";
-
-const UNIT_NOT_CARRIED: &str =
-    "its value is a measure with a unit, which an attribute value does not carry";
 
 struct Targets<'a> {
     by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
@@ -39,10 +43,98 @@ impl<'a> Targets<'a> {
     }
 }
 
+/// The entities that hold an attribute, and why some or all of its owner is
+/// not among them.
+struct Holders {
+    targets: Vec<InstanceTarget<AttributeTarget>>,
+    missing: Option<String>,
+}
+
+fn holders(
+    exchange: &Exchange,
+    owner: u64,
+    part: Option<&ProductDefinitionId>,
+    aspects: &mut Aspects<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Holders, CodecError> {
+    if let Some(part) = part {
+        return Ok(Holders {
+            targets: vec![AttributeTarget::ProductDefinition(part.clone()).into()],
+            missing: None,
+        });
+    }
+    if aspects.is_aspect(owner) {
+        let mut members = aspects.members(owner, ctx)?;
+        let complete = members.unresolved.is_empty();
+        members.unresolved.retain(|&id| id != owner);
+        let owner = record_name(exchange, owner);
+        return Ok(Holders {
+            targets: members
+                .targets
+                .into_iter()
+                .map(|target| InstanceTarget {
+                    entity: target.entity.into(),
+                    path: target.path,
+                    state: target.state,
+                })
+                .collect(),
+            missing: (!complete).then(|| {
+                if members.unresolved.is_empty() {
+                    return format!("its owner {owner} identifies no decoded geometric item");
+                }
+                let names = members
+                    .unresolved
+                    .iter()
+                    .map(|&id| record_name(exchange, id))
+                    .collect::<Vec<_>>();
+                format!(
+                    "its owner {owner} has parts that are no decoded geometric item: {}",
+                    names.join(", ")
+                )
+            }),
+        });
+    }
+    let occurrence = aspects.occurrence(owner);
+    Ok(Holders {
+        missing: occurrence.is_none().then(|| {
+            format!(
+                "its owner {} is not a decoded part, occurrence, or shape aspect",
+                record_name(exchange, owner)
+            )
+        }),
+        targets: occurrence
+            .map(|occurrence| AttributeTarget::Occurrence(occurrence).into())
+            .into_iter()
+            .collect(),
+    })
+}
+
+fn record_name(exchange: &Exchange, id: u64) -> String {
+    match exchange.records().get(id) {
+        Some(record) => format!("{} #{id}", record.partials.first().name),
+        None => format!("#{id}"),
+    }
+}
+
+impl From<SourceEntity> for AttributeTarget {
+    fn from(entity: SourceEntity) -> Self {
+        match entity {
+            SourceEntity::Body(body) => Self::Body(body),
+            SourceEntity::Face(face) => Self::Face(face),
+            SourceEntity::Edge(edge) => Self::Edge(edge),
+            SourceEntity::Vertex(vertex) => Self::Vertex(vertex),
+            SourceEntity::Point(point) => Self::Point(point),
+            SourceEntity::Curve(curve) => Self::Curve(curve),
+            SourceEntity::Surface(surface) => Self::Surface(surface),
+            SourceEntity::Mesh(mesh) => Self::Tessellation(mesh),
+        }
+    }
+}
+
 pub(super) fn decode(
     exchange: &Exchange,
-    by_shape: &BTreeMap<u64, ProductDefinitionId>,
-    by_definition: &BTreeMap<u64, ProductDefinitionId>,
+    products: &ProductData,
+    aspects: &mut Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
@@ -57,22 +149,10 @@ pub(super) fn decode(
         });
     }
     let targets = Targets {
-        by_shape,
-        by_definition,
+        by_shape: &products.product_definition_ids_by_shape,
+        by_definition: &products.prototypes_by_definition,
     };
-    let mut relations = BTreeMap::<u64, Vec<(u64, Option<u64>)>>::new();
-    for (relation, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
-        let Some(partial) = record.partial("PROPERTY_DEFINITION_REPRESENTATION") else {
-            continue;
-        };
-        if let Some(property) = partial.parameters.first().and_then(ValueExt::reference) {
-            let representation = partial.parameters.get(1).and_then(ValueExt::reference);
-            relations
-                .entry(property)
-                .or_default()
-                .push((relation, representation));
-        }
-    }
+    let relations = representation::of_properties(exchange);
 
     let mut associations = BTreeMap::<u64, Vec<(u64, u64, Option<String>)>>::new();
     for (association, record) in exchange.entities("GENERAL_PROPERTY_ASSOCIATION") {
@@ -116,14 +196,8 @@ pub(super) fn decode(
         else {
             continue;
         };
-        let Some(target) = definition
-            .parameters
-            .get(2)
-            .and_then(ValueExt::reference)
-            .and_then(|definition| targets.of(definition))
-        else {
-            continue;
-        };
+        let owner = definition.parameters.get(2).and_then(ValueExt::reference);
+        let part = owner.and_then(|owner| targets.of(owner));
         let name = match definition
             .parameters
             .first()
@@ -131,7 +205,9 @@ pub(super) fn decode(
         {
             Some(Ok(Some(name))) => name,
             Some(Err(_)) => {
-                *found.entry(target).or_default() += 1;
+                if let Some(part) = part {
+                    *found.entry(part).or_default() += 1;
+                }
                 losses.push(StepLossCode::UserAttributeUnread.note(format!(
                     "user-defined attribute of property #{property} is not read: its name is not valid text"
                 )));
@@ -139,7 +215,7 @@ pub(super) fn decode(
             }
             _ => continue,
         };
-        if name.trim().is_empty() || name.eq_ignore_ascii_case(SEMANTIC_TEXT) {
+        if name.trim().is_empty() || pmi_words::is_semantic_text(&name) {
             continue;
         }
         let unread = |reason: &str| {
@@ -147,7 +223,9 @@ pub(super) fn decode(
                 "user-defined attribute '{name}' of property #{property} is not read: {reason}"
             ))
         };
-        *found.entry(target).or_default() += 1;
+        if let Some(part) = part {
+            *found.entry(part).or_default() += 1;
+        }
         if !linked
             .iter()
             .all(|(_, _, general)| general.as_deref() == Some(name.as_str()))
@@ -168,28 +246,74 @@ pub(super) fn decode(
             ));
             continue;
         };
-        let Some((item, item_record)) =
-            super::representation::single_item(exchange, representation)
+        let Some((item, item_record)) = representation::single_item(exchange, representation)
         else {
             losses.push(unread("its representation has no single item"));
             continue;
         };
-        let value = match attribute_value(exchange, item, item_record, &mut losses, ctx)? {
-            Ok(value) => value,
+        let read = match attribute_value(exchange, item, item_record, &mut losses, ctx)? {
+            Ok(read) => read,
             Err(reason) => {
                 losses.push(unread(reason));
                 continue;
             }
         };
-        attributes.push(SourceAttribute {
-            id: AttributeId::from(ids::data(
-                kind!("user_attribute"),
-                IdentityKey::from(property),
-            )),
-            target: AttributeTarget::ProductDefinition(target.clone()).into(),
-            name,
-            values: vec![Some(value)],
-        });
+        let (value, unit) = match read {
+            Read::Plain(value) => (value, None),
+            Read::Measure { number, unit } => {
+                let unit = match unit {
+                    MeasureUnit::Stated(unit) => Some(unit),
+                    MeasureUnit::OfContext(measure) => {
+                        context_unit(exchange, representation, measure)
+                    }
+                };
+                let Some(unit) = unit else {
+                    losses.push(unread(
+                        "its measure has no unit, and its context assigns no single unit of that kind",
+                    ));
+                    continue;
+                };
+                let (scale, quantity) = match measures::canonical(exchange, unit, ctx)? {
+                    Ok(scale) => scale,
+                    Err(name) => {
+                        losses.push(unread(&format!(
+                            "its unit {name} has no known canonical unit"
+                        )));
+                        continue;
+                    }
+                };
+                let Some(value) = AttributeValue::quantity(number * scale, quantity) else {
+                    losses.push(unread("its number is not finite in the canonical unit"));
+                    continue;
+                };
+                (value, Some(unit))
+            }
+        };
+        let Some(owner) = owner else {
+            losses.push(unread("it names no owner"));
+            continue;
+        };
+        let holders = holders(exchange, owner, part, aspects, ctx)?;
+        losses.extend(holders.missing.as_deref().map(unread));
+        if holders.targets.is_empty() {
+            continue;
+        }
+        let single = holders.targets.len() == 1;
+        for (ordinal, target) in holders.targets.into_iter().enumerate() {
+            let key = IdentityKey::from(property);
+            attributes.push(SourceAttribute {
+                id: AttributeId::from(ids::data(
+                    kind!("user_attribute"),
+                    if single { key } else { key.dash(ordinal) },
+                )),
+                target,
+                name: name.clone(),
+                values: vec![Some(value.clone())],
+            });
+        }
+        if let Some(unit) = unit {
+            measures::claim_unit(exchange, unit, &mut claims, ctx)?;
+        }
         claims.extend([property, representation, item]);
         claims.extend(listed.iter().map(|(relation, _)| *relation));
         claims.extend(
@@ -208,6 +332,9 @@ pub(super) fn decode(
             )));
         }
     }
+    let (aspect_claims, aspect_losses) = aspects.take_outcome();
+    claims.extend(aspect_claims);
+    losses.extend(aspect_losses);
     ir.model.attributes.extend(attributes);
     Ok(StageOutcome {
         value: (),
@@ -217,36 +344,46 @@ pub(super) fn decode(
     })
 }
 
-fn item_value<'a>(record: &'a RawRecord, partial: &str, literals: &[&str]) -> Option<&'a Value> {
-    let own = record.partial(partial)?;
-    if record.partials.len() == 1 {
-        return match own.parameters.as_slice() {
-            [_, value] => Some(value),
-            _ => None,
-        };
+enum Read<'a> {
+    Plain(AttributeValue),
+    Measure { number: f64, unit: MeasureUnit<'a> },
+}
+
+enum MeasureUnit<'a> {
+    Stated(u64),
+    /// The unit that the representation context assigns to a measure of this
+    /// type.
+    OfContext(&'a str),
+}
+
+fn context_unit(exchange: &Exchange, representation: u64, measure: &str) -> Option<u64> {
+    let measure = ["POSITIVE_", "NON_NEGATIVE_"]
+        .iter()
+        .find_map(|prefix| measure.strip_prefix(prefix))
+        .unwrap_or(measure);
+    let kind = format!("{}_UNIT", measure.strip_suffix("_MEASURE")?);
+    let record = exchange.records().get(representation)?;
+    let context = representation::parameters(record)?.get(2)?.reference()?;
+    let context = exchange.records().get(context)?;
+    let units =
+        super::geometry::assigned_units_of(context, &kind, exchange).collect::<BTreeSet<_>>();
+    match units.into_iter().collect::<Vec<_>>()[..] {
+        [unit] => Some(unit),
+        _ => None,
     }
-    if let [value] = own.parameters.as_slice() {
-        return Some(value);
-    }
-    literals.iter().find_map(
-        |literal| match record.partial(literal)?.parameters.as_slice() {
-            [value] => Some(value),
-            _ => None,
-        },
-    )
 }
 
 const INTEGER_LITERALS: [&str; 2] = ["INT_LITERAL", "LITERAL_NUMBER"];
 const REAL_LITERALS: [&str; 2] = ["REAL_LITERAL", "LITERAL_NUMBER"];
 const BOOLEAN_LITERALS: [&str; 1] = ["BOOLEAN_LITERAL"];
 
-fn attribute_value(
+fn attribute_value<'a>(
     exchange: &Exchange,
     id: u64,
-    record: &RawRecord,
+    record: &'a RawRecord,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<Result<AttributeValue, &'static str>, CodecError> {
+) -> Result<Result<Read<'a>, &'static str>, CodecError> {
     let _depth = ctx.enter_nested("step_user_attribute_value")?;
     let mut text = |value: &Value| {
         decode_text(
@@ -264,7 +401,7 @@ fn attribute_value(
         None => real(value).map(AttributeValue::Float),
     };
     let has = |partial: &str| record.partial(partial).is_some();
-    Ok(if has("DESCRIPTIVE_REPRESENTATION_ITEM") {
+    let plain = if has("DESCRIPTIVE_REPRESENTATION_ITEM") {
         item_value(record, "DESCRIPTIVE_REPRESENTATION_ITEM", &[])
             .and_then(&mut text)
             .map(AttributeValue::String)
@@ -306,14 +443,28 @@ fn attribute_value(
                     .map(AttributeValue::String)
                     .ok_or("its text value states no text")
             }
-            Some(Value::Typed(_, _)) => Err(UNIT_NOT_CARRIED),
+            Some(Value::Typed(kind, inner)) => {
+                return Ok(inner
+                    .typed_number()
+                    .map(|number| Read::Measure {
+                        number,
+                        unit: MeasureUnit::OfContext(kind.as_str()),
+                    })
+                    .ok_or("its measure states no number"));
+            }
             _ => Err("its value is not a typed value"),
         }
     } else if has("MEASURE_REPRESENTATION_ITEM") {
-        Err(UNIT_NOT_CARRIED)
+        return Ok(measures::value_and_unit(record)
+            .map(|(number, unit)| Read::Measure {
+                number,
+                unit: MeasureUnit::Stated(unit),
+            })
+            .ok_or("its measure states no number and unit"));
     } else {
         Err("its item is of a kind that the decoder does not read")
-    })
+    };
+    Ok(plain.map(Read::Plain))
 }
 
 fn integral(value: &Value) -> Option<i64> {
@@ -368,10 +519,7 @@ fn part_counts<'a>(
         ) else {
             continue;
         };
-        for item_id in super::representation::items(representation)
-            .into_iter()
-            .flatten()
-        {
+        for item_id in representation::items(representation).into_iter().flatten() {
             let Some(item) = exchange.records().get(item_id) else {
                 continue;
             };

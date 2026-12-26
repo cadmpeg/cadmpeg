@@ -133,3 +133,26 @@ fn a_datum_modifier_of_another_form_is_charged() {
         assert!(losses.any(|loss| loss.code == code), "{modifier}");
     }
 }
+
+#[test]
+fn the_label_of_a_dimension_is_not_the_label_of_a_note() {
+    use crate::pmi_words::is_dimension_label;
+    for label in [
+        "Oriented Linear Dimension.1",
+        "Oriented Linear Dimension.12",
+        "Linear Dimension",
+    ] {
+        assert!(is_dimension_label(label), "{label}");
+    }
+    for label in [
+        "",
+        "Text.4",
+        "Dimension",
+        "Dimension.1",
+        "Linear Size.10",
+        "Linear Dimension.a",
+        "Linear Dimension note",
+    ] {
+        assert!(!is_dimension_label(label), "{label}");
+    }
+}

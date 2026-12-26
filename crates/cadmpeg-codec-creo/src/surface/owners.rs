@@ -178,6 +178,28 @@ pub(crate) fn quilt_geometry_ids<'a>(
         .collect()
 }
 
+/// The complete chain of each quilt root that shares no row with `solid` or
+/// with another quilt.
+pub(crate) fn separate_quilts(
+    roots: &[u32],
+    solid: &BTreeSet<u32>,
+    surface_rows: &[SurfaceRow],
+    active_datum_rows: &[SurfaceRow],
+) -> Vec<BTreeSet<u32>> {
+    let chains: Vec<_> = roots
+        .iter()
+        .map(|root| quilt_geometry_ids(&[*root], surface_rows, active_datum_rows))
+        .collect();
+    let mut claims = HashMap::<u32, usize>::new();
+    for id in chains.iter().flatten().chain(solid) {
+        *claims.entry(*id).or_default() += 1;
+    }
+    chains
+        .into_iter()
+        .filter(|chain| !chain.is_empty() && chain.iter().all(|id| claims.get(id) == Some(&1)))
+        .collect()
+}
+
 fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
     match *payload.get(at)? {
         NULL_VALUE => Some((None, at + 1)),
@@ -211,8 +233,9 @@ fn owner(list_id: Option<u32>, list_type: u8) -> Option<SurfaceOwner> {
 
 #[cfg(test)]
 mod tests {
-    use super::{quilt_geometry_ids, quilt_geometry_roots};
+    use super::{quilt_geometry_ids, quilt_geometry_roots, separate_quilts};
     use crate::surface::{BoundaryType, SurfaceKind, SurfaceRow};
+    use std::collections::BTreeSet;
 
     fn shell_row(id: u32, next_surface: u32) -> SurfaceRow {
         SurfaceRow {
@@ -268,5 +291,25 @@ mod tests {
         );
         let ambiguous_visible = [shell_row(123, 111), shell_row(111, 0), shell_row(111, 109)];
         assert!(quilt_geometry_ids(&[123], &ambiguous_visible, &active_datum).is_empty());
+    }
+
+    #[test]
+    fn separate_quilts_are_complete_and_share_no_row() {
+        let visible = [
+            shell_row(1, 0),
+            shell_row(20, 21),
+            shell_row(21, 0),
+            shell_row(30, 0),
+            shell_row(40, 99),
+        ];
+        let quilts = |roots: &[u32], solid: &[u32]| {
+            separate_quilts(roots, &solid.iter().copied().collect(), &visible, &[])
+        };
+        assert_eq!(
+            quilts(&[20, 30, 40], &[1]),
+            [BTreeSet::from([20, 21]), BTreeSet::from([30])]
+        );
+        assert_eq!(quilts(&[20, 30], &[1, 21]), [BTreeSet::from([30])]);
+        assert_eq!(quilts(&[20, 21, 30], &[1]), [BTreeSet::from([30])]);
     }
 }

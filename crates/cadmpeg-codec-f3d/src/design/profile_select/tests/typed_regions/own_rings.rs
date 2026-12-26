@@ -398,16 +398,17 @@ fn a_stored_hole_ring_can_make_several_holes() {
 }
 
 #[test]
-fn few_lines_can_run_against_the_flags_of_a_ring_on_request() {
+fn lines_can_run_against_the_flags_of_a_ring_on_request() {
     let mut rounded = SIDES;
     rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
     let flags = Coincident::AssumedWithLinesAgainstFlags;
     for (outline, against, lengths) in [
         (SIDES, &[1][..], Some(vec![4])),
-        (SIDES, &[1, 3][..], None),
-        (SIDES, &[1, 2, 3, 4][..], None),
-        (rounded, &[3][..], Some(vec![4])),
+        (SIDES, &[1, 3][..], Some(vec![4])),
+        (SIDES, &[1, 2, 3, 4][..], Some(vec![4])),
+        (rounded, &[1, 3, 4][..], Some(vec![4])),
         (rounded, &[2][..], None),
+        (rounded, &[1, 2, 3, 4][..], None),
     ] {
         let ring = WHOLE_SIDES.map(|(id, _)| (id, [u32::from(against.contains(&id)), 1, 1]));
         let rings = [ring.to_vec()];
@@ -506,7 +507,7 @@ fn a_side_that_crosses_one_circle_and_misses_another_is_divided_where_it_touches
 }
 
 /// A curve that was changed after the pick has another number of pieces than
-/// its entry counts. When it divides the area, the pick can be either part.
+/// its entries count. When it divides the area, the pick can be either part.
 #[test]
 fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
     let fields = |id| (id, [0, 1, 1]);
@@ -551,6 +552,11 @@ fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
     ];
     let across = (Shape::Line((18.0, 14.0), (0.0, 14.0)), OLDER);
     let cut_back = (1, [0, 2, 2]);
+    let notch = [
+        (Shape::Line((8.0, 0.0), (8.0, 3.0)), OLDER),
+        (Shape::Line((8.0, 3.0), (12.0, 3.0)), OLDER),
+        (Shape::Line((12.0, 3.0), (12.0, 0.0)), OLDER),
+    ];
     for (name, outline, extra, ring, lengths) in [
         (
             "moved away",
@@ -609,11 +615,48 @@ fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
             None,
         ),
         (
-            "half of the curves",
+            "three curves cut back",
             SIDES,
             Vec::new(),
-            [&[cut_back, (2, [0, 2, 2])][..], &WHOLE_SIDES[2..]].concat(),
+            [
+                &[cut_back, (2, [0, 2, 2]), (3, [0, 1, 2])][..],
+                &WHOLE_SIDES[3..],
+            ]
+            .concat(),
+            Some(vec![4]),
+        ),
+        (
+            "every curve cut back",
+            SIDES,
+            Vec::new(),
+            WHOLE_SIDES.map(|(id, _)| (id, [0, 1, 2])).to_vec(),
             None,
+        ),
+        (
+            "two entries of one curve",
+            SIDES,
+            Vec::new(),
+            [&[cut_back, (1, [0, 1, 2])][..], &WHOLE_SIDES[1..]].concat(),
+            Some(vec![4]),
+        ),
+        (
+            "two entries in two directions",
+            SIDES,
+            Vec::new(),
+            [&[cut_back, (1, [1, 1, 2])][..], &WHOLE_SIDES[1..]].concat(),
+            None,
+        ),
+        (
+            "two entries on both sides of a notch",
+            SIDES,
+            notch.to_vec(),
+            [
+                &[(1, [0, 1, 4]), (1, [0, 4, 4])][..],
+                &WHOLE_SIDES[1..],
+                &[5, 6, 7].map(fields),
+            ]
+            .concat(),
+            Some(vec![8]),
         ),
     ] {
         let rings = [ring];
@@ -628,5 +671,37 @@ fn a_changed_curve_bounds_the_ring_with_other_pieces_or_not_at_all() {
             (None, false),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn a_ring_with_a_changed_curve_can_have_lines_against_their_flags() {
+    let moved = [(Shape::Line((0.0, -3.0), (20.0, -3.0)), OLDER)];
+    let mut rounded = SIDES;
+    rounded[1] = Shape::Arc((20.0, 5.0), 5.0, [-FRAC_PI_2, FRAC_PI_2]);
+    for (name, outline, against, changed, lengths) in [
+        ("a line against", SIDES, 1, None, Some(vec![4])),
+        ("an arc against", rounded, 2, None, None),
+        ("none against", SIDES, 0, Some(vec![4]), Some(vec![4])),
+    ] {
+        let mut ring = WHOLE_SIDES
+            .map(|(id, _)| (id, [u32::from(id == against), 1, 1]))
+            .to_vec();
+        ring.push((5, [0, 2, 3]));
+        let rings = [ring];
+        for (coincident, lengths) in [
+            (Coincident::AssumedWithLinesAgainstFlags, None),
+            (Coincident::AssumedWithChangedCurves, changed),
+            (
+                Coincident::AssumedWithChangedCurvesAndLinesAgainstFlags,
+                lengths,
+            ),
+        ] {
+            assert_eq!(
+                loop_lengths(outline, &moved, &rings, coincident),
+                (lengths, false),
+                "{name}"
+            );
+        }
     }
 }

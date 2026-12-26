@@ -27,7 +27,7 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection,
     SelectionRule, UnresolvedPick, Witness,
 };
-use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -61,7 +61,7 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
-use cadmpeg_f3d_native::records::feature::hole::DesignHoleFaceSelection;
+use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -1336,7 +1336,7 @@ impl<'a> Read<'a> {
         )?;
         let motion = match scope.payload() {
             DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
-                super::move_faces::move_face_motion(stored.transform.as_ref())?
+                crate::history::face_motion::move_face_motion(stored.transform.as_ref())?
             }
             DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
                 distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
@@ -2186,6 +2186,13 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    pub(super) fn in_root_component(&self, scope: &DesignParameterScope) -> bool {
+        let owner = scope_component_uuid(scope);
+        let root =
+            native_stream(&scope.id).and_then(|stream| self.index.root_component_uuids.get(stream));
+        owner.is_some() && owner.as_ref() == root
+    }
+
     fn component_context(
         &self,
         home: &ProductDefinitionId,
@@ -2603,7 +2610,7 @@ impl<'a> Read<'a> {
         &self,
         scope: &DesignParameterScope,
         record: u32,
-    ) -> Option<(i64, bool)> {
+    ) -> Option<(i64, StartFaceEvidence)> {
         if scope
             .hole_construction()?
             .face_selection
@@ -2617,7 +2624,7 @@ impl<'a> Read<'a> {
         }
         let (selected, placed) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((placed.slot, !placed.drilled))
+        (selected == record).then_some((placed.slot, placed.evidence()))
     }
 
     pub(super) fn face_plane(
@@ -2626,14 +2633,15 @@ impl<'a> Read<'a> {
         group: &DesignConstructionOperandGroup,
     ) -> Option<PlaneValue> {
         if let Some(limit) = Self::limit_face(scope, group) {
-            self.limit_reach(limit, None)?;
-            let placement = limit.target.placement_in(&limit.own)?;
-            let plane = plane_outward(&limit.face)?;
-            return Some(PlaneValue {
-                origin: placement.apply_point(plane.origin.get())?,
-                normal: placement.apply_unit_normal(plane.normal)?,
-                x_axis: placement.apply_unit_normal(plane.x_axis)?,
-            });
+            if self.limit_reach(limit, None).is_some() {
+                let placement = limit.target.placement_in(&limit.own)?;
+                let plane = plane_outward(&limit.face)?;
+                return Some(PlaneValue {
+                    origin: placement.apply_point(plane.origin.get())?,
+                    normal: placement.apply_unit_normal(plane.normal)?,
+                    x_axis: placement.apply_unit_normal(plane.x_axis)?,
+                });
+            }
         }
         let [member] = group.members() else {
             return None;
@@ -2641,8 +2649,12 @@ impl<'a> Read<'a> {
         let [slot] = self.face(scope, member.value)?.resolved_face_slots[..] else {
             return None;
         };
-        let state = scope.previous_history_state_id()?;
-        plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
+        let input = |state: i64| Self::input(scope, state, DesignGroupEntity::Face, slot);
+        let selected = group.selected.as_ref().map(|selected| selected.state_id);
+        let face = selected
+            .and_then(input)
+            .or_else(|| input(scope.previous_history_state_id()?))?;
+        plane_outward(face)
     }
 
     /// The plane of the neutral faces that `group` selects: the plane of its one
@@ -2713,7 +2725,62 @@ impl<'a> Read<'a> {
             _ if selected.inferred => Some(Exactness::Inferred),
             _ => Some(Exactness::Derived),
         };
-        Some((self.selected_profile(profile)?, exactness))
+        let sketch = self.selected_profile(profile)?;
+        Some((self.with_profile_members(scope, sketch), exactness))
+    }
+
+    /// `sketch`, what the sketch-profile operands of the extrusion `scope`
+    /// select, with a pick of each other member of its profile groups. These
+    /// members and the first sketch-profile operand keep their stored order. A
+    /// design object that `sketch` names is no further pick.
+    fn with_profile_members(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch: OrderedSelection,
+    ) -> OrderedSelection {
+        let operands = sketch_operands(scope);
+        let Picks::Named(picks) = &sketch.picks else {
+            return sketch;
+        };
+        if operands.is_empty() {
+            return sketch;
+        }
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let mut reached = false;
+        let groups = self.groups(scope).iter();
+        for member in groups
+            .filter(|group| group.role() == DesignOperandRole::PROFILE)
+            .flat_map(|group| group.members())
+        {
+            if operands.contains(&member.value) {
+                reached = true;
+                continue;
+            }
+            if self.group_at(scope, member.value).is_some() {
+                continue;
+            }
+            let pick = self.pick(scope, member.value);
+            let named_already = !matches!(pick.target, PickTarget::Native { .. })
+                && picks
+                    .as_slice()
+                    .iter()
+                    .any(|held| held.target == pick.target);
+            if named_already {
+                continue;
+            }
+            let others = if reached { &mut after } else { &mut before };
+            others.push(pick);
+        }
+        if before.is_empty() && after.is_empty() {
+            return sketch;
+        }
+        let picks = before
+            .into_iter()
+            .chain(picks.as_slice().iter().cloned())
+            .chain(after)
+            .collect();
+        Selection::named(sketch.at.clone(), picks).unwrap_or(sketch)
     }
 
     pub(super) fn stored_profile(
@@ -2728,19 +2795,29 @@ impl<'a> Read<'a> {
                 group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
             })
             .collect::<Vec<_>>();
-        if let [group] = groups.as_slice() {
-            return self.profile(scope, group, scope.extrude_profile());
+        let operand = scope.extrude_profile();
+        let listed = operand.filter(|operand| match groups.as_slice() {
+            [group] => group.has_member(operand.record_index),
+            _ => true,
+        });
+        if let Some(sketch) = listed.and_then(|operand| self.sketch_profile(scope, operand)) {
+            return Some(self.with_profile_members(scope, sketch));
         }
-        if let Some(profile) = scope.extrude_profile() {
-            return self
-                .sketch_profile(scope, profile)
-                .or_else(|| self.within_spatial_sketch(scope, profile));
+        if let [group] = groups.as_slice() {
+            return self.profile(scope, group, operand);
+        }
+        if let Some(profile) = operand {
+            return self.within_spatial_sketch(scope, profile);
         }
         let picks = match scope.extrude_native_profiles() {
-            Some(profiles) => profiles
-                .iter()
-                .map(|profile| self.pick(scope, profile.record_index))
-                .collect(),
+            Some(profiles) => {
+                let picks = profiles
+                    .iter()
+                    .map(|profile| self.pick(scope, profile.record_index))
+                    .collect();
+                let sketch = selections::selection(picks).ok()?;
+                return Some(self.with_profile_members(scope, sketch));
+            }
             None if groups.is_empty() => {
                 return self.group_selection(scope, self.swept_edges(scope)?);
             }
@@ -2900,7 +2977,28 @@ impl<'a> Read<'a> {
     ) -> Option<(Point3, Vector3)> {
         let placement = self.profile_placement(scope)?;
         let normal = *placement.normal()?.as_raw();
-        Some((placement_origin(placement, false), normal))
+        let origin = self
+            .spatial_profile_point(scope)
+            .map_or_else(|| placement_origin(placement, false), FinitePoint3::get);
+        Some((origin, normal))
+    }
+
+    /// A point of the plane of the spatial Sketch curves that `scope` selects.
+    fn spatial_profile_point(&self, scope: &'a DesignParameterScope) -> Option<FinitePoint3> {
+        let DesignSelectedProfile::SpatialEntities(entities) = self.resolved_profile(scope)? else {
+            return None;
+        };
+        let entity = self.spatial_entities_by_id.get(entities.first()?)?;
+        match entity.definition.solved_curve()? {
+            SpatialCurve::Point(point) => Some(*point),
+            SpatialCurve::Bounded(curve) => match &curve.carrier {
+                InlineCurve::Line(line) => Some(line.origin()),
+                InlineCurve::Circle(circle) => Some(circle.center()),
+                InlineCurve::Ellipse(ellipse) => Some(ellipse.center()),
+                InlineCurve::Nurbs(curve) => curve.control_points().first().copied(),
+                _ => None,
+            },
+        }
     }
 
     pub(super) fn profile_curves(
@@ -3143,6 +3241,16 @@ impl<'a> Read<'a> {
             });
         selections::selection(picks).ok()
     }
+}
+
+/// The records of the sketch-profile operands of the extrusion `scope`.
+pub(super) fn sketch_operands(scope: &DesignParameterScope) -> Vec<u32> {
+    scope
+        .extrude_profile()
+        .into_iter()
+        .chain(scope.extrude_native_profiles().unwrap_or_default())
+        .map(|profile| profile.record_index)
+        .collect()
 }
 
 fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {

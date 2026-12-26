@@ -1258,6 +1258,12 @@ pub enum PmiDefinition {
     },
     /// Size or location dimension with optional plus/minus limits.
     Dimension(PmiDimension),
+    /// A requirement that the source states as text.
+    Note {
+        /// The text as the source states it, lines separated by LF. It is not
+        /// empty.
+        text: String,
+    },
     /// Graphical annotation retained independently of semantic PMI.
     Presentation(Presentation),
 }

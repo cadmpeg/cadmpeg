@@ -27,6 +27,7 @@ const PAGE: [u8; 16] = [0x21; 16];
 const DETAIL: [u8; 16] = [0x22; 16];
 const DIMENSION: [u8; 16] = [0x23; 16];
 const DOT: [u8; 16] = [0x24; 16];
+const ARROW: [u8; 16] = [0x26; 16];
 const LINE_FAMILY: [f64; 4] = [30.0, 0.0, 15.0, 10.0];
 
 fn doubles(values: &[f64]) -> Vec<u8> {
@@ -222,6 +223,19 @@ fn dot_of(text: &str) -> Vec<u8> {
         DOT,
         Some(PAGE),
         "",
+    )
+}
+
+fn arrow(tail: [f64; 3], head: [f64; 3], page: Option<[u8; 16]>) -> Vec<u8> {
+    let mut payload = vec![0x10];
+    payload.extend(doubles(&tail));
+    payload.extend(doubles(&head));
+    object(
+        crate::annotations::V2_ANNOTATION_ARROW.to_wire(),
+        &payload,
+        ARROW,
+        page,
+        "north",
     )
 }
 
@@ -640,4 +654,102 @@ fn a_dot_on_a_page_is_a_note_on_its_sheet() {
         .as_ref()
         .map(Identity::as_str)
         .is_some_and(|record| record.starts_with("rhino:document:text_dot#")));
+}
+
+#[test]
+fn an_arrow_in_model_space_is_a_leader_that_draws_its_line() {
+    let result = decode(
+        &[arrow([1.0, 2.0, 3.0], [4.0, 6.0, 3.0], None)],
+        StandardUnit::Millimeters,
+    );
+    let (shown, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(shown.name.as_deref(), Some("north"));
+    assert_eq!(
+        presentation.form,
+        Some(PresentationForm::Leader { path: Vec::new() })
+    );
+    assert_eq!(
+        presentation.placement,
+        FinitePoint3::new(Point3::new(4000.0, 6000.0, 3000.0)).map(Placement::Point)
+    );
+    assert_eq!(presentation.text, None);
+    let [stroke] = result.ir().geometry.curves.as_slice() else {
+        panic!("one stroke");
+    };
+    assert_eq!(presentation.curves, std::slice::from_ref(&stroke.id));
+    let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(line)) = stroke.geometry.solved()
+    else {
+        panic!("a line of two poles");
+    };
+    assert_eq!(line.degree(), 1);
+    assert_eq!(line.knots().as_slice(), [0.0, 0.0, 5000.0, 5000.0]);
+    assert_eq!(
+        line.control_points(),
+        [
+            Point3::new(1000.0, 2000.0, 3000.0),
+            Point3::new(4000.0, 6000.0, 3000.0)
+        ]
+    );
+    assert!(shown
+        .native_ref
+        .as_ref()
+        .map(Identity::as_str)
+        .is_some_and(|record| record.starts_with("rhino:document:annotation_arrow#")));
+    assert!(unstated(&result).is_empty());
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == RhinoLossCode::ObjectFamilyNotTransferred.kind()));
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn an_arrow_on_a_page_is_a_leader_from_its_head_on_its_sheet() {
+    let result = decode(
+        &[arrow([1.0, 2.0, 0.0], [4.0, 6.0, 0.0], Some(PAGE))],
+        StandardUnit::Millimeters,
+    );
+    let (_, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(
+        presentation.form,
+        Some(PresentationForm::Leader {
+            path: [[4.0, 6.0], [1.0, 2.0]]
+                .map(|point| FiniteVector::new(point).expect("finite"))
+                .to_vec()
+        })
+    );
+    assert_eq!(
+        presentation.placement,
+        Some(Placement::Drawing {
+            on: sheet(&result).0.id.clone(),
+            at: FiniteVector::new([4.0, 6.0]),
+            rotation: None,
+        })
+    );
+    assert!(presentation.curves.is_empty());
+    assert!(result.ir().geometry.curves.is_empty());
+}
+
+#[test]
+fn an_arrow_of_one_point_or_of_an_unknown_page_draws_nothing() {
+    for (head, page, missing) in [
+        ([1.0, 2.0, 3.0], None, "its direction"),
+        ([4.0, 6.0, 3.0], Some([0x7f; 16]), "its placement"),
+    ] {
+        let result = decode(
+            &[arrow([1.0, 2.0, 3.0], head, page)],
+            StandardUnit::Millimeters,
+        );
+        let (_, presentation) = crate::test_support::presentation(result.ir());
+        assert_eq!(
+            presentation.form,
+            Some(PresentationForm::Leader { path: Vec::new() })
+        );
+        assert!(presentation.curves.is_empty());
+        assert!(result.ir().geometry.curves.is_empty());
+        assert_eq!(unstated(&result), [missing]);
+    }
 }

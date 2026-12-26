@@ -139,6 +139,11 @@ impl CanonicalValue for StringValue {
                 push_str(out, text)?;
                 out.push(b'}');
             }
+            Self::EucJp { text, bytes } => {
+                write!(out, "{{\"bytes\":\"{bytes}\",\"form\":\"euc_jp\",\"text\":").ok()?;
+                push_str(out, text)?;
+                out.push(b'}');
+            }
             Self::Bytes { bytes } => {
                 write!(out, "{{\"bytes\":\"{bytes}\",\"form\":\"bytes\"}}").ok()?;
             }
