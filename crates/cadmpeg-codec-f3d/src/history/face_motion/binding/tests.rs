@@ -432,6 +432,19 @@ fn a_group_whose_changed_faces_are_cones_selects_among_them() {
     );
 }
 #[test]
+fn moved_cones_that_number_the_missing_members_outweigh_fewer_unchanged_cylinders() {
+    let (before, after) = stepped_shaft();
+    let two_cones = changes(&[10, 30, 50, 60], &[], &[]);
+    assert_eq!(
+        grouped(&[10, 50, 60], &two_cones, &before, &after),
+        [Some(vec![10, 50, 60]), Some(vec![10, 50, 60])]
+    );
+    assert_eq!(
+        grouped(&[10, 30, 50], &two_cones, &before, &after),
+        [Some(vec![10, 50, 60]), Some(vec![10, 30, 50])]
+    );
+}
+#[test]
 fn an_open_group_excludes_a_face_that_no_member_can_select() {
     let (before, after) = tangent_shaft();
     let motion = translate(0.0, 0.0, 2.0);

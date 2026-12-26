@@ -386,12 +386,15 @@ impl GroupFit {
         [&self.cones, &self.slid, &self.resting, &self.vanished]
     }
 
-    /// Whether a cone and another face can take the same member.
+    /// Whether a cone and another face can take the same member. Cones that
+    /// number the missing members take them when the other faces are too few to.
     fn is_open(&self) -> bool {
         let unchanged = !(self.slid.is_empty() && self.resting.is_empty());
+        let others = self.slid.len() + self.resting.len() + self.vanished.len();
         self.missing().is_some_and(|missing| {
             missing > 0
-                && self.candidates().map(BTreeSet::len).iter().sum::<usize>() > missing
+                && self.cones.len() + others > missing
+                && (self.cones.len() != missing || others >= missing)
                 && !self.carried.is_empty()
                 && !self.cones.is_empty()
                 && (unchanged || self.cones.len() == missing && self.vanished.len() == missing)
