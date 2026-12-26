@@ -64,10 +64,7 @@ pub(crate) fn decode_external_derives(
             };
             if design_type.version != EXTERNAL_DERIVE_VERSION
                 || design_type.module != DESIGN_MODULE_FUSION
-                || !design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
+                || !design_type.is_type(EXTERNAL_DERIVE_TYPE)
             {
                 continue;
             }

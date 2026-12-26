@@ -2348,11 +2348,7 @@ fn decode_sketch_points_with_frames(
     for frame in frames {
         let derived = is_derived_sketch_point_type(frame.design_type);
         if !derived
-            && (!frame
-                .design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(SKETCH_POINT_TYPE_GUID)
+            && (!frame.design_type.is_type(SKETCH_POINT_TYPE_GUID)
                 || frame.design_type.module != CURRENT_SKETCH_POINT_TYPE.2
                 || ![0, 8, 10, CURRENT_SKETCH_POINT_TYPE.1].contains(&frame.design_type.version))
         {
@@ -2396,10 +2392,7 @@ fn decode_sketch_points_with_frames(
                 .get(&decoded.paired_reference)
                 .filter(|companion_frame| {
                     let design_type = companion_frame.design_type;
-                    design_type
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(SKETCH_POINT_COMPANION_TYPE.0)
+                    design_type.is_type(SKETCH_POINT_COMPANION_TYPE.0)
                         && design_type.version == SKETCH_POINT_COMPANION_TYPE.1
                         && design_type.module == SKETCH_POINT_COMPANION_TYPE.2
                 })
@@ -2496,13 +2489,10 @@ fn decode_sketch_texts_with_frames(
 ) -> Result<Vec<SketchText>, CodecError> {
     let mut out = Vec::new();
     for frame in frames {
-        if !SKETCH_TEXT_TYPE_GUIDS.iter().any(|type_guid| {
-            frame
-                .design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(type_guid)
-        }) {
+        if !SKETCH_TEXT_TYPE_GUIDS
+            .iter()
+            .any(|type_guid| frame.design_type.is_type(type_guid))
+        {
             continue;
         }
         let Some(record_index) = super::record::recover_frame(
@@ -3429,10 +3419,7 @@ fn decode_derived_sketch_point_record(
     let nested_class_tag =
         super::meta::record_header_class_tag(bytes, nested_at, frame.end, frame.entity_id)?;
     let (_, base_type) = meta.tagged_type(nested_class_tag.as_str())?;
-    if !base_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(SKETCH_POINT_TYPE_GUID)
+    if !base_type.is_type(SKETCH_POINT_TYPE_GUID)
         || base_type.version != CURRENT_SKETCH_POINT_TYPE.1
         || base_type.module != CURRENT_SKETCH_POINT_TYPE.2
     {
@@ -3838,13 +3825,7 @@ fn collect_sketch_geometry_groups(
     };
     let containers: HashSet<_> = frames
         .iter()
-        .filter(|frame| {
-            frame
-                .design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID)
-        })
+        .filter(|frame| frame.design_type.is_type(SKETCH_CONTAINER_TYPE_GUID))
         .map(|frame| frame.entity_id)
         .collect();
     for frame in frames
@@ -4849,11 +4830,7 @@ const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
 
 fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
     let mut rows = meta.types.iter().filter(|row| {
-        row.module == SKETCH_CURVE_BASE_TYPE.1
-            && row
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
+        row.module == SKETCH_CURVE_BASE_TYPE.1 && row.is_type(SKETCH_CURVE_BASE_TYPE.0)
     });
     let version = rows.next()?.version;
     rows.next().is_none().then_some(version)
@@ -5008,10 +4985,7 @@ fn conic_curve_members(
         super::meta::record_header_class_tag(bytes, frame.member_end, frame.end, frame.entity_id)?;
     let (_, base_type) = meta.tagged_type(class_tag.as_str())?;
     let members = bytes.get(frame.member_end..frame.end)?;
-    if !base_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
+    if !base_type.is_type(SKETCH_CURVE_BASE_TYPE.0)
         || base_type.module != SKETCH_CURVE_BASE_TYPE.1
         || base_type.version != version
         || members.get(head::ZERO_RUN..head::LEN)? != [0; 8]

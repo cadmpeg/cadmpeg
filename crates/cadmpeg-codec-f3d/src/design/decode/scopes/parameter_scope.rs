@@ -334,7 +334,7 @@ fn read_streams(
         let metadata = if full_history_payloads
             && (needs_browser_metadata
                 || class_types.values().any(|row| {
-                    row.type_guid.as_str().eq_ignore_ascii_case(
+                    row.is_type(
                     cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
                 )
                 })) {
@@ -393,7 +393,7 @@ fn read_streams(
                 !info.entities.is_empty()
                     && cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                         .iter()
-                        .any(|(guid, _, _)| info.type_guid.as_str().eq_ignore_ascii_case(guid))
+                        .any(|(guid, _, _)| info.is_type(guid))
             })
         {
             if let Some(meta) =
@@ -515,11 +515,7 @@ fn read_streams(
                     .filter(|header| {
                         class_types
                             .get(&header.class_tag.code())
-                            .is_some_and(|row| {
-                                row.type_guid
-                                    .as_str()
-                                    .eq_ignore_ascii_case(super::position::TYPE_GUID)
-                            })
+                            .is_some_and(|row| row.is_type(super::position::TYPE_GUID))
                     })
                     .map(|header| header.record_index),
                 &out[stream_scope_start..],
@@ -616,11 +612,7 @@ fn decode_header_chunk(
         }
         let extrude_version = class_types
             .get(&scope.class_tag.code())
-            .filter(|row| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
-            })
+            .filter(|row| row.is_type(EXTRUDE_TYPE_GUID))
             .map(|row| row.version);
         withhold_absent_walls(&mut scope, extrude_version);
         losses.extend(super::assembly_v3::unverified_slot_reference(
@@ -792,7 +784,7 @@ fn decode_header_chunk(
         bind_coil_extent_from_parameters(&mut scope, parameters, parameter_owners);
         let version = class_types
             .get(&scope.class_tag.code())
-            .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(HEM_GUID))
+            .filter(|row| row.is_type(HEM_GUID))
             .map(|row| row.version);
         bind_hem_operation_from_parameters(
             bytes,
@@ -2337,7 +2329,7 @@ impl ItemForm {
         let version = |guid: &str| {
             let mut rows = meta.types.iter().filter(|row| {
                 row.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && row.type_guid.as_str().eq_ignore_ascii_case(guid)
+                    && row.is_type(guid)
             });
             let version = rows.next()?.version;
             rows.next().is_none().then_some(version)

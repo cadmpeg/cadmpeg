@@ -52,13 +52,13 @@ pub(crate) fn ownership_type(data: &SegmentTypeData) -> bool {
         cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
     ]
     .iter()
-    .any(|guid| data.type_guid.as_str().eq_ignore_ascii_case(guid))
+    .any(|guid| data.is_type(guid))
 }
 
 pub(crate) fn roster_type(data: &SegmentTypeData) -> bool {
     [OWNER_GUID, ROSTER_GUID]
         .iter()
-        .any(|guid| data.type_guid.as_str().eq_ignore_ascii_case(guid))
+        .any(|guid| data.is_type(guid))
 }
 
 pub(crate) fn supported_container(data: &SegmentTypeData) -> bool {
@@ -74,9 +74,7 @@ fn owner_roster(data: &SegmentTypeData) -> bool {
 }
 
 fn component_definition(data: &SegmentTypeData) -> bool {
-    data.type_guid
-        .as_str()
-        .eq_ignore_ascii_case(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
+    data.is_type(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
 }
 
 pub(crate) fn valid_owner<'a>(
@@ -98,9 +96,7 @@ pub(crate) fn valid_owner<'a>(
                     .is_some_and(container_owner)
         })
         && lookup(body).is_some_and(|data| {
-            data.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-            )
+            data.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
 }
 
@@ -109,8 +105,7 @@ fn owner_rosters(
     meta: &crate::metastream::MetaStream,
     frames: &[super::meta::DesignPrimaryFrame<'_>],
 ) -> BTreeMap<u64, Option<OwnerRoster>> {
-    let is_roster =
-        |data: &SegmentTypeData| data.type_guid.as_str().eq_ignore_ascii_case(ROSTER_GUID);
+    let is_roster = |data: &SegmentTypeData| data.is_type(ROSTER_GUID);
     let registered = meta
         .types
         .iter()
@@ -389,7 +384,7 @@ fn owners_with_frames(
     let registered_containers = meta
         .types
         .iter()
-        .filter(|data| data.type_guid.as_str().eq_ignore_ascii_case(CONTAINER_GUID))
+        .filter(|data| data.is_type(CONTAINER_GUID))
         .map(|data| data.entities.len())
         .sum::<usize>();
     let mut admitted_containers = 0_usize;
@@ -420,9 +415,7 @@ fn owners_with_frames(
         cadmpeg_core::decode::insert_unique(&mut container_frames, frame.entity_id, record);
         let Some(start) = terminal_membership_for_bodies(record, |body| {
             lookup(body).is_some_and(|data| {
-                data.type_guid.as_str().eq_ignore_ascii_case(
-                    cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-                )
+                data.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
             })
         }) else {
             complete = false;
@@ -474,9 +467,10 @@ fn owners_with_frames(
     let container_lookup = |entity| container_frames.get(&entity).copied().flatten();
     let mut back_owners: BTreeMap<u64, OwnerResolution> = BTreeMap::new();
     for frame in frames {
-        if !frame.design_type.type_guid.as_str().eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-        ) {
+        if !frame
+            .design_type
+            .is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
+        {
             continue;
         }
         let body = frame.entity_id;

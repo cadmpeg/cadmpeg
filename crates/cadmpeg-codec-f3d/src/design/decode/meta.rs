@@ -562,10 +562,7 @@ pub(crate) fn decode_component_naming_spaces(
                 .iter()
                 .filter(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
-                        && design_type
-                            .type_guid
-                            .as_str()
-                            .eq_ignore_ascii_case(COMPONENT_BINDING_LINK_TYPE_GUID)
+                        && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
                 .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
@@ -706,11 +703,10 @@ pub(crate) fn asset_settings_registration(
 pub(crate) fn registered_asset_settings(
     meta: &crate::metastream::MetaStream,
 ) -> AssetSettingsRegistration {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
-    });
+    let mut rows = meta
+        .types
+        .iter()
+        .filter(|row| row.is_type(ASSET_SETTINGS_TYPE_GUID));
     match (rows.next(), rows.next()) {
         (Some(row), None) => row
             .entities
@@ -1009,11 +1005,7 @@ pub(super) fn typed_primary_frames_from<'a>(
 ) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
     let mut typed_entities = FastSet::default();
     for design_type in &meta.types {
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
+        if !design_type.is_type(type_guid) {
             continue;
         }
         for &entity_id in design_type.entities.values() {
@@ -1040,12 +1032,7 @@ pub(super) fn typed_primary_frames_from<'a>(
         .filter(|entity| !valid_entities.contains(entity))
         .collect::<FastSet<_>>();
     for primary_frame in primary_frames {
-        if !primary_frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
+        if !primary_frame.design_type.is_type(type_guid) {
             continue;
         }
         if !resolved_entities.contains(&primary_frame.entity_id) {
@@ -1809,12 +1796,8 @@ pub(crate) fn decode_feature_timelines(
         let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
             continue;
         };
-        let is_timeline_type = |design_type: &SegmentTypeData| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(FEATURE_TIMELINE_TYPE_GUID)
-        };
+        let is_timeline_type =
+            |design_type: &SegmentTypeData| design_type.is_type(FEATURE_TIMELINE_TYPE_GUID);
         if !meta.types.iter().any(is_timeline_type) {
             continue;
         }

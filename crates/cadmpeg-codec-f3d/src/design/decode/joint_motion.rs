@@ -98,7 +98,7 @@ pub(crate) fn joint_record_version(
     types
         .iter()
         .find(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(JOINT_TYPE_GUID)
+            row.is_type(JOINT_TYPE_GUID)
                 && row.entities.values().any(|entity| *entity == joint)
                 && cadmpeg_f3d_native::ids::native_stream(row.id())
                     .is_some_and(|stream| super::meta::meta_scope_matches_bulk(stream, &entry))

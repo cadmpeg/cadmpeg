@@ -284,11 +284,7 @@ pub(super) fn validate_feature_timelines(
         for entity_id in design_type.entities.values() {
             *entity_type_counts.entry((segment, *entity_id)).or_default() += 1;
         }
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID)
-        {
+        if !design_type.is_type(crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID) {
             continue;
         }
 

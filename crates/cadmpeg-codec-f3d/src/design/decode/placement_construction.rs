@@ -196,7 +196,7 @@ pub(crate) fn decode(
             .collect();
         let unparsed = |entity: &u64| format!("record {entity} of {bulk_name}");
         for (ordinal, kind) in meta.types.iter().enumerate() {
-            if !kind.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID) {
+            if !kind.is_type(TYPE_GUID) {
                 continue;
             }
             let registration_valid = kind.has_base(BASE_GUID) && kind.module == "Fusion";

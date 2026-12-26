@@ -749,9 +749,7 @@ fn parse_mesh_body_owner(
 ) -> Result<DesignMeshRecordIdentity, CodecError> {
     let (version, base) = if frame
         .design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(MESH_BODY_OWNER_ALTERNATE_TYPE_GUID)
+        .is_type(MESH_BODY_OWNER_ALTERNATE_TYPE_GUID)
     {
         (
             MESH_BODY_OWNER_ALTERNATE_TYPE_VERSION,
@@ -1328,12 +1326,7 @@ fn parse_mesh_scene_state_record(
     bytes: &[u8],
     frame: TypedPrimaryFrame<'_>,
 ) -> Result<DesignMeshSceneState, CodecError> {
-    let base_type_guid = if frame
-        .design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(MESH_BODY_SCENE_STATE_TYPE_GUID)
-    {
+    let base_type_guid = if frame.design_type.is_type(MESH_BODY_SCENE_STATE_TYPE_GUID) {
         MESH_BODY_SCENE_STATE_BASE_TYPE_GUID
     } else {
         MESH_SCENE_STATE_BASE_TYPE_GUID
@@ -3244,7 +3237,7 @@ mod tests {
     fn registered_type<'a>(meta: &'a MetaStream, type_guid: &str) -> &'a SegmentTypeData {
         meta.types
             .iter()
-            .find(|ty| ty.type_guid.as_str().eq_ignore_ascii_case(type_guid))
+            .find(|ty| ty.is_type(type_guid))
             .expect(type_guid)
     }
 
@@ -3255,7 +3248,7 @@ mod tests {
     ) -> &'a mut SegmentTypeData {
         meta.types
             .iter_mut()
-            .find(|ty| ty.type_guid.as_str().eq_ignore_ascii_case(type_guid))
+            .find(|ty| ty.is_type(type_guid))
             .expect(type_guid)
     }
 

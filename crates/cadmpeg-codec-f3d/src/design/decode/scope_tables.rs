@@ -315,7 +315,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
                     RESULT_OWNER_TYPE,
                 ]
                 .iter()
-                .any(|guid| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+                .any(|guid| row.is_type(guid))
         })
         .collect::<Vec<_>>();
     if rows.is_empty() {

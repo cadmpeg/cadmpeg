@@ -477,10 +477,7 @@ struct BodyMapRecord {
 
 fn entity_has_type(meta: &crate::metastream::MetaStream, entity: u64, type_guid: &str) -> bool {
     meta.types.iter().any(|design_type| {
-        design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
+        design_type.is_type(type_guid)
             && design_type
                 .entities
                 .values()
@@ -1550,9 +1547,8 @@ fn body_displays(
         .iter()
         .filter(|row| {
             row.version >= BODY_DISPLAY_FIRST_VERSION
-                && row.type_guid.as_str().eq_ignore_ascii_case(
-                    cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-                )
+                && row
+                    .is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
         .flat_map(|row| {
             let version = row.version;

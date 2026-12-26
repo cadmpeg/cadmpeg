@@ -412,7 +412,7 @@ fn occurrence_source_entities(
     meta.types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
+            row.is_type(
                 cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
             )
         })
@@ -1989,9 +1989,9 @@ pub(crate) fn decode_local_components(
             frames
                 .iter()
                 .filter(|frame| {
-                    frame.design_type.type_guid.as_str().eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
-                    )
+                    frame
+                        .design_type
+                        .is_type(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
                 })
                 .map(|frame| {
                     (
@@ -2003,11 +2003,7 @@ pub(crate) fn decode_local_components(
         );
         let root_frames = frames.iter().filter(|frame| {
             frame.design_type.module == "Component"
-                && frame
-                    .design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
+                && frame.design_type.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID)
         });
         components.bind_roots(bytes, root_frames.map(|frame| (frame.start, frame.end)));
         let meta_name = meta_stream_name(&entry.name);

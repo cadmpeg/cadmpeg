@@ -217,11 +217,7 @@ pub(crate) fn decode(
             .types
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
-            })
+            .filter(|(_, row)| row.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID))
             .collect::<Vec<_>>();
         let ([(group_tag, group_type)], [(step_tag, _)], [(carrier_tag, _)]) =
             (groups.as_slice(), steps.as_slice(), carriers.as_slice())

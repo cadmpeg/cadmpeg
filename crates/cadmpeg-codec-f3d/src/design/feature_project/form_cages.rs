@@ -3339,12 +3339,7 @@ impl FormRecordTypes {
                     .registered
                     .entry(entity)
                     .and_modify(|old| {
-                        if old.is_some_and(|previous| {
-                            !meta.types[previous]
-                                .type_guid
-                                .as_str()
-                                .eq_ignore_ascii_case(guid)
-                        }) {
+                        if old.is_some_and(|previous| !meta.types[previous].is_type(guid)) {
                             *old = None;
                         }
                     })

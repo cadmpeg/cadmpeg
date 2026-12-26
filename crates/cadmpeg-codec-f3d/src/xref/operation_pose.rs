@@ -348,15 +348,20 @@ pub(crate) fn read(
             continue;
         }
         let meta = scan.parsed_metastream(&meta_name)?;
-        if !meta.types.iter().any(|entry| {
-            entry.module == "Fusion" && entry.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID)
-        }) {
+        if !meta
+            .types
+            .iter()
+            .any(|entry| entry.module == "Fusion" && entry.is_type(TYPE_GUID))
+        {
             continue;
         }
         let mut types = BTreeMap::new();
-        for (ordinal, ty) in meta.types.iter().enumerate().filter(|(_, ty)| {
-            ty.module == "Fusion" && ty.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID)
-        }) {
+        for (ordinal, ty) in meta
+            .types
+            .iter()
+            .enumerate()
+            .filter(|(_, ty)| ty.module == "Fusion" && ty.is_type(TYPE_GUID))
+        {
             for &entity in ty.entities.values() {
                 types
                     .entry(entity)
@@ -460,11 +465,7 @@ fn stream_numbers(
     let instances = meta
         .types
         .iter()
-        .filter(|ty| {
-            ty.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(ACT_INSTANCE_TYPE_GUID)
-        })
+        .filter(|ty| ty.is_type(ACT_INSTANCE_TYPE_GUID))
         .flat_map(|ty| ty.entities.values().copied())
         .collect::<std::collections::BTreeSet<_>>();
     let bytes = scan.entry_bytes(name)?;

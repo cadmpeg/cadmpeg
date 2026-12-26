@@ -90,7 +90,7 @@ pub(crate) fn decode(
             .types
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.type_guid.as_str().eq_ignore_ascii_case(GROUP_TYPE))
+            .filter(|(_, row)| row.is_type(GROUP_TYPE))
             .collect::<Vec<_>>();
         if rows.is_empty() {
             continue;

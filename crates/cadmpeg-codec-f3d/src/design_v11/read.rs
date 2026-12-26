@@ -1154,11 +1154,7 @@ impl<'a> Read<'a> {
                 self.sole_type(&stream, selection.identity_record_index())
             })
             .is_some_and(|identity| {
-                identity.version == 0
-                    && identity
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
+                identity.version == 0 && identity.is_type(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
             })
     }
 

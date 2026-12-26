@@ -191,7 +191,7 @@ pub(super) fn read_stream(
     let versions = metadata
         .types
         .iter()
-        .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID))
+        .filter(|row| row.is_type(TYPE_GUID))
         .flat_map(|row| {
             row.entities
                 .values()
@@ -206,7 +206,7 @@ pub(super) fn read_stream(
         metadata
             .types
             .iter()
-            .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+            .filter(|row| row.is_type(guid))
             .filter(|row| version.is_none_or(|version| row.version == version))
             .flat_map(|row| row.entities.values().copied())
             .collect::<HashSet<u64>>()

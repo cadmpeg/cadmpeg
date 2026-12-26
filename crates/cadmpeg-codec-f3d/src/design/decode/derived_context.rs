@@ -319,12 +319,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
 fn base_form(types: &[SegmentTypeData]) -> Option<DerivedContextForm> {
     let mut versions = types
         .iter()
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-                && row.module == DESIGN_MODULE_FUSION
-        })
+        .filter(|row| row.is_type(EXTERNAL_DERIVE_TYPE) && row.module == DESIGN_MODULE_FUSION)
         .map(|row| row.version);
     let version = versions.next()?;
     versions
