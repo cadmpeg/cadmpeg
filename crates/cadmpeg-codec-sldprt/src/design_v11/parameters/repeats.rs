@@ -233,6 +233,7 @@ mod tests {
             ]),
             numbered: std::collections::HashSet::new(),
             shown: std::collections::HashSet::new(),
+            loose: std::collections::HashSet::new(),
         };
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]

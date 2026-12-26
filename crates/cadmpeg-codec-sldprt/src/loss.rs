@@ -471,6 +471,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandNative,
     DesignInContextCopyUnread,
     DesignParameterOwnerAssumed,
+    /// A dimension takes a parameter of its name that no feature object holds.
+    DesignLooseParameterAssumed,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
     /// The angles of a body move do not make its stored transform.
@@ -961,6 +963,7 @@ impl SldprtLossCode {
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
@@ -1351,6 +1354,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -1594,6 +1598,7 @@ impl SldprtLossCode {
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -2264,6 +2269,7 @@ mod tests {
                 "design.operand-native",
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
+                "design.loose-parameter-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
                 "design.body-move-angles-differ",
