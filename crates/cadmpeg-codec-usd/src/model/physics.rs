@@ -34,7 +34,7 @@ use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
 use crate::schema::physics::{Drive, JointData, JointType};
 use crate::schema::physx::Holder;
-use crate::stage::Prim;
+use crate::stage::{Prim, Stage};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PhysicsOwner {
@@ -52,6 +52,9 @@ pub(super) struct PendingJoint {
 pub(super) enum JointRejection {
     FrameMalformed,
     BodyNotTransferred,
+    /// A body relationship names more than one prim, or a path outside the
+    /// referenced prim of its layer (spec §16.4).
+    BodyAmbiguous,
     /// A body relationship names a path that is no prim of a stage that the
     /// decoder composed whole (spec §16.4).
     BodyAbsent,
@@ -65,6 +68,7 @@ impl JointRejection {
         match self {
             Self::FrameMalformed => "has a malformed frame",
             Self::BodyNotTransferred => "names a body that is not a transferred prim",
+            Self::BodyAmbiguous => "has a side that does not name one prim of the stage",
             Self::BodyAbsent => "names a body that is no prim of the stage",
             Self::NoBody => "names no body",
             Self::CouplingUnresolved => "couples a joint that is not a transferred joint",
@@ -76,7 +80,7 @@ impl JointRejection {
     /// §16.4.
     const fn cause(self) -> Cause {
         match self {
-            Self::BodyAbsent | Self::CoupledPrimAbsent => Cause::Unreadable,
+            Self::BodyAmbiguous | Self::BodyAbsent | Self::CoupledPrimAbsent => Cause::Unreadable,
             Self::FrameMalformed
             | Self::BodyNotTransferred
             | Self::NoBody
@@ -306,19 +310,13 @@ impl super::Builder<'_, '_, '_, '_> {
         &mut self,
         prim: &Prim<'_>,
     ) -> Result<Option<cadmpeg_ir::ids::PhysicalMaterialId>, cadmpeg_core::CodecError> {
-        let targets = {
-            let physics = prim.relationship_targets("material:binding:physics");
-            if physics.is_empty() {
-                prim.relationship_targets("material:binding")
-            } else {
-                physics
-            }
-        };
-        let stage = self.stage;
+        let mut targets = prim.relationship_targets("material:binding:physics");
+        if targets.is_empty() {
+            targets = prim.relationship_targets("material:binding");
+        }
         let Some(material) = targets
             .first()
-            .and_then(|path| stage.find(path))
-            .filter(|material| material.api_schemas().contains("PhysicsMaterialAPI"))
+            .and_then(|path| physical_material(self.stage, path))
         else {
             return Ok(None);
         };
@@ -423,13 +421,17 @@ impl super::Builder<'_, '_, '_, '_> {
         let mut admitted = BTreeSet::new();
         for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
             let id = crate::ids::joint(&path);
+            let Some(bodies) = &data.bodies else {
+                self.reject_joint(id, JointRejection::BodyAmbiguous, &mut rejected);
+                continue;
+            };
             let mut rejection = None;
             for side in 0..2 {
                 if self.joint_frame(&data, side).is_none() {
                     rejection = Some(JointRejection::FrameMalformed);
                     break;
                 }
-                if let Some(body) = &data.bodies[side] {
+                if let Some(body) = &bodies[side] {
                     let occurrence = crate::ids::occurrence(body);
                     if !occurrences.contains(occurrence.as_str()) {
                         rejection = Some(if self.stage.holds_no_prim(body) {
@@ -442,7 +444,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let rejection = rejection.or_else(|| {
-                data.bodies
+                bodies
                     .iter()
                     .all(Option::is_none)
                     .then_some(JointRejection::NoBody)
@@ -485,22 +487,38 @@ impl super::Builder<'_, '_, '_, '_> {
             let generic = data.kind == JointType::Generic && {
                 let locked = |name: &str| {
                     data.limits
-                        .iter()
-                        .find(|limit| limit.instance == name)
+                        .get(name)
                         .is_some_and(crate::schema::physics::Limit::locks)
                 };
                 ["transX", "transY", "rotX", "rotY"].into_iter().all(locked)
-                    && !data.limits.iter().any(|limit| limit.instance == "distance")
+                    && !data.limits.contains_key("distance")
                     && !(locked("rotZ") && locked("transZ"))
             };
             let mut drives = Vec::new();
             for drive in &data.drives {
                 match self.drive(&data, drive) {
                     Some(stated) => {
-                        if drive.max_force.is_some() && stated.max_force.is_none() {
-                            self.tallies
-                                .joint_properties
-                                .push(format!("{path}: drive:{}:physics:maxForce", drive.instance));
+                        for (field, value, unread) in [
+                            (
+                                "targetPosition",
+                                drive.target_position,
+                                stated.target_position.is_none(),
+                            ),
+                            (
+                                "targetVelocity",
+                                drive.target_velocity,
+                                stated.target_velocity.is_none(),
+                            ),
+                            ("stiffness", drive.stiffness, stated.stiffness.is_none()),
+                            ("damping", drive.damping, stated.damping.is_none()),
+                            ("maxForce", drive.max_force, stated.max_force.is_none()),
+                        ] {
+                            if value.is_some() && unread {
+                                self.tallies.joint_properties.push(format!(
+                                    "{path}: drive:{}:physics:{field}",
+                                    drive.instance
+                                ));
+                            }
                         }
                         drives.push(stated);
                     }
@@ -511,21 +529,19 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             let mut dropped = data.dropped.clone();
-            if matches!(data.kind, JointType::Revolute | JointType::Prismatic)
-                && matches!((data.lower, data.upper), (Some(lower), Some(upper)) if lower > upper)
+            if matches!(data.kind, JointType::Revolute | JointType::Prismatic) && data.limit.locks()
             {
                 dropped.push("physics:lowerLimit and physics:upperLimit (reversed)".to_owned());
             }
             if data.kind == JointType::Distance {
-                if matches!((data.min_distance, data.max_distance), (Some(min), Some(max)) if min > max)
-                {
+                if data.distance.locks() {
                     dropped
                         .push("physics:minDistance and physics:maxDistance (reversed)".to_owned());
                 } else {
-                    for (name, value) in [
-                        ("physics:minDistance", data.min_distance),
-                        ("physics:maxDistance", data.max_distance),
-                    ] {
+                    for (name, value) in ["physics:minDistance", "physics:maxDistance"]
+                        .into_iter()
+                        .zip(data.distance.range())
+                    {
                         if value.is_some_and(|value| !(value * self.scale).is_finite()) {
                             dropped.push(name.to_owned());
                         }
@@ -696,6 +712,20 @@ impl super::Builder<'_, '_, '_, '_> {
     }
 }
 
+fn physical_material<'s, 'l>(stage: &'s Stage<'l>, path: &str) -> Option<&'s Prim<'l>> {
+    stage
+        .find(path)
+        .filter(|material| material.api_schemas().contains("PhysicsMaterialAPI"))
+}
+
+/// Whether the collider of `prim` takes its material from
+/// `material:binding:physics`.
+pub(super) fn reads_physics_binding(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
+    let targets = prim.relationship_targets("material:binding:physics");
+    crate::schema::physx::applied(prim).contains("PhysicsCollisionAPI")
+        && matches!(targets.as_slice(), [target] if physical_material(stage, target).is_some())
+}
+
 type JointComponent = (ProductDefinitionId, [Option<OccurrencePath>; 2]);
 
 fn joint_components(model: &Model, pending: &[PendingJoint]) -> Vec<Option<JointComponent>> {
@@ -707,7 +737,10 @@ fn joint_components(model: &Model, pending: &[PendingJoint]) -> Vec<Option<Joint
         .collect();
     pending
         .iter()
-        .map(|joint| joint_component(&placements, &occurrences, &joint.path, &joint.data.bodies))
+        .map(|joint| {
+            let bodies = joint.data.bodies.as_ref()?;
+            joint_component(&placements, &occurrences, &joint.path, bodies)
+        })
         .collect()
 }
 

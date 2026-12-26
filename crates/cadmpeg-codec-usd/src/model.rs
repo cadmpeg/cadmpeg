@@ -335,14 +335,14 @@ pub(crate) fn build<'a>(
             builder.tallies.binding_drops.extend(outranked);
         }
         for name in prim.property_names() {
-            if !name.starts_with("material:binding") || name == "material:binding:physics" {
+            if !name.starts_with("material:binding") {
                 continue;
             }
-            let dropped = name.starts_with("material:binding:")
-                && !matches!(
-                    name,
-                    "material:binding:preview" | "material:binding:physics"
-                );
+            let dropped = if name == "material:binding:physics" {
+                !physics::reads_physics_binding(&stage, prim)
+            } else {
+                name.starts_with("material:binding:") && name != "material:binding:preview"
+            };
             let mut targets = prim.relationship_targets(name);
             let unmapped = targets.is_empty()
                 && matches!(name, "material:binding" | "material:binding:preview");

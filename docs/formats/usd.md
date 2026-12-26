@@ -1175,7 +1175,7 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 
 `physics:diagonalInertia` and `physics:principalAxes` are both authored or both not authored. A stated mass takes precedence over a density, and a density over the density of the collider material.
 
-`PhysicsCollisionAPI` makes a gprim a collider, with `physics:collisionEnabled` (bool, unauthored value `true`). `PhysicsMeshCollisionAPI` on a `Mesh` collider gives the contact shape in `uniform token physics:approximation`:
+`PhysicsCollisionAPI` makes a gprim a collider, with `physics:collisionEnabled` (bool, unauthored value `true`). `PhysicsMeshCollisionAPI` on a `Mesh` collider gives the contact shape in `uniform token physics:approximation`, which has no effect on a prim without the schema:
 
 | Token | Shape |
 | --- | --- |
@@ -1190,7 +1190,7 @@ A `Capsule`, `Sphere`, or `Cube` prim with `PhysicsCollisionAPI` and `uniform to
 
 ### 16.4 Joints
 
-A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each target of `physics:body0` and `physics:body1` is the path of a prim of the stage. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.
+A joint prim relates two bodies through `rel physics:body0` and `rel physics:body1`. A relationship with no target is the world. Each relationship has at most one target, the path of a prim of the stage. A target that the arcs of its layer do not map to the stage (§8) is not the world. Each side has a joint frame in the local frame of its body: `point3f physics:localPos0`, `quatf physics:localRot0` (`(real, i, j, k)`), and the same with `1`. The joint constrains the two frames.
 
 | Type | Constraint |
 | --- | --- |
@@ -1458,7 +1458,7 @@ These codes report recovery from input that breaks the format, and carry strict 
 |---|---|
 | `usd/container.directory-recovered` | The central directory of a package does not read. The decoder reads the members from their local headers. |
 | `usd/composition.target-missing` | A reference or payload names a prim that its layer stack does not hold (§8.2), where every sublayer of the stack opened and no ancestor specification of the target holds a variant set or an arc; or an asset path names a layer with no `defaultPrim` and the arc states no prim path (§8.4). |
-| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), or a layer metric breaks §10.1 or §16.1. |
+| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), a layer metric breaks §10.1 or §16.1, or a physics value is not finite or is negative where §16 states a magnitude. |
 | `usd/xform.malformed` | `!resetXformStack!` is not the first entry, an entry is not a transform op, an op type is outside the table of §11.4, or an op value does not have the shape of its op type. |
 | `usd/mesh.face-rejected` | A face breaks §12: a negative vertex count, indices that end early, an index past `points`, or a face below three vertices. |
 | `usd/curves.rejected` | A curve breaks §13: a vertex count that breaks the condition of its cubic type and wrap, or that passes the end of `points`; a missing or out-of-range order; knots that end early or decrease; or a range outside its knot domain. |
