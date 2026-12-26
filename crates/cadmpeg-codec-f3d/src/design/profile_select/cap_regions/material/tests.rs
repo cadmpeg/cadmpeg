@@ -590,39 +590,39 @@ fn a_revised_carrier_hides_the_change_under_an_unread_face() {
     assert_eq!(shown(1, 2), None);
 }
 
+/// The same faces, with those of block `slot` in a body of their own.
+fn with_own_body(mut topology: AsmHistoricalTopology, slot: i64) -> AsmHistoricalTopology {
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let (own, others) = topology
+        .faces
+        .iter()
+        .copied()
+        .partition::<Vec<_>, _>(|face| face / 1000 == slot);
+    let shells = vec![relation(SHELL, others), relation(SHELL + 3, own)];
+    topology.shell_faces = shells.into();
+    topology.bodies.push(BODY + 3);
+    topology.regions.push(REGION + 3);
+    topology.shells.push(SHELL + 3);
+    topology
+        .body_regions
+        .push(relation(BODY + 3, vec![REGION + 3]));
+    topology
+        .region_shells
+        .push(relation(REGION + 3, vec![SHELL + 3]));
+    topology
+}
+
 #[test]
 fn two_changed_bodies_with_an_unread_face_show_no_region() {
     let through = travel(
         DesignExtrudeOperation::Cut,
         TravelSides::One(TravelEnd::ThroughAll),
     );
-    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
-        owner_ref,
-        member_refs,
-    };
-    let [mut before, after] = full_and_open([[-1.0, 2.0]; 2]);
-    let faces = |of: fn(i64) -> bool| {
-        before
-            .faces
-            .iter()
-            .copied()
-            .filter(|face| of(face / 1000))
-            .collect::<Vec<_>>()
-    };
-    let shells = vec![
-        relation(SHELL, faces(|slot| slot != 12)),
-        relation(SHELL + 3, faces(|slot| slot == 12)),
-    ];
-    before.shell_faces = shells.into();
-    before.bodies.push(BODY + 3);
-    before.regions.push(REGION + 3);
-    before.shells.push(SHELL + 3);
-    before
-        .body_regions
-        .push(relation(BODY + 3, vec![REGION + 3]));
-    before
-        .region_shells
-        .push(relation(REGION + 3, vec![SHELL + 3]));
+    let [before, after] = full_and_open([[-1.0, 2.0]; 2]);
+    let before = with_own_body(before, 12);
     let revised = |record_ref| {
         vec![AsmEntityVersion {
             entity_ref: 11_000,
@@ -633,4 +633,28 @@ fn two_changed_bodies_with_an_unread_face_show_no_region() {
         picked_between([(before, revised(1)), (after, revised(2))], &through),
         None
     );
+}
+
+#[test]
+fn a_join_that_copies_another_target_body_shows_no_region() {
+    let shown = |other: Block, operation| {
+        let target = block(10, [0.0, 1.0], 0.0, 1.0);
+        let joined = [
+            target,
+            other,
+            block(12, [1.0, 2.0], 0.0, 2.0),
+            block(13, [2.0, 3.0], 0.0, 3.0),
+        ];
+        let states = [&[target, other][..], &joined]
+            .map(|blocks| (with_own_body(body(blocks), other.slot), Vec::new()));
+        let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
+        picked_between(states, &through).map(|regions| regions.len())
+    };
+    let whole = block(11, [1.0, 2.0], 0.0, 2.0);
+    let lower = block(11, [1.0, 2.0], 0.0, 1.0);
+    let beside = block(11, [4.0, 5.0], 0.0, 2.0);
+    assert_eq!(shown(whole, DesignExtrudeOperation::Join), None);
+    assert_eq!(shown(lower, DesignExtrudeOperation::Join), Some(2));
+    assert_eq!(shown(beside, DesignExtrudeOperation::Join), Some(2));
+    assert_eq!(shown(whole, DesignExtrudeOperation::NewBody), Some(2));
 }
