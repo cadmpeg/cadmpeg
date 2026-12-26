@@ -56,3 +56,54 @@ fn a_current_pose_and_a_path_of_one_occurrence_place_it_together() {
         F3dLossCode::LocalOccurrenceCurrentPoseNative
     ));
 }
+
+#[test]
+fn every_carrier_of_a_pose_that_does_not_compose_is_counted() {
+    const FAR: f64 = 1.0e307;
+    let (mut carriers, components) = fixture(1);
+    let sub = u32::try_from(SUB_MODULE).unwrap();
+    let leaf = u32::try_from(LEAF).unwrap();
+    let mut far = carrier(
+        SUB_MODULE,
+        "00000000-0000-4000-8000-000000000005",
+        placed(3, pose(EYE, [FAR, 0.0, 0.0])),
+        101,
+    );
+    far.component_record_index = SUB_COMPONENT;
+    *carriers
+        .iter_mut()
+        .find(|carrier| carrier.record_index == sub)
+        .unwrap() = far;
+    let opposite = pose(EYE, [0.0, -FAR, 0.0]);
+    let elements = [(159, Kind::Component), (LEAF, Kind::Occurrence)];
+    let paths = [900, 901].map(|carrier| path(carrier, &elements, opposite));
+    let unplaced = project(&carriers, &components, &[]);
+    let bodies = BTreeSet::new();
+    let sources = super::super::super::LocalComponentSources {
+        scopes: &[],
+        occurrences: &carriers,
+        paths: &paths,
+        components: &components,
+        body_bindings: &[],
+        bodies: Some(&bodies),
+        hidden_bodies: None,
+        limits: Default::default(),
+    };
+    let mut projector = super::super::super::Projector::new(&sources);
+    projector.place_root_contained_carriers().unwrap();
+    projector.attach_root_occurrences();
+    projector.expand_nested_carriers().unwrap();
+    projector.apply_path_poses().unwrap();
+    assert_eq!(
+        projector.path_poses.unresolved,
+        paths.iter().map(|path| path.id.as_str()).collect()
+    );
+    assert_eq!(projector.path_poses.unresolved.count(), 2);
+    let projection = project(&carriers, &components, &paths);
+    let id = instance(&carriers, &[100, sub, leaf]);
+    assert_close(local(&projection, &id), local(&unplaced, &id));
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrencePathPoseUnresolved
+    ));
+}

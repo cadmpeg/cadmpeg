@@ -1517,7 +1517,7 @@ impl<'a> Projector<'a> {
                     if let Some(local) = self.path_local_pose(key, rows)? {
                         self.set_path_pose(key, local);
                     } else {
-                        if let Some(path) = paths.first() {
+                        for path in paths {
                             self.path_poses.unresolved.push(&path.id);
                         }
                         self.path_poses
@@ -2014,7 +2014,7 @@ impl<'a> Projector<'a> {
         if !self.path_poses.unresolved.is_empty() {
             losses.push(F3dLossCode::LocalOccurrencePathPoseUnresolved.note_records(
                 &self.path_poses.unresolved,
-                "component-path carrier(s) name no unique expanded local occurrence; they are not applied.",
+                "component-path carrier(s) name no unique expanded local occurrence, or their pose gives no finite placement; they are not applied.",
             ));
         }
         for (supersession, carriers) in &self.path_poses.superseded {
