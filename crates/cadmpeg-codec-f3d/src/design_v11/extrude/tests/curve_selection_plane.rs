@@ -75,7 +75,7 @@ fn a_curve_selection_gives_the_plane_of_its_sketch() {
                 let case = format!("{down} {byte} {members}");
                 assert_eq!(
                     target(limits(&stated).1).1,
-                    Some(&LimitOffset::Distance(expected)),
+                    Some(&LimitOffset::Distance(expected.clone())),
                     "{case}"
                 );
                 assert_eq!(reversed(&stated), Some(false), "{case}");
