@@ -31,7 +31,6 @@ use super::super::native::annotate;
 use super::super::records::CreoFaceAdmissionRejectionRecord;
 use super::super::sweep::profiles::line_pcurve;
 use super::super::sweep::surfaces::{sampled_sweep_circle_range, SampledCircleRange};
-use super::super::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
 use crate::decode::analytic::carriers::{
     enclosing_loop, geometry_section_record, native_face_orientations, ordered_face_loops,
     ordered_parameter_face_loops, periodic_twin_partners, placed_carriers,
@@ -43,7 +42,7 @@ use crate::decode::analytic::edges::{
     orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
     orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range, stated_edge_range,
 };
-use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
+use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
 use crate::decode::analytic::pcurves::{
     bounded_cylinder_circle_parameter_range, canonicalized_pcurve_endpoints,
@@ -53,6 +52,8 @@ use crate::decode::analytic::pcurves::{
 use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
 };
+use crate::plane::PlaneEquation;
+use crate::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
 
 use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces};
 
@@ -1078,9 +1079,7 @@ fn surface_owned_body_components(
         .map(|row| row.id)
         .collect();
     let unique_datum_cylinders =
-        crate::decode::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| {
-            cylinder.id
-        });
+        crate::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| cylinder.id);
     let face_is_non_body_row = |face: u32| match visible_row_counts.get(&face).copied() {
         Some(1) => matches!(
             owners.get(&face).copied(),

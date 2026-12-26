@@ -5,7 +5,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{Boolean, Targets};
 
 use crate::body_records::DesignBody;
-use crate::features::{feature_id, Kind, Listed};
+use crate::feature_list::{feature_id, Kind, Listed};
 use crate::test_support::{decode, extent_document, Member2d, ProfileFrame, Slot, Slots};
 
 #[test]

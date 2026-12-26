@@ -38,22 +38,25 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
-use crate::features::feature_id;
-use crate::features::project_part_functions;
-use crate::features::Kind;
-use crate::features::Listed;
+use crate::feature_list::feature_id;
+use crate::feature_list::project_part_functions;
+use crate::feature_list::Kind;
+use crate::feature_list::Listed;
 use crate::layout::{
     between_planes_slots, double_value, extent_slots, hole_slots, key_point_extent,
     multi_profile_slots, ref_axis, revolve_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::selection::input_selection;
+use crate::slots::{
+    is, vec3_at, DIMENSION_CLASS, DOUBLE_CLASS, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+};
+use crate::units::MM_PER_M;
 
 use ScalarSlot::{Double, JDim, Measure};
 
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
-pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
-pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
 
 /// Bytes from the end of a function name to each parameter slot (§6.1).
@@ -73,19 +76,13 @@ const KIND_FROM_TO: f64 = 15.0;
 const KIND_FULL_TURN: f64 = 17.0;
 const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
-/// The side values (§6.2).
-pub(crate) const SIDE_AGAINST: f64 = 1.0;
-pub(crate) const SIDE_ALONG: f64 = 2.0;
-pub(crate) const SIDE_BOTH: f64 = 3.0;
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
-pub(crate) const EPS_CODE: f64 = 1e-9;
 const EPS_LIMIT_PARALLEL: f64 = 1e-9;
 const EPS_LIMIT_DISTANCE: f64 = 1e-6;
 const EPS_AXIS_UNIT: f64 = 1e-6;
 const EPS_ON_AXIS: f64 = 1e-9;
 const EPS_FULL_TURN: f64 = 1e-9;
-pub(crate) const MM_PER_M: f64 = 1000.0;
 const DRAFT_HEADER_TAG: u32 = 0x3;
 const DRAFT_TREATMENT_CODE: f64 = 173.0;
 const DRAFT_CODE_HEADER_AFTER_NAME: usize = 448;
@@ -124,64 +121,6 @@ impl Profile {
     fn place(&self, point: FinitePoint2) -> Vector3 {
         model_point(&self.frame, point.u, point.v)
     }
-}
-
-pub(crate) fn is(value: f64, code: f64) -> bool {
-    (value - code).abs() <= EPS_CODE
-}
-
-pub(crate) const TAG_ONE: u32 = 0x10;
-pub(crate) const TAG_LIST: u32 = 0x8000_0010;
-pub(crate) const MARK_REF: u32 = 0x8000_0000;
-pub(crate) const MARK_ALT: u32 = 0x4000_0000;
-
-pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
-    View::u32_le_at(bytes, at) == Some(TAG_ONE)
-        && at
-            .checked_add(4)
-            .and_then(|next| View::u32_le_at(bytes, next))
-            == Some(MARK_REF)
-}
-
-/// The identifier of the slot `(TAG_ONE, mark, id)` at `at`.
-pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
-    (View::u32_le_at(bytes, at)? == TAG_ONE && matches!(mark, MARK_REF | MARK_ALT))
-        .then(|| View::u32_le_at(bytes, at.checked_add(8)?))?
-}
-
-/// The identifier of the one-entry list `(TAG_LIST, 1, MARK_REF, id)` at `at`.
-pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    (View::u32_le_at(bytes, at)? == TAG_LIST
-        && View::u32_le_at(bytes, at.checked_add(4)?)? == 1
-        && View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF)
-        .then(|| View::u32_le_at(bytes, at.checked_add(12)?))?
-}
-
-pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    if id == 0 {
-        return None;
-    }
-    let target = cluster.object(id)?;
-    match types.class_name(target.form, target.flags) {
-        Some(DOUBLE_CLASS) => double_object(cluster, types, id),
-        Some(DIMENSION_CLASS) => crate::dimension::value(target.bytes),
-        _ => None,
-    }
-}
-
-pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    cluster
-        .object_of_class(types, id, DOUBLE_CLASS)
-        .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
-        .filter(|value| value.is_finite())
-}
-
-pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
-    let x = View::f64_le_at(bytes, at)?;
-    let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
-    let z = View::f64_le_at(bytes, at.checked_add(16)?)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
 }
 
 pub(crate) fn slot(object: &Object<'_>, end: usize, after: usize) -> Result<u32, String> {
@@ -357,18 +296,6 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
         std::iter::once(PickTarget::Sketch(sketch.clone())),
         "the profile selection is invalid",
     )
-}
-
-pub(crate) fn input_selection(
-    targets: impl Iterator<Item = PickTarget>,
-    invalid: &str,
-) -> Result<OrderedSelection, String> {
-    let picks = targets.map(Picked::new).collect();
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).map_err(|_| invalid.to_owned())?),
-        native: None,
-    })
 }
 
 /// Convert a positive stored depth in metres to a neutral `Length` in millimetres.
@@ -581,7 +508,7 @@ fn between_planes(
             types,
             id,
             "limiting plane",
-            crate::patterns::PLANE_CLASS,
+            crate::feature_list::PLANE_CLASS,
         )?;
         crate::reference_planes::plane(&plane)
     };
@@ -1179,7 +1106,7 @@ pub(crate) fn project(
                 function,
                 PROTRUSION_FUNCTION
                     | CUTOUT_FUNCTION
-                    | crate::features::SHEET_CUTOUT_FUNCTION
+                    | crate::feature_list::SHEET_CUTOUT_FUNCTION
                     | REVOLVED_PROTRUSION_FUNCTION
                     | REVOLVED_CUTOUT_FUNCTION
             )
@@ -1244,7 +1171,7 @@ pub(crate) fn project(
                 let has_draft = draft_note.is_some();
                 losses.extend(limit_note);
                 losses.extend(draft_note);
-                if function == crate::features::SHEET_CUTOUT_FUNCTION {
+                if function == crate::feature_list::SHEET_CUTOUT_FUNCTION {
                     let shifted = extrude_profile_shift(profiles.len())
                         .and_then(|shift| end.checked_add(shift))
                         .ok_or_else(|| "the parameter offset overflows".to_owned())?;

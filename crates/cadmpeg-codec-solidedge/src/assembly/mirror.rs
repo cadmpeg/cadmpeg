@@ -27,7 +27,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
 use super::relations::Placements;
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::reference_planes;
@@ -111,7 +111,8 @@ fn read_ext_ref_reversal(
         _ => return None,
     };
     let stored_seed =
-        super::placement(bytes, EXT_REF_ROTATION, EXT_REF_TRANSLATION, EXT_REF_UNIT).ok()?;
+        crate::placement::placement(bytes, EXT_REF_ROTATION, EXT_REF_TRANSLATION, EXT_REF_UNIT)
+            .ok()?;
     if !stored_seed.agrees_with(seed_transform, EPS_MIRROR_MM, EPS_MIRROR_ROT) {
         return None;
     }

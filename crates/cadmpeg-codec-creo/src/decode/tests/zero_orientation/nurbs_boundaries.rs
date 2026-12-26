@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS boundary regressions.
 
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::quadratic::Coefficient;
 use crate::decode::surfaces::nurbs_boundaries::{
     cubic_extrusion_plane_generator_curve, cubic_unit_interval_roots, nurbs_plane_boundary_curve,
     shared_extrusion_generator_curve,
 };
+use crate::plane::PlaneEquation;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };

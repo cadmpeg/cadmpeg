@@ -83,7 +83,7 @@ pub(in crate::design_v11) fn lookup<'a>(
 
 pub(in crate::design_v11) fn family_node(source: &PmDcFeature, family: &str) -> Node {
     Node {
-        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
+        id: crate::record_identity::history_feature_id(&source.identity).expect("feature id"),
         record: source.id(),
         name: None,
         kind: NodeKind::Feature(family.to_owned()),

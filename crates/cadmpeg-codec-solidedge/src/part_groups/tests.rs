@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use crate::features::{chain_order, feature_id, navigator, Kind, Navigator};
+use crate::feature_list::{feature_id, Kind};
+use crate::features::{chain_order, navigator, Navigator};
 use crate::layout::{
     feature_predecessor, group_member_slots as slots, group_mirror_slots as mirror, reference_plane,
 };

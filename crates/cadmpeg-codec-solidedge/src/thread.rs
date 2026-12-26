@@ -15,15 +15,15 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
-use crate::extents::{
-    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST,
-    TAG_ONE,
-};
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hole_prop_data;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::{
+    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, TAG_LIST, TAG_ONE,
+};
+use crate::units::MM_PER_M;
 
 pub(crate) const THREAD_FUNCTION: &str = "JMThreadFunction";
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
@@ -429,9 +429,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::extents::DOUBLE_CLASS;
-    use crate::features::feature_id;
+    use crate::feature_list::feature_id;
     use crate::psm::SpaceMap;
+    use crate::slots::DOUBLE_CLASS;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
     use cadmpeg_ir::topology::Unstated;
 
@@ -600,7 +600,7 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir = CadIr::empty();
@@ -749,7 +749,7 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir = CadIr::empty();

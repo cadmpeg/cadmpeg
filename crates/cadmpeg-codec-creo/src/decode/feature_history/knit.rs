@@ -2,7 +2,7 @@
 //! Filled, knit, draft, thicken, and result-topology feature recipes.
 
 use super::super::sketch_ids::model_sketch_id;
-use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
+use super::super::uniqueness::unique_feature_profile_definition;
 use super::axes::model_feature_ids;
 use super::dependencies::{
     preceding_producers, surface_merge_quilt_ids, surface_merge_quilt_state_offset,
@@ -11,9 +11,10 @@ use super::outputs::CommaList;
 use super::round::unique_positive_length;
 use super::selections::{faces_by_id, generated_entity_refs};
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
