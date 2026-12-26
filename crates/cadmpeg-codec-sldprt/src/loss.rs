@@ -478,6 +478,8 @@ pub(crate) enum SldprtLossCode {
     DesignPatternCountUnread,
     DesignPatternAngleUnread,
     DesignPatternSpacingNative,
+    /// A fill pattern keeps its layout and the seed that it makes as native options.
+    DesignPatternLayoutNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
@@ -979,6 +981,7 @@ impl SldprtLossCode {
             Self::DesignPatternCountUnread => "design.pattern-count-unread",
             Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
             Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
+            Self::DesignPatternLayoutNative => "design.pattern-layout-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
@@ -1374,6 +1377,7 @@ impl SldprtLossCode {
             | Self::DesignPatternCountUnread
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
+            | Self::DesignPatternLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -1627,6 +1631,7 @@ impl SldprtLossCode {
             | Self::DesignPatternCountUnread
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
+            | Self::DesignPatternLayoutNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
@@ -2304,6 +2309,7 @@ mod tests {
                 "design.pattern-count-unread",
                 "design.pattern-angle-unread",
                 "design.pattern-spacing-native",
+                "design.pattern-layout-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",

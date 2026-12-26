@@ -12,9 +12,10 @@ use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use super::result::FeatureResult;
 use super::{
-    ClassId, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
     ProjectionIndex,
 };
+use crate::label::ClassId;
 
 pub(super) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x60, 0x8b, 0xa3, 0x9e, 0xd6, 0x11, 0x74, 0x73, 0x27, 0x99, 0x43, 0xad, 0x7f, 0xbe, 0x0b, 0x63,

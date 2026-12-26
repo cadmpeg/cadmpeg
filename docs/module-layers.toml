@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: Apache-2.0
+# The layers of the top-level production modules of each crate, read by the
+# `module_layers` rule of scripts/check-source-policy.py (docs/source-policy.md).
+#
+# `order` lists modules from the lowest layer to the highest: a module uses only
+# its own layer and lower ones. A module that `order` does not name may be used
+# from anywhere, but takes part in no cycle.
+#
+# `backward` lists, for a module, the modules that it still uses against that
+# direction. Remove an entry when the last reference is gone; the rule fails on an
+# entry that no longer closes a cycle. Do not add one. To list the references:
+#     python3 scripts/module_layers.py CRATE
+
+[cadmpeg.backward]
+application = ["loader"]
+commands = ["measure", "registry_view"]
+
+[cadmpeg-asm.backward]
+analytic = ["nurbs"]
+history = ["brep"]
+kernel_header = ["acis_header", "asm_header", "nurbs", "sab"]
+nurbs = ["brep"]
+sab = ["brep"]
+
+[cadmpeg-codec-catia.backward]
+boundary_roles = ["nurbs"]
+container = ["families", "product"]
+design_feature = ["decode", "design_v11", "sketch"]
+design_v11 = ["decode"]
+dialect = ["container"]
+families = ["compact_mesh", "edge_sections", "native"]
+formula = ["decode", "design_v11"]
+native = ["design_v11", "sketch"]
+nurbs = ["families", "native"]
+object_graph = ["native"]
+operation = ["design_v11", "sketch"]
+pmi = ["decode"]
+presentation = ["appearance", "decode", "design_v11"]
+sketch = ["decode", "design_v11"]
+surfacic_mesh = ["compact_mesh", "mesh_owner"]
+visualization_table = ["families"]
+
+[cadmpeg-codec-f3d]
+order = [
+    ["archive_pool", "clock", "dialect", "layout", "loss", "manifest", "metastream", "paramesh", "record_ids", "zip_write"],
+    ["container"],
+    ["design"],
+    ["history"],
+    ["design_v11"],
+    ["decode"],
+    ["f3z"],
+    ["writer"],
+]
+
+[cadmpeg-codec-freecad.backward]
+annotation = ["drawing", "drawing_content"]
+attachment = ["design"]
+brep = ["topology_transfer"]
+container = ["gui"]
+facts = ["annotation"]
+gui = ["design"]
+native = ["attachment", "container"]
+persistence = ["container"]
+product = ["design"]
+
+[cadmpeg-codec-iges.backward]
+attribute_table = ["parameter"]
+entities = ["native"]
+parameter = ["entities"]
+version = ["global"]
+
+[cadmpeg-codec-rhino.backward]
+chunks = ["wire"]
+container = ["decode", "history", "instances", "legacy"]
+curves = ["curve_on_surface"]
+hatch = ["history"]
+objects = ["container", "mesh_modifiers"]
+polyedge = ["history"]
+settings = ["container", "objects"]
+surfaces = ["curves"]
+wire = ["curves", "settings"]
+
+[cadmpeg-codec-sldprt.backward]
+archive = ["carchive"]
+brep = ["resolved_features"]
+cam = ["decode"]
+carchive = ["resolved_features"]
+codec_digests = ["writer"]
+container = ["dialect"]
+design_read = ["decode", "history", "resolved_features"]
+design_v11 = ["decode"]
+history = ["design_v11", "pmi", "resolved_features", "writer"]
+parasolid = ["container", "decode"]
+records = ["classification", "resolved_features"]
+resolved_features = ["native", "writer"]
+writer = ["decode", "writer_patch"]
+
+[cadmpeg-codec-solidcraft.backward]
+canvas = ["decode"]
+decode = ["writer"]
+notes = ["decode"]
+points = ["decode"]
+
+[cadmpeg-codec-step.backward]
+archive = ["codec"]
+dialect = ["codec", "options"]
+parse = ["codec", "reader", "signature"]
+strings = ["parse"]
+writer = ["codec", "export"]
+
+[cadmpeg-codec-usd.backward]
+color = ["schema"]
+schema = ["brep"]
+stage = ["layers"]
+usdz = ["writer"]
+
+[cadmpeg-core.backward]
+decode = ["scan"]
+dialect = ["error"]
+error = ["decode"]
+serde_erase = ["finite_json"]
+
+[cadmpeg-f3d-native]
+order = [
+    ["bytes", "scoped"],
+    ["ids"],
+    ["layout"],
+    ["records"],
+    ["history_records"],
+    ["native"],
+]
+
+[cadmpeg-ir.backward]
+annotations = ["document", "give_up", "index"]
+bounds = ["document", "give_up", "hash"]
+declared_measures = ["design"]
+design = ["document", "eval", "index", "physics", "pmi", "process", "report", "unknown", "validate"]
+disjoint_set = ["index"]
+display = ["document", "index"]
+document = ["codec", "give_up", "index", "repro"]
+drawings = ["design", "pmi"]
+geometry = ["document", "eval", "index", "presentation", "report", "unknown"]
+hash = ["document", "native"]
+ids = ["annotations", "codec", "schema"]
+math = ["index", "scalar", "units"]
+native = ["codec", "document", "give_up", "unknown"]
+one_zero = ["document", "ids"]
+presentation = ["attributes", "document", "index"]
+products = ["design", "document", "pmi"]
+provenance = ["design"]
+references = ["design"]
+report = ["codec", "document", "unknown"]
+scalar = ["geometry", "topology", "units"]
+schema = ["appearance", "attributes", "design", "drawings", "geometry", "index", "native", "physics", "pmi", "point_cloud", "presentation", "process", "products", "tessellation", "topology"]
+source_fidelity = ["codec", "document", "index"]
+tessellation = ["design"]
+topology = ["document", "geometry", "index"]
+units = ["geometry", "schema", "topology", "transform"]
+unknown = ["codec", "document", "source_fidelity"]
+validate = ["draft"]
+
+[cadmpeg-measure.backward]
+body = ["session"]
+boundary = ["edges", "orientation"]
+context = ["budget"]
+edges = ["face"]
+flux = ["area"]
+region = ["area"]
+session = ["declared"]
+
+[cadmpeg-parasolid.backward]
+records = ["deltas", "xt"]
+
+[cadmpeg-registry.backward]
+catalog = ["scan"]
+descriptors = ["catalog", "scan"]
+registry = ["encoders", "format"]
+
+[cadmpeg-tessellate.backward]
+boundary = ["face"]
+domain = ["face"]
+pcurve = ["face"]
+refine = ["face"]
+surface = ["face", "refine"]
+triangulate = ["face"]

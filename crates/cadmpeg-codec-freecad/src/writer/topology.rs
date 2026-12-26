@@ -699,6 +699,8 @@ impl Shapes<'_> {
             ));
         }
         let tolerance = face.tolerance.unwrap_or(ir.tolerances.linear).get();
+        // Open CASCADE reads the line after the location of the surface to look
+        // for a triangulation, so the flags do not start on it.
         Ok((
             self.add(
                 face.id.as_str(),

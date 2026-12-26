@@ -34,10 +34,10 @@ SHARED = ('.cargo/config.toml', '.gitattributes', 'Cargo.lock', 'Cargo.toml', 'c
 CODECS = (
     '3dxml', 'alibre', 'catia', 'creo', 'dwg', 'edrawings', 'f3d', 'freecad', 'iges',
     'inventor', 'ironcad', 'jt', 'mesh', 'nx', 'onshape', 'prc', 'pvz', 'rhino', 'rvt',
-    'sat', 'shapr3d', 'skp', 'sldprt', 'solidcraft', 'solidedge', 'vwx', 'xt',
+    'sat', 'shapr3d', 'skp', 'sldprt', 'solidcraft', 'solidedge', 'vwx', 'xt', 'zw3d',
 )
 # Both build loops span every shared non-codec upstream crate with identical
-# features across all 27 CODECS.
+# features across all 28 CODECS.
 BUILD_CODECS = ('f3d', 'sldprt')
 
 

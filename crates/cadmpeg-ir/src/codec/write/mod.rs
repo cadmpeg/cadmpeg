@@ -37,33 +37,17 @@ use cadmpeg_core::target::{TargetCatalog, TargetRefusal};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
-#[doc(hidden)]
-pub mod approximation;
 mod cages;
 mod canonical;
 #[doc(hidden)]
 pub use cages::{cage_bodies, cage_bodies_clause, remove_cage_bodies, without_cage_bodies};
-#[doc(hidden)]
-pub mod capacity;
 mod carried;
 mod coverage;
-#[doc(hidden)]
-pub mod edge_ranges;
-#[doc(hidden)]
-pub mod edge_recovery;
-#[doc(hidden)]
-pub mod edits;
 mod encode_set;
 #[doc(hidden)]
 pub mod kept_source;
 mod loss;
-#[doc(hidden)]
-pub mod lowering;
 mod native;
-#[doc(hidden)]
-pub mod parameter_line;
-#[doc(hidden)]
-pub mod parameter_table;
 pub use loss::{
     definition_placed, dependency_cycle_broken, edit_dropped, edit_dropped_note, edit_unverified,
     evaluation_missing, evaluation_stale, face_partial, feature_lowered, fit_dropped, fit_restated,
@@ -76,19 +60,9 @@ mod partial;
 pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
 };
-#[doc(hidden)]
-pub mod point_uses;
-#[doc(hidden)]
-pub mod record_edits;
 mod scene;
 pub mod solved_carriers;
-#[doc(hidden)]
-pub mod solved_form_pcurves;
-#[doc(hidden)]
-pub mod subset_lowering;
 pub mod target;
-#[doc(hidden)]
-pub mod use_intervals;
 
 pub use coverage::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, DesignArenaDispositions,

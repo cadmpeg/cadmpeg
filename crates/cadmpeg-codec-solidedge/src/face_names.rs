@@ -31,8 +31,8 @@ use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::brep;
-use crate::features::feature_id;
-use crate::geometry::Nodes;
+use crate::carrier::Nodes;
+use crate::feature_list::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::{
     parse_edge_moniker, parse_face_moniker, parse_guid_ascii, GUID_BYTES,
@@ -809,7 +809,7 @@ fn moniker(pick: &Picked) -> Option<&[u8]> {
 }
 
 pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
-    let sole = &ir.design.features[crate::features::sole_changing_feature(ir)?];
+    let sole = &ir.design.features[crate::feature_list::sole_changing_feature(ir)?];
     let FeatureOperation::Stored {
         bodies: Some(bodies),
         origin: StoredOrigin::Base {},
@@ -1054,7 +1054,7 @@ pub(crate) fn project(
 }
 
 fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {
-    let timeline_id = crate::features::container_id();
+    let timeline_id = crate::feature_list::container_id();
     let Some(timeline) =
         ir.design.containers.iter().find(
             |container| matches!(container, Container::Ordered { id, .. } if *id == timeline_id),

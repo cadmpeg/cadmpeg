@@ -42,7 +42,8 @@ type ScanConstructor = fn(
     feature = "prc",
     feature = "rvt",
     feature = "jt",
-    feature = "dwg"
+    feature = "dwg",
+    feature = "zw3d"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -118,7 +119,8 @@ pub(crate) enum FormatKind {
         feature = "prc",
         feature = "rvt",
         feature = "jt",
-        feature = "dwg"
+        feature = "dwg",
+        feature = "zw3d"
     ))]
     Native(NativeDescriptor),
 }
@@ -203,7 +205,8 @@ impl FormatDescriptor {
                 feature = "prc",
                 feature = "rvt",
                 feature = "jt",
-                feature = "dwg"
+                feature = "dwg",
+                feature = "zw3d"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -243,7 +246,8 @@ impl FormatDescriptor {
                 feature = "prc",
                 feature = "rvt",
                 feature = "jt",
-                feature = "dwg"
+                feature = "dwg",
+                feature = "zw3d"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -281,7 +285,8 @@ impl FormatDescriptor {
                 feature = "prc",
                 feature = "rvt",
                 feature = "jt",
-                feature = "dwg"
+                feature = "dwg",
+                feature = "zw3d"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -308,7 +313,8 @@ impl FormatDescriptor {
     feature = "rvt",
     feature = "jt",
     feature = "dwg",
-    feature = "mesh"
+    feature = "mesh",
+    feature = "zw3d"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -438,6 +444,13 @@ reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
 reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || {
     Box::new(cadmpeg_codec_dwg::DwgCodec)
 });
+#[cfg(feature = "zw3d")]
+reader!(
+    ZW3D,
+    cadmpeg_ir::format_id!("zw3d"),
+    &["z3", "z3prt", "z3asm"],
+    || Box::new(cadmpeg_codec_zw3d::Zw3dCodec)
+);
 #[cfg(feature = "inventor")]
 reader!(
     INVENTOR,
@@ -777,6 +790,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &RVT,
     #[cfg(feature = "dwg")]
     &DWG,
+    #[cfg(feature = "zw3d")]
+    &ZW3D,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "3dxml")]

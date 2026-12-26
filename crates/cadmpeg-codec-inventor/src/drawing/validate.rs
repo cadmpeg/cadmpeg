@@ -72,12 +72,10 @@ pub(crate) fn validate_native(
             family.type_name(),
         ))
     });
-    let table_meta = cadmpeg_core::decode::unique_index(
-        valid_meta.clone().map(|(token, id, _)| ((token, id), ())),
-    );
-    let record_meta = cadmpeg_core::decode::unique_index(
-        valid_meta.map(|(token, _, family)| ((token, family), ())),
-    );
+    let table_meta =
+        cadmpeg_core::decode::unique_keys(valid_meta.clone().map(|(token, id, _)| (token, id)));
+    let record_meta =
+        cadmpeg_core::decode::unique_keys(valid_meta.map(|(token, _, family)| (token, family)));
     let sections = cadmpeg_core::decode::unique_index(
         sections
             .iter()
@@ -87,13 +85,10 @@ pub(crate) fn validate_native(
     for table in &tables {
         let valid = table.valid(ctx)?
             && table_tokens.insert(table.segment_token.as_str())
-            && matches!(
-                table_meta.get(&(
-                    table.segment_token.as_str(),
-                    table.segment_id.to_string().as_str()
-                )),
-                Some(Some(()))
-            )
+            && table_meta.contains(&(
+                table.segment_token.as_str(),
+                table.segment_id.to_string().as_str(),
+            ))
             && [
                 MetaSectionNumber::Seven,
                 MetaSectionNumber::Eight,
@@ -148,10 +143,7 @@ pub(crate) fn validate_native(
             })
             && links_valid(record)
             && identities.insert((&record.segment_token, record.ordinal))
-            && matches!(
-                record_meta.get(&(record.segment_token.as_str(), record.family.type_name())),
-                Some(Some(()))
-            )
+            && record_meta.contains(&(record.segment_token.as_str(), record.family.type_name()))
             && source
                 .get(&(record.segment_token.as_str(), record.ordinal))
                 .and_then(|frame| *frame)
@@ -274,7 +266,7 @@ fn family_for_segment(
     segment_id: &str,
     kind: &str,
     registry: &[SegmentRegistryRecord],
-) -> Option<super::Family> {
+) -> Option<crate::rse::Family> {
     let mut matching = registry
         .iter()
         .filter(|entry| entry.segment_id == segment_id);
@@ -282,7 +274,7 @@ fn family_for_segment(
     if matching.next().is_some() {
         return None;
     }
-    let family = super::Family::from_type_name(&entry.type_name)?;
+    let family = crate::rse::Family::from_type_name(&entry.type_name)?;
     (kind == family.type_name()).then_some(family)
 }
 

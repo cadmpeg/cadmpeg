@@ -16,12 +16,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, SlopeAngle};
 
-use crate::extents::{scalar_object, typed_list1_slot, typed_one_slot};
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::reference_planes;
+use crate::slots::{scalar_object, typed_list1_slot, typed_one_slot};
 
 pub(crate) const DRAFT_FUNCTION: &str = "JMAddDraftAssocFuntionEx";
 pub(crate) const MOVE_FACE_FUNCTION: &str = "SEMoveFaceAssocFunction";
@@ -255,10 +255,10 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_LIST, TAG_ONE};
-    use crate::features::feature_id;
+    use crate::feature_list::feature_id;
     use crate::layout::reference_plane;
     use crate::psm::SpaceMap;
+    use crate::slots::{DOUBLE_CLASS, MARK_REF, TAG_LIST, TAG_ONE};
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
     use cadmpeg_ir::topology::Unstated;
 
@@ -381,7 +381,7 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(DRAFT_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(DRAFT_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir = feature_shell(10, cadmpeg_ir::design::feature::OperationFamily::Draft);
@@ -455,7 +455,7 @@ mod tests {
 
         let listed10 = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir10 = feature_shell(10, cadmpeg_ir::design::feature::OperationFamily::MoveFaces);
@@ -484,7 +484,7 @@ mod tests {
 
         let listed11 = [Listed {
             object: 11,
-            kind: crate::features::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir11 = feature_shell(11, cadmpeg_ir::design::feature::OperationFamily::MoveFaces);

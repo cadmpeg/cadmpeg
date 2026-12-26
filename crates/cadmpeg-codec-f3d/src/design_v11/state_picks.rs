@@ -24,16 +24,19 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
+use cadmpeg_f3d_native::records::feature::datum_input::{
+    DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
+};
 use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::anchored::AnchoredStates;
-use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
@@ -272,6 +275,7 @@ impl ScopePicks {
             losses: walked_losses,
             refreshed,
             offset_parents,
+            proven_roles,
             given_up,
         } = self.walked;
         if !given_up.is_empty() {
@@ -293,18 +297,17 @@ impl ScopePicks {
         }
         marks.extend(walked_marks);
         losses.extend(walked_losses);
+        withdraw(
+            losses,
+            F3dLossCode::WorkPlaneInputRolesUnchecked,
+            &proven_roles,
+        );
         if !offset_parents.is_empty() {
-            let kind = F3dLossCode::WorkPlaneOffsetParentInferred.kind();
-            let prefixes: BTreeSet<String> = offset_parents
-                .iter()
-                .map(|id| format!("feature {id}: "))
-                .collect();
-            losses.retain(|loss| {
-                !(loss.code == kind
-                    && prefixes
-                        .iter()
-                        .any(|prefix| loss.message.starts_with(prefix)))
-            });
+            withdraw(
+                losses,
+                F3dLossCode::WorkPlaneOffsetParentInferred,
+                &offset_parents,
+            );
             marks.retain(|mark| {
                 !(matches!(&mark.owner, MarkOwner::Feature(id) if offset_parents.contains(id))
                     && mark.exactness == Exactness::Inferred
@@ -325,12 +328,32 @@ impl ScopePicks {
     }
 }
 
+/// Remove the losses `code` of `features`.
+fn withdraw(losses: &mut Vec<LossNote>, code: F3dLossCode, features: &BTreeSet<FeatureId>) {
+    if features.is_empty() {
+        return;
+    }
+    let kind = code.kind();
+    let prefixes = features
+        .iter()
+        .map(|id| format!("feature {id}: "))
+        .collect::<Vec<_>>();
+    losses.retain(|loss| {
+        loss.code != kind
+            || !prefixes
+                .iter()
+                .any(|prefix| loss.message.starts_with(prefix))
+    });
+}
+
 #[derive(Default)]
 struct Walked {
     marks: Vec<Mark>,
     losses: Vec<LossNote>,
     refreshed: Vec<(FeatureId, exactness::Selected)>,
     offset_parents: BTreeSet<FeatureId>,
+    /// The work planes whose solved frame agrees with the roles of their inputs.
+    proven_roles: BTreeSet<FeatureId>,
     given_up: Vec<GivenUp>,
 }
 
@@ -340,6 +363,7 @@ impl Walked {
         self.losses.extend(later.losses);
         self.refreshed.extend(later.refreshed);
         self.offset_parents.extend(later.offset_parents);
+        self.proven_roles.extend(later.proven_roles);
         self.given_up.extend(later.given_up);
     }
 }
@@ -528,6 +552,7 @@ fn walk_feature_in_scope(
         changed: false,
         unstored: 0,
         marks: &mut walked.marks,
+        proven_roles: &mut walked.proven_roles,
         given_up: &mut walked.given_up,
         unresolved: Vec::new(),
         loft_losses: Vec::new(),
@@ -769,19 +794,21 @@ fn resolve_sketch_derivation_picks(
         for entity in &*design.planar {
             if let Some(native_ref) = entity.native_ref.as_ref() {
                 let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
-                planar_by_native
-                    .entry(native_ref.as_str().to_owned())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(entry));
+                cadmpeg_core::decode::insert_unique(
+                    &mut planar_by_native,
+                    native_ref.as_str().to_owned(),
+                    entry,
+                );
             }
         }
         for entity in &*design.spatial {
             if let Some(native_ref) = entity.native_ref.as_ref() {
                 let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
-                spatial_by_native
-                    .entry(native_ref.as_str().to_owned())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(entry));
+                cadmpeg_core::decode::insert_unique(
+                    &mut spatial_by_native,
+                    native_ref.as_str().to_owned(),
+                    entry,
+                );
             }
         }
         super::read::FeatureOrder::new(design.containers)
@@ -1211,6 +1238,11 @@ impl EntityKind {
     }
 }
 
+fn extrude_point_limits(scope: &DesignParameterScope) -> impl Iterator<Item = &DesignDatumInput> {
+    let extrude = scope.extrude_prologue().is_some();
+    scope.datum_inputs.iter().filter(move |_| extrude)
+}
+
 type OperandKey<'a> = (&'a str, u32, u32);
 
 struct GroupSelected<'a> {
@@ -1331,15 +1363,15 @@ impl<'a> DerivationSources<'a> {
                 );
             }
             if let Some(source) = &derivation.assumed_source {
-                sources
-                    .assumed
-                    .entry(key(derivation.source_reference))
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(AssumedDerivationSlot {
+                cadmpeg_core::decode::insert_unique(
+                    &mut sources.assumed,
+                    key(derivation.source_reference),
+                    AssumedDerivationSlot {
                         derivation: &derivation.id,
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
-                    }));
+                    },
+                );
             }
             if let Some(first) = derivation.sibling_candidates.first() {
                 sources.candidates.insert(
@@ -1616,10 +1648,7 @@ impl<'a> OperandSlots<'a> {
                     inferred: selected.inferred,
                 });
                 if selects_together(selected) {
-                    joint_groups
-                        .entry(scope_key)
-                        .and_modify(|held| *held = None)
-                        .or_insert(Some(first.value));
+                    cadmpeg_core::decode::insert_unique(&mut joint_groups, scope_key, first.value);
                 }
             }
             for (ordinal, (member, slot)) in group
@@ -1799,6 +1828,14 @@ impl<'a> OperandSlots<'a> {
             let Some(stream) = native_stream(&scope.id) else {
                 continue;
             };
+            for input in extrude_point_limits(scope) {
+                if let Some(vertex) = &input.entity {
+                    vertex_entries.push((
+                        (stream, scope.record_index, input.record_index),
+                        (vec![vertex.slot], false),
+                    ));
+                }
+            }
             if let Some(construction) = scope.work_plane_construction() {
                 for recipe in construction.inputs() {
                     if let Some(resolution) = recipe.resolution {
@@ -1839,6 +1876,13 @@ impl<'a> OperandSlots<'a> {
                     operand.recipe.record_index(),
                 ))
             })
+            .chain(records.design_parameter_scopes.iter().flat_map(|scope| {
+                let stream = native_stream(&scope.id);
+                extrude_point_limits(scope).filter_map(move |input| {
+                    let read = input.entity.is_some() || input.point_native_id.is_some();
+                    (!read).then_some((stream?, scope.record_index, input.record_index))
+                })
+            }))
             .collect();
 
         let edge_operands =
@@ -3185,6 +3229,7 @@ struct FeatureWalker<'a, 'b> {
     changed: bool,
     unstored: usize,
     marks: &'a mut Vec<Mark>,
+    proven_roles: &'a mut BTreeSet<FeatureId>,
     given_up: &'a mut Vec<GivenUp>,
     unresolved: Vec<(F3dLossCode, String)>,
     loft_losses: Vec<(F3dLossCode, String)>,
@@ -4471,6 +4516,19 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    fn unresolved_point(&mut self, role: &str, point: &Construction<kinds::Point>) {
+        for input in &point.inputs {
+            if let Some(InputReference::Picks(picks)) = &input.reference {
+                self.unresolved_picks(
+                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                    role,
+                    ExpectedKind::Any,
+                    picks,
+                );
+            }
+        }
+    }
+
     fn solid_output(&mut self, at: &str, output: &mut SolidOutput) {
         if let Some(boolean) = &mut output.boolean {
             self.boolean(&format!("{at}.boolean"), boolean);
@@ -4504,6 +4562,9 @@ impl FeatureWalker<'_, '_> {
                 target,
                 ExpectedKind::FaceOrBody,
             );
+        }
+        if let Limit::ToPoint(point) = limit {
+            self.construction(&format!("{at}.value"), point, ExpectedKind::Any);
         }
     }
 
@@ -4737,8 +4798,14 @@ impl FeatureWalker<'_, '_> {
                         faces,
                     );
                 }
+                if let Some(ExtrudeOrigin::Point(point)) = &extrude.origin {
+                    self.unresolved_point("start point", point);
+                }
                 if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for (name, limit) in [("span start", start), ("span end", end)] {
+                        if let Limit::ToPoint(point) = &**limit {
+                            self.unresolved_point(name, point);
+                        }
                         if let Limit::ToGeometry { target, .. } = &mut **limit {
                             self.unresolved_picks(
                                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
@@ -5307,6 +5374,9 @@ impl FeatureWalker<'_, '_> {
                         if !self.try_resolve_offset_plane_parent(plane) {
                             self.settle_plane_faces(plane);
                             self.construction("element.value", plane, ExpectedKind::Any);
+                            if self.is_midway(plane) {
+                                self.proven_roles.insert(self.feature.clone());
+                            }
                         }
                     }
                     DatumElement::Axis(axis) => {

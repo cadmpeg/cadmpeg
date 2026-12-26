@@ -83,6 +83,7 @@ pub struct RevisionMeta {
     attr_layout: u8,
     attr_next: Option<SlotId>,
     attr_owner: Option<SlotId>,
+    chunk0: Option<ChunkRef>,
     chunks: Span,
     refs: Span,
     geometry: Span,
@@ -170,6 +171,14 @@ impl RevisionMeta {
     #[must_use]
     pub const fn attr_layout(&self) -> Option<AttributeBase> {
         AttributeBase::from_bits(self.attr_layout)
+    }
+
+    /// Chunk `0` when it is a `Token::Ref`, resolved to an entity slot if
+    /// non-negative. Populated for every record regardless of `SUMMARY_HEADS`
+    /// or `OVERSIZED_STREAMING`.
+    #[must_use]
+    pub const fn chunk0(&self) -> Option<ChunkRef> {
+        self.chunk0
     }
 
     /// Range of the record's [`SparseChunk`]s in the archive's chunk table.
@@ -929,6 +938,10 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
         let attr_owner = layout
             .and_then(AttributeBase::owner_chunk)
             .and_then(raw_ref);
+        let chunk0 = self.head_refs[0].map(|value| match SlotId::new(value) {
+            Some(raw) => ChunkRef::Resolved(raw),
+            None => ChunkRef::Negative(value),
+        });
         let string_bytes = self.string_bytes.checked_add(u64_from_index(name.len()))?;
         if self.state_bits & IDX_OVERFLOW != 0 {
             return None;
@@ -945,6 +958,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             attr_layout: AttributeBase::to_bits(layout),
             attr_next,
             attr_owner,
+            chunk0,
             chunks: Span::between(self.starts[0], tables.chunks.len())?,
             refs: Span::between(self.starts[1], tables.refs.len())?,
             geometry: Span::between(self.starts[2], tables.geometry.len())?,
@@ -1473,6 +1487,9 @@ fn resolve(
             Some(raw) => Some(map(raw.get())?),
             None => None,
         };
+        if let Some(ChunkRef::Resolved(raw)) = &mut entry.chunk0 {
+            *raw = map(raw.get())?;
+        }
     }
     let mut keyed = HashSet::with_hasher(FastBuildHasher::default());
     for change in changes {

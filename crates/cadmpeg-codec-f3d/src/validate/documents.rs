@@ -107,3 +107,75 @@ impl<'a> DocumentHistories<'a> {
         bound
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
+    use crate::test_support::history::{edge_operand, history, history_scope, linked_state};
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+    #[test]
+    fn a_pick_takes_the_tagged_edge_of_its_own_document() {
+        // Both documents hold a pick with record index 20 and equal state ids.
+        let edges = [("inner-a", 17), ("inner-b", 18)];
+        let mut scopes = Vec::new();
+        let mut histories = Vec::new();
+        let mut operands = Vec::new();
+        for (document, edge) in edges {
+            let stream = format!("f3d:{document}@Design/BulkStream.dat");
+            let mut previous = linked_state(1, None);
+            previous.1 = Some(AsmHistoricalTopology {
+                edges: vec![17, 18].into(),
+                pick_tags: vec![AsmHistoricalPickTags {
+                    entity_ref: edge,
+                    entity_kind: AsmHistoricalEntityKind::Edge,
+                    picks: vec![20],
+                }]
+                .into(),
+                ..AsmHistoricalTopology::default()
+            });
+            let current = linked_state(2, Some(1));
+            histories.push(history(
+                format!("f3d:{document}@history:asm#1"),
+                0,
+                None,
+                false,
+                vec![current, previous],
+            ));
+            scopes.push(history_scope(
+                &format!("{stream}:design-parameter-scope#10"),
+                DesignFeatureKind::Fillet,
+                10,
+                Some(2),
+                Some(1),
+            ));
+            operands.push(edge_operand(&stream, 20));
+        }
+        let scope_histories = scopes
+            .iter()
+            .zip(&histories)
+            .map(|(scope, history)| (scope.id.clone(), history.id.clone()))
+            .collect();
+        let bound = DocumentHistories::new(&histories)
+            .bind(
+                operands,
+                |operand| &operand.id,
+                |operands, histories| {
+                    bind_edge_operand_history_candidates(
+                        operands,
+                        &scopes,
+                        &[],
+                        histories,
+                        &scope_histories,
+                    )
+                    .map(drop)
+                },
+            )
+            .unwrap();
+        let slots = bound.iter().map(|operand| operand.resolved_edge_slot);
+        assert_eq!(slots.collect::<Vec<_>>(), [Some(17), Some(18)]);
+    }
+}

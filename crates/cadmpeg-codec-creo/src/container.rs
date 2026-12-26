@@ -14,7 +14,7 @@
 //! native loops, units, feature identifiers, and datum planes. [`summarize`]
 //! converts that scan into the codec-neutral container summary.
 
-use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::container::ContainerRole;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,11 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_core::ContainerEntry;
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::ContainerSummary;
 
 use crate::assembly;
+use crate::compress::{SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
 use crate::curve::{
     self, BoundPrototypePcurve, CurveExpressionRecord, CurveExpressionValue, CurveParameterRecord,
     CurvePrototype, CurvePrototypeTopology, CurveTopologyRow, DepdbCurveRow,
@@ -74,7 +73,6 @@ const LEGACY_OBJECT_END: &[u8] = b"#END_OF_P_OBJECT";
 const LEGACY_BANNER_START: &[u8] = b"#Pro/ENGINEER";
 /// JPEG SOI magic, marking the `THMB_IMG_MAIN` preview payload (never geometry).
 pub(crate) const JPEG_MAGIC: &[u8] = &[0xff, 0xd8, 0xff];
-pub(crate) const UNIX_COMPRESS_MAGIC: &[u8] = &crate::layout::unix_compress_header::MAGIC_VALUE;
 
 /// ASCII names that appear in the header/TOC framing and look like section
 /// headers but are structural markers, not body sections ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)).
@@ -196,6 +194,10 @@ impl Section {
         self.length
     }
 
+    pub(crate) fn stored(&self) -> Option<StoredRegion> {
+        self.stored
+    }
+
     pub(crate) fn end(&self) -> usize {
         self.offset + self.length
     }
@@ -283,19 +285,13 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) topology: TopologyScan,
     pub(crate) loop_arrays: LoopArrayScan,
     pub(crate) features: FeatureScan,
-    pub(crate) plane_candidates: crate::decode::analytic::planes::PlaneCandidateMemo,
+    pub(crate) plane_candidates: crate::plane::PlaneCandidateMemo,
 }
 
 #[derive(Clone)]
 pub(crate) struct ModelName {
     pub(crate) name: String,
     pub(crate) offset: usize,
-}
-
-pub(crate) struct SectionExpansionLoss {
-    pub(crate) section_offset: usize,
-    pub(crate) message: String,
-    pub(crate) cause: Cause,
 }
 
 pub(crate) struct FramingScan<'a> {
@@ -1737,6 +1733,10 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
             rows,
             losses,
             &include,
+            !matches!(
+                normalize_name(&section.section.raw_name),
+                "NovisGeom" | "ActDatums"
+            ),
         )?;
         surface::reconcile_plane_envelope_literals(&mut records, frames, section.scalars());
         envelopes.extend(records.into_iter().map(|mut record| {
@@ -2950,10 +2950,7 @@ pub(crate) fn scan_bytes<'a>(
                 let mut by_id =
                     BTreeMap::<u32, Option<crate::legacy_geometry::LegacyQuiltEntry>>::new();
                 for entry in &legacy_geometry.quilt_entries {
-                    by_id
-                        .entry(entry.quilt_id)
-                        .and_modify(|slot| *slot = None)
-                        .or_insert(Some(*entry));
+                    cadmpeg_core::decode::insert_unique(&mut by_id, entry.quilt_id, *entry);
                 }
                 let mut visited_quilts = BTreeSet::new();
                 let mut quilt_chains = Vec::new();
@@ -3143,7 +3140,7 @@ pub(crate) fn scan_bytes<'a>(
     let datum_boundary_planes = datum_boundary_planes(ctx, sections, &mut local_work_cap_losses)?;
     let datum_cylinders = datum_cylinders(ctx, sections, &mut local_work_cap_losses)?;
     let unique_datum_cylinders =
-        crate::decode::uniqueness::UniqueById::new(&datum_cylinders, |cylinder| cylinder.id);
+        crate::uniqueness::UniqueById::new(&datum_cylinders, |cylinder| cylinder.id);
     let topology_face_ids = topology_face_ids(
         nonvisible_surface_rows
             .iter()
@@ -3498,7 +3495,7 @@ pub(crate) fn scan_bytes<'a>(
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
         },
-        plane_candidates: crate::decode::analytic::planes::PlaneCandidateMemo::default(),
+        plane_candidates: crate::plane::PlaneCandidateMemo::default(),
     })
 }
 
@@ -3627,77 +3624,6 @@ pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
         }
     }
     false
-}
-
-pub(crate) fn summarize(
-    scan: &ContainerScan,
-    classification: crate::dialect::DialectClassification,
-) -> ContainerSummary {
-    let mut entries = Vec::new();
-    for s in &scan.framing.sections {
-        let mut attributes = BTreeMap::new();
-        let offset = s.stored.map_or(s.offset(), |stored| stored.offset);
-        attributes.insert("offset".to_owned(), format!("{offset}"));
-        if s.raw_name != s.name() {
-            attributes.insert("raw_name".to_owned(), s.raw_name.clone());
-        }
-        let expanded = expanded_section_for(scan, s);
-        let compressed = section_region(&scan.framing.data, s)
-            .and_then(|region| region.get(s.raw_name.len() + 2..))
-            .is_some_and(|payload| payload.starts_with(UNIX_COMPRESS_MAGIC));
-        if let Some(expanded) = expanded {
-            attributes.insert(
-                "expanded_payload_size".to_owned(),
-                format!("{}", expanded.data.len()),
-            );
-        }
-        let name = s.name().to_owned();
-        entries.push(ContainerEntry {
-            name,
-            role: s.role().into(),
-            storage: if let Some(stored) = s.stored {
-                EntryStorage::Compressed {
-                    method: CompressionMethod::UnixCompress,
-                    stored: Some(cadmpeg_core::decode::u64_from_index(stored.length)),
-                    expanded: Some(cadmpeg_core::decode::u64_from_index(s.length())),
-                }
-            } else if compressed {
-                EntryStorage::Compressed {
-                    method: CompressionMethod::UnixCompress,
-                    stored: Some(cadmpeg_core::decode::u64_from_index(s.length())),
-                    expanded: expanded.map(|expanded| {
-                        cadmpeg_core::decode::u64_from_index(
-                            expanded.data.len() + s.raw_name.len() + 2,
-                        )
-                    }),
-                }
-            } else {
-                EntryStorage::verbatim(
-                    VerbatimLabel::None,
-                    cadmpeg_core::decode::u64_from_index(s.length()),
-                )
-            },
-            attributes,
-        });
-    }
-
-    let notes = notes(scan);
-    let mut losses = Vec::new();
-    for message in &scan.framing.expansion_losses {
-        let message = message.message.clone();
-        losses.push(crate::loss::CreoLossCode::CompressedSectionUnexpanded.note(message));
-    }
-    if let Some(loss) = classification.loss() {
-        losses.push(loss);
-    }
-
-    ContainerSummary::classified(
-        cadmpeg_core::dialect::DialectLayers::of(classification.into_matched()),
-        cadmpeg_ir::ContainerKind::Psb,
-        entries,
-        losses,
-        notes,
-    )
 }
 
 pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {

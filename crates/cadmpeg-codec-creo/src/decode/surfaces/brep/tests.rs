@@ -31,6 +31,7 @@ mod disjoint_regions;
 mod eligible_index;
 mod face_references;
 mod loop_ring;
+mod polar_paths;
 mod semicircle;
 mod split_shells;
 
@@ -513,7 +514,7 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
         .map(|binding| (binding.half_edge, binding))
         .collect::<BTreeMap<_, _>>();
 
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         std::iter::empty::<&str>(),
         "creo:visibgeom:curve#",
     );
@@ -583,7 +584,7 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         z_circle_curve(21, 1.0),
     ];
     let typed_nonlinear_curve_ids = BTreeSet::from([10, 11, 20, 21]);
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
@@ -977,7 +978,7 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
             &surface,
             NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
@@ -1141,7 +1142,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             &surface,
             NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
@@ -1170,7 +1171,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
             let evidence = NativeCurveEvidence {
                 model_curves: &curves,
-                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                     curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),
@@ -1612,7 +1613,7 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
     ]);
     let model_curves = vec![z_circle_curve(10, 5.0), z_circle_curve(11, 5.0)];
     let typed_nonlinear_curve_ids = BTreeSet::from([10, 11]);
-    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );

@@ -11,7 +11,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{shape_object_header as header, shape_object_item as item, sweep_ends as ends};
 use crate::legacy::AccessNode;
-use crate::parameter_table::ParameterTable;
+use crate::parameter_table::{frame, ParameterTable, ANCHOR_TABLE, FRAME_PREFIX, PLACEMENT_TABLE};
 use crate::placement::{name_at, NAME_MARKER};
 use crate::sweep::{apart, Curve, End, Extent, Loop, Profile, Segment, Swept};
 
@@ -25,16 +25,11 @@ const SWEEP_ITEM: u16 = 14;
 const MATRIX_ITEM: u16 = 20;
 
 const CURVE_TABLE: u32 = 4;
-const ANCHOR_TABLE: u32 = 5;
-/// The table of a placement item.
-pub(crate) const PLACEMENT_TABLE: u32 = 6;
 const SWEEP_TABLE: u32 = 13;
 const EDGE_TREATMENT_TABLE: u32 = 17;
 const MATRIX_TABLE: u32 = 19;
 
 const CURVE_PREFIX: usize = 8;
-/// The bytes before the table of an anchor or a placement item.
-pub(crate) const FRAME_PREFIX: usize = 4;
 const MATRIX_WORDS: usize = 16;
 
 /// The item of an object whose data lie in `Shape Data`.
@@ -45,7 +40,6 @@ const LEGACY_ITEM_LEN: usize = 24;
 const MAX_ITEMS: usize = 256;
 
 const M_TO_MM: f64 = 1000.0;
-const EPS_AXIS: f64 = 1.0e-12;
 
 /// An object of `Shape Contents` with the `Shape Data` spans of its items.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -751,48 +745,6 @@ fn matrix(bytes: &[u8]) -> Option<Transform> {
 
 fn table_frame(table: &ParameterTable) -> Option<Transform> {
     frame(table, M_TO_MM)
-}
-
-/// The rigid map of a placement or anchor table: a rotation about an axis
-/// through the origin, then a translation. A slot without a value is `0`.
-pub(crate) fn frame(table: &ParameterTable, scale: f64) -> Option<Transform> {
-    if ![ANCHOR_TABLE, PLACEMENT_TABLE].contains(&table.kind) {
-        return None;
-    }
-    let value = |slot: u32| table.real(slot).unwrap_or(0.0);
-    let turn = rotation([value(4), value(5), value(6)], value(7));
-    Transform::affine([0, 1, 2].map(|row| {
-        let [x, y, z] = turn[row];
-        [x, y, z, value([1, 2, 3][row]) * scale]
-    }))
-}
-
-/// The rotation by `angle` about `axis`, the identity where either is zero.
-fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
-    let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-    if norm < EPS_AXIS || angle.abs() < EPS_AXIS {
-        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    }
-    let [ax, ay, az] = [axis[0] / norm, axis[1] / norm, axis[2] / norm];
-    let (sin_a, cos_a) = angle.sin_cos();
-    let one_minus_cos = 1.0 - cos_a;
-    [
-        [
-            one_minus_cos * ax * ax + cos_a,
-            one_minus_cos * ax * ay - sin_a * az,
-            one_minus_cos * ax * az + sin_a * ay,
-        ],
-        [
-            one_minus_cos * ax * ay + sin_a * az,
-            one_minus_cos * ay * ay + cos_a,
-            one_minus_cos * ay * az - sin_a * ax,
-        ],
-        [
-            one_minus_cos * ax * az - sin_a * ay,
-            one_minus_cos * ay * az + sin_a * ax,
-            one_minus_cos * az * az + cos_a,
-        ],
-    ]
 }
 
 #[cfg(test)]

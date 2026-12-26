@@ -126,6 +126,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [STL `.stl`](docs/format-support.md#stl-stl)                                                                         | L0    | Parsed         | Yes   |
 | [Vectorworks `.vwx`](docs/format-support.md#vectorworks-vwx)                                                         | L0    | Parsed         | No    |
 | [Wavefront OBJ `.obj`](docs/format-support.md#wavefront-obj-obj)                                                     | L0    | Parsed         | Yes   |
+| [ZW3D `.z3`, `.z3prt`, and `.z3asm`](docs/format-support.md#zw3d-z3-z3prt-and-z3asm)                                 | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->
 

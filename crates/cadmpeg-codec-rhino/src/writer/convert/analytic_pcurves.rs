@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
@@ -23,6 +22,7 @@ use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Coedge, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_lower::parameter_line::ParameterLine;
 
 use super::super::exact::projected::{Projection, Support};
 

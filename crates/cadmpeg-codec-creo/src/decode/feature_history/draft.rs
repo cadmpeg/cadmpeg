@@ -17,7 +17,7 @@ use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
 use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
 use super::super::uniqueness::{
-    exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
+    unique_feature_datum_plane, unique_feature_definition_for_transform,
     unique_feature_section_transform, unique_owned_feature_definition,
 };
 use super::axes::{model_feature_ids, section_profile_ref};
@@ -48,6 +48,7 @@ use crate::decode::sketch_transfer::recipe::{
     FeatureSchemaClasses,
 };
 use crate::feature::schema::SchemaClass;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::normalize;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;

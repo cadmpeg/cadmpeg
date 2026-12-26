@@ -50,6 +50,14 @@ if _FAMILIES_SPEC is None or _FAMILIES_SPEC.loader is None:
 _CODEC_FAMILIES = importlib.util.module_from_spec(_FAMILIES_SPEC)
 sys.modules[_FAMILIES_SPEC.name] = _CODEC_FAMILIES
 _FAMILIES_SPEC.loader.exec_module(_CODEC_FAMILIES)
+_LAYERS_SPEC = importlib.util.spec_from_file_location(
+    "source_policy_module_layers", Path(__file__).with_name("module_layers.py")
+)
+if _LAYERS_SPEC is None or _LAYERS_SPEC.loader is None:
+    raise SystemExit("cannot load the module layer rules")
+_MODULE_LAYERS = importlib.util.module_from_spec(_LAYERS_SPEC)
+sys.modules[_LAYERS_SPEC.name] = _MODULE_LAYERS
+_LAYERS_SPEC.loader.exec_module(_MODULE_LAYERS)
 CODEC_CRATE_PREFIX = _CODEC_FAMILIES.CODEC_CRATE_PREFIX
 CODEC_FORMATS: dict[str, str] = {}
 # A crate with several formats goes by the one that is listed first.
@@ -465,6 +473,22 @@ def rust_non_code_spans(text: str) -> tuple[tuple[int, int], ...]:
             index = literal.end()
         spans.append((start, index))
     return tuple(spans)
+
+
+def scan_module_layers(sources: dict[Path, str], crate_dirs: tuple[Path, ...] | None = None) -> list[Finding]:
+    """Reject a cycle between the top-level production modules of a crate."""
+    findings = list(_MODULE_LAYERS.unknown_crates(ROOT)) if crate_dirs is None else []
+    crates: dict[str, dict[Path, str]] = {}
+    wanted = None if crate_dirs is None else {path.name for path in crate_dirs}
+    for path in sources:
+        relative = Path(relative_path(path))
+        parts = relative.parts
+        if len(parts) >= 4 and parts[0] == "crates" and parts[2] == "src" and (wanted is None or parts[1] in wanted):
+            if is_production_rs(relative):
+                crates.setdefault(parts[1], {})[ROOT / relative] = production_source(sources[path])[0]
+    for crate in sorted(crates):
+        findings += _MODULE_LAYERS.scan_crate(ROOT, crate, crates[crate])
+    return [Finding("module_layers", *finding) for finding in findings]
 
 
 @cached_analysis
@@ -2887,6 +2911,7 @@ def check_source(
                 c_paths = tuple(paths_by_crate[crate_dir.name])
                 tasks.append(("placement_bucket", c_paths))
                 tasks.append(("module_visibility_bucket", (crate_dir,)))
+                tasks.append(("module_layers_bucket", (crate_dir,)))
             if _TASK_NATIVE_BYTE_RG is not None:
                 for chunk in _lpt_path_chunks(sorted(_TASK_NATIVE_BYTE_RG & set(sources)), sources, min(workers, 4)):
                     tasks.append(("native_byte_chunk", chunk))
@@ -2900,7 +2925,7 @@ def check_source(
                 if key != "caps_bucket":
                     tasks.append((f"extra:{key}", ()))
             for name in SOURCE_SCANS:
-                if name in {"placement", "module_visibility", "evaluation_refusals", "native_byte_fields"}:
+                if name in {"placement", "module_visibility", "module_layers", "evaluation_refusals", "native_byte_fields"}:
                     continue
                 tasks.append((name, ()))
             gc.freeze()
@@ -2952,6 +2977,7 @@ SOURCE_SCANS = {
     "evaluation_refusals": lambda sources: scan_evaluation_refusals(sources),
     "native_byte_fields": lambda sources: scan_native_byte_fields(sources),
     "module_visibility": lambda sources: scan_module_visibility(sources),
+    "module_layers": lambda sources: scan_module_layers(sources),
     "authoring_paths": lambda sources: scan_authoring_paths(sources),
     "measurement_dependency": lambda sources: scan_measurement_dependency(),
     "json_reads": lambda sources: scan_json_reads(sources),
@@ -2977,6 +3003,8 @@ def run_scan_task(task: tuple[str, object]):
         return scan_placement(_TASK_SOURCES, payload)
     if name == "module_visibility_bucket":
         return scan_module_visibility(_TASK_SOURCES, payload, _TASK_REEXPORT_RG)
+    if name == "module_layers_bucket":
+        return scan_module_layers(_TASK_SOURCES, payload)
     if name == "native_byte_chunk":
         return scan_native_byte_fields(_TASK_SOURCES, set(payload))
     if name == "eval_split":

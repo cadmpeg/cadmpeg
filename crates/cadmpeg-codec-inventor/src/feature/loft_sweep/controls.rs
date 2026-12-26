@@ -299,7 +299,7 @@ fn admit<'a>(
 }
 
 pub(crate) fn face_loop_participant<'a>(
-    label: &crate::feature::PmDcFeatureLabel,
+    label: &crate::label::PmDcFeatureLabel,
     sketch_ordinal: u32,
     type_at: impl Fn(u32) -> Option<&'a str>,
 ) -> bool {

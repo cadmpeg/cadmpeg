@@ -2380,3 +2380,41 @@ unknown_kind = "refused-residual"
 title = "B-rep file with an undeclared encoding"
 discriminants = { encoding = "none of the declared ones" }
 witness = "spec:crates/cadmpeg-codec-mesh/README.md"
+
+# --------------------------------------------------------------------------
+# ZW3D (.z3, .z3prt, .z3asm)
+# --------------------------------------------------------------------------
+# Standard ZW3D and legacy VX CAD/CAM files open with a 768-byte ASCII
+# asterisk-padded preamble (magic `Z3` or `VX`). Variant single-object
+# `.z3prt` containers open with the 8-byte `Z3******` prefix.
+[format.zw3d]
+complete = false
+aliases = ["z3", "z3prt", "z3asm"]
+
+[[dialect]]
+id = "zw3d:z3"
+title = "ZW3D Z3 768-byte preamble container"
+discriminants = { magic = "Z3", preamble = "768-byte asterisk-padded ASCII lines" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+id = "zw3d:z3-variant"
+title = "ZW3D Z3 variant preamble container"
+discriminants = { magic = "Z3******", preamble = "variant length or padding with known marker or star line" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+id = "zw3d:vx-legacy"
+title = "Legacy VX CAD/CAM 768-byte preamble container"
+discriminants = { magic = "VX", preamble = "768-byte asterisk-padded ASCII lines" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `zw3d:z3`, `zw3d:z3-variant`, and `zw3d:vx-legacy`.
+id = "zw3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the ZW3D and legacy VX container identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-zw3d/src/container.rs"

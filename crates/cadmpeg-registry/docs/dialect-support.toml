@@ -1968,3 +1968,42 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = "`stl:unknown`: the reader refuses a file without one of the declared encodings"
+
+# --------------------------------------------------------------------------
+# zw3d
+# --------------------------------------------------------------------------
+
+[format.zw3d]
+level = 0
+scored = [
+  "zw3d:z3",
+  "zw3d:z3-variant",
+  "zw3d:vx-legacy",
+]
+
+[[support]]
+dialect = "zw3d:z3"
+read = "detected"
+write = "none"
+reason = "Content detection, 768-byte Z3 asterisk-padded preamble parsing, ASCII field extraction, bounded marker and embedded PNG/BMP preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "zw3d:z3-variant"
+read = "detected"
+write = "none"
+reason = "Content detection for Z3****** variant preambles, bounded marker and embedded PNG/BMP preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "zw3d:vx-legacy"
+read = "detected"
+write = "none"
+reason = "Content detection, 768-byte legacy VX asterisk-padded preamble parsing, ASCII field extraction, bounded marker and embedded PNG/BMP preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "zw3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`zw3d:unknown` means no ZW3D or legacy VX container preamble matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""

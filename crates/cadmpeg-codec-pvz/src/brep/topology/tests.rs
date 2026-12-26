@@ -163,7 +163,7 @@ fn line(start: [f64; 3], end: [f64; 3]) -> CurveGeometry<3> {
 
 #[test]
 fn partner_ends_meet_across_grid_cells() {
-    let cell = crate::brep::resolve::ENDPOINT_TOLERANCE;
+    let cell = crate::tolerance::ENDPOINT_TOLERANCE;
     let start = [-408.0 * cell + 1.0e-12, 0.0, 0.0];
     let end = [0.0, 0.01, 0.0];
     let shifted = |point: [f64; 3]| [point[0] - 2.0e-12, point[1], point[2]];

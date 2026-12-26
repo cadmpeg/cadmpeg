@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output bodies, sweep kind, and native parameter maps.
 
-use super::super::uniqueness::exactly_one;
 use super::draft::feature_is_sheet_extrusion;
 use super::selections::{agreed_feature_geometry_ids, feature_edge_selection};
 use crate::container::ContainerScan;
@@ -11,6 +10,7 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
+use crate::uniqueness::exactly_one;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;

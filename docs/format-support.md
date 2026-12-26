@@ -93,6 +93,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | glTF 2.0 `.gltf` and `.glb`                        | L0    |
 | COLLADA `.dae`                                     | L0    |
 | Open CASCADE BREP `.brep` and `.brp`               | L3    |
+| ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -834,6 +835,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
     - Bodies without regions that reference tessellations write one region, one shell, and one loopless face per tessellation on a `MESH` record (positions, triangles, per-vertex normals), preserving occurrences; the body is written as solid if all meshes are closed triangle sets and sheet otherwise.
     - Opaque surfaces (or cacheless constructions referencing opaque carriers) drop the owning face, its loops/coedges, and unshared edges/vertices; losing a face converts a solid body to a sheet, and losing all faces omits the body.
     - Models with no bodies write only part records; models with no bodies and no occurrences write a terminator-only sequence that reads back empty.
+    - A solid body omits its void regions when a shell has wireframe members, or when one of several regions has more than one shell. Wire and general bodies omit them. The chains and owners of a body omit wireframe edges, free vertices, polylines, and meshes. Only the dependence of a trimmed curve on its basis curve and of a surface curve on its surface has a `GEOMETRIC_OWNER`.
   - **Refusals:** Models with bodies lacking B-rep topology or mesh bodies, and models with a carrier family lacking a transmit writer, are refused.
 - **Writer loss codes:**
 
@@ -1218,6 +1220,33 @@ Read as tessellations of one root definition.
 <!-- /generated: dialects brep -->
 
 Read through the FCStd shape reader. Text files are written with every shown body at its placement.
+
+## ZW3D `.z3`, `.z3prt`, and `.z3asm`
+
+**Container and kernel:** Custom binary container for ZWSOFT ZW3D Overdrive kernel models (`.z3` multi-object projects, `.z3prt` single-object parts, `.z3asm` single-object assemblies) and legacy VX CAD/CAM models (`.vx` and older `.z3`). Files open with a 768-byte asterisk-padded ASCII preamble (`Z3` or `VX`) or a `Z3******` variant prefix.
+
+<!-- generated: dialects zw3d -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `zw3d:z3`         | detected | none  |
+| `zw3d:z3-variant` | detected | none  |
+| `zw3d:vx-legacy`  | detected | none  |
+| `zw3d:unknown`    | refused  | none  |
+
+<!-- /generated: dialects zw3d -->
+
+Content detection for 768-byte `Z3` and legacy `VX` preambles as well as `Z3******` variant headers, ASCII preamble field extraction, bounded section-marker and embedded PNG/BMP preview scanning, and explicit pending losses establish L0. Preamble field semantics, multi-object directory framing, ZW3D-specific preview headers, and Overdrive body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Preamble and detection:** Detects 768-byte `Z3` and legacy `VX` asterisk-padded ASCII preambles (`0x000..0x300`) plus `Z3******` variant headers confirmed by a known marker or asterisk-padded line delimiter, rejecting Infocom Z-Code V3, `VXDS`, and plain text prefixes. Flags truncated or altered 768-byte `Z3` padding/delimiters as `zw3d/container.noncanonical`.
+- **Markers, previews, and pending losses:** Extracts trimmed printable ASCII slices from preamble lines 2–4, counts known internal markers (`CGAT`, `DMAT`, `PMIDMAT`, `WINDOWSNT`, `ZWSOFT`), catalogs well-formed embedded PNG (`IHDR`–`IEND`) and BMP preview images under `WorkBudget`, and reports `zw3d/directory.decode-pending`, `zw3d/metadata.decode-pending`, `zw3d/preview.decode-pending` (when no embedded preview is found), `zw3d/body.scan-capped`, and `zw3d/body.decode-pending`.
+- **Write:** None.
+
+See [`formats/zw3d.md`](formats/zw3d.md) and [`formats/zw3d-open-items.md`](formats/zw3d-open-items.md).
 
 ## Maintaining these profiles
 

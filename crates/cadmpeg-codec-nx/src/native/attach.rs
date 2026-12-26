@@ -63,8 +63,7 @@ fn push_native_unknown(
 }
 
 use crate::container::EntryContent;
-use crate::decode::ids::{extended_id, native_entity_key, IdScope};
-use crate::decode::Scan;
+use crate::ids::{extended_id, native_entity_key, IdScope};
 use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::om::ARRANGEMENTS_ENTRY;
@@ -76,6 +75,7 @@ use crate::native::operation::{
     WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
+use crate::scan::Scan;
 
 use super::catalogue::NATIVE_CATALOGUE;
 use super::display_jt::{display_jt_tessellations, DisplayJtTessellationInputs};
@@ -231,7 +231,7 @@ pub(super) fn attach(
             )
             .in_stream(cadmpeg_ir::stream_name!("nx:container"));
             let part = ctx.give_up_part(
-                crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+                crate::container::within_retained_ceiling(ctx, part, bytes.len()),
                 Cause::Undecoded,
                 CodecError::NotImplemented(format!(
                     "Native object-model attachment failed: {error}. Decoded geometry and \
@@ -274,7 +274,7 @@ fn give_up_arrangements(
             .named(entry.name.clone())
             .in_stream(cadmpeg_ir::stream_name!("nx:container"));
         parts.push(ctx.give_up_part(
-            crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+            crate::container::within_retained_ceiling(ctx, part, bytes.len()),
             Cause::Unreadable,
             CodecError::Malformed(why),
         )?);
@@ -1295,10 +1295,7 @@ fn attach_feature_operations(
     );
     let mut body_id_labels = BTreeMap::new();
     for label in labels {
-        body_id_labels
-            .entry(label.id.as_str())
-            .and_modify(|value| *value = None)
-            .or_insert(Some(label));
+        cadmpeg_core::decode::insert_unique(&mut body_id_labels, label.id.as_str(), label);
     }
     let mut body_id_candidates = BTreeMap::new();
 

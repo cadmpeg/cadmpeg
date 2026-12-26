@@ -38,6 +38,7 @@ default = [
   "prc",
   "rvt",
   "dwg",
+  "zw3d",
   "xt",
   "mesh",
   "3dxml",
@@ -68,6 +69,7 @@ skp = ["dep:cadmpeg-codec-skp"]
 prc = ["dep:cadmpeg-codec-prc"]
 rvt = ["dep:cadmpeg-codec-rvt"]
 dwg = ["dep:cadmpeg-codec-dwg"]
+zw3d = ["dep:cadmpeg-codec-zw3d"]
 xt = ["dep:cadmpeg-codec-xt"]
 mesh = ["dep:cadmpeg-codec-mesh"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
@@ -104,6 +106,7 @@ cadmpeg-codec-skp = { workspace = true, optional = true }
 cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-rvt = { workspace = true, optional = true }
 cadmpeg-codec-dwg = { workspace = true, optional = true }
+cadmpeg-codec-zw3d = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
 cadmpeg-codec-mesh = { workspace = true, optional = true }
 cadmpeg-codec-3dxml = { workspace = true, optional = true }

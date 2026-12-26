@@ -5,9 +5,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::codec::write::approximation::Approximator;
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
+use crate::eval::approximation::Approximator;
 use crate::eval::finite_or_refusal;
 use crate::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs};
 use crate::geometry::nurbs::NurbsSurface;

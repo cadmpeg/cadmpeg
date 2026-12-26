@@ -200,3 +200,9 @@ id = "dwg"
 names = ["DwgCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls DwgCodec directly"
+
+[[crate]]
+id = "zw3d"
+names = ["Zw3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls Zw3dCodec directly"

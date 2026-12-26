@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
 
 pub(super) mod relation;
 

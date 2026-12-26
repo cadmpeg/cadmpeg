@@ -27,8 +27,9 @@ use super::model::{CurveGeometry, ExactModel, Vec2, Vec3};
 use super::resolve::{
     band_winding, closure_gap, coedge_geometry, domain_periods, domain_point, edges_along,
     encloses, face_regions, face_slot, loop_polygon, pcurve_directions, signed_area,
-    CoedgeGeometry, LoopPolygon, PcurveSlot, RegionLoops, ENDPOINT_TOLERANCE,
+    CoedgeGeometry, LoopPolygon, PcurveSlot, RegionLoops,
 };
+use crate::tolerance::ENDPOINT_TOLERANCE;
 
 const VERTEX_JOIN_TOLERANCE: f64 = 1.0e-3;
 const NORMAL_STEP: f64 = 1.0e-6;

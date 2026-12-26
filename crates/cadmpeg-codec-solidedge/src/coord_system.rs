@@ -14,14 +14,14 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::assembly::placement;
-use crate::extents::{scalar_object, typed_one_slot};
-use crate::features::{feature_id, feature_indices, Kind, Listed};
+use crate::feature_list::CSYS_CLASS;
+use crate::feature_list::{feature_id, feature_indices, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
+use crate::placement::placement;
 use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::{scalar_object, typed_one_slot};
 
-pub(crate) const CSYS_CLASS: &str = "CLSID_JMCoordinateSystem";
 const CSYS_FUNCTION: &[u8] = b"JMCoordinateSystemAssocFunction\0";
 /// Offset of the 13-`f64` world transform (`R` row-major, `t` metres, `1.0`) (§8.2).
 const TRANSFORM_OFFSET: usize = 1727;
@@ -172,8 +172,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_ONE};
     use crate::psm::SpaceMap;
+    use crate::slots::{DOUBLE_CLASS, MARK_REF, TAG_ONE};
     use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::units::{FinitePoint3, UnitVector3};

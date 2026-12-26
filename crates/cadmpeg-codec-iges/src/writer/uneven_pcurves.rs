@@ -17,7 +17,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::use_intervals::finite_domain;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{
     decode::pcurve_uv, finite_or_refusal, model_curve_point_by_id, model_surface_point,
@@ -27,6 +26,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::interpolate;
 use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, PcurveUse};
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::use_intervals::finite_domain;
 
 /// The widest distance in millimeters between an edge and its parameter curve
 /// at one parameter.
