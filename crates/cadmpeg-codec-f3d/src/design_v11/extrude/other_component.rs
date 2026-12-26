@@ -52,7 +52,10 @@ pub(super) fn state(
         context,
         placement,
         own_confirmed,
-    }) = source.read.limit_reach(limit, source.component)
+        own_stated,
+    }) = source
+        .read
+        .limit_reach(limit, source.component, source.home())
     else {
         return;
     };
@@ -94,7 +97,7 @@ pub(super) fn state(
     };
     let stands = placement
         .is_some_and(|placement| placement.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION));
-    if stands && own_confirmed {
+    if stands && own_stated {
         return;
     }
     let stated = own_confirmed && picked.is_proper_rigid();

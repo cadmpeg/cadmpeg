@@ -18,7 +18,6 @@ use super::super::read::{LimitReach, ProfileReach};
 use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -36,15 +35,20 @@ pub(super) fn state(
         return;
     };
     let picks = members.as_slice();
-    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+    if stored.is_empty() {
         return;
     }
     let groups = source.read.groups(source.scope).iter();
     let sole = groups.filter(|group| selects_profile(group)).count() == 1;
-    let reach = match stored {
-        [places] if sole => source.read.profile_reach(places, source.component, picks),
+    let sole = match stored {
+        [places] if sole => Some(places),
         _ => None,
     };
+    if source.is_of_member() {
+        state_in_member((stored, sole), picks, HOLDER, native_options, source);
+        return;
+    }
+    let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
     let Some(reach) = reach else {
         if !source
             .read
@@ -57,6 +61,46 @@ pub(super) fn state(
     if let Some(context) = place(&reach, HOLDER, native_options, source) {
         reached(profile, &context);
     }
+}
+
+/// Keep the placement at the pick for a selection of an archive member. Neither
+/// the feature nor its Sketch states a component there, so the present
+/// placements reach no reader, and a component that stands as at the pick needs
+/// the placement as well. `sole` is the one entry of `stored` that places
+/// `picks`.
+fn state_in_member(
+    (stored, sole): (&[DesignProfilePlaces], Option<&DesignProfilePlaces>),
+    picks: &[Picked],
+    holder: &'static str,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) {
+    let confirmed = sole.and_then(|places| {
+        source
+            .read
+            .member_places_confirmed(source.scope, places, source.home(), picks)
+    });
+    let picked = sole
+        .filter(|places| confirmed != Some(false) && !coincides(places))
+        .and_then(|places| places.source.placement_in(&places.own));
+    let stated = picked.is_some_and(|picked| state_placement(picked, native_options, source));
+    let placed = stored.iter().all(|places| {
+        coincides(places)
+            || stated
+                && sole.is_some_and(|sole| sole.own == places.own && sole.source == places.source)
+    });
+    if !placed || confirmed == Some(false) || stated && confirmed.is_none() {
+        source.unread.push(holder);
+    }
+}
+
+/// Whether the component of the selection and the component of the feature had
+/// one frame at the pick.
+fn coincides(places: &DesignProfilePlaces) -> bool {
+    places
+        .source
+        .placement_in(&places.own)
+        .is_some_and(|picked| agree(Transform::identity(), picked))
 }
 
 /// The record that names `pick`.
@@ -97,7 +141,10 @@ pub(super) fn state_faces(
         context,
         placement,
         own_confirmed,
-    }) = source.read.profile_face_reach(first, source.component)
+        own_stated,
+    }) = source
+        .read
+        .profile_face_reach(first, source.component, source.home())
     else {
         return false;
     };
@@ -129,7 +176,7 @@ pub(super) fn state_faces(
         source.unread.push(HOLDER);
         return true;
     };
-    if own_confirmed && placement.is_some_and(|present| agree(present, picked)) {
+    if own_stated && placement.is_some_and(|present| agree(present, picked)) {
         return true;
     }
     if !own_confirmed || !state_placement(picked, native_options, source) {
@@ -156,7 +203,7 @@ pub(in crate::design_v11) fn state_revolve(
     source: &mut Source<'_>,
 ) {
     let stored = source.scope.operand_places.as_slice();
-    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+    if stored.is_empty() {
         return;
     }
     let of = |role: DesignOperandRole| {
@@ -173,7 +220,7 @@ pub(in crate::design_v11) fn state_revolve(
         _ => &[],
     };
     let picks = [profile_picks, axis_picks].concat();
-    let reach = match (of_profile, of_axis) {
+    let pair = match (of_profile, of_axis) {
         (Some(places), Some(other))
             if places.own == other.own
                 && places.source == other.source
@@ -181,10 +228,21 @@ pub(in crate::design_v11) fn state_revolve(
                 && !axis_picks.is_empty()
                 && axis_picks.iter().all(|pick| pick.witness.is_none()) =>
         {
-            source.read.profile_reach(places, source.component, &picks)
+            Some(places)
         }
         _ => None,
     };
+    if source.is_of_member() {
+        state_in_member(
+            (stored, pair),
+            &picks,
+            OPERAND_HOLDER,
+            native_options,
+            source,
+        );
+        return;
+    }
+    let reach = pair.and_then(|places| source.read.profile_reach(places, source.component, &picks));
     let held = of_profile
         .into_iter()
         .chain(of_axis)
@@ -218,9 +276,12 @@ pub(in crate::design_v11) fn state_revolve(
 
 pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
     let stored = source.scope.operand_places.as_slice();
-    if document_prefix(&source.scope.id).is_empty()
-        && !stored.iter().all(|places| stands(places, source))
-    {
+    let known = if source.is_of_member() {
+        stored.iter().all(coincides)
+    } else {
+        stored.iter().all(|places| stands(places, source))
+    };
+    if !known {
         source.unread.push(OPERAND_HOLDER);
     }
 }

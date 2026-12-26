@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
@@ -126,6 +127,17 @@ impl<'a> Source<'a> {
             bound_move_faces: false,
             absent_limits: true,
         }
+    }
+
+    /// The component that the feature works in: the one that it states, or the
+    /// model owner of a feature of an archive member, which states none.
+    pub(super) fn home(&self) -> Option<&'a ProductDefinitionId> {
+        self.component
+            .or_else(|| self.read.member_owners.get(self.feature))
+    }
+
+    pub(super) fn is_of_member(&self) -> bool {
+        !document_prefix(&self.scope.id).is_empty()
     }
 
     pub(super) fn lacks_limit(&self, group: &DesignConstructionOperandGroup) -> bool {
