@@ -1140,3 +1140,39 @@ fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
         assert_eq!(unread.any(|note| note.message.contains(clause)), !stated);
     }
 }
+
+/// The first object list of a shell holds the faces that it removes. A list with a member that is
+/// no face leaves them unread.
+#[test]
+fn a_shell_removes_the_faces_of_its_first_list() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::resolved_features::profiles::ExactProfiles;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Shell1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moShell_c", "Shell1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Shell1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let face = |side| Some(WalkedEntity::Face(vec![74, 42, 7, 0, side]));
+    let removed = |members: Vec<Option<WalkedEntity>>| {
+        let mut exact = ExactProfiles::default();
+        let lists = [members, vec![]].map(|members| WalkedList { at, members });
+        exact.insert_fillet_lists(&lane.id, lists.into());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Shell1");
+        let Operation::Shell(shell) = &feature.definition.operation else {
+            panic!("expected a shell")
+        };
+        match &shell.removed.picks {
+            Picks::Named(picks) => Some(picks.as_slice().len()),
+            _ => None,
+        }
+    };
+    assert_eq!(removed(vec![face(1), face(2)]), Some(2));
+    assert_eq!(removed(vec![face(1), None]), None);
+}

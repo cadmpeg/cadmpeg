@@ -454,7 +454,7 @@ fn value_station(
     })
 }
 
-fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+fn scanned_faces(reader: &mut Reader<'_>) -> SetSelection {
     let walked = match &reader.context.read.faces(reader.record)[..] {
         [face] if face.hops.len() != 1 => reader.context.read.object_face(reader.record),
         _ => None,
@@ -463,6 +463,23 @@ fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
     match named.and_then(|face| picks::named(std::iter::once(Some(face)))) {
         Some(face) => reader.selection(face),
         None => reader.stored_faces("the faces a shell removes"),
+    }
+}
+
+/// The faces that a shell removes: the members of the first object list of its
+/// object.
+fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+    let lists = reader.context.read.fillet_lists(reader.record);
+    let faces = lists.as_ref().and_then(|lists| lists.first());
+    let faces = faces.filter(|faces| !faces.is_empty()).map(|faces| {
+        faces.iter().map(|member| match member {
+            Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+            _ => None,
+        })
+    });
+    match faces.and_then(picks::named) {
+        Some(faces) => reader.selection(faces),
+        None => scanned_faces(reader),
     }
 }
 
