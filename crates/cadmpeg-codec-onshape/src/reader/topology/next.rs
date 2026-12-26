@@ -659,13 +659,10 @@ fn read_face(
         constant: signed.constant / denominator,
         axis: signed.axis.map(|a| a / denominator),
     });
-    let reference = if normal[0].abs() < normal[1].abs() {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let face_x = unit(cross(normal, reference))?;
-    let face_y = cross(normal, face_x);
+    let normal_unit =
+        cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(normal))
+            .ok_or("a face plane normal has zero length")?;
+    let [face_x, face_y]: [[f64; 3]; 2] = normal_unit.derived_basis().map(|v| (*v.as_raw()).into());
     let chart = |point: [f64; 3]| {
         let offset = sub(point, origin);
         [dot(offset, face_x), dot(offset, face_y)]

@@ -10,7 +10,7 @@ use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{Collider, ColliderShape, PhysicsTarget};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use crate::schema::physics::PrimitiveShape;
 use crate::schema::physx::Holder;
@@ -23,20 +23,10 @@ fn frame(matrix: Transform) -> Option<([Vector3; 3], [f64; 3])> {
         .linear_columns()
         .map(|column| UnitVector3::normalized_with_length(column.get()));
     let ((first, x_scale), (second, y_scale), (third, z_scale)) = (first?, second?, third?);
-    let [first, second, third] = [first, second, third].map(Vector3::from);
-    if [(first, second), (first, third), (second, third)]
-        .iter()
-        .any(|(left, right)| left.dot(*right).abs() > TOLERANCE)
-    {
-        return None;
-    }
-    let z = Vector3::from(UnitVector3::normalized(first.cross(second))?);
-    let y = Vector3::from(UnitVector3::normalized(z.cross(first))?);
-    if z.dot(third) <= 0.0 {
-        return None;
-    }
+    let turn = Transform::from_columns([first, second, third].map(Vector3::from))?
+        .nearest_rigid(TOLERANCE)?;
     Some((
-        [first, y, z],
+        turn.linear_columns().map(FiniteVector3::get),
         [x_scale, y_scale, z_scale].map(PositiveReal::get),
     ))
 }

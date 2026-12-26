@@ -1173,23 +1173,10 @@ fn increasing_interval(
 }
 
 fn validate_plane(value: Plane, offset: usize) -> Result<OrthonormalFrame3, GeometryError> {
-    let x = vector(value.xaxis.get());
-    let y = vector(value.yaxis.get());
-    let z = vector(value.zaxis.get());
-    if (x.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (y.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (z.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(y).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || y.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || !crate::wire::close_vector(x.cross(y), z, EPS_SURFACE_DEGENERATE)
-    {
-        return Err(error(
-            offset,
-            "plane frame is not orthonormal and right-handed",
-        ));
-    }
-    OrthonormalFrame3::new(z, x)
+    let [x, y, z] = [value.xaxis, value.yaxis, value.zaxis].map(|axis| vector(axis.get()));
+    cadmpeg_ir::transform::Transform::from_columns([x, y, z])
+        .filter(|frame| frame.rigid_mirrored(2.0 * EPS_SURFACE_DEGENERATE) == Some(false))
+        .and_then(|_| OrthonormalFrame3::new(z, x))
         .ok_or_else(|| error(offset, "plane frame is not orthonormal and right-handed"))
 }
 

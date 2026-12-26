@@ -200,23 +200,12 @@ fn generator_separates_control_nets(
         return false;
     };
     let generator = [end.x - origin.x, end.y - origin.y, end.z - origin.z];
-    let Some(generator) = normalize(generator) else {
+    let Some(generator) = crate::vecmath::unit_direction(generator) else {
         return false;
     };
-    let seed = if generator[0].abs() < 0.8 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let Some(first_axis) = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(generator).cross(cadmpeg_ir::math::Vector3::from(seed)),
-    )) else {
-        return false;
-    };
-    let second_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(generator)
-            .cross(cadmpeg_ir::math::Vector3::from(first_axis)),
-    );
+    let [first_axis, second_axis]: [[f64; 3]; 2] = generator
+        .derived_basis()
+        .map(|axis| (*axis.as_raw()).into());
     let first_poles = || surface_poles(first);
     let second_poles = || surface_poles(second);
     let first_outside = || {

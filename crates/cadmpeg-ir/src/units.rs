@@ -464,6 +464,18 @@ impl UnitVector3 {
     pub fn derived_reference(self) -> Self {
         Self(crate::geometry::derive_reference_direction(self.0))
     }
+    /// A right-handed pair of unit directions perpendicular to this axis:
+    /// `[u, v]` where `u` is [`Self::derived_reference`] and `v = self × u`.
+    #[must_use]
+    pub fn derived_basis(self) -> [Self; 2] {
+        let reference = self.derived_reference();
+        let binormal = OrthonormalFrame3 {
+            axis: self,
+            reference,
+        }
+        .binormal();
+        [reference, binormal]
+    }
     /// The part of `value` perpendicular to this direction: `value` less its
     /// projection onto the direction, at its own length.
     #[must_use]

@@ -18,11 +18,11 @@ use crate::math::{Point2, Point3, Vector3};
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 
-const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
+pub(super) const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
 
 const SINGULARITY_TOLERANCE: f64 = 1.0e-12;
 
-fn snapped(value: f64, target: f64) -> f64 {
+pub(super) fn snapped(value: f64, target: f64) -> f64 {
     if (value - target).abs() <= SIMILARITY_TOLERANCE * target.abs().max(1.0) {
         target
     } else {
