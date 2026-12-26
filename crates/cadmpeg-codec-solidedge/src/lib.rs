@@ -26,6 +26,7 @@ mod draft_move;
 mod drawing;
 mod dressup;
 mod embedded;
+mod extent_proofs;
 mod extents;
 mod face_names;
 mod family;

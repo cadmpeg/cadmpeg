@@ -131,7 +131,7 @@ fn nurbs_surface_second_partials_fast_matches_ir_within_1e12_for_no_more_work() 
                         surf,
                         u,
                         v,
-                        Placement::identity(),
+                        &Placement::identity(),
                     )
                     .unwrap()
                     .expect("fast second partials");

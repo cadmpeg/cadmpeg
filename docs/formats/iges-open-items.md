@@ -95,7 +95,7 @@ from a conformant file.
 
 **Question.** What repair rule applies when a Type 124 linear part fails orthonormality under declared-real interval arithmetic and its canonical frame can move a model point by the Global minimum resolution or more?
 
-**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when Global fields 19 and 20 show that the canonical frame moves no model point by the minimum resolution. The second rule needs a nonzero field 20 and a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when the canonical frame moves no model point by the minimum resolution. A Type 100 arc bounds its own points for the second rule; for every other entity the rule needs a nonzero Global field 20. The rule needs a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Producer files with an unspecified maximum coordinate or a larger deviation, compared against receiving systems to establish whether receivers admit a wider tolerance, re-orthonormalize the basis, or reject referencing entities.
 

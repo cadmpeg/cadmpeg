@@ -9,8 +9,10 @@ use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::period::nearest_lift;
+use cadmpeg_ir::math::solve::LeastSquares2x3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Coedge;
+use cadmpeg_ir::units::FiniteVector3;
 
 use super::pcurve::Span;
 use crate::canonical::column::PcurveSpanPower;
@@ -633,18 +635,45 @@ impl<'ir> Piece<'ir> {
                     .flatten(),
             ),
         };
-        let duv = match foot_velocity {
-            Some(duv) => duv,
-            None if singular => singular_velocity(partials.dv, tangent)?,
-            None => parameter_velocity(partials.du, partials.dv, tangent)?,
-        };
         let residual = point.vector_from(partials.point);
-        let remaining = if singular {
-            singular_velocity(partials.dv, residual)
-        } else {
-            parameter_velocity(partials.du, partials.dv, residual)
-        }
-        .unwrap_or([f64::INFINITY; 2]);
+        let (duv, remaining) = match (foot_velocity, singular) {
+            (Some(duv), true) => (
+                duv,
+                singular_velocity(partials.dv, residual).unwrap_or([f64::INFINITY; 2]),
+            ),
+            (Some(duv), false) => (
+                duv,
+                parameter_velocity(partials.du, partials.dv, residual)
+                    .unwrap_or([f64::INFINITY; 2]),
+            ),
+            (None, true) => (
+                singular_velocity(partials.dv, tangent)?,
+                singular_velocity(partials.dv, residual).unwrap_or([f64::INFINITY; 2]),
+            ),
+            (None, false) => {
+                let solver = FiniteVector3::new(partials.du)
+                    .zip(FiniteVector3::new(partials.dv))
+                    .and_then(|(du, dv)| LeastSquares2x3::new(du, dv))
+                    .ok_or_else(|| {
+                        MeasureFailure::unavailable(
+                            UnavailableReason::EvaluationNoValue,
+                            None,
+                            "the surface partials are singular at a boundary point",
+                        )
+                    })?;
+                let (du, dv) = solver.solve(tangent).ok_or_else(|| {
+                    MeasureFailure::unavailable(
+                        UnavailableReason::EvaluationNoValue,
+                        None,
+                        "the surface partials are singular at a boundary point",
+                    )
+                })?;
+                let rem = solver
+                    .solve(residual)
+                    .map_or([f64::INFINITY; 2], |(ru, rv)| [ru.get(), rv.get()]);
+                ([du.get(), dv.get()], rem)
+            }
+        };
         let chart_uncertainty = match chart {
             Chart::Canal(canal) => canal.parameter_uncertainty(eval, lifted, &partials)?,
             _ => [0.0; 2],

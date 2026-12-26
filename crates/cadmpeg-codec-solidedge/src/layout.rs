@@ -3045,8 +3045,6 @@ pub(crate) mod part_owner_body_record {
     pub(crate) const KIND: usize = 2;
     /// Offset of `marker` (`u8`). Spec §12.3.
     pub(crate) const MARKER: usize = 3;
-    /// Stated value of `marker` (`u8`). Spec §12.3.
-    pub(crate) const MARKER_VALUE: u8 = 132;
     /// Offset of `form` (`u32`, little-endian). Spec §12.3.
     pub(crate) const FORM: usize = 4;
 }
