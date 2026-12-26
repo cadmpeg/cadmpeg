@@ -30,7 +30,7 @@ use super::dispatch::{emit_native_step, HistoryContext, StepOutcome};
 use super::ops_faces::retain_non_unset;
 use super::refs::{principal_plane_value, ResolvedRef, TargetKind};
 use super::tree::StepNode;
-use super::value::{build_frame_value, TypedValue, METRES_TO_MM};
+use super::value::{parse_frame_map, TypedValue, METRES_TO_MM};
 
 /// Maximum difference between scale factors treated as uniform.
 const UNIFORM_SCALE_TOL: f64 = 1e-12;
@@ -1083,23 +1083,7 @@ pub(crate) fn read_project_edge(ctx: &mut HistoryContext<'_>, step: &StepNode) -
 }
 
 fn parse_align_frame(value: Option<&TypedValue>) -> Option<FrameValue> {
-    let map = value?.as_map()?;
-    let origin = map
-        .get("center")
-        .and_then(TypedValue::as_map)
-        .and_then(|c| c.get("position"))
-        .and_then(TypedValue::as_vec3)?;
-    let normal = map
-        .get("axis")
-        .and_then(TypedValue::as_map)
-        .and_then(|a| a.get("coordinates"))
-        .and_then(TypedValue::as_vec3)?;
-    let ref_dir = map
-        .get("referenceDirection")
-        .and_then(TypedValue::as_map)
-        .and_then(|r| r.get("coordinates"))
-        .and_then(TypedValue::as_vec3)?;
-    build_frame_value(origin, normal, ref_dir)
+    parse_frame_map(value?.as_map()?)
 }
 
 fn f64_to_u32_exact(value: f64) -> Option<u32> {

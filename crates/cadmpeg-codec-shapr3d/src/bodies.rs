@@ -70,7 +70,7 @@ pub(crate) struct BodyDecodeOutcome {
     pub(crate) scan_capped: bool,
     pub(crate) body_sources: Vec<BodySourceRef>,
     pub(crate) partition_topologies: BTreeMap<i64, PartitionTopology>,
-    pub(crate) imported_bodies: BTreeMap<i64, (i64, BodyId)>,
+    pub(crate) imported_topologies: BTreeMap<i64, (BodyId, PartitionTopology)>,
 }
 
 struct BodySource {
@@ -90,7 +90,7 @@ struct DecodeSink {
     given_up: Vec<GivenUpPart>,
     body_sources: Vec<BodySourceRef>,
     partition_topologies: BTreeMap<i64, PartitionTopology>,
-    imported_bodies: BTreeMap<i64, (i64, BodyId)>,
+    imported_topologies: BTreeMap<i64, (BodyId, PartitionTopology)>,
     collect_history_topology: bool,
     losses: Vec<LossNote>,
 }
@@ -112,7 +112,7 @@ pub(crate) fn decode_bodies(
         given_up: Vec::new(),
         body_sources: Vec::new(),
         partition_topologies: BTreeMap::new(),
-        imported_bodies: BTreeMap::new(),
+        imported_topologies: BTreeMap::new(),
         collect_history_topology,
         losses: std::mem::take(losses),
     };
@@ -142,7 +142,7 @@ pub(crate) fn decode_bodies(
         scan_capped,
         body_sources: sink.body_sources,
         partition_topologies: sink.partition_topologies,
-        imported_bodies: sink.imported_bodies,
+        imported_topologies: sink.imported_topologies,
     })
 }
 
@@ -907,8 +907,6 @@ fn decode_one_body(
     let unknowns = &mut sink.unknowns;
     let given_up = &mut sink.given_up;
     let body_sources = &mut sink.body_sources;
-    let partition_topologies = &mut sink.partition_topologies;
-    let imported_bodies = &mut sink.imported_bodies;
     let collect_history_topology = sink.collect_history_topology;
     let losses = &mut sink.losses;
     let label = &source.label;
@@ -1147,19 +1145,18 @@ fn decode_one_body(
             faces,
         });
     }
-    if let Some(mut topo) = host.topology {
+    if let Some(mut topo) = host.topology.take() {
         if !geometry.bodies.is_empty() {
             let unique_body = (geometry.bodies.len() == 1).then(|| geometry.bodies[0].id.clone());
             if unique_body.is_some() {
                 topo.body_id.clone_from(&unique_body);
             }
             if let Some(pid) = source.partition_id {
-                partition_topologies.insert(pid, topo);
+                sink.partition_topologies.insert(pid, topo);
             } else if let Some(imp_id) = source.import_body_id {
                 if let Some(body_id) = unique_body.or_else(|| topo.body_id.clone()) {
-                    imported_bodies.insert(imp_id, (imp_id, body_id));
+                    sink.imported_topologies.insert(imp_id, (body_id, topo));
                 }
-                partition_topologies.insert(imp_id, topo);
             }
         }
     }
@@ -1378,7 +1375,7 @@ mod tests {
             given_up: Vec::new(),
             body_sources: Vec::new(),
             partition_topologies: std::collections::BTreeMap::new(),
-            imported_bodies: std::collections::BTreeMap::new(),
+            imported_topologies: std::collections::BTreeMap::new(),
             collect_history_topology: false,
             losses: Vec::new(),
         };

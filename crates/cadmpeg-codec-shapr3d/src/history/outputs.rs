@@ -431,4 +431,48 @@ mod tests {
         assert_eq!(cur, expected);
         assert!(ir.design.scopes[0].unproduced.is_empty());
     }
+
+    #[test]
+    fn restores_deleted_partition_tracks_untagged_used_up_and_dedups() {
+        let mut r1 = mk_record(10, "Extrude");
+        r1.partition_states.push((500, TouchState::UsedUp));
+        r1.partition_states.push((600, TouchState::UsedUp));
+        let mut r2 = mk_record(20, "Transform");
+        r2.partition_states.push((500, TouchState::Changed));
+        r2.touched.push(CallTouched {
+            tag: 1,
+            partition_id: 500,
+            state: TouchState::Changed,
+            own_body_name: None,
+            joined_tags: Vec::new(),
+            tags: Vec::new(),
+            name_ids: Vec::new(),
+        });
+        r2.touched.push(CallTouched {
+            tag: 2,
+            partition_id: 500,
+            state: TouchState::Changed,
+            own_body_name: None,
+            joined_tags: Vec::new(),
+            tags: Vec::new(),
+            name_ids: Vec::new(),
+        });
+        let calls = CallTable {
+            records: vec![r1, r2],
+            import_transforms: BTreeMap::new(),
+            scan_capped: false,
+        };
+        let replay = crate::names::replay_instances(&calls, &HistoryNameTable::default()).unwrap();
+        let outputs = StepOutputs::from_replay(&replay);
+        assert!(!replay.deleted_partitions.contains(&500));
+        assert!(replay.deleted_partitions.contains(&600));
+        assert_eq!(
+            outputs.created_by_step.get(&20),
+            Some(&vec![(500, 1), (500, 2)])
+        );
+        assert_eq!(
+            outputs.last_changed_by_step.get(&20),
+            Some(&vec![(500, 1), (500, 2)])
+        );
+    }
 }

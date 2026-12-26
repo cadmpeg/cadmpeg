@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Shapr3D` parametric modeling history decoder (`HistoryTreeNodes`).
 
+#[cfg(test)]
+mod core_ops_tests;
 pub(crate) mod dispatch;
 pub(crate) mod expr;
 pub(crate) mod ids;
@@ -21,8 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::design::names::{NameEntry, NameTable};
+use cadmpeg_ir::design::refs::{EntityRef, Member};
+use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -35,17 +38,19 @@ use self::dispatch::{decode_step, HistoryContext, OutputCtx};
 use self::expr::build_variable_scope;
 use self::ids::timeline_container_id;
 use self::outputs::StepOutputs;
-use self::refs::{load_active_partitions, ActivePartitions, TopologyResolver};
+use self::refs::{PartitionTopology, TopologyResolver};
 use self::tree::HistoryTree;
 use self::value::insert_native_option;
 
-/// Parameters bundling preloaded workspace tables passed into [`decode_into`].
+/// Parameters bundling preloaded workspace tables and live body topologies
+/// passed into [`decode_into`].
 pub(crate) struct HistoryInputs<'a> {
     pub(crate) names: &'a HistoryNameTable,
     pub(crate) calls: Option<&'a CallTable>,
     pub(crate) replay: Option<&'a ReplayResult>,
     pub(crate) bodies_by_instance: &'a BTreeMap<(i64, i64), BodyId>,
-    pub(crate) active_partitions: Option<ActivePartitions>,
+    pub(crate) partition_topologies: &'a BTreeMap<i64, PartitionTopology>,
+    pub(crate) imported_topologies: &'a BTreeMap<i64, (BodyId, PartitionTopology)>,
 }
 
 /// Decode `HistoryTreeNodes` into CADIR design containers, parameters, and
@@ -55,7 +60,7 @@ pub(crate) struct HistoryInputs<'a> {
 pub(crate) fn decode_into(
     db: &SqliteDb<'_>,
     settings: &BTreeMap<String, String>,
-    inputs: HistoryInputs<'_>,
+    inputs: &HistoryInputs<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -102,21 +107,26 @@ pub(crate) fn decode_into(
     }
     let step_outputs = replay.map(StepOutputs::from_replay);
 
-    let active = match inputs.active_partitions {
-        Some(prebuilt) => prebuilt,
-        None => load_active_partitions(db, replay)?,
-    };
-    if names.scan_capped()
-        || names.dedup_capped()
-        || calls.is_some_and(|table| table.scan_capped)
-        || active.scan_capped
-    {
-        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
-            "history reference or partition scan reached its work bound; references may be incomplete",
-        ));
+    if names.scan_capped() || names.dedup_capped() || calls.is_some_and(|table| table.scan_capped) {
+        losses.push(
+            Shapr3dLossCode::WorkspaceScanCapped.note(
+                "history reference scan reached its work bound; references may be incomplete",
+            ),
+        );
     }
-    let refs =
-        TopologyResolver::from_history(names, calls, active.partitions, active.imported_bodies);
+    let extrude_steps: BTreeSet<i64> = tree
+        .steps
+        .iter()
+        .filter(|step| step.op_name == "Extrude")
+        .map(|step| step.id)
+        .collect();
+    let refs = TopologyResolver::from_history(
+        names,
+        calls,
+        inputs.partition_topologies,
+        inputs.imported_topologies,
+        &extrude_steps,
+    );
 
     let scope_id = ensure_root_scope(ir);
     let vars = build_variable_scope(&tree, &scope_id, losses);
@@ -166,6 +176,14 @@ pub(crate) fn decode_into(
                 if claimed_sketches.insert(sketch_id.clone()) {
                     feature.id = owner.clone();
                     promoted_feature_ids.insert(owner.clone());
+                } else {
+                    let native = self::dispatch::emit_native_step(
+                        &ctx,
+                        step,
+                        "duplicate MaterializeSketchPlane claim for the same SketchID",
+                    );
+                    ctx.losses.extend(native.extra_losses);
+                    feature.definition.operation = native.operation;
                 }
             }
         }
@@ -176,6 +194,7 @@ pub(crate) fn decode_into(
         features.push(feature);
     }
     let extra_params = ctx.extra_params;
+    let generated_face_names = refs.take_generated_face_names();
 
     if !promoted_feature_ids.is_empty() {
         ir.design
@@ -212,8 +231,33 @@ pub(crate) fn decode_into(
     }
 
     if !vars.parameters.is_empty() || !extra_params.is_empty() {
-        ir.design.parameters.extend(vars.parameters.clone());
+        ir.design.parameters.extend(vars.parameters);
         ir.design.parameters.extend(extra_params);
+    }
+
+    if !generated_face_names.is_empty() {
+        let live_faces: BTreeSet<FaceId> = ir
+            .geometry
+            .faces
+            .iter()
+            .map(|face| face.id.clone())
+            .collect();
+        let mut names_table = std::mem::take(&mut ir.design.names).into_entries();
+        for (face_id, topo_name) in generated_face_names {
+            if !live_faces.contains(&face_id) {
+                continue;
+            }
+            let entry = names_table
+                .entry(EntityRef::Face(face_id))
+                .or_insert(NameEntry {
+                    name: None,
+                    native: None,
+                });
+            if entry.name.is_none() {
+                entry.name = Some(topo_name);
+            }
+        }
+        ir.design.names = NameTable::from(names_table);
     }
 
     if !members.is_empty() || tree.root_id.is_some() {

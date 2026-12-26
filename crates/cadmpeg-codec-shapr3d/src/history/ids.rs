@@ -9,8 +9,6 @@ use cadmpeg_ir::{identity_component, identity_key};
 
 const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 const SCOPE_DESIGN: IdentityComponent = identity_component!("design");
-#[cfg(test)]
-const SCOPE_MODEL: IdentityComponent = identity_component!("model");
 
 fn safe_key(raw: &str) -> IdentityKey {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -29,16 +27,6 @@ fn safe_key(raw: &str) -> IdentityKey {
         encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     IdentityKey::try_new(encoded).unwrap_or_else(|_| identity_key!("item"))
-}
-
-#[cfg(test)]
-pub(crate) fn root_definition_id() -> cadmpeg_ir::ids::ProductDefinitionId {
-    let ns = IdentityNamespace::from_components(
-        FORMAT,
-        &SCOPE_MODEL,
-        &identity_component!("product-definition"),
-    );
-    cadmpeg_ir::ids::ProductDefinitionId::compose(&ns, identity_key!("part"))
 }
 
 pub(crate) fn timeline_container_id() -> ContainerId {

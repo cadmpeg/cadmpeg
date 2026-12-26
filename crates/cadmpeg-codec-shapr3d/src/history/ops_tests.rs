@@ -832,7 +832,7 @@ fn decodes_shell_positive_negative_and_rejects_zero() {
         r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
             .to_owned(),
     )];
-    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[1001], &[10]))];
+    let calls = vec![(pc6_call_key(200), pc6_call_data(500, &[1001], &[10]))];
     let nodes = vec![
         (100, 0, mp_root(&[200, 201, 202])),
         (200, 2, mp_step(80, "Shell Out", "Shell", &[300, 301])),
@@ -908,7 +908,7 @@ fn decodes_offset_plane_and_mid_plane_with_principal_offset_guard() {
         ),
     ];
     let calls = vec![(
-        pc6_call_key(1),
+        pc6_call_key(200),
         pc6_call_data(500, &[1001, 1002], &[11, 12]),
     )];
     let nodes = vec![
@@ -1045,7 +1045,7 @@ fn decodes_align_and_rotate_with_selection_and_angle_guards() {
         ),
         (12, 16, r#"{"kind":2}"#.to_owned()),
     ];
-    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[0, 1001], &[10, 11]))];
+    let calls = vec![(pc6_call_key(200), pc6_call_data(500, &[0, 1001], &[10, 11]))];
     let nodes = vec![
         (100, 0, mp_root(&[200, 201, 202, 203])),
         (
@@ -1188,7 +1188,7 @@ fn decodes_loft_union_subtract_split_revolve_sweep_mirror_and_project_edge() {
         (15, 16, r#"{"kind":3}"#.to_owned()),
     ];
     let calls = vec![(
-        pc6_call_key(1),
+        pc6_call_key(200),
         pc6_call_data(500, &[0, 1001, 1002], &[10, 11, 12]),
     )];
     let nodes = vec![
@@ -1350,7 +1350,7 @@ fn decodes_scale_and_linear_pattern_with_guards() {
                 .to_owned(),
         ),
     ];
-    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[0, 1001], &[10, 11]))];
+    let calls = vec![(pc6_call_key(200), pc6_call_data(500, &[0, 1001], &[10, 11]))];
     let nodes = vec![
         (100, 0, mp_root(&[200, 201, 202, 203])),
         (
@@ -1527,7 +1527,7 @@ fn decodes_variable_fillet_and_guards_chamfer_p4_and_ref2() {
         ),
     ];
     let calls = vec![(
-        pc6_call_key(1),
+        pc6_call_key(200),
         pc6_call_data(500, &[1001, 1002], &[10, 11]),
     )];
     let nodes = vec![
@@ -1662,7 +1662,7 @@ fn emits_partial_losses_for_delete_faces_and_symmetric_extrude() {
         r#"{"callKey":{"nodeID":1,"entropy":[0]},"qualifier":0,"sourceTopologyNames":[]}"#
             .to_owned(),
     )];
-    let calls = vec![(pc6_call_key(1), pc6_call_data(500, &[1001], &[10]))];
+    let calls = vec![(pc6_call_key(200), pc6_call_data(500, &[1001], &[10]))];
     let nodes = vec![
         (100, 0, mp_root(&[200, 201])),
         (200, 2, mp_step(80, "Del Face", "Delete", &[300])),
