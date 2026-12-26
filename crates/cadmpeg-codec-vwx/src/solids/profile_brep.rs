@@ -228,7 +228,7 @@ pub(crate) fn build_extrude_one(
 
     b.close_radial_pairs()?;
     if let Some(transform) = placement {
-        super::parasolid::apply_placement(&mut local, transform);
+        super::parasolid::apply_placement(&mut local, transform)?;
     }
     topology.append(local);
     Ok(body_id)
@@ -351,7 +351,7 @@ pub(crate) fn build_sweep_one(
         placement
     };
     if let Some(transform) = total_placement {
-        super::parasolid::apply_placement(&mut local, transform);
+        super::parasolid::apply_placement(&mut local, transform)?;
     }
     topology.append(local);
     Ok(body_id)
@@ -451,7 +451,7 @@ pub(crate) fn build_multiple_extrude(
 
     b.close_radial_pairs()?;
     if let Some(transform) = placement {
-        super::parasolid::apply_placement(&mut local, transform);
+        super::parasolid::apply_placement(&mut local, transform)?;
     }
     topology.append(local);
     Ok(Some(body_id))
@@ -1032,7 +1032,8 @@ fn detect_sweep_side(shape: &Shape2d, axis_x: f64) -> Result<f64, String> {
     }
 }
 
-pub(super) fn segment_x_range(curve: Curve2d) -> (f64, f64) {
+pub(crate) fn segment_x_range(curve: Curve2d) -> (f64, f64) {
+    const BEZIER_QUADRATIC_TOL: f64 = 1.0e-12;
     match curve {
         Curve2d::Line { start, end } => (start[0].min(end[0]), start[0].max(end[0])),
         Curve2d::Circle { center, radius } => (center[0] - radius, center[0] + radius),
@@ -1059,30 +1060,38 @@ pub(super) fn segment_x_range(curve: Curve2d) -> (f64, f64) {
             major,
             radii,
             range,
-        } => match range {
-            None => {
-                let half_x = (radii[0] * major[0]).hypot(radii[1] * (-major[1]));
-                (center[0] - half_x, center[0] + half_x)
-            }
-            Some([t0, t1]) => {
-                let mut mn = f64::INFINITY;
-                let mut mx = f64::NEG_INFINITY;
-                for k in 0..=8 {
-                    let t = t0 + (t1 - t0) * (f64::from(k) / 8.0);
-                    let p = ellipse_pt2(center, major, radii, t);
-                    mn = mn.min(p[0]);
-                    mx = mx.max(p[0]);
+        } => {
+            let ax = radii[0] * major[0];
+            let bx = -radii[1] * major[1];
+            match range {
+                None => {
+                    let half_x = ax.hypot(bx);
+                    (center[0] - half_x, center[0] + half_x)
                 }
-                (mn, mx)
+                Some([t0, t1]) => {
+                    let p0 = ellipse_pt2(center, major, radii, t0)[0];
+                    let p1 = ellipse_pt2(center, major, radii, t1)[0];
+                    let mut mn = p0.min(p1);
+                    let mut mx = p0.max(p1);
+                    let t_ext = bx.atan2(ax);
+                    for cand in [t_ext, t_ext + PI] {
+                        if angle_in_range(cand, t0, t1) {
+                            let x = ellipse_pt2(center, major, radii, cand)[0];
+                            mn = mn.min(x);
+                            mx = mx.max(x);
+                        }
+                    }
+                    (mn, mx)
+                }
             }
-        },
+        }
         Curve2d::QuadBezier { p0, p1, p2 } => {
             let mut mn = p0[0].min(p2[0]);
             let mut mx = p0[0].max(p2[0]);
             let denom = p0[0] - 2.0 * p1[0] + p2[0];
-            if denom.abs() > DEGENERATE_LEN_TOL {
+            if denom.abs() > BEZIER_QUADRATIC_TOL {
                 let t = (p0[0] - p1[0]) / denom;
-                if (0.0..=1.0).contains(&t) {
+                if t > 0.0 && t < 1.0 {
                     let u = 1.0 - t;
                     let x = u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0];
                     mn = mn.min(x);
@@ -2692,6 +2701,7 @@ mod tests {
             is_closed: true,
             point: None,
             raw_vertex_count: 4,
+            unverified_flags: 0,
         }
     }
 
@@ -2805,6 +2815,7 @@ mod tests {
             is_closed: false,
             point: None,
             raw_vertex_count: 4,
+            unverified_flags: 0,
         };
         let sid = build_extrude_one("t3", &open, 0.0, 3.0, None, &work, &mut ir.geometry)
             .expect("open extrude sheet");
@@ -2829,6 +2840,7 @@ mod tests {
             is_closed: true,
             point: None,
             raw_vertex_count: 1,
+            unverified_flags: 0,
         };
         build_extrude_one("tc", &circle, 1.0, 6.0, None, &work, &mut ir.geometry)
             .expect("circle extrude");
@@ -2846,6 +2858,7 @@ mod tests {
             is_closed: true,
             point: None,
             raw_vertex_count: 1,
+            unverified_flags: 0,
         };
         build_extrude_one("te", &ellipse, 0.0, 2.0, None, &work, &mut ir.geometry)
             .expect("ellipse extrude");
@@ -2871,6 +2884,7 @@ mod tests {
             is_closed: true,
             point: None,
             raw_vertex_count: 3,
+            unverified_flags: 0,
         };
         build_extrude_one("tb", &bez, 0.0, 5.0, None, &work, &mut ir.geometry)
             .expect("bezier extrude");
@@ -2959,6 +2973,7 @@ mod tests {
             is_closed: true,
             point: None,
             raw_vertex_count: 3,
+            unverified_flags: 0,
         };
         build_sweep_one(
             "s3",
@@ -2997,6 +3012,7 @@ mod tests {
             is_closed: true,
             point: None,
             raw_vertex_count: 2,
+            unverified_flags: 0,
         };
         let (arc_min_x, _) = segment_x_range(semi.segments[0].curve);
         assert!(arc_min_x.abs() < 1e-9, "semicircle min_x must be 0, not -r");
@@ -3030,6 +3046,7 @@ mod tests {
             is_closed: true,
             point: None,
             raw_vertex_count: 1,
+            unverified_flags: 0,
         };
         build_sweep_one(
             "s5",
@@ -3061,6 +3078,7 @@ mod tests {
             is_closed: false,
             point: None,
             raw_vertex_count: 2,
+            unverified_flags: 0,
         };
         let lid = build_sweep_one(
             "s6",
@@ -3158,6 +3176,7 @@ mod tests {
             is_closed: false,
             point: Some([2.0, 2.0]),
             raw_vertex_count: 1,
+            unverified_flags: 0,
         };
         let pyr_grid = Grid42 {
             ppr: 4,

@@ -46,15 +46,7 @@ pub(crate) fn project(
         ir,
         losses,
     )?;
-    annotations::emit_annotations(
-        env.ctx,
-        env.tree,
-        env.tables,
-        &drawings_index,
-        env.format_version,
-        ir,
-        losses,
-    )?;
+    annotations::emit_annotations(env, &drawings_index, ir, losses)?;
     resources::emit_resources(
         &resources::ResourceEnv {
             ctx: env.ctx,

@@ -916,12 +916,35 @@ fn decodes_design_layer_shapes_and_modelling_steps_cleanly() {
         .unwrap();
     let ir = decoded.ir();
 
-    // Standalone line + outer polyline (with embedded hole); damaged rect skipped.
+    // Standalone line (2 pts/verts) + outer polyline (4 pts/verts shared) + hole (4 pts/verts shared).
     assert_eq!(ir.geometry.bodies.len(), 2);
+    assert_eq!(ir.geometry.edges.len(), 9);
+    assert_eq!(ir.geometry.vertices.len(), 10);
+    assert_eq!(ir.geometry.points.len(), 10);
+    // All standalone wire points lie at layer elevation z = 100.0.
+    assert!(ir
+        .geometry
+        .points
+        .iter()
+        .all(|p| (p.position().get().z - 100.0).abs() < 1e-9));
     // Two operand sketches + two operand extrudes + one CSG subtract feature.
     assert_eq!(ir.design.sketches.len(), 2);
     assert_eq!(ir.design.features.len(), 5);
+    assert_eq!(
+        ir.source
+            .as_ref()
+            .and_then(|s| s.attributes.get("vwx.feature_count"))
+            .map(String::as_str),
+        Some("5")
+    );
     assert_eq!(ir.design.containers.len(), 1);
+    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validation runs");
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == cadmpeg_ir::report::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "validation errors: {errors:#?}");
     assert!(decoded
         .report()
         .losses
@@ -1099,4 +1122,509 @@ fn elevated_layer_2d_shapes_avoid_double_elevation_and_flag_symbols_and_indirect
             .any(|l| VwxLossCode::ProductCycle.matches(l)),
         "expected indirect SymA -> Group -> SymA cycle to be caught"
     );
+}
+
+#[test]
+fn preserves_csg_target_filters_pio_formats_and_places_multiple_extrude_and_sweep() {
+    let layout = RecordHeaderLayout::V200;
+    let ab = 0x3c_usize;
+    let push_yx = |out: &mut Vec<u8>, x: f64, y: f64| {
+        out.extend_from_slice(&y.to_le_bytes());
+        out.extend_from_slice(&x.to_le_bytes());
+    };
+    let make_layer = || {
+        let mut p = vec![0_u8; 0x242];
+        p[0x1ec] = 1;
+        let name: Vec<u8> = "L".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        p.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        p.extend_from_slice(&name);
+        p.extend_from_slice(&[0_u8; 8]);
+        p
+    };
+    let make_rect = |ox: f64, oy: f64, w: f64, h: f64| {
+        let mut p = vec![0_u8; ab];
+        push_yx(&mut p, ox, oy);
+        push_yx(&mut p, 1.0, 0.0);
+        p.extend_from_slice(&w.to_le_bytes());
+        p.extend_from_slice(&h.to_le_bytes());
+        p
+    };
+    let make_ext_mat = |mat: [f64; 12], bot: f64, top: f64| {
+        let mut p = vec![0_u8; ab + 0xb8];
+        for (i, val) in mat.into_iter().enumerate() {
+            let off = ab + 0x40 + i * 8;
+            p[off..off + 8].copy_from_slice(&val.to_le_bytes());
+        }
+        p[ab + 0xa4..ab + 0xac].copy_from_slice(&bot.to_le_bytes());
+        p[ab + 0xac..ab + 0xb4].copy_from_slice(&top.to_le_bytes());
+        p
+    };
+    let id = [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ];
+    let mirror = [
+        0.0_f64, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ];
+    let make_sweep = |mat: [f64; 12], pitch: f64, step: f64, start: f64, arc: f64| {
+        let mut p = vec![0_u8; ab + 0xd8];
+        for (i, val) in mat.into_iter().enumerate() {
+            let off = ab + 0x40 + i * 8;
+            p[off..off + 8].copy_from_slice(&val.to_le_bytes());
+        }
+        p[ab + 0xb4..ab + 0xbc].copy_from_slice(&pitch.to_le_bytes());
+        p[ab + 0xbc..ab + 0xc4].copy_from_slice(&step.to_le_bytes());
+        p[ab + 0xc4..ab + 0xcc].copy_from_slice(&start.to_le_bytes());
+        p[ab + 0xcc..ab + 0xd4].copy_from_slice(&arc.to_le_bytes());
+        p
+    };
+    let mut csg_sub = vec![0_u8; ab + 0xf6];
+    csg_sub[ab + 0xf1] = 0x03;
+
+    let mut body = Vec::new();
+    let push = |out: &mut Vec<u8>, rt: u8, ref_num: u32, paddr: u64, uuid_seed: u8, pay: &[u8]| {
+        out.extend_from_slice(&build_record(
+            layout,
+            rt,
+            ref_num,
+            0,
+            paddr,
+            [uuid_seed; 16],
+            pay,
+        ));
+    };
+
+    // Name list with a bogus format containing "Slab" in its payload and a real "Slab" format.
+    body.extend_from_slice(&build_name_list_v200(&[
+        (0, ""),
+        (20, "Massing Model"),
+        (21, "Slab"),
+    ]));
+    let mut fmt_bogus = vec![0_u8; 0x10 + 136];
+    fmt_bogus[0..2].copy_from_slice(&1_u16.to_le_bytes());
+    let bogus_name: Vec<u8> = "SlabEqualsHeight"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fmt_bogus[0x18..0x18 + bogus_name.len()].copy_from_slice(&bogus_name);
+    push(&mut body, kind::RECORD_FORMAT, 20, 0x1000, 20, &fmt_bogus);
+    push(
+        &mut body,
+        kind::RECORD_FORMAT,
+        21,
+        0x1000,
+        21,
+        &[0_u8; 0x10],
+    );
+
+    push(&mut body, kind::LAYER, 1, 0x1000, 1, &make_layer());
+    // PIO referencing bogus format 20 must NOT emit a vwx:slab feature.
+    push(
+        &mut body,
+        kind::PLUG_IN_OBJECT,
+        2,
+        0x2000,
+        2,
+        &vec![0_u8; 0x100],
+    );
+    push(&mut body, kind::RECORD, 0, 0x3000, 0, &20_u32.to_le_bytes());
+    push(&mut body, kind::END, 0, 0x3000, 0, &[]);
+    // PIO referencing real format 21 MUST emit a vwx:slab feature.
+    push(
+        &mut body,
+        kind::PLUG_IN_OBJECT,
+        3,
+        0x2000,
+        3,
+        &vec![0_u8; 0x100],
+    );
+    push(&mut body, kind::RECORD, 0, 0x4000, 0, &21_u32.to_le_bytes());
+    push(&mut body, kind::END, 0, 0x4000, 0, &[]);
+    // CSG subtract whose child[0] is a non-step type 86 and child[1] is an extrude.
+    push(&mut body, kind::CSG_SOLID, 4, 0x2000, 4, &csg_sub);
+    push(
+        &mut body,
+        kind::PLUG_IN_OBJECT,
+        5,
+        0x5000,
+        5,
+        &vec![0_u8; 0x100],
+    );
+    push(
+        &mut body,
+        kind::EXTRUDE,
+        6,
+        0x5000,
+        6,
+        &make_ext_mat(id, 0.0, 10.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        7,
+        0x6000,
+        7,
+        &make_rect(0.0, 0.0, 10.0, 10.0),
+    );
+    push(&mut body, kind::END, 0, 0x6000, 0, &[]);
+    push(&mut body, kind::END, 0, 0x5000, 0, &[]);
+    // Multiple extrude with non-zero bot=-2250, top=-2000 and 3 sections.
+    push(
+        &mut body,
+        kind::MULTIPLE_EXTRUDE,
+        8,
+        0x2000,
+        8,
+        &make_ext_mat(id, -2250.0, -2000.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        9,
+        0x7000,
+        9,
+        &make_rect(0.0, 0.0, 10.0, 10.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        10,
+        0x7000,
+        10,
+        &make_rect(0.0, 0.0, 20.0, 20.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        11,
+        0x7000,
+        11,
+        &make_rect(0.0, 0.0, 30.0, 30.0),
+    );
+    push(&mut body, kind::END, 0, 0x7000, 0, &[]);
+    // Mirrored helical sweep with axis_x=5.0 from profile min_x, plus negative-arc revolve.
+    push(
+        &mut body,
+        kind::SWEEP,
+        12,
+        0x2000,
+        12,
+        &make_sweep(mirror, 4.0, 10.0, 15.0, 270.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        13,
+        0x8000,
+        13,
+        &make_rect(5.0, 0.0, 10.0, 10.0),
+    );
+    push(&mut body, kind::END, 0, 0x8000, 0, &[]);
+    push(
+        &mut body,
+        kind::SWEEP,
+        14,
+        0x2000,
+        14,
+        &make_sweep(id, 0.0, 10.0, 90.0, -60.0),
+    );
+    push(
+        &mut body,
+        kind::RECTANGLE,
+        15,
+        0x9000,
+        15,
+        &make_rect(2.0, 0.0, 5.0, 5.0),
+    );
+    push(&mut body, kind::END, 0, 0x9000, 0, &[]);
+    push(&mut body, kind::END, 0, 0x2000, 0, &[]);
+    push(&mut body, kind::END, 0, 0x1000, 0, &[]);
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        format_version: 210,
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+
+    // Exact format match emits exactly one Slab feature (not two).
+    let slab_count = ir
+        .design
+        .features
+        .iter()
+        .filter(|f| {
+            matches!(&f.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "vwx:slab")
+        })
+        .count();
+    assert_eq!(slab_count, 1);
+
+    // CSG subtract must keep target as native pick (not promote child[1] extrude to target).
+    let combine = ir
+        .design
+        .features
+        .iter()
+        .find_map(|f| match &f.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Combine(c) => Some(c),
+            _ => None,
+        })
+        .expect("combine feature");
+    let target_pick = match combine.target.as_ref().unwrap().picks {
+        cadmpeg_ir::design::selection::Picks::Named(ref m) => &m.as_slice()[0],
+        _ => panic!("expected named target"),
+    };
+    assert!(matches!(
+        target_pick.target,
+        cadmpeg_ir::design::selection::PickTarget::Native { .. }
+    ));
+
+    // Multiple extrude sections placed at z = -2250, -2125, -2000.
+    let mut section_zs = Vec::new();
+    for sk in &ir.design.sketches {
+        if sk.id.as_str().contains(".p") {
+            if let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(frame) = &sk.plane {
+                section_zs.push(frame.resolved.as_ref().unwrap().origin.get().z);
+            }
+        }
+    }
+    assert_eq!(section_zs, vec![-2250.0, -2125.0, -2000.0]);
+
+    // Helical sweep carries axis_x-shifted origin and preserved start_deg/step_deg options.
+    let helix = ir
+        .design
+        .features
+        .iter()
+        .find_map(|f| match &f.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::HelicalSweep(h) => Some(h),
+            _ => None,
+        })
+        .expect("helical sweep");
+    assert!(helix
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("vwx:start_deg")));
+    assert!(helix
+        .native_options
+        .contains_key(&cadmpeg_ir::codec_name!("vwx:step_deg")));
+    let h_origin = helix
+        .helix
+        .placement
+        .resolved
+        .as_ref()
+        .unwrap()
+        .origin
+        .get();
+    assert!((h_origin.x - 0.0).abs() < 1e-9 && (h_origin.y - (-5.0)).abs() < 1e-9);
+
+    // Negative-arc revolve normalizes start < end.
+    let revolve = ir
+        .design
+        .features
+        .iter()
+        .find_map(|f| match &f.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Revolve(r) => Some(r),
+            _ => None,
+        })
+        .expect("revolve");
+    match revolve.span.as_ref().unwrap() {
+        cadmpeg_ir::design::ops::shared::Span::Between { start, end } => {
+            let (s, e) = match (start.as_ref(), end.as_ref()) {
+                (
+                    cadmpeg_ir::design::ops::shared::Limit::Amount(
+                        cadmpeg_ir::design::dimension::Dimension::Literal(sa),
+                    ),
+                    cadmpeg_ir::design::ops::shared::Limit::Amount(
+                        cadmpeg_ir::design::dimension::Dimension::Literal(ea),
+                    ),
+                ) => (sa.get(), ea.get()),
+                _ => panic!("expected literal angle limits"),
+            };
+            assert!(
+                s < e
+                    && (s - 30.0_f64.to_radians()).abs() < 1e-9
+                    && (e - 90.0_f64.to_radians()).abs() < 1e-9
+            );
+        }
+        other @ cadmpeg_ir::design::ops::shared::Span::Symmetric { .. } => {
+            panic!("expected Span::Between, got {other:?}")
+        }
+    }
+
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| VwxLossCode::StepUnverified.matches(l)));
+}
+
+#[test]
+fn emits_shape_unverified_for_unverified_polyline_and_polygon_flags() {
+    let layout = RecordHeaderLayout::V200;
+    let ab = 0x3c_usize;
+    let push_yx = |out: &mut Vec<u8>, x: f64, y: f64| {
+        out.extend_from_slice(&y.to_le_bytes());
+        out.extend_from_slice(&x.to_le_bytes());
+    };
+    let mut layer_payload = vec![0_u8; 0x242];
+    layer_payload[0x1ec] = 1;
+    let name: Vec<u8> = "L".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    layer_payload.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    layer_payload.extend_from_slice(&name);
+    layer_payload.extend_from_slice(&[0_u8; 8]);
+
+    let mut poly = vec![0_u8; ab];
+    poly.extend_from_slice(&[0, 20]);
+    poly.extend_from_slice(&2_u16.to_le_bytes());
+    push_yx(&mut poly, 0.0, 0.0);
+    push_yx(&mut poly, 10.0, 0.0);
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::LAYER,
+        1,
+        0,
+        0x1000,
+        [1; 16],
+        &layer_payload,
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::POLYGON,
+        2,
+        0,
+        0x2000,
+        [2; 16],
+        &poly,
+    ));
+    body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+    body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        format_version: 210,
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| VwxLossCode::ShapeUnverified.matches(l)));
+}
+
+#[test]
+fn combine_with_two_pio_operands_assigns_distinct_native_names_and_validates() {
+    let layout = RecordHeaderLayout::V200;
+    let ab = 0x3c_usize;
+    let mut layer_payload = vec![0_u8; 0x242];
+    layer_payload[0x1ec] = 1;
+    let name: Vec<u8> = "L".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    layer_payload.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    layer_payload.extend_from_slice(&name);
+    layer_payload.extend_from_slice(&[0_u8; 8]);
+
+    let mut csg_sub = vec![0_u8; ab + 0xf6];
+    csg_sub[ab + 0xf1] = 0x03;
+
+    let mut pio_pl = vec![0_u8; 0x108];
+    let id_mat = [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ];
+    for (i, v) in id_mat.iter().enumerate() {
+        pio_pl[0xa0 + i * 8..0xa0 + (i + 1) * 8].copy_from_slice(&v.to_le_bytes());
+    }
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::LAYER,
+        1,
+        0,
+        0x1000,
+        [1; 16],
+        &layer_payload,
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::CSG_SOLID,
+        2,
+        0,
+        0x2000,
+        [2; 16],
+        &csg_sub,
+    ));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::PLUG_IN_OBJECT,
+        3,
+        0,
+        0x3000,
+        [3; 16],
+        &pio_pl,
+    ));
+    body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x4000, [0; 16], &[]));
+    body.extend_from_slice(&build_record(
+        layout,
+        kind::PLUG_IN_OBJECT,
+        4,
+        0,
+        0x3000,
+        [4; 16],
+        &pio_pl,
+    ));
+    body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x5000, [0; 16], &[]));
+    body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x3000, [0; 16], &[]));
+    body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+    body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x1000, [0; 16], &[]));
+
+    let vwx = build_vwx(&VwxFixtureSpec {
+        format_version: 210,
+        body_bytes: &body,
+        ..VwxFixtureSpec::default()
+    });
+    let decoded = VwxCodec
+        .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+        .unwrap();
+    let ir = decoded.ir();
+    let combine = ir
+        .design
+        .features
+        .iter()
+        .find_map(|f| match &f.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Combine(c) => Some(c),
+            _ => None,
+        })
+        .expect("combine feature");
+    let target_name = match combine.target.as_ref().unwrap().picks {
+        cadmpeg_ir::design::selection::Picks::Named(ref m) => {
+            match &m.as_slice()[0].native.as_ref().unwrap().value {
+                cadmpeg_ir::design::names::NativeNameValue::Text(s) => s.as_str(),
+                other => panic!("expected text native name, got {other:?}"),
+            }
+        }
+        _ => panic!("expected named target"),
+    };
+    let tool_name = match combine.tools.picks {
+        cadmpeg_ir::design::selection::Picks::Named(ref m) => {
+            match &m.as_slice()[0].native.as_ref().unwrap().value {
+                cadmpeg_ir::design::names::NativeNameValue::Text(s) => s.as_str(),
+                other => panic!("expected text native name, got {other:?}"),
+            }
+        }
+        _ => panic!("expected named tool"),
+    };
+    assert_ne!(target_name, tool_name);
+    assert!(target_name.starts_with("plug-in-object:"));
+    assert!(tool_name.starts_with("plug-in-object:"));
+
+    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validation runs");
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == cadmpeg_ir::report::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "validation errors: {errors:#?}");
 }

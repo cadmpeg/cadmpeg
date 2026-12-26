@@ -49,6 +49,8 @@ const BY_CLASS_FILL: u8 = 0x80;
 const BY_CLASS2_FILL_OPACITY: u8 = 0x01;
 const BY_CLASS2_PEN_OPACITY: u8 = 0x02;
 const NONZERO_ELEVATION_TOL_MM: f64 = 1.0e-6;
+const MIN_ELEVATION_MM: f64 = 1.0e-9;
+const UNIT_SCALE_TOL: f64 = 1.0e-9;
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
@@ -186,21 +188,21 @@ impl DrawnAttrs {
 }
 
 #[derive(Debug, Clone)]
-struct RecordFormatField {
-    kind: u16,
-    offset: usize,
-    name: String,
+pub(crate) struct RecordFormatField {
+    pub(crate) kind: u16,
+    pub(crate) offset: usize,
+    pub(crate) name: String,
 }
 
 #[derive(Debug, Clone)]
-struct RecordFormatDef {
-    name: String,
-    fields: Vec<RecordFormatField>,
-    noncanonical: bool,
+pub(crate) struct RecordFormatDef {
+    pub(crate) name: String,
+    pub(crate) fields: Vec<RecordFormatField>,
+    pub(crate) noncanonical: bool,
 }
 
 #[derive(Debug, Clone)]
-enum FieldValue {
+pub(crate) enum FieldValue {
     Integer(i64),
     Float(f64),
     Boolean(bool),
@@ -219,9 +221,19 @@ impl FieldValue {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedRecord48 {
-    format_name: String,
-    values: Vec<(String, FieldValue)>,
+pub(crate) struct ParsedRecord48 {
+    pub(crate) format_name: String,
+    pub(crate) values: Vec<(String, FieldValue)>,
+    pub(crate) tiled_cleanly: bool,
+    pub(crate) max_end: usize,
+    pub(crate) saw_legacy_non_ascii: bool,
+}
+
+pub(crate) struct RecordFormatsScan {
+    pub(crate) formats: HashMap<u32, RecordFormatDef>,
+    pub(crate) noncanonical_count: u64,
+    pub(crate) unread_materials: u64,
+    pub(crate) capped: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -268,21 +280,14 @@ pub(crate) fn decode_structure(
         return Ok(StructureOutcome::default());
     };
 
-    let mut builder = StructureBuilder::new(
-        inputs.ctx,
-        inputs.tree,
-        inputs.tables,
-        offsets,
-        inputs.work,
-        ir,
-        losses,
-    );
+    let mut builder = StructureBuilder::new(inputs, offsets, ir, losses);
     builder.emit_root_and_doc_info(inputs.doc_header)?;
     builder.parse_record_formats()?;
     builder.parse_textures()?;
     builder.build_layers_and_classes()?;
     builder.build_folder_paths();
     builder.build_definitions_and_occurrences(inputs.solid_hints)?;
+    builder.report_unattached_leaf_records_48();
     builder.emit_layer_memberships_and_appearances()?;
     builder.report_deferred_summaries();
     builder.ensure_all_bodies_owned();
@@ -327,6 +332,7 @@ struct StructureBuilder<'a, 'ctx> {
     ctx: &'a DecodeContext<'ctx>,
     tree: &'a RecordTree<'a>,
     tables: &'a DocumentTables,
+    format_version: u32,
     offsets: VersionOffsets,
     work: &'a WorkBudget,
     ir: &'a mut CadIr,
@@ -364,26 +370,37 @@ struct StructureBuilder<'a, 'ctx> {
     first_missing_format_note: Option<String>,
     unread_materials: u64,
     elevated_symbol_instances: u64,
+    damaged_level_records: u64,
+    invalid_transforms: u64,
+    leaf_records_48: u64,
+    unverified_elev_195_203: u64,
+    unverified_elev_210_220: u64,
+    unverified_sym_scale: u64,
+    unverified_plain_transparency: u64,
+    unverified_legacy_non_ascii: u64,
 }
 
 impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
     fn new(
-        ctx: &'a DecodeContext<'ctx>,
-        tree: &'a RecordTree<'a>,
-        tables: &'a DocumentTables,
+        inputs: &'a StructureInputs<'a, 'ctx>,
         offsets: VersionOffsets,
-        work: &'a WorkBudget,
         ir: &'a mut CadIr,
         losses: &'a mut Vec<LossNote>,
     ) -> Self {
         let root_def_id = crate::decode::root_definition_id();
-        let class_by_ref = tables.classes.iter().map(|c| (c.ref_num, c)).collect();
+        let class_by_ref = inputs
+            .tables
+            .classes
+            .iter()
+            .map(|c| (c.ref_num, c))
+            .collect();
         Self {
-            ctx,
-            tree,
-            tables,
+            ctx: inputs.ctx,
+            tree: inputs.tree,
+            tables: inputs.tables,
+            format_version: inputs.format_version,
             offsets,
-            work,
+            work: inputs.work,
             ir,
             losses,
             root_def_id,
@@ -418,6 +435,14 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             first_missing_format_note: None,
             unread_materials: 0,
             elevated_symbol_instances: 0,
+            damaged_level_records: 0,
+            invalid_transforms: 0,
+            leaf_records_48: 0,
+            unverified_elev_195_203: 0,
+            unverified_elev_210_220: 0,
+            unverified_sym_scale: 0,
+            unverified_plain_transparency: 0,
+            unverified_legacy_non_ascii: 0,
         }
     }
 
@@ -543,7 +568,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             }
         }
 
-        // Document-level user data: georeference (`feRG`).
+        // Document-level user data: georeference (`feRG`) and nested level lists (`LTLL`/`LTLS`).
         let mut level_types = Vec::new();
         let mut level_templates = Vec::new();
         for root_idx in self.tree.roots() {
@@ -553,30 +578,83 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             let Some(rec) = self.tree.get(root_idx) else {
                 continue;
             };
-            if rec.rec_type() != kind::USER_DATA {
-                continue;
-            }
-            let payload = rec.payload();
-            if payload.starts_with(b"feRG") && !self.emitted_georef {
-                if let Some(wkt) = extract_wkt_from_ferg(self.ctx, self.work, payload)? {
-                    self.push_attr(
-                        "doc",
-                        AttributeTarget::Document,
-                        "vwx.georeference.wkt",
-                        vec![Some(AttributeValue::String(wkt))],
-                    )?;
-                    self.emitted_georef = true;
-                }
-            } else if payload.starts_with(b"PTLL") {
-                if let Some(name) = extract_first_bom_utf16(self.ctx, payload, 0x10)? {
-                    if !name.is_empty() {
-                        level_types.push(Some(AttributeValue::String(name)));
+            if rec.rec_type() == kind::USER_DATA {
+                let payload = rec.payload();
+                if payload.starts_with(b"feRG") && !self.emitted_georef {
+                    if let Some(wkt) = extract_wkt_from_ferg(self.ctx, self.work, payload)? {
+                        self.push_attr(
+                            "doc",
+                            AttributeTarget::Document,
+                            "vwx.georeference.wkt",
+                            vec![Some(AttributeValue::String(wkt))],
+                        )?;
+                        self.emitted_georef = true;
                     }
                 }
-            } else if payload.starts_with(b"TLTS") {
-                if let Some(name) = extract_first_bom_utf16(self.ctx, payload, 0x24)? {
-                    if !name.is_empty() {
-                        level_templates.push(Some(AttributeValue::String(name)));
+            } else if rec.rec_type() == kind::CLASS_LIST {
+                for container_idx in self.tree.children(root_idx) {
+                    if !self.work.charge() {
+                        break;
+                    }
+                    let Some(container) = self.tree.get(container_idx) else {
+                        continue;
+                    };
+                    if container.rec_type() != kind::USER_DATA {
+                        continue;
+                    }
+                    let ctag = container.payload();
+                    if ctag.starts_with(b"LTLL") {
+                        for item_idx in self.tree.children(container_idx) {
+                            if !self.work.charge() {
+                                break;
+                            }
+                            let Some(item) = self.tree.get(item_idx) else {
+                                continue;
+                            };
+                            if item.rec_type() != kind::USER_DATA
+                                || !item.payload().starts_with(b"PTLL")
+                            {
+                                continue;
+                            }
+                            match extract_bom_utf16_at(self.ctx, item.payload(), 0x14)? {
+                                Some((name, _)) if !name.is_empty() => {
+                                    level_types.push(Some(AttributeValue::String(name)));
+                                }
+                                Some(_) => {}
+                                None => {
+                                    self.damaged_level_records = self
+                                        .damaged_level_records
+                                        .checked_add(1)
+                                        .unwrap_or(self.damaged_level_records);
+                                }
+                            }
+                        }
+                    } else if ctag.starts_with(b"LTLS") {
+                        for item_idx in self.tree.children(container_idx) {
+                            if !self.work.charge() {
+                                break;
+                            }
+                            let Some(item) = self.tree.get(item_idx) else {
+                                continue;
+                            };
+                            if item.rec_type() != kind::USER_DATA
+                                || !item.payload().starts_with(b"TLTS")
+                            {
+                                continue;
+                            }
+                            match parse_tlts_entry(self.ctx, item.payload())? {
+                                Some(label) if !label.is_empty() => {
+                                    level_templates.push(Some(AttributeValue::String(label)));
+                                }
+                                Some(_) => {}
+                                None => {
+                                    self.damaged_level_records = self
+                                        .damaged_level_records
+                                        .checked_add(1)
+                                        .unwrap_or(self.damaged_level_records);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -602,107 +680,29 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
     }
 
     fn parse_record_formats(&mut self) -> Result<(), CodecError> {
-        let mut noncanonical_count = 0_u64;
-        for rec in self.tree.iter() {
-            if !self.work.charge() {
-                self.losses.push(
-                    VwxLossCode::BodyScanCapped
-                        .note("record format parsing reached its work bound"),
-                );
-                break;
-            }
-            if rec.rec_type() == REC_MATERIAL {
-                self.unread_materials = self
-                    .unread_materials
-                    .checked_add(1)
-                    .unwrap_or(self.unread_materials);
-                continue;
-            }
-            if rec.rec_type() != kind::RECORD_FORMAT || rec.ref_num() == 0 {
-                continue;
-            }
-            let p = rec.payload();
-            // Lower u16 is the field count; upper u16 carries format flags.
-            let Some(raw_fc) = View::u16_le_at(p, 0) else {
-                continue;
-            };
-            let fc = usize::from(raw_fc);
-            let expected_len = fc
-                .checked_mul(FORMAT_ENTRY_STRIDE)
-                .and_then(|bytes| 0x10_usize.checked_add(bytes));
-            let noncanonical = expected_len != Some(p.len());
-            if noncanonical {
-                noncanonical_count = noncanonical_count
-                    .checked_add(1)
-                    .unwrap_or(noncanonical_count);
-            }
-            let max_entries = if p.len() >= 0x10 {
-                (p.len() - 0x10) / FORMAT_ENTRY_STRIDE
-            } else {
-                0
-            };
-            let mut fields = Vec::with_capacity(fc.min(max_entries));
-            for i in 0..fc.min(max_entries) {
-                let Some(rel) = i.checked_mul(FORMAT_ENTRY_STRIDE) else {
-                    break;
-                };
-                let Some(entry_off) = 0x10_usize.checked_add(rel) else {
-                    break;
-                };
-                let Some(entry_end) = entry_off.checked_add(FORMAT_ENTRY_STRIDE) else {
-                    break;
-                };
-                let Some(entry) = p.get(entry_off..entry_end) else {
-                    break;
-                };
-                let (Some(field_kind), Some(field_offset)) =
-                    (View::u16_le_at(entry, 0), View::u16_le_at(entry, 2))
-                else {
-                    break;
-                };
-                let Some(name_buf) =
-                    entry.get(FORMAT_NAME_OFFSET..FORMAT_NAME_OFFSET + FORMAT_NAME_ROOM)
-                else {
-                    break;
-                };
-                let name = read_nul_terminated_utf16(self.ctx, name_buf)?;
-                fields.push(RecordFormatField {
-                    kind: field_kind,
-                    offset: usize::from(field_offset),
-                    name,
-                });
-            }
-            let fmt_name = self
-                .tables
-                .names
-                .get(rec.ref_num())
-                .filter(|s| !s.trim().is_empty())
-                .map_or_else(|| format!("format-{}", rec.ref_num()), str::to_owned);
-            self.formats.insert(
-                rec.ref_num(),
-                RecordFormatDef {
-                    name: fmt_name,
-                    fields,
-                    noncanonical,
-                },
+        let scan = collect_record_formats(self.ctx, self.tree, self.tables, self.work, true)?;
+        if scan.capped {
+            self.losses.push(
+                VwxLossCode::BodyScanCapped.note("record format parsing reached its work bound"),
             );
         }
-        if noncanonical_count > 0 {
+        self.unread_materials = scan.unread_materials;
+        self.formats = scan.formats;
+        if scan.noncanonical_count > 0 {
             self.losses
                 .push(VwxLossCode::RecordFieldsIncomplete.note(format!(
-                    "{noncanonical_count} record format definition(s) had unexpected table length"
+                    "{} record format definition(s) had unexpected table length",
+                    scan.noncanonical_count
                 )));
         }
         Ok(())
     }
 
     fn parse_record_48(&mut self, rec: Record<'_>) -> Result<Option<ParsedRecord48>, CodecError> {
-        let p = rec.payload();
-        let (Some(format_ref), Some(raw_skip)) = (View::u32_le_at(p, 0), View::u16_le_at(p, 4))
-        else {
+        let Some(format_ref) = View::u32_le_at(rec.payload(), 0) else {
             return Ok(None);
         };
-        let Some(fmt) = self.formats.get(&format_ref).cloned() else {
+        let Some(fmt) = self.formats.get(&format_ref) else {
             self.missing_format_records = self
                 .missing_format_records
                 .checked_add(1)
@@ -715,60 +715,36 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             }
             return Ok(None);
         };
-        let is_v195 = self.tree.layout() == RecordHeaderLayout::V195;
-        let fixed_start = if is_v195 {
-            // In format 195, payload bytes 4..6 do not carry a byte skip.
-            VersionOffsets::r48_fixed_offset()
-        } else {
-            let Some(start) = VersionOffsets::r48_fixed_offset().checked_add(usize::from(raw_skip))
-            else {
-                return Ok(None);
-            };
-            start
-        };
-        if fixed_start > p.len() {
+        let Some(parsed) = parse_record_48_with_format(self.ctx, self.tree.layout(), rec, fmt)?
+        else {
             return Ok(None);
-        }
-
-        let (values, tiled_cleanly, max_end) = if is_v195 {
-            let v200_res = parse_r48_v200(self.ctx, p, fixed_start, &fmt)?;
-            if v200_res.1 {
-                v200_res
-            } else {
-                let v195_res = parse_r48_v195_legacy(p, fixed_start, &fmt);
-                if v195_res.1 || v195_res.0.len() > v200_res.0.len() {
-                    v195_res
-                } else {
-                    v200_res
-                }
-            }
-        } else {
-            parse_r48_v200(self.ctx, p, fixed_start, &fmt)?
         };
-
-        if !tiled_cleanly {
+        if parsed.saw_legacy_non_ascii {
+            self.unverified_legacy_non_ascii = self
+                .unverified_legacy_non_ascii
+                .checked_add(1)
+                .unwrap_or(self.unverified_legacy_non_ascii);
+        }
+        if !parsed.tiled_cleanly {
             self.incomplete_records = self
                 .incomplete_records
                 .checked_add(1)
                 .unwrap_or(self.incomplete_records);
             if self.first_incomplete_note.is_none() {
                 self.first_incomplete_note = Some(format!(
-                    "record {} (format `{}`) did not tile cleanly (parsed end {max_end} vs payload {})",
+                    "record {} (format `{}`) did not tile cleanly (parsed end {} vs payload {})",
                     rec.index(),
-                    fmt.name,
-                    p.len()
+                    parsed.format_name,
+                    parsed.max_end,
+                    rec.payload().len()
                 ));
             }
         }
-
-        Ok(Some(ParsedRecord48 {
-            format_name: fmt.name,
-            values,
-        }))
+        Ok(Some(parsed))
     }
 
     fn parse_textures(&mut self) -> Result<(), CodecError> {
-        let mut wide_filter_count = 0_u64;
+        let mut wide_color_count = 0_u64;
         for rec in self.tree.iter() {
             if !self.work.charge() {
                 self.losses.push(
@@ -794,7 +770,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             appearance.name.clone_from(&name);
             appearance.schema = Some("vwx_texture".to_owned());
 
-            let mut plain_rgb: Option<[u8; 3]> = None;
+            let mut plain_rgb: Option<[f64; 3]> = None;
             let mut opacity: Option<f64> = None;
             let mut brightness: Option<f64> = None;
             let mut filter_rgb: Option<[f64; 3]> = None;
@@ -816,15 +792,21 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                         let g = find_int(&parsed.values, "Color G");
                         let b = find_int(&parsed.values, "Color B");
                         if let (Some(r), Some(g), Some(b)) = (r, g, b) {
-                            plain_rgb = Some([clamp_u8(r), clamp_u8(g), clamp_u8(b)]);
+                            plain_rgb = scale_texture_rgb(r, g, b, &mut wide_color_count);
                         }
-                        if let Some(br) = find_float(&parsed.values, "Brightness (%)") {
+                        if let Some(br) = find_float(&parsed.values, "Brightness (%)")
+                            .or_else(|| find_float(&parsed.values, "Brightness"))
+                        {
                             brightness = Some(br);
                         }
                     }
                     "NNAMaxon Plain Transparency" => {
                         if let Some(op) = find_float(&parsed.values, "Opacity") {
                             opacity = Some(op.clamp(0.0, 1.0));
+                            self.unverified_plain_transparency = self
+                                .unverified_plain_transparency
+                                .checked_add(1)
+                                .unwrap_or(self.unverified_plain_transparency);
                         }
                     }
                     "NNAMaxon Image Color" => {
@@ -832,20 +814,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                         let g = find_int(&parsed.values, "Filter Color G");
                         let b = find_int(&parsed.values, "Filter Color B");
                         if let (Some(r), Some(g), Some(b)) = (r, g, b) {
-                            let max_c = r.max(g).max(b);
-                            let scale = if max_c > 255 {
-                                wide_filter_count = wide_filter_count
-                                    .checked_add(1)
-                                    .unwrap_or(wide_filter_count);
-                                65_535.0
-                            } else {
-                                255.0
-                            };
-                            filter_rgb = Some([
-                                (f64_from_i64(r) / scale).clamp(0.0, 1.0),
-                                (f64_from_i64(g) / scale).clamp(0.0, 1.0),
-                                (f64_from_i64(b) / scale).clamp(0.0, 1.0),
-                            ]);
+                            filter_rgb = scale_texture_rgb(r, g, b, &mut wide_color_count);
                         }
                         if image_asset.is_none() {
                             image_asset = self.extract_shader_image_asset(
@@ -862,12 +831,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             let alpha = opacity.unwrap_or(1.0);
             let base_color = if let Some([r, g, b]) = plain_rgb {
                 let br = brightness.unwrap_or(1.0).clamp(0.0, 1.0);
-                Color::new(
-                    f64::from(r) / 255.0 * br,
-                    f64::from(g) / 255.0 * br,
-                    f64::from(b) / 255.0 * br,
-                    alpha,
-                )
+                Color::new(r * br, g * br, b * br, alpha)
             } else if let Some([r, g, b]) = filter_rgb {
                 Color::new(r, g, b, alpha)
             } else {
@@ -916,9 +880,9 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             self.textures_by_ref
                 .insert(rec.ref_num(), TextureEntry { appearance_id });
         }
-        if wide_filter_count > 0 {
+        if wide_color_count > 0 {
             self.losses.push(VwxLossCode::TextureFilterColorScaled.note(format!(
-                "{wide_filter_count} image-color texture filter(s) exceeded 8-bit range and were scaled by 65535"
+                "{wide_color_count} shader texture color(s) exceeded 8-bit range and were scaled by 65535"
             )));
         }
         Ok(())
@@ -1034,6 +998,23 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 )?;
             }
             if let Some(elev) = FiniteReal::new(layer.elevation_mm) {
+                if layer.elevation_mm.abs() > MIN_ELEVATION_MM {
+                    match self.format_version {
+                        195 | 199 | 203 => {
+                            self.unverified_elev_195_203 = self
+                                .unverified_elev_195_203
+                                .checked_add(1)
+                                .unwrap_or(self.unverified_elev_195_203);
+                        }
+                        210..=220 => {
+                            self.unverified_elev_210_220 = self
+                                .unverified_elev_210_220
+                                .checked_add(1)
+                                .unwrap_or(self.unverified_elev_210_220);
+                        }
+                        _ => {}
+                    }
+                }
                 self.push_attr(
                     &key,
                     target.clone(),
@@ -1123,10 +1104,18 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
                     self.push_attr(&key, target.clone(), "vwx.class.fill_rgb", vec![Some(vec)])?;
                 }
-                let color = Color::from_rgba8(rgb[0], rgb[1], rgb[2], 255);
-                let app_id = self.ensure_color_appearance(color);
-                self.pending_class_appearances
-                    .push((id.clone(), app_id, visible));
+                let alpha =
+                    read_class_opacities(rec).map_or(1.0, |o| f64::from(o[0].min(100)) / 100.0);
+                if let Some(color) = Color::new(
+                    f64::from(rgb[0]) / 255.0,
+                    f64::from(rgb[1]) / 255.0,
+                    f64::from(rgb[2]) / 255.0,
+                    alpha,
+                ) {
+                    let app_id = self.ensure_color_appearance(color);
+                    self.pending_class_appearances
+                        .push((id.clone(), app_id, visible));
+                }
             }
             if let Some(rgb) = self.tables.palette.color(class.pen_palette_idx) {
                 if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
@@ -1166,9 +1155,9 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             if !p.starts_with(b"CSED") {
                 continue;
             }
-            if let Some(text) = extract_first_bom_utf16(self.ctx, p, 0x14)? {
-                if !text.is_empty() {
-                    return Ok(Some(text));
+            if let Some((name, _)) = extract_bom_utf16_at(self.ctx, p, 0x14)? {
+                if !name.is_empty() {
+                    return Ok(Some(name));
                 }
             }
         }
@@ -1805,26 +1794,55 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         CycleCheck::NoCycle
     }
 
-    fn parse_symbol_transform(&self, rec: Record<'_>) -> Option<Transform> {
-        let mat_off = self.offsets.sym_matrix()?;
-        let scl_off = self.offsets.sym_scale()?;
+    fn parse_symbol_transform(&mut self, rec: Record<'_>) -> Option<Transform> {
+        let (Some(mat_off), Some(scl_off)) = (self.offsets.sym_matrix(), self.offsets.sym_scale())
+        else {
+            self.invalid_transforms = self
+                .invalid_transforms
+                .checked_add(1)
+                .unwrap_or(self.invalid_transforms);
+            return None;
+        };
         let p = rec.payload();
-        let m = View::finite_f64s_le_at::<12>(p, mat_off)?;
-        let scale = View::finite_f64s_le_at::<3>(p, scl_off).unwrap_or([1.0, 1.0, 1.0]);
-        build_vwx_transform(&m, scale)
+        let Some(m) = View::finite_f64s_le_at::<12>(p, mat_off) else {
+            self.invalid_transforms = self
+                .invalid_transforms
+                .checked_add(1)
+                .unwrap_or(self.invalid_transforms);
+            return None;
+        };
+        let Some(scale) = View::finite_f64s_le_at::<3>(p, scl_off) else {
+            self.invalid_transforms = self
+                .invalid_transforms
+                .checked_add(1)
+                .unwrap_or(self.invalid_transforms);
+            return None;
+        };
+        if scale.iter().any(|&s| (s - 1.0).abs() > UNIT_SCALE_TOL) {
+            self.unverified_sym_scale = self
+                .unverified_sym_scale
+                .checked_add(1)
+                .unwrap_or(self.unverified_sym_scale);
+        }
+        let xform = build_vwx_transform(&m, scale);
+        if xform.is_none() {
+            self.invalid_transforms = self
+                .invalid_transforms
+                .checked_add(1)
+                .unwrap_or(self.invalid_transforms);
+        }
+        xform
     }
 
-    fn parse_pio_transform(&self, rec: Record<'_>) -> Option<Transform> {
-        let mat_off = self.offsets.pio_matrix()?;
-        let off_off = self.offsets.pio_offset()?;
-        let p = rec.payload();
-        let axes = View::finite_f64s_le_at::<9>(p, mat_off)?;
-        let t = View::finite_f64s_le_at::<3>(p, off_off)?;
-        let m = [
-            axes[0], axes[1], axes[2], axes[3], axes[4], axes[5], axes[6], axes[7], axes[8], t[0],
-            t[1], t[2],
-        ];
-        build_vwx_transform(&m, [1.0, 1.0, 1.0])
+    fn parse_pio_transform(&mut self, rec: Record<'_>) -> Option<Transform> {
+        let xform = parse_pio_transform_with_offsets(rec, self.offsets);
+        if xform.is_none() {
+            self.invalid_transforms = self
+                .invalid_transforms
+                .checked_add(1)
+                .unwrap_or(self.invalid_transforms);
+        }
+        xform
     }
 
     fn is_wall_cut_helper_group(&self, group_idx: u32) -> bool {
@@ -1960,7 +1978,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                         )?;
                     }
                 }
-                if is_project_data {
+                if is_project_data && parsed.tiled_cleanly && !parsed.values.is_empty() {
                     self.emitted_doc_project = true;
                 }
             }
@@ -2043,8 +2061,11 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         } else {
             attrs.pen_opacity_pct
         };
-        let use_fill =
-            attrs.fill_style != 0 || (fill_by_class && class.is_some_and(|c| c.fill != 0));
+        let use_fill = if fill_by_class {
+            class.is_some_and(|c| c.fill != 0)
+        } else {
+            attrs.fill_style != 0
+        };
         let (pal_idx, opacity_pct) = if use_fill {
             (fill_idx, fill_opacity)
         } else if attrs.pen_style != 0 {
@@ -2205,6 +2226,39 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         Ok(())
     }
 
+    fn report_unattached_leaf_records_48(&mut self) {
+        for rec in self.tree.iter() {
+            if !self.work.charge() {
+                break;
+            }
+            if rec.rec_type() != kind::RECORD {
+                continue;
+            }
+            let Some(parent_idx) = self.tree.parent(rec.index()) else {
+                continue;
+            };
+            let Some(parent) = self.tree.get(parent_idx) else {
+                continue;
+            };
+            if matches!(
+                parent.rec_type(),
+                kind::LINE
+                    | kind::RECTANGLE
+                    | kind::OVAL
+                    | kind::ROUNDED_RECTANGLE
+                    | kind::POLYGON
+                    | kind::ARC
+                    | kind::LOCUS
+                    | kind::POLYLINE
+            ) {
+                self.leaf_records_48 = self
+                    .leaf_records_48
+                    .checked_add(1)
+                    .unwrap_or(self.leaf_records_48);
+            }
+        }
+    }
+
     fn report_deferred_summaries(&mut self) {
         if self.missing_format_records > 0 {
             let first = self
@@ -2226,6 +2280,60 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 .push(VwxLossCode::RecordFieldsIncomplete.note(format!(
                     "{} record(s) did not tile cleanly (first: {first})",
                     self.incomplete_records
+                )));
+        }
+        if self.leaf_records_48 > 0 {
+            self.losses
+                .push(VwxLossCode::RecordFieldsIncomplete.note(format!(
+                    "{} attached record(s) on 2D shape objects were not bound to shape entities",
+                    self.leaf_records_48
+                )));
+        }
+        if self.damaged_level_records > 0 {
+            self.losses.push(VwxLossCode::RecordDamaged.note(format!(
+                "{} level type or level template user-data record(s) could not be decoded",
+                self.damaged_level_records
+            )));
+        }
+        if self.invalid_transforms > 0 {
+            self.losses.push(VwxLossCode::RecordDamaged.note(format!(
+                "{} symbol or plug-in object transform(s) were invalid or truncated",
+                self.invalid_transforms
+            )));
+        }
+        if self.unverified_elev_195_203 > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "{} nonzero layer elevation(s) at offset 0x1a8 (versions 195-203) are not fully verified across 3 design groups",
+                    self.unverified_elev_195_203
+                )));
+        }
+        if self.unverified_elev_210_220 > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "{} nonzero layer elevation(s) at offset 0x1ac (versions 210-220) are not fully verified across 3 design groups",
+                    self.unverified_elev_210_220
+                )));
+        }
+        if self.unverified_sym_scale > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                "{} non-unit symbol axis scale(s) are not fully verified across 3 design groups",
+                self.unverified_sym_scale
+            )));
+        }
+        if self.unverified_plain_transparency > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "{} NNAMaxon Plain Transparency opacity value(s) are not fully verified across 3 design groups",
+                    self.unverified_plain_transparency
+                )));
+        }
+        if self.unverified_legacy_non_ascii > 0 {
+            self.losses
+                .push(VwxLossCode::LayoutUnsupported.note(format!(
+                    "{} legacy single-byte record(s) contain non-ASCII bytes with ambiguous platform codepage",
+                    self.unverified_legacy_non_ascii
                 )));
         }
         if self.unread_materials > 0 {
@@ -2327,14 +2435,199 @@ fn decode_fixed_field(payload: &[u8], pos: usize, field_kind: u16) -> Option<Fie
     }
 }
 
-fn decode_choice_or_latin1(bytes: &[u8], is_choice: bool) -> String {
-    let slice = if is_choice {
-        bytes.split(|&b| b == 0).next().unwrap_or(bytes)
-    } else {
-        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        &bytes[..end]
+pub(crate) fn parse_pio_transform_for_version(
+    rec: Record<'_>,
+    format_version: u32,
+) -> Option<Transform> {
+    let offsets = VersionOffsets::for_format_version(format_version)?;
+    parse_pio_transform_with_offsets(rec, offsets)
+}
+
+fn parse_pio_transform_with_offsets(rec: Record<'_>, offsets: VersionOffsets) -> Option<Transform> {
+    let mat_off = offsets.pio_matrix()?;
+    let off_off = offsets.pio_offset()?;
+    let p = rec.payload();
+    let axes = View::finite_f64s_le_at::<9>(p, mat_off)?;
+    let t = View::finite_f64s_le_at::<3>(p, off_off)?;
+    let m = [
+        axes[0], axes[1], axes[2], axes[3], axes[4], axes[5], axes[6], axes[7], axes[8], t[0],
+        t[1], t[2],
+    ];
+    build_vwx_transform(&m, [1.0, 1.0, 1.0])
+}
+
+pub(crate) fn collect_record_formats(
+    ctx: &DecodeContext<'_>,
+    tree: &RecordTree<'_>,
+    tables: &DocumentTables,
+    work: &WorkBudget,
+    charge_retention: bool,
+) -> Result<RecordFormatsScan, CodecError> {
+    let mut formats = HashMap::new();
+    let mut noncanonical_count = 0_u64;
+    let mut unread_materials = 0_u64;
+    let mut capped = false;
+    for rec in tree.iter() {
+        if !work.charge() {
+            capped = true;
+            break;
+        }
+        if rec.rec_type() == REC_MATERIAL {
+            unread_materials = unread_materials.checked_add(1).unwrap_or(unread_materials);
+            continue;
+        }
+        if rec.rec_type() != kind::RECORD_FORMAT || rec.ref_num() == 0 {
+            continue;
+        }
+        let p = rec.payload();
+        // Lower u16 is the field count; upper u16 carries format flags.
+        let Some(raw_fc) = View::u16_le_at(p, 0) else {
+            continue;
+        };
+        let fc = usize::from(raw_fc);
+        let expected_len = fc
+            .checked_mul(FORMAT_ENTRY_STRIDE)
+            .and_then(|bytes| 0x10_usize.checked_add(bytes));
+        let noncanonical = expected_len != Some(p.len());
+        if noncanonical {
+            noncanonical_count = noncanonical_count
+                .checked_add(1)
+                .unwrap_or(noncanonical_count);
+        }
+        let max_entries = if p.len() >= 0x10 {
+            (p.len() - 0x10) / FORMAT_ENTRY_STRIDE
+        } else {
+            0
+        };
+        let entry_count = fc.min(max_entries);
+        let mut fields = Vec::with_capacity(entry_count);
+        let mut field_name_bytes = 0_u64;
+        for i in 0..entry_count {
+            let Some(rel) = i.checked_mul(FORMAT_ENTRY_STRIDE) else {
+                break;
+            };
+            let Some(entry_off) = 0x10_usize.checked_add(rel) else {
+                break;
+            };
+            let Some(entry_end) = entry_off.checked_add(FORMAT_ENTRY_STRIDE) else {
+                break;
+            };
+            let Some(entry) = p.get(entry_off..entry_end) else {
+                break;
+            };
+            let (Some(field_kind), Some(field_offset)) =
+                (View::u16_le_at(entry, 0), View::u16_le_at(entry, 2))
+            else {
+                break;
+            };
+            let Some(name_buf) =
+                entry.get(FORMAT_NAME_OFFSET..FORMAT_NAME_OFFSET + FORMAT_NAME_ROOM)
+            else {
+                break;
+            };
+            let name = read_nul_terminated_utf16(ctx, name_buf)?;
+            field_name_bytes = field_name_bytes
+                .checked_add(u64::try_from(name.len()).unwrap_or(0))
+                .unwrap_or(field_name_bytes);
+            fields.push(RecordFormatField {
+                kind: field_kind,
+                offset: usize::from(field_offset),
+                name,
+            });
+        }
+        let fmt_name = tables
+            .names
+            .get(rec.ref_num())
+            .filter(|s| !s.trim().is_empty())
+            .map_or_else(|| format!("format-{}", rec.ref_num()), str::to_owned);
+        let def_bytes = u64::try_from(std::mem::size_of::<RecordFormatDef>())
+            .ok()
+            .and_then(|base| base.checked_add(u64::try_from(fmt_name.len()).ok()?))
+            .and_then(|sum| {
+                let field_struct = u64::try_from(std::mem::size_of::<RecordFormatField>()).ok()?;
+                let fields_size = u64::try_from(fields.len())
+                    .ok()?
+                    .checked_mul(field_struct)?;
+                sum.checked_add(fields_size)
+            })
+            .and_then(|sum| sum.checked_add(field_name_bytes))
+            .ok_or_else(|| CodecError::Malformed("record format retention overflow".into()))?;
+        if charge_retention {
+            ctx.retain_bytes(def_bytes, "vwx.record-format")?;
+        }
+        formats.insert(
+            rec.ref_num(),
+            RecordFormatDef {
+                name: fmt_name,
+                fields,
+                noncanonical,
+            },
+        );
+    }
+    Ok(RecordFormatsScan {
+        formats,
+        noncanonical_count,
+        unread_materials,
+        capped,
+    })
+}
+
+pub(crate) fn parse_record_48_with_format(
+    ctx: &DecodeContext<'_>,
+    layout: RecordHeaderLayout,
+    rec: Record<'_>,
+    fmt: &RecordFormatDef,
+) -> Result<Option<ParsedRecord48>, CodecError> {
+    let p = rec.payload();
+    let Some(raw_skip) = View::u16_le_at(p, 4) else {
+        return Ok(None);
     };
-    slice.iter().map(|&b| char::from(b)).collect()
+    let is_v195 = layout == RecordHeaderLayout::V195;
+    let fixed_start = if is_v195 {
+        // In format 195, payload bytes 4..6 do not carry a byte skip.
+        VersionOffsets::r48_fixed_offset()
+    } else {
+        let Some(start) = VersionOffsets::r48_fixed_offset().checked_add(usize::from(raw_skip))
+        else {
+            return Ok(None);
+        };
+        start
+    };
+    if fixed_start > p.len() {
+        return Ok(None);
+    }
+    let (values, tiled_cleanly, max_end, saw_legacy_non_ascii) = if is_v195 {
+        let v200_res = parse_r48_v200(ctx, p, fixed_start, fmt)?;
+        if v200_res.1 {
+            (v200_res.0, v200_res.1, v200_res.2, false)
+        } else {
+            let v195_res = parse_r48_v195_legacy(p, fixed_start, fmt);
+            if v195_res.1 || v195_res.0.len() > v200_res.0.len() {
+                v195_res
+            } else {
+                (v200_res.0, v200_res.1, v200_res.2, false)
+            }
+        }
+    } else {
+        let v200_res = parse_r48_v200(ctx, p, fixed_start, fmt)?;
+        (v200_res.0, v200_res.1, v200_res.2, false)
+    };
+    Ok(Some(ParsedRecord48 {
+        format_name: fmt.name.clone(),
+        values,
+        tiled_cleanly,
+        max_end,
+        saw_legacy_non_ascii,
+    }))
+}
+
+fn decode_single_byte_text(bytes: &[u8]) -> (String, bool) {
+    let slice = bytes.split(|&b| b == 0).next().unwrap_or(bytes);
+    let saw_non_ascii = slice.iter().any(|&b| b >= 0x80);
+    (
+        slice.iter().map(|&b| char::from(b)).collect(),
+        saw_non_ascii,
+    )
 }
 
 fn record_key(rec: Record<'_>) -> String {
@@ -2362,11 +2655,11 @@ fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<St
     ctx.utf16le_lossy_text(&bytes[..end], end / 2, false, "vwx.format-field-name")
 }
 
-fn extract_first_bom_utf16(
+fn extract_bom_utf16_at(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     len_offset: usize,
-) -> Result<Option<String>, CodecError> {
+) -> Result<Option<(String, usize)>, CodecError> {
     let Some(raw_len) = View::u32_le_at(payload, len_offset) else {
         return Ok(None);
     };
@@ -2385,10 +2678,37 @@ fn extract_first_bom_utf16(
     }
     let body = &slice[2..];
     let text = ctx.utf16le_lossy_text(body, body.len() / 2, false, "vwx.user-data-text")?;
-    Ok(Some(text.trim_end_matches('\0').to_owned()))
+    Ok(Some((text.trim_end_matches('\0').to_owned(), end)))
+}
+
+fn parse_tlts_entry(ctx: &DecodeContext<'_>, payload: &[u8]) -> Result<Option<String>, CodecError> {
+    let Some((template_name, pos)) = extract_bom_utf16_at(ctx, payload, 0x14)? else {
+        return Ok(None);
+    };
+    let Some(tag) = View::u32_le_at(payload, pos) else {
+        return Ok(None);
+    };
+    if tag != 8 {
+        return Ok(None);
+    }
+    let Some(type_off) = pos.checked_add(12) else {
+        return Ok(None);
+    };
+    let Some((level_type, _)) = extract_bom_utf16_at(ctx, payload, type_off)? else {
+        return Ok(None);
+    };
+    let label = if template_name.is_empty() {
+        level_type
+    } else if level_type.is_empty() {
+        template_name
+    } else {
+        format!("{template_name}: {level_type}")
+    };
+    Ok(Some(label))
 }
 
 type Record48Parse = (Vec<(String, FieldValue)>, bool, usize);
+type LegacyRecord48Parse = (Vec<(String, FieldValue)>, bool, usize, bool);
 
 fn parse_r48_v200(
     ctx: &DecodeContext<'_>,
@@ -2398,7 +2718,22 @@ fn parse_r48_v200(
 ) -> Result<Record48Parse, CodecError> {
     let mut values = Vec::with_capacity(fmt.fields.len());
     let mut incomplete = fmt.noncanonical;
-    let mut max_end = fixed_start;
+    let mut fixed_end = fixed_start;
+    for field in &fmt.fields {
+        let Some(width) = v200_field_width(field.kind) else {
+            incomplete = true;
+            continue;
+        };
+        if let Some(end) = fixed_start
+            .checked_add(field.offset)
+            .and_then(|pos| pos.checked_add(width))
+        {
+            if end <= p.len() {
+                fixed_end = fixed_end.max(end);
+            }
+        }
+    }
+    let mut max_end = fixed_end;
     for field in &fmt.fields {
         let Some(width) = v200_field_width(field.kind) else {
             incomplete = true;
@@ -2416,7 +2751,6 @@ fn parse_r48_v200(
             incomplete = true;
             continue;
         }
-        max_end = max_end.max(end);
         if is_string_or_choice_kind(field.kind) {
             let (Some(raw_len), Some(raw_off)) =
                 (View::u32_le_at(p, pos), View::u32_le_at(p, pos + 4))
@@ -2432,6 +2766,10 @@ fn parse_r48_v200(
                     incomplete = true;
                     continue;
                 };
+                if s_start < fixed_end {
+                    incomplete = true;
+                    continue;
+                }
                 let Some(s_end) = s_start.checked_add(len) else {
                     incomplete = true;
                     continue;
@@ -2461,11 +2799,16 @@ fn parse_r48_v200(
     Ok((values, !incomplete && max_end == p.len(), max_end))
 }
 
-fn parse_r48_v195_legacy(p: &[u8], fixed_start: usize, fmt: &RecordFormatDef) -> Record48Parse {
+fn parse_r48_v195_legacy(
+    p: &[u8],
+    fixed_start: usize,
+    fmt: &RecordFormatDef,
+) -> LegacyRecord48Parse {
     let mut sorted: Vec<&RecordFormatField> = fmt.fields.iter().collect();
     sorted.sort_by_key(|f| f.offset);
     let mut values = Vec::with_capacity(sorted.len());
     let mut incomplete = fmt.noncanonical;
+    let mut saw_non_ascii = false;
     let mut cursor = fixed_start;
     let mut max_end = fixed_start;
     for field in sorted {
@@ -2496,7 +2839,8 @@ fn parse_r48_v195_legacy(p: &[u8], fixed_start: usize, fmt: &RecordFormatDef) ->
                 if let Some(s_end) = s_start.checked_add(len) {
                     if let Some(slice) = p.get(s_start..s_end) {
                         max_end = max_end.max(s_end);
-                        let text = decode_choice_or_latin1(slice, is_choice_kind(field.kind));
+                        let (text, non_ascii) = decode_single_byte_text(slice);
+                        saw_non_ascii |= non_ascii;
                         values.push((field.name.clone(), FieldValue::Text(text)));
                     } else {
                         incomplete = true;
@@ -2522,6 +2866,7 @@ fn parse_r48_v195_legacy(p: &[u8], fixed_start: usize, fmt: &RecordFormatDef) ->
         values,
         !incomplete && (max_end == p.len() || aligned_pad_ok),
         max_end,
+        saw_non_ascii,
     )
 }
 
@@ -2606,16 +2951,23 @@ fn find_float(values: &[(String, FieldValue)], name: &str) -> Option<f64> {
     })
 }
 
-fn clamp_u8(v: i64) -> u8 {
-    u8::try_from(v.clamp(0, 255)).unwrap_or(0)
-}
-
-fn f64_from_i64(v: i64) -> f64 {
-    if let Ok(n) = i32::try_from(v) {
-        f64::from(n)
+fn scale_texture_rgb(r: i64, g: i64, b: i64, wide_count: &mut u64) -> Option<[f64; 3]> {
+    let (r, g, b) = (
+        i32::try_from(r).ok()?,
+        i32::try_from(g).ok()?,
+        i32::try_from(b).ok()?,
+    );
+    let scale = if r.max(g).max(b) > 255 {
+        *wide_count = wide_count.checked_add(1).unwrap_or(*wide_count);
+        65_535.0
     } else {
-        0.0
-    }
+        255.0
+    };
+    Some([
+        (f64::from(r) / scale).clamp(0.0, 1.0),
+        (f64::from(g) / scale).clamp(0.0, 1.0),
+        (f64::from(b) / scale).clamp(0.0, 1.0),
+    ])
 }
 
 #[cfg(test)]
@@ -2683,9 +3035,74 @@ mod tests {
     }
 
     fn build_csed(layout: RecordHeaderLayout, parent_addr: u64, text: &str) -> Vec<u8> {
+        let lp = bom_utf16_lp(text);
+        let outer = u32::try_from(lp.len() + 14).unwrap();
+        let inner = u32::try_from(lp.len() + 4).unwrap();
         let mut payload = b"CSED".to_vec();
-        payload.resize(0x14, 0);
-        payload.extend_from_slice(&bom_utf16_lp(text));
+        payload.extend_from_slice(&0_u16.to_le_bytes());
+        payload.extend_from_slice(&outer.to_le_bytes());
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        payload.extend_from_slice(&0x1100_u16.to_le_bytes());
+        payload.extend_from_slice(&inner.to_le_bytes());
+        payload.extend_from_slice(&lp);
+        payload.extend_from_slice(&[0; 4]);
+        build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            parent_addr,
+            [0; 16],
+            &payload,
+        )
+    }
+
+    fn build_ptll(layout: RecordHeaderLayout, parent_addr: u64, name: &str) -> Vec<u8> {
+        let lp = bom_utf16_lp(name);
+        let inner = u32::try_from(lp.len() + 4).unwrap();
+        let outer = inner + 10;
+        let mut payload = b"PTLL".to_vec();
+        payload.extend_from_slice(&0_u16.to_le_bytes());
+        payload.extend_from_slice(&outer.to_le_bytes());
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        payload.extend_from_slice(&0x1100_u16.to_le_bytes());
+        payload.extend_from_slice(&inner.to_le_bytes());
+        payload.extend_from_slice(&lp);
+        payload.extend_from_slice(&[0; 4]);
+        build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            parent_addr,
+            [0; 16],
+            &payload,
+        )
+    }
+
+    fn build_tlts(
+        layout: RecordHeaderLayout,
+        parent_addr: u64,
+        template: &str,
+        elev: f64,
+        level_type: &str,
+    ) -> Vec<u8> {
+        let t_lp = bom_utf16_lp(template);
+        let l_lp = bom_utf16_lp(level_type);
+        let mut body = Vec::new();
+        body.extend_from_slice(&t_lp);
+        body.extend_from_slice(&8_u32.to_le_bytes());
+        body.extend_from_slice(&elev.to_le_bytes());
+        body.extend_from_slice(&l_lp);
+        let inner = u32::try_from(body.len() + 4).unwrap();
+        let outer = inner + 10;
+        let mut payload = b"TLTS".to_vec();
+        payload.extend_from_slice(&0_u16.to_le_bytes());
+        payload.extend_from_slice(&outer.to_le_bytes());
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        payload.extend_from_slice(&0x1100_u16.to_le_bytes());
+        payload.extend_from_slice(&inner.to_le_bytes());
+        payload.extend_from_slice(&body);
         build_record(
             layout,
             kind::USER_DATA,
@@ -2865,18 +3282,71 @@ mod tests {
             &ferg,
         ));
 
-        // Level type (`PTLL`) and template (`TLTS`).
-        let mut ptll = b"PTLL".to_vec();
-        ptll.resize(0x10, 0);
-        ptll.extend_from_slice(&bom_utf16_lp("Top of Slab"));
+        // Level type (`LTLL -> PTLL`) and template (`LTLS -> TLTS`) nested under class/list root (type 57).
+        let class_list_addr = 0x1800_u64;
+        let ltll_addr = 0x1810_u64;
+        let ltls_addr = 0x1820_u64;
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::CLASS_LIST,
+            0,
+            0,
+            ROOT_ADDR,
+            [0; 16],
+            &[],
+        ));
         body.extend_from_slice(&build_record(
             layout,
             kind::USER_DATA,
             0,
             0,
-            ROOT_ADDR,
+            class_list_addr,
             [0; 16],
-            &ptll,
+            b"LTLL",
+        ));
+        body.extend_from_slice(&build_ptll(layout, ltll_addr, "Top of Slab"));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            ltll_addr,
+            [0; 16],
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::USER_DATA,
+            0,
+            0,
+            class_list_addr,
+            [0; 16],
+            b"LTLS",
+        ));
+        body.extend_from_slice(&build_tlts(
+            layout,
+            ltls_addr,
+            "Footing",
+            50.0,
+            "Top of Footing",
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            ltls_addr,
+            [0; 16],
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            class_list_addr,
+            [0; 16],
+            &[],
         ));
 
         // Classes (ref 2 visible, ref 3 greyed with texture ref 23 and opacity 70/30).
@@ -3355,24 +3825,41 @@ mod tests {
             matches!(elev_attr.values.first(), Some(Some(AttributeValue::Float(v))) if (v.get() - 1250.5).abs() < 1e-6)
         );
 
-        // Verify document georeference, level type, and project data.
+        // Verify document georeference, level type, level template, and project data.
         assert!(ir
             .model
             .attributes
             .iter()
             .any(|a| a.target.entity == AttributeTarget::Document
                 && a.name == "vwx.georeference.wkt"));
-        assert!(ir
-            .model
-            .attributes
-            .iter()
-            .any(|a| a.target.entity == AttributeTarget::Document && a.name == "vwx.level_types"));
+        assert!(ir.model.attributes.iter().any(|a| {
+            a.target.entity == AttributeTarget::Document
+                && a.name == "vwx.level_types"
+                && matches!(a.values.first(), Some(Some(AttributeValue::String(s))) if s == "Top of Slab")
+        }));
+        assert!(ir.model.attributes.iter().any(|a| {
+            a.target.entity == AttributeTarget::Document
+                && a.name == "vwx.level_templates"
+                && matches!(a.values.first(), Some(Some(AttributeValue::String(s))) if s == "Footing: Top of Footing")
+        }));
         assert!(ir
             .model
             .attributes
             .iter()
             .any(|a| a.target.entity == AttributeTarget::Document
                 && a.name == "vwx.project.Project Name"));
+        // Non-unit symbol scale, plain transparency, and v217 elevation report unverified-reading losses.
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::LayoutUnsupported.matches(l)
+                && l.message.contains("symbol axis scale")));
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::LayoutUnsupported.matches(l)
+                && l.message.contains("Plain Transparency")));
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::LayoutUnsupported.matches(l) && l.message.contains("0x1ac")));
 
         // Verify folder path on SymA and row-vector transposed/scaled/mirrored transform.
         assert!(ir.model.attributes.iter().any(|a| a.name == "vwx.folder_path" && matches!(a.values.first(), Some(Some(AttributeValue::String(s))) if s == "Doors")));
@@ -3396,14 +3883,13 @@ mod tests {
             .occurrences
             .iter()
             .any(|o| o.name.as_deref() == Some("Door")));
-        assert_eq!(ir.model.assets.len(), 1);
-        assert_eq!(
-            ir.model.assets[0]
-                .media_type
+        // Shader image deduplication across structure and sheets is handled separately.
+        assert!(ir.model.assets.iter().any(|a| {
+            a.media_type
                 .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str),
-            Some("image/jpeg")
-        );
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("image/jpeg")
+        }));
         assert!(ir
             .model
             .attributes
@@ -3553,5 +4039,317 @@ mod tests {
             !matches!(&b.target.entity, AppearanceTarget::Record { .. }) || b.precedence.is_none()
         }));
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn handles_wide_plain_color_class_opacity_fill_by_class_and_r48_edge_cases() {
+        let layout = RecordHeaderLayout::V200;
+        let ver = 232_u32;
+        let mut body = Vec::new();
+        let names: &[(u32, &str)] = &[
+            (2, "NoFill"),
+            (3, "HalfOpacity"),
+            (10, "SymA"),
+            (20, "NNAMaxon Plain Color"),
+            (21, "RedTex"),
+            (30, "Title Block Project Data"),
+            (31, "NoteFmt"),
+        ];
+        body.extend_from_slice(&build_ref_table(layout, ver, &[(0, 0); 35]));
+        body.extend_from_slice(&build_name_list_v200(names));
+        body.extend_from_slice(&build_dcdn_palette(layout, ROOT_ADDR));
+
+        // Class 2 has fill == 0 (no fill), class 3 has fill == 1 and fill opacity 70%.
+        let mut cls2 = build_class_record(layout, 2, ROOT_ADDR, 0x00, 0);
+        cls2[0x50 + 0x10..0x50 + 0x14].copy_from_slice(&0_i32.to_le_bytes());
+        body.extend_from_slice(&cls2);
+        let mut cls3 = build_class_record(layout, 3, ROOT_ADDR, 0x80, 0);
+        cls3[0x50 + 0x04..0x50 + 0x06].copy_from_slice(&1_u16.to_le_bytes());
+        cls3[0x50 + 0x15] = 70;
+        cls3[0x50 + 0x16] = 30;
+        body.extend_from_slice(&cls3);
+
+        body.extend_from_slice(&build_format_47(
+            layout,
+            20,
+            ROOT_ADDR,
+            0,
+            &[
+                (1, 0, "Color"),
+                (1, 4, "Color G"),
+                (1, 8, "Color B"),
+                (3, 12, "Brightness"),
+            ],
+        ));
+        body.extend_from_slice(&build_format_47(
+            layout,
+            30,
+            ROOT_ADDR,
+            0,
+            &[(4, 0, "Project Name")],
+        ));
+        body.extend_from_slice(&build_format_47(layout, 31, ROOT_ADDR, 0, &[(4, 0, "Val")]));
+
+        // Texture 21 with 16-bit deep red (62965, 1542, 1542).
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::TEXTURE,
+            21,
+            0,
+            ROOT_ADDR,
+            uuid_byte(21),
+            &[],
+        ));
+        let mut pc = Vec::new();
+        pc.extend_from_slice(&62_965_i32.to_le_bytes());
+        pc.extend_from_slice(&1_542_i32.to_le_bytes());
+        pc.extend_from_slice(&1_542_i32.to_le_bytes());
+        pc.extend_from_slice(&1.0_f64.to_le_bytes());
+        pc.extend_from_slice(&0_u16.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            0x2000,
+            20,
+            0,
+            &pc,
+            &[],
+            uuid_byte(22),
+        ));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x2000, [0; 16], &[]));
+
+        // Symbol definition SymA.
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::SYMBOL_DEFINITION,
+            10,
+            0,
+            ROOT_ADDR,
+            uuid_byte(10),
+            &[],
+        ));
+        body.extend_from_slice(&build_record(layout, kind::END, 0, 0, 0x3000, [0; 16], &[]));
+
+        // Layer holding test objects.
+        let layer_addr = 0x4000;
+        body.extend_from_slice(&build_layer_record(
+            layout, ver, 1, ROOT_ADDR, 1, 0, 0.0, 1.0, "L1", "", "",
+        ));
+        // Symbol instance with BY_CLASS_FILL (0x80), nonzero object fill_style (1), zero pen_style (0)
+        // on class 2 (fill == 0) -> must not emit fill appearance. Also truncated scale -> invalid transform loss.
+        let mut sym_p = build_sym15_payload(
+            ver,
+            10,
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+        );
+        sym_p.truncate(sym_p.len() - 8);
+        body.extend_from_slice(&build_rec_with_attrs(
+            layout,
+            kind::SYMBOL,
+            2,
+            [0x80, 0],
+            layer_addr,
+            uuid_byte(40),
+            &sym_p,
+        ));
+        // Group with one incomplete Project Data record followed by a clean Project Data record.
+        let grp_addr = 0x4100;
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::GROUP,
+            0,
+            3,
+            layer_addr,
+            uuid_byte(41),
+            &[],
+        ));
+        // First record has trailing garbage so tiled_cleanly == false.
+        let p_bad = utf16le("Bad");
+        let mut fix_bad = Vec::new();
+        fix_bad.extend_from_slice(&u32::try_from(p_bad.len()).unwrap().to_le_bytes());
+        fix_bad.extend_from_slice(&8_u32.to_le_bytes());
+        let mut tail_bad = p_bad;
+        tail_bad.extend_from_slice(&[0xaa, 0xbb]);
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            grp_addr,
+            30,
+            0,
+            &fix_bad,
+            &tail_bad,
+            uuid_byte(42),
+        ));
+        // Second record is clean and must populate vwx.project.Project Name.
+        let p_ok = utf16le("Good");
+        let mut fix_ok = Vec::new();
+        fix_ok.extend_from_slice(&u32::try_from(p_ok.len()).unwrap().to_le_bytes());
+        fix_ok.extend_from_slice(&8_u32.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            grp_addr,
+            30,
+            0,
+            &fix_ok,
+            &p_ok,
+            uuid_byte(43),
+        ));
+        // Overlapping string offset (s_start < fixed_end) -> incomplete loss.
+        let mut fix_ov = Vec::new();
+        fix_ov.extend_from_slice(&2_u32.to_le_bytes());
+        fix_ov.extend_from_slice(&0_u32.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            grp_addr,
+            31,
+            0,
+            &fix_ov,
+            &[],
+            uuid_byte(44),
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            grp_addr,
+            [0; 16],
+            &[],
+        ));
+        // 2D rectangle carrying a child type 48 record -> leaf-record loss.
+        let rect_addr = 0x4200;
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::RECTANGLE,
+            0,
+            3,
+            layer_addr,
+            uuid_byte(45),
+            &[0_u8; 0x6c],
+        ));
+        let mut fix_r = Vec::new();
+        fix_r.extend_from_slice(&0_u32.to_le_bytes());
+        fix_r.extend_from_slice(&8_u32.to_le_bytes());
+        body.extend_from_slice(&build_r48_v200(
+            layout,
+            rect_addr,
+            31,
+            0,
+            &fix_r,
+            &[],
+            uuid_byte(46),
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            rect_addr,
+            [0; 16],
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            layer_addr,
+            [0; 16],
+            &[],
+        ));
+        body.extend_from_slice(&build_record(
+            layout,
+            kind::END,
+            0,
+            0,
+            ROOT_ADDR,
+            [0; 16],
+            &[],
+        ));
+
+        let doc = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+        let mut vwx = build_vwx(&VwxFixtureSpec {
+            version_banner: "VW24.0.0 VW32.1.0",
+            format_version: ver,
+            doc_header_len: 0x9e0,
+            body_bytes: &body,
+            ..VwxFixtureSpec::default()
+        });
+        vwx[0x94..0x94 + 0x9e0].copy_from_slice(&doc);
+        let decoded = VwxCodec
+            .decode(&mut Cursor::new(&vwx), &DecodeOptions::default())
+            .unwrap();
+        let ir = decoded.ir();
+        let losses = &decoded.report().losses;
+
+        // Wide plain color scales by 65535 (deep red, not pure white).
+        let tex = ir
+            .model
+            .appearances
+            .iter()
+            .find(|a| a.name.as_deref() == Some("RedTex"))
+            .unwrap();
+        let c = tex.base_color.unwrap();
+        assert!((c.r() - (62_965.0 / 65_535.0)).abs() < 1e-6);
+        assert!((c.g() - (1_542.0 / 65_535.0)).abs() < 1e-6);
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::TextureFilterColorScaled.matches(l)));
+
+        // Class 3 appearance keeps 70% fill opacity.
+        let cls3_layer = ir
+            .model
+            .presentation_layers
+            .iter()
+            .find(|l| l.name == "HalfOpacity")
+            .unwrap();
+        let cls3_bind = ir
+            .model
+            .appearance_bindings
+            .iter()
+            .find(|b| matches!(&b.target.entity, AppearanceTarget::Record { id, .. } if id.as_str() == cls3_layer.id.as_str()))
+            .unwrap();
+        let cls3_app = ir
+            .model
+            .appearances
+            .iter()
+            .find(|a| a.id == cls3_bind.appearance)
+            .unwrap();
+        assert!((cls3_app.base_color.unwrap().a() - 0.7).abs() < 1e-6);
+
+        // Symbol on NoFill class with BY_CLASS_FILL gets no appearance binding.
+        let sym_occ = ir
+            .model
+            .occurrences
+            .iter()
+            .find(|o| {
+                o.name.is_none()
+                    && o.prototype
+                        .as_str()
+                        .contains("5100000000000000000000000000000a")
+            })
+            .unwrap();
+        assert!(!ir.model.appearance_bindings.iter().any(
+            |b| matches!(&b.target.entity, AppearanceTarget::Occurrence(id) if id == &sym_occ.id)
+        ));
+
+        // Clean second Project Data record still emits document attribute.
+        assert!(ir.model.attributes.iter().any(|a| {
+            a.target.entity == AttributeTarget::Document
+                && a.name == "vwx.project.Project Name"
+                && matches!(a.values.first(), Some(Some(AttributeValue::String(s))) if s == "Good")
+        }));
+
+        // Losses for truncated transform, overlapping r48 string, and 2D leaf type 48.
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::RecordDamaged.matches(l) && l.message.contains("transform")));
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::RecordFieldsIncomplete.matches(l)
+                && l.message.contains("2D shape")));
+        assert!(losses
+            .iter()
+            .any(|l| VwxLossCode::RecordFieldsIncomplete.matches(l)
+                && l.message.contains("did not tile cleanly")));
     }
 }

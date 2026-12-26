@@ -78,7 +78,7 @@
 
 **Question.** What editing or continuity state does polyline (type `21`) vertex flag bit `0x40` encode, what does header byte `ab_rel + 1` indicate when the final vertex lacks bit `0x80`, and what do polygon (type `5`) closed bytes above `1` on two-vertex records mean?
 
-**Known.** Polyline vertices store a `u32` LE flags word at `+0x10` where bit `0x80` controls outgoing side visibility and `(flags >> 8) & 0xff` selects vertex kind `0` through `4`. Bit `0x40` appears alongside bit `0x80` (`0xc0`) on some corner vertices. Header byte `ab_rel + 1` takes value `0` or `1`. Two-vertex polygon records occasionally carry closed bytes above `1` with nonzero `ab_rel + 0` bytes.
+**Known.** Polyline vertices store a `u32` LE flags word at `+0x10` where bit `0x80` controls outgoing side visibility and `(flags >> 8) & 0xff` selects vertex kind `0` through `4`. Bit `0x40` appears alongside bit `0x80` (`0xc0`) on some corner vertices. Header byte `ab_rel + 1` takes value `0` or `1`; when bit `0` is set without final vertex flag `0x80`, the polyline stays open and reports `vwx:shape.unverified`. Two-vertex polygon records occasionally carry closed bytes above `1` with nonzero `ab_rel + 0` bytes and report `vwx:shape.unverified`.
 
 **Need.** Save minimal polyline and two-vertex polygon documents toggling closed state, hidden edges, vertex smoothing, and endpoint markers, then diff `ab_rel..ab_rel + 2` and each vertex `flags` word.
 

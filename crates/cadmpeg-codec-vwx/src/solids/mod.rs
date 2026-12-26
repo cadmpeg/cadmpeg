@@ -83,6 +83,7 @@ struct BodyVersionLayout {
     header_len: usize,
     ab: usize,
     tbl_114: usize,
+    pio86_mat: usize,
     is_v195_or_199: bool,
 }
 
@@ -93,18 +94,21 @@ impl BodyVersionLayout {
                 header_len: 0x48,
                 ab: 0x80,
                 tbl_114: 0x4e,
+                pio86_mat: 0xe4,
                 is_v195_or_199: true,
             }),
             203 => Some(Self {
                 header_len: 0x50,
                 ab: 0x88,
                 tbl_114: 0x56,
+                pio86_mat: 0xec,
                 is_v195_or_199: false,
             }),
             210..=232 => Some(Self {
                 header_len: 0x50,
                 ab: 0x8c,
                 tbl_114: 0x60,
+                pio86_mat: 0xf0,
                 is_v195_or_199: false,
             }),
             _ => None,
@@ -119,6 +123,13 @@ struct MissingCounts {
     multiple_extrude_38: u64,
     csg_84: u64,
     multi_extrude_local_38: u64,
+    wall_direct_114: u64,
+    slab_direct_114: u64,
+    pio_nonid_direct_114: u64,
+    sweep_multi_114: u64,
+    prim_95_mesh_fallback: u64,
+    matrix_unreadable: u64,
+    scan_capped: bool,
 }
 
 struct SolidsWalker<'a, 'ctx> {
@@ -254,6 +265,7 @@ impl SolidsWalker<'_, '_> {
         owner_symdef: Option<u32>,
     ) -> Result<(), CodecError> {
         if !self.work.charge() {
+            self.missing.scan_capped = true;
             return Ok(());
         }
         let Some(rec) = self.tree.get(idx) else {
@@ -316,7 +328,7 @@ impl SolidsWalker<'_, '_> {
 
             kind::EXTRUDE => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                let local = self.read_object_matrix(rec);
+                let local = self.read_object_matrix_or_warn(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
                     if !self.try_build_extrude(rec, placed, owner_layer, owner_symdef) {
@@ -329,7 +341,7 @@ impl SolidsWalker<'_, '_> {
 
             kind::SWEEP => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                let local = self.read_object_matrix(rec);
+                let local = self.read_object_matrix_or_warn(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
                     if !self.try_build_sweep(rec, placed, owner_layer, owner_symdef) {
@@ -337,12 +349,15 @@ impl SolidsWalker<'_, '_> {
                     }
                     return Ok(());
                 }
+                if bodies.len() > 1 {
+                    self.missing.sweep_multi_114 += 1;
+                }
                 self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef)
             }
 
             kind::MULTIPLE_EXTRUDE => {
                 let bodies = self.collect_direct_114_sec19(idx);
-                let local = self.read_object_matrix(rec);
+                let local = self.read_object_matrix_or_warn(rec);
                 let placed = self.compose_or_warn(rec, parent_transform, local);
                 if bodies.is_empty() {
                     if !self.try_build_multiple_extrude(rec, placed, owner_layer, owner_symdef) {
@@ -361,6 +376,10 @@ impl SolidsWalker<'_, '_> {
                 // its placement matrix, so geometry inside stays in PIO-local frame.
                 let bodies = self.collect_direct_114_sec19(idx);
                 if !bodies.is_empty() {
+                    let local = primitives::read_matrix_12(rec.raw_bytes(), self.layout.pio86_mat);
+                    if local.is_some_and(|m| m != Transform::identity()) {
+                        self.missing.pio_nonid_direct_114 += 1;
+                    }
                     // Direct section-19 caches under a PIO are in PIO-local coordinates;
                     // sibling NURBS faces and profile groups duplicate this solid.
                     return self.emit_114_list(rec, &bodies, None, owner_layer, owner_symdef);
@@ -376,7 +395,15 @@ impl SolidsWalker<'_, '_> {
             }
 
             kind::WALL | kind::SLAB => {
-                self.emit_direct_114_children(rec, parent_transform, owner_layer, owner_symdef)?;
+                let bodies = self.collect_direct_114_sec19(idx);
+                if !bodies.is_empty() {
+                    if rec.rec_type() == kind::WALL {
+                        self.missing.wall_direct_114 += 1;
+                    } else {
+                        self.missing.slab_direct_114 += 1;
+                    }
+                    self.emit_114_list(rec, &bodies, parent_transform, owner_layer, owner_symdef)?;
+                }
                 for child in self.tree.children(idx) {
                     let Some(child_rec) = self.tree.get(child) else {
                         continue;
@@ -410,7 +437,7 @@ impl SolidsWalker<'_, '_> {
             }
 
             kind::MESH => {
-                self.handle_mesh_40(rec, parent_transform, owner_layer, owner_symdef);
+                self.handle_mesh_40(rec, parent_transform, owner_layer, owner_symdef)?;
                 Ok(())
             }
 
@@ -553,7 +580,7 @@ impl SolidsWalker<'_, '_> {
         let raw = rec.raw_bytes();
         let bodies = self.collect_direct_114_sec19(rec.index());
         if !bodies.is_empty() {
-            let local = primitives::read_matrix_12(raw, self.layout.ab + 8);
+            let local = self.read_matrix_or_warn(raw, self.layout.ab + 8);
             let placed = self.compose_or_warn(rec, parent_transform, local);
             return self.emit_114_list(rec, &bodies, placed, owner_layer, owner_symdef);
         }
@@ -590,6 +617,8 @@ impl SolidsWalker<'_, '_> {
             }
             let mesh_scope = object_scope(child_rec);
             match primitives::emit_mesh_85(
+                self.ctx,
+                self.work,
                 &mesh_scope,
                 child_rec.raw_bytes(),
                 self.layout.ab,
@@ -597,10 +626,16 @@ impl SolidsWalker<'_, '_> {
                 &mut self.ir.model.tessellations,
             ) {
                 Ok(tess_id) => {
+                    self.missing.prim_95_mesh_fallback += 1;
                     self.record_tess(rec, owner_layer, owner_symdef, tess_id);
                     return Ok(());
                 }
-                Err(msg) => {
+                Err(primitives::MeshError::BudgetExceeded) => {
+                    self.missing.scan_capped = true;
+                    return Ok(());
+                }
+                Err(primitives::MeshError::Policy(err)) => return Err(err),
+                Err(primitives::MeshError::Malformed(msg)) => {
                     self.losses.push(
                         VwxLossCode::SolidBodyUnreadable
                             .note(format!("record {} (type 85): {msg}", child_rec.index())),
@@ -685,7 +720,7 @@ impl SolidsWalker<'_, '_> {
         parent_transform: Option<Transform>,
         owner_layer: Option<u32>,
         owner_symdef: Option<u32>,
-    ) {
+    ) -> Result<(), CodecError> {
         let mut faces: Vec<&[u8]> = Vec::new();
         for child in self.tree.children(rec.index()) {
             if let Some(child_rec) = self.tree.get(child) {
@@ -696,20 +731,27 @@ impl SolidsWalker<'_, '_> {
         }
         let scope = object_scope(rec);
         match primitives::emit_mesh_40_41(
+            primitives::Mesh40Context {
+                ctx: self.ctx,
+                work: self.work,
+                ab: self.layout.ab,
+                is_v195_or_199: self.layout.is_v195_or_199,
+            },
             &scope,
             rec.raw_bytes(),
             &faces,
-            self.layout.ab,
-            self.layout.is_v195_or_199,
             parent_transform,
             &mut self.ir.model.tessellations,
         ) {
             Ok(tess_id) => self.record_tess(rec, owner_layer, owner_symdef, tess_id),
-            Err(msg) => self.losses.push(
+            Err(primitives::MeshError::BudgetExceeded) => self.missing.scan_capped = true,
+            Err(primitives::MeshError::Policy(err)) => return Err(err),
+            Err(primitives::MeshError::Malformed(msg)) => self.losses.push(
                 VwxLossCode::SolidBodyUnreadable
                     .note(format!("record {} (type 40): {msg}", rec.index())),
             ),
         }
+        Ok(())
     }
 
     fn handle_poly3d_25(
@@ -759,10 +801,21 @@ impl SolidsWalker<'_, '_> {
         }
     }
 
-    fn read_object_matrix(&self, rec: Record<'_>) -> Option<Transform> {
+    fn read_object_matrix_or_warn(&mut self, rec: Record<'_>) -> Option<Transform> {
         let raw = rec.raw_bytes();
-        let mat_off = self.layout.ab.checked_add(0x40)?;
-        primitives::read_matrix_12(raw, mat_off)
+        let Some(mat_off) = self.layout.ab.checked_add(0x40) else {
+            self.missing.matrix_unreadable += 1;
+            return None;
+        };
+        self.read_matrix_or_warn(raw, mat_off)
+    }
+
+    fn read_matrix_or_warn(&mut self, raw: &[u8], off: usize) -> Option<Transform> {
+        let result = primitives::read_matrix_12(raw, off);
+        if result.is_none() {
+            self.missing.matrix_unreadable += 1;
+        }
+        result
     }
 
     fn collect_profile_shapes(&self, owner_idx: u32) -> (Vec<Shape2d>, Option<f64>) {
@@ -1059,6 +1112,48 @@ impl SolidsWalker<'_, '_> {
                 "{} multiple extrude record(s) (type 38) carry a non-identity matrix whose cached-body coordinate frame is unverified",
                 self.missing.multi_extrude_local_38
             )));
+        }
+        if self.missing.wall_direct_114 > 0 {
+            self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                "{} wall record(s) (type 68) with direct section-19 caches decoded in parent coordinates (not verified across 3 design groups)",
+                self.missing.wall_direct_114
+            )));
+        }
+        if self.missing.slab_direct_114 > 0 {
+            self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                "{} slab record(s) (type 71) with direct section-19 caches decoded in parent coordinates (not verified across 3 design groups)",
+                self.missing.slab_direct_114
+            )));
+        }
+        if self.missing.pio_nonid_direct_114 > 0 {
+            self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                "{} plug-in object record(s) (type 86) with non-identity matrix and direct section-19 cache decoded in local coordinates (not verified across 3 design groups)",
+                self.missing.pio_nonid_direct_114
+            )));
+        }
+        if self.missing.sweep_multi_114 > 0 {
+            self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                "{} sweep record(s) (type 34) emitted multiple direct section-19 bodies (not verified across 3 design groups)",
+                self.missing.sweep_multi_114
+            )));
+        }
+        if self.missing.prim_95_mesh_fallback > 0 {
+            self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                "{} primitive solid record(s) (type 95) fell back to type-85 poly-mesh (unverified on non-round primitives)",
+                self.missing.prim_95_mesh_fallback
+            )));
+        }
+        if self.missing.matrix_unreadable > 0 {
+            self.losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                "{} 3D object record(s) had an unreadable placement matrix and kept the parent transform",
+                self.missing.matrix_unreadable
+            )));
+        }
+        if self.missing.scan_capped {
+            self.losses.push(
+                VwxLossCode::BodyScanCapped
+                    .note("3D geometry scan reached its work bound; output may be incomplete"),
+            );
         }
     }
 }

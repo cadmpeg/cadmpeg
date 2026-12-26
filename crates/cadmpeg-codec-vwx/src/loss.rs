@@ -26,6 +26,7 @@ pub(crate) enum VwxLossCode {
     ScenePending,
     ShapeHiddenSides,
     ShapeDamaged,
+    ShapeUnverified,
     StepDamaged,
     StepUnverified,
     StepMissingBody,
@@ -97,6 +98,7 @@ impl VwxLossCode {
                 ("shape.hidden-sides", LossTaxonomy::AttributesNotTransferred)
             }
             Self::ShapeDamaged => ("shape.damaged", LossTaxonomy::MissingGeometryStream),
+            Self::ShapeUnverified => ("shape.unverified", LossTaxonomy::SourceDialectUnverified),
             Self::StepDamaged => ("step.damaged", LossTaxonomy::ObjectRecordsUntransferred),
             Self::StepUnverified => ("step.unverified", LossTaxonomy::SourceDialectUnverified),
             Self::StepMissingBody => ("step.missing-body", LossTaxonomy::MissingGeometryStream),
@@ -193,6 +195,7 @@ mod tests {
             (VwxLossCode::ScenePending, "scene.decode-pending"),
             (VwxLossCode::ShapeHiddenSides, "shape.hidden-sides"),
             (VwxLossCode::ShapeDamaged, "shape.damaged"),
+            (VwxLossCode::ShapeUnverified, "shape.unverified"),
             (VwxLossCode::StepDamaged, "step.damaged"),
             (VwxLossCode::StepUnverified, "step.unverified"),
             (VwxLossCode::StepMissingBody, "step.missing-body"),

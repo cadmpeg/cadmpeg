@@ -724,6 +724,67 @@ fn decodes_exact_primitives_and_mesh_fallback_and_validates() {
         .all(|b| b.kind == BodyKind::Solid));
     assert_eq!(decoded.ir().model.tessellations.len(), 1);
     assert_eq!(decoded.ir().model.tessellations[0].triangle_count(), 2);
+    let mesh = &decoded.ir().model.tessellations[0];
+    let pos: Vec<[f64; 3]> = mesh
+        .vertices()
+        .into_iter()
+        .map(|p| {
+            let v = p.get();
+            [v.x, v.y, v.z]
+        })
+        .collect();
+    assert_eq!(
+        pos,
+        vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    );
+    let mut found_sphere = false;
+    let mut found_hemi_cap = false;
+    let mut found_cone = false;
+    for surf in &decoded.ir().geometry.surfaces {
+        if let cadmpeg_ir::geometry::SurfaceGeometry::Solved(solved) = &surf.geometry {
+            match solved {
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(sp)
+                    if (sp.radius().get() - 6.25).abs() < 1e-9 =>
+                {
+                    let c = sp.center().get();
+                    assert_eq!([c.x, c.y, c.z], [10.0, 20.0, 30.0]);
+                    found_sphere = true;
+                }
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(pl) => {
+                    let c = pl.origin().get();
+                    let n = pl.frame().axis().as_raw();
+                    if [c.x, c.y, c.z] == [0.0, 0.0, 0.0] {
+                        assert!((n.z - (-1.0)).abs() < 1e-9);
+                        found_hemi_cap = true;
+                    }
+                }
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(co) => {
+                    let b = co.origin().get();
+                    assert_eq!([b.x, b.y, b.z], [5.0, 0.0, 0.0]);
+                    assert!((co.radius().get() - 4.0).abs() < 1e-9);
+                    let expected_half = -4.0_f64.atan2(20.0);
+                    assert!((co.half_angle().get() - expected_half).abs() < 1e-9);
+                    found_cone = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(found_sphere && found_hemi_cap && found_cone);
+    assert!(decoded.ir().geometry.points.iter().any(|pt| {
+        let p = pt.position().get();
+        (p.x - 5.0).abs() < 1e-9 && p.y.abs() < 1e-9 && (p.z - 20.0).abs() < 1e-9
+    }));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| VwxLossCode::SolidBodyPartial.matches(l)));
     assert!(decoded
         .ir()
         .geometry
@@ -846,20 +907,127 @@ fn decodes_meshes_nurbs_poly3d_and_missing_cache_losses_across_versions() {
         let decoded = decode_fixture(ver, &recs);
         assert_eq!(decoded.ir().model.tessellations.len(), 1);
         assert_eq!(decoded.ir().model.tessellations[0].triangle_count(), 2);
+        let mpos: Vec<[f64; 3]> = decoded.ir().model.tessellations[0]
+            .vertices()
+            .into_iter()
+            .map(|p| {
+                let v = p.get();
+                [v.x, v.y, v.z]
+            })
+            .collect();
+        assert_eq!(
+            mpos,
+            vec![
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [0.0, 10.0, 0.0],
+            ]
+        );
         assert_eq!(
             decoded.ir().geometry.bodies.len(),
             3,
             "poly3d + nurbs curve + nurbs surface"
         );
-        assert!(decoded.ir().geometry.curves.iter().any(|c| matches!(
-            &c.geometry,
-            cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
-        )));
-        assert!(decoded.ir().geometry.curves.iter().any(|c| matches!(
-            &c.geometry,
-            cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_))
-        )));
+        let nurbs_curve = decoded
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .find_map(|c| match &c.geometry {
+                cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n)) => {
+                    Some(n)
+                }
+                _ => None,
+            })
+            .expect("nurbs curve");
+        let npts: Vec<[f64; 3]> = nurbs_curve
+            .pole_rows()
+            .points()
+            .into_iter()
+            .map(|p| {
+                let v = p.get();
+                [v.x, v.y, v.z]
+            })
+            .collect();
+        assert_eq!(npts, vec![[0.0, 0.0, 0.0], [10.0, 0.0, 5.0]]);
+        let nweights: Option<Vec<f64>> = nurbs_curve.weights().map(|ws| {
+            ws.into_iter()
+                .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                .collect()
+        });
+        assert_eq!(nweights, Some(vec![1.0, 2.0]));
+        assert_eq!(nurbs_curve.knots().as_slice(), &[0.0, 0.0, 1.0, 1.0]);
+        let poly_curve = decoded
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .find_map(|c| match &c.geometry {
+                cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Polyline(p)) => {
+                    Some(p)
+                }
+                _ => None,
+            })
+            .expect("polyline curve");
+        assert_eq!(poly_curve.point_count(), 3);
+        let nurbs_surf = decoded
+            .ir()
+            .geometry
+            .surfaces
+            .iter()
+            .find_map(|s| match &s.geometry {
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(n),
+                ) => Some(n),
+                _ => None,
+            })
+            .expect("nurbs surface");
+        assert_eq!(nurbs_surf.u_knots().as_slice(), &[0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(nurbs_surf.v_knots().as_slice(), &[0.0, 0.0, 1.0, 1.0]);
         assert_eq!(decoded.ir().geometry.pcurves.len(), 1);
+        let pcurve_edge = decoded
+            .ir()
+            .geometry
+            .edges
+            .iter()
+            .find(|e| matches!(e.carrier, cadmpeg_ir::topology::EdgeCarrier::Free))
+            .expect("trim edge");
+        let ends = pcurve_edge.ends.as_ref().expect("trim edge ends");
+        let v_start = decoded
+            .ir()
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id == ends.start)
+            .unwrap();
+        let v_end = decoded
+            .ir()
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id == ends.end)
+            .unwrap();
+        let p_start = decoded
+            .ir()
+            .geometry
+            .points
+            .iter()
+            .find(|p| p.id == v_start.point)
+            .unwrap()
+            .position()
+            .get();
+        let p_end = decoded
+            .ir()
+            .geometry
+            .points
+            .iter()
+            .find(|p| p.id == v_end.point)
+            .unwrap()
+            .position()
+            .get();
+        assert_eq!([p_start.x, p_start.y, p_start.z], [0.0, 0.0, 0.0]);
+        assert_eq!([p_end.x, p_end.y, p_end.z], [10.0, 0.0, 0.0]);
         let missing_count = decoded
             .report()
             .losses
@@ -1078,4 +1246,273 @@ fn reconstructs_missing_extrude_sweep_and_suppresses_csg_operand_loss() {
             })
         ));
     }
+}
+
+#[test]
+fn guards_mesh_triangle_expansion_and_nurbs_piece_prealloc() {
+    let layout = RecordHeaderLayout::V200;
+    let layer = build_layer_record(
+        layout,
+        FORMAT_V210,
+        1,
+        ROOT_ADDR,
+        1,
+        0,
+        0.0,
+        1.0,
+        "L",
+        "",
+        "",
+    );
+    // Tiny type-111 claiming 1_000_000 pieces must fail cleanly without large allocation.
+    let abr = ab_rel(layout, FORMAT_V210);
+    let mut bad111_payload = vec![0_u8; abr];
+    bad111_payload.extend_from_slice(&1_000_000_u32.to_le_bytes());
+    let bad111 = build_record(
+        layout,
+        kind::NURBS_CURVE,
+        0,
+        0,
+        LAYER_ADDR,
+        uuid(60),
+        &bad111_payload,
+    );
+    let decoded = decode_fixture(
+        FORMAT_V210,
+        &[
+            layer.clone(),
+            bad111,
+            end_rec(layout, LAYER_ADDR),
+            end_rec(layout, ROOT_ADDR),
+        ],
+    );
+    assert!(decoded.ir().geometry.bodies.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| VwxLossCode::SolidBodyUnreadable.matches(l)));
+
+    // Type-85 with repeated wide faces exceeding a tight WorkBudget stops cleanly.
+    let prim = build_prim_95(
+        layout,
+        FORMAT_V210,
+        LAYER_ADDR,
+        uuid(61),
+        0,
+        identity_mat(),
+        [1.0, 2.0, 1.0, 0.0, 0.0],
+    );
+    let wide_face: Vec<u32> = (0..128).map(|i| (i % 3) + 1).collect();
+    let faces: Vec<&[u32]> = vec![wide_face.as_slice(); 300];
+    let big_mesh = build_mesh_85(
+        layout,
+        FORMAT_V210,
+        0x7001,
+        uuid(62),
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        &faces,
+    );
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut raw_body = Vec::new();
+    raw_body.extend_from_slice(&big_mesh);
+    let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &raw_body,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let tight_work = cadmpeg_core::decode::WorkBudget::new(200);
+    let mut tess = Vec::new();
+    let res = super::primitives::emit_mesh_85(
+        &ctx,
+        &tight_work,
+        "test",
+        view.window(),
+        0x8c,
+        None,
+        &mut tess,
+    );
+    assert!(matches!(
+        res,
+        Err(super::primitives::MeshError::BudgetExceeded)
+    ));
+    assert!(tess.is_empty());
+    ctx.finish_session().unwrap();
+    let _ = prim;
+}
+
+#[test]
+fn reverses_winding_and_face_sense_under_mirrored_pio_and_drops_bad_trim_loops() {
+    let layout = RecordHeaderLayout::V200;
+    let mirror_y = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let layer = build_layer_record(
+        layout,
+        FORMAT_V210,
+        1,
+        ROOT_ADDR,
+        1,
+        0,
+        0.0,
+        1.0,
+        "L",
+        "",
+        "",
+    );
+    let pio = build_pio_86(layout, FORMAT_V210, LAYER_ADDR, uuid(70), mirror_y);
+    let m40 = build_mesh_40(
+        layout,
+        FORMAT_V210,
+        0x8001,
+        uuid(71),
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    );
+    let f41 = build_face_41(layout, FORMAT_V210, 0x8002, &[1, 2, 3]);
+    let ns = build_nurbs_113(
+        RecHeader {
+            layout,
+            format_version: FORMAT_V210,
+            parent: 0x8001,
+            rec_uuid: uuid(72),
+        },
+        [2, 2, 1, 1],
+        &[0.0, 0.0, 1.0, 1.0],
+        &[0.0, 0.0, 1.0, 1.0],
+        &[
+            ([0.0, 0.0, 0.0], 1.0),
+            ([0.0, 10.0, 0.0], 1.0),
+            ([10.0, 0.0, 0.0], 1.0),
+            ([10.0, 10.0, 2.0], 1.0),
+        ],
+    );
+    // Two-piece trim where piece 1 has non-zero z -> whole loop dropped, no partial ring.
+    let abr = ab_rel(layout, FORMAT_V210);
+    let mut bad_trim_pay = vec![0_u8; abr];
+    bad_trim_pay.extend_from_slice(&2_u32.to_le_bytes());
+    bad_trim_pay.extend_from_slice(&2_u32.to_le_bytes());
+    bad_trim_pay.extend_from_slice(&4_u32.to_le_bytes());
+    bad_trim_pay.extend_from_slice(&1_u32.to_le_bytes());
+    bad_trim_pay.extend_from_slice(&0_u32.to_le_bytes());
+    push_hpt(&mut bad_trim_pay, [0.0, 0.0, 0.0], 1.0);
+    push_hpt(&mut bad_trim_pay, [1.0, 0.0, 0.0], 1.0);
+    for k in [0.0_f64, 0.0, 1.0, 1.0] {
+        bad_trim_pay.extend_from_slice(&k.to_le_bytes());
+    }
+    bad_trim_pay.extend_from_slice(&2_u32.to_le_bytes());
+    bad_trim_pay.extend_from_slice(&4_u32.to_le_bytes());
+    bad_trim_pay.extend_from_slice(&1_u32.to_le_bytes());
+    bad_trim_pay.extend_from_slice(&0_u32.to_le_bytes());
+    push_hpt(&mut bad_trim_pay, [1.0, 0.0, 0.0], 1.0);
+    push_hpt(&mut bad_trim_pay, [1.0, 1.0, 5.0], 1.0);
+    for k in [0.0_f64, 0.0, 1.0, 1.0] {
+        bad_trim_pay.extend_from_slice(&k.to_le_bytes());
+    }
+    let bad_trim = build_record(
+        layout,
+        kind::NURBS_CURVE,
+        0,
+        0,
+        0x8003,
+        uuid(73),
+        &bad_trim_pay,
+    );
+    let recs = vec![
+        layer,
+        pio,
+        m40.clone(),
+        f41.clone(),
+        end_rec(layout, 0x8002),
+        ns,
+        bad_trim,
+        end_rec(layout, 0x8003),
+        end_rec(layout, 0x8001),
+        end_rec(layout, LAYER_ADDR),
+        end_rec(layout, ROOT_ADDR),
+    ];
+    let decoded = decode_fixture(FORMAT_V210, &recs);
+    let mesh = &decoded.ir().model.tessellations[0];
+    // PIO geometry stays in PIO-local coordinates; the PIO occurrence carries mirror_y.
+    assert_eq!(mesh.triangles().first().copied(), Some([0, 1, 2]));
+    let face = &decoded.ir().geometry.faces[0];
+    assert_eq!(face.sense, cadmpeg_ir::topology::Sense::Forward);
+    let pio_occ = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.transform.is_some())
+        .expect("mirrored PIO occurrence carries transform");
+    let rows = pio_occ.transform.unwrap().affine_rows();
+    assert_eq!(rows[1][1], -1.0);
+    // Baking a negative-determinant transform directly into mesh/NURBS flips winding and sense.
+    let mirror_tx = super::primitives::read_matrix_12(
+        &mirror_y
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>(),
+        0,
+    )
+    .expect("mirror transform");
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &m40,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let work = cadmpeg_core::decode::WorkBudget::new(1024);
+    let mut mirrored_tess = Vec::new();
+    super::primitives::emit_mesh_40_41(
+        super::primitives::Mesh40Context {
+            ctx: &ctx,
+            work: &work,
+            ab: layout.header_len() + ab_rel(layout, FORMAT_V210),
+            is_v195_or_199: false,
+        },
+        "mirrored_test",
+        view.window(),
+        &[f41.as_slice()],
+        Some(mirror_tx),
+        &mut mirrored_tess,
+    )
+    .unwrap();
+    assert_eq!(
+        mirrored_tess[0].triangles().first().copied(),
+        Some([0, 2, 1])
+    );
+    ctx.finish_session().unwrap();
+    assert!(decoded.ir().geometry.pcurves.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| VwxLossCode::SolidBodyPartial.matches(l)));
+}
+
+#[test]
+fn extracts_unsorted_type_114_section_19_slots_within_end_limit() {
+    let tbl_off = 0x60_usize;
+    let sec19_bytes = b"PS\x00\x00hello";
+    let sec0_bytes = [0_u8; 24];
+    let slot_table_len = 14 * 6;
+    let sec19_rel = slot_table_len;
+    let sec0_rel = sec19_rel + sec19_bytes.len();
+    let total_size = sec0_rel + sec0_bytes.len();
+    let mut raw = vec![0_u8; tbl_off + total_size + 6];
+    raw[tbl_off - 4..tbl_off].copy_from_slice(&u32::try_from(total_size).unwrap().to_le_bytes());
+    for s in 0..14 {
+        let off = tbl_off + s * 6;
+        raw[off..off + 2].copy_from_slice(&0xffff_u16.to_le_bytes());
+    }
+    // Store section 0 BEFORE section 19 in slot order even though section 19 has lower offset.
+    raw[tbl_off..tbl_off + 2].copy_from_slice(&0_u16.to_le_bytes());
+    raw[tbl_off + 2..tbl_off + 6].copy_from_slice(&u32::try_from(sec0_rel).unwrap().to_le_bytes());
+    raw[tbl_off + 6..tbl_off + 8].copy_from_slice(&19_u16.to_le_bytes());
+    raw[tbl_off + 8..tbl_off + 12]
+        .copy_from_slice(&u32::try_from(sec19_rel).unwrap().to_le_bytes());
+    raw[tbl_off + sec19_rel..tbl_off + sec19_rel + sec19_bytes.len()].copy_from_slice(sec19_bytes);
+    assert_eq!(
+        super::parasolid::extract_section_19(&raw, tbl_off),
+        Some(sec19_bytes.as_slice())
+    );
 }

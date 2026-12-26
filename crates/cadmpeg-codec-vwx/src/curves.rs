@@ -106,6 +106,13 @@ pub(crate) struct ShapeSegment {
     pub(crate) visible: bool,
 }
 
+/// Bit flags recording unverified 2D shape variants on [`Shape2d`].
+pub(crate) const UNVERIFIED_POLY_FLAG_GT1: u8 = 1 << 0;
+pub(crate) const UNVERIFIED_PLINE_B1_OPEN: u8 = 1 << 1;
+pub(crate) const UNVERIFIED_PLINE_CNT2_LAST_VIS: u8 = 1 << 2;
+pub(crate) const UNVERIFIED_PLINE_FLAG_040: u8 = 1 << 3;
+pub(crate) const UNVERIFIED_ARC_NEG_SWEEP: u8 = 1 << 4;
+
 /// Exact 2D geometry decoded from a single `Vectorworks` shape record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Shape2d {
@@ -119,13 +126,14 @@ pub(crate) struct Shape2d {
     pub(crate) point: Option<[f64; 2]>,
     /// Original polygon/polyline edge count before gap-bridging (for diagnostics).
     pub(crate) raw_vertex_count: usize,
+    /// Bitmask of `UNVERIFIED_*` flags encountered while reading this shape.
+    pub(crate) unverified_flags: u8,
 }
 
 #[cfg(test)]
 impl Shape2d {
     /// Signed area of the outer boundary minus hole areas (millimetres squared).
     #[must_use]
-    #[cfg(test)]
     pub(crate) fn net_signed_area(&self) -> f64 {
         let outer: f64 = self
             .segments
@@ -163,7 +171,6 @@ impl Curve2d {
     }
 
     /// Start and end points for an open curve, or `None` for closed curves.
-    #[cfg(test)]
     #[must_use]
     #[cfg(test)]
     pub(crate) fn endpoints(&self) -> Option<([f64; 2], [f64; 2])> {
@@ -568,6 +575,7 @@ fn read_line(payload: &[u8]) -> Result<Shape2d, ShapeError> {
         is_closed: false,
         point: None,
         raw_vertex_count: 2,
+        unverified_flags: 0,
     })
 }
 
@@ -580,6 +588,7 @@ fn read_locus(payload: &[u8]) -> Result<Shape2d, ShapeError> {
         is_closed: false,
         point: Some(pt),
         raw_vertex_count: 1,
+        unverified_flags: 0,
     })
 }
 
@@ -614,38 +623,27 @@ fn read_rect_frame(payload: &[u8], ab: usize) -> Result<RectFrame, ShapeError> {
 }
 
 impl RectFrame {
-    /// Normalizes origin, axes, and extents so both extents are non-negative
-    /// and `(x_axis, y_axis)` is strictly counterclockwise (`det = +1`).
-    fn normalized_positive_ccw(&self) -> (Self, bool) {
-        let origin = self.origin;
-        let mut x_axis = self.x_axis;
-        let mut y_axis = self.y_axis;
+    /// Shifts the origin to the minimum corner for negative extents while keeping
+    /// the right-handed axes (`det = +1`) unchanged so corners match `[0, w] x [0, h]`.
+    fn normalized_positive_ccw(&self) -> Self {
+        let mut origin = self.origin;
         let mut width = self.width;
         let mut height = self.height;
         if width < 0.0 {
-            x_axis = [-x_axis[0], -x_axis[1]];
+            origin = add(origin, scale(self.x_axis, width));
             width = -width;
         }
         if height < 0.0 {
-            y_axis = [-y_axis[0], -y_axis[1]];
+            origin = add(origin, scale(self.y_axis, height));
             height = -height;
         }
-        let det = x_axis[0] * y_axis[1] - x_axis[1] * y_axis[0];
-        let swapped = det < 0.0;
-        if swapped {
-            std::mem::swap(&mut x_axis, &mut y_axis);
-            std::mem::swap(&mut width, &mut height);
+        Self {
+            origin,
+            x_axis: self.x_axis,
+            y_axis: self.y_axis,
+            width,
+            height,
         }
-        (
-            Self {
-                origin,
-                x_axis,
-                y_axis,
-                width,
-                height,
-            },
-            swapped,
-        )
     }
 
     fn point(&self, lx: f64, ly: f64) -> [f64; 2] {
@@ -659,7 +657,7 @@ impl RectFrame {
 fn read_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
     check_len(payload.len(), ab + 0x30)?;
     let frame = read_rect_frame(payload, ab)?;
-    let (norm, _) = frame.normalized_positive_ccw();
+    let norm = frame.normalized_positive_ccw();
     if norm.width <= DEGENERATE_LEN_TOL || norm.height <= DEGENERATE_LEN_TOL {
         return Err(ShapeError::Degenerate);
     }
@@ -683,6 +681,7 @@ fn read_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
         is_closed: true,
         point: None,
         raw_vertex_count: 4,
+        unverified_flags: 0,
     })
 }
 
@@ -724,6 +723,7 @@ fn read_oval(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
         is_closed: true,
         point: None,
         raw_vertex_count: 1,
+        unverified_flags: 0,
     })
 }
 
@@ -731,17 +731,12 @@ fn read_rounded_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeErr
     check_len(payload.len(), ab + 0x40)?;
     let frame = read_rect_frame(payload, ab)?;
     // Stored y-first: corner height (y-diameter) precedes corner width (x-diameter).
-    let raw_ch = read_f64(payload, ab + 0x30)?;
-    let raw_cw = read_f64(payload, ab + 0x38)?;
-    let (norm, swapped) = frame.normalized_positive_ccw();
+    let ch_diam = read_f64(payload, ab + 0x30)?;
+    let cw_diam = read_f64(payload, ab + 0x38)?;
+    let norm = frame.normalized_positive_ccw();
     if norm.width <= DEGENERATE_LEN_TOL || norm.height <= DEGENERATE_LEN_TOL {
         return Err(ShapeError::Degenerate);
     }
-    let (cw_diam, ch_diam) = if swapped {
-        (raw_ch, raw_cw)
-    } else {
-        (raw_cw, raw_ch)
-    };
     let rx = (0.5 * cw_diam.max(0.0)).min(0.5 * norm.width);
     let ry = (0.5 * ch_diam.max(0.0)).min(0.5 * norm.height);
     if rx <= DEGENERATE_LEN_TOL || ry <= DEGENERATE_LEN_TOL {
@@ -810,6 +805,7 @@ fn read_rounded_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeErr
         is_closed: true,
         point: None,
         raw_vertex_count: 8,
+        unverified_flags: 0,
     })
 }
 
@@ -841,6 +837,11 @@ fn read_polygon(payload: &[u8], ab: usize, work: &WorkBudget) -> Result<Shape2d,
     if closed_flag > 1 && count > 2 {
         return Err(ShapeError::UnsupportedVariant(closed_flag));
     }
+    let unverified_flags = if closed_flag > 1 {
+        UNVERIFIED_POLY_FLAG_GT1
+    } else {
+        0
+    };
     let mut pts = Vec::new();
     for i in 0..count {
         if !work.charge() {
@@ -870,6 +871,7 @@ fn read_polygon(payload: &[u8], ab: usize, work: &WorkBudget) -> Result<Shape2d,
         is_closed,
         point: None,
         raw_vertex_count: count,
+        unverified_flags,
     })
 }
 
@@ -892,6 +894,11 @@ fn read_arc(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
     }
 
     let is_full = sweep_deg.abs() >= 360.0 - FULL_TURN_DEG_TOL;
+    let unverified_flags = if !is_full && sweep_deg < 0.0 {
+        UNVERIFIED_ARC_NEG_SWEEP
+    } else {
+        0
+    };
     let curve = if is_full {
         Curve2d::Circle { center, radius }
     } else {
@@ -920,6 +927,7 @@ fn read_arc(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
         is_closed: is_full,
         point: None,
         raw_vertex_count: if is_full { 1 } else { 2 },
+        unverified_flags,
     })
 }
 
@@ -996,6 +1004,7 @@ fn read_polyline_payload(
     }
 
     let mut verts = Vec::new();
+    let mut unverified_flags = 0_u8;
     for i in 0..count {
         if !work.charge() {
             return Err(ShapeError::BudgetExceeded);
@@ -1011,6 +1020,9 @@ fn read_polyline_payload(
         };
         if vkind > 4 {
             return Err(ShapeError::UnsupportedVariant(vkind));
+        }
+        if (flags & 0x40) != 0 {
+            unverified_flags |= UNVERIFIED_PLINE_FLAG_040;
         }
         let visible = (flags & 0x80) != 0;
         let (rad, aux) = match vkind {
@@ -1033,7 +1045,13 @@ fn read_polyline_payload(
     }
 
     let last_vis = verts[count - 1].visible;
-    let is_closed = count >= 2 && (last_vis || (b1 & 1) != 0);
+    if (b1 & 1) != 0 && !last_vis {
+        unverified_flags |= UNVERIFIED_PLINE_B1_OPEN;
+    }
+    if count == 2 && last_vis {
+        unverified_flags |= UNVERIFIED_PLINE_CNT2_LAST_VIS;
+    }
+    let is_closed = count >= 3 && last_vis;
 
     // Precompute exact anchor piece at each vertex so transitions between
     // mixed vertex kinds (including arc-fillet -> Bezier gaps) stay exact.
@@ -1120,11 +1138,13 @@ fn read_polyline_payload(
                 None => {
                     let p0 = anchor_prev(prev, cur);
                     let p2 = anchor_next(cur, next);
+                    let curve = (dist(p0, p2) > DEGENERATE_LEN_TOL)
+                        .then_some(Curve2d::Line { start: p0, end: p2 });
                     Piece {
                         entry: p0,
                         exit: p2,
-                        curve: None,
-                        curve_vis: cur.visible,
+                        curve,
+                        curve_vis: prev.visible || cur.visible,
                         exit_vis: cur.visible,
                     }
                 }
@@ -1165,6 +1185,7 @@ fn read_polyline_payload(
         is_closed,
         point: None,
         raw_vertex_count: count,
+        unverified_flags,
     })
 }
 
@@ -1262,8 +1283,8 @@ fn circumcircle_arc(
     let bx = p2[0] - pm[0];
     let by = p2[1] - pm[1];
     let denom = 2.0 * (ax * by - ay * bx);
-    let scale_ref = (ax.hypot(ay) * bx.hypot(by)).max(1.0);
-    if denom.abs() <= COLLINEAR_TOL * scale_ref {
+    let scale_ref = ax.hypot(ay) * bx.hypot(by);
+    if !(scale_ref > 0.0 && scale_ref.is_finite()) || denom.abs() <= COLLINEAR_TOL * scale_ref {
         return None;
     }
     let a2 = ax * ax + ay * ay;
@@ -1418,26 +1439,17 @@ mod tests {
         p.extend_from_slice(&10.0_f64.to_le_bytes());
         let s = parse_one(kind::RECTANGLE, &p, 210);
         assert!(s.is_closed);
-        assert!((s.area() - 200.0).abs() < 1e-9);
+        assert_eq!(s.unverified_flags, 0);
+        assert!((s.net_signed_area() - 200.0).abs() < 1e-9);
         assert_eq!(s.segments.len(), 4);
-        let mut min_x = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
-        for seg in &s.segments {
-            if let Curve2d::Line { start, end } = seg.curve {
-                for pt in [start, end] {
-                    min_x = min_x.min(pt[0]);
-                    max_x = max_x.max(pt[0]);
-                    min_y = min_y.min(pt[1]);
-                    max_y = max_y.max(pt[1]);
-                }
-            }
+        let expected_corners = [[10.0, -15.0], [10.0, 5.0], [0.0, 5.0], [0.0, -15.0]];
+        for (i, seg) in s.segments.iter().enumerate() {
+            let (st, en) = seg.curve.endpoints().unwrap();
+            let ex_s = expected_corners[i];
+            let ex_e = expected_corners[(i + 1) % 4];
+            assert!(dist(st, ex_s) < 1e-9, "seg {i} start {st:?} != {ex_s:?}");
+            assert!(dist(en, ex_e) < 1e-9, "seg {i} end {en:?} != {ex_e:?}");
         }
-        // push_yx takes (x, y), so origin is (10, 5), x_axis=(0, 1) with w=-20
-        // spans y in [-15, 5], and y_axis=(-1, 0) with h=10 spans x in [0, 10].
-        assert!((min_x - 0.0).abs() < 1e-9 && (max_x - 10.0).abs() < 1e-9);
-        assert!((min_y - (-15.0)).abs() < 1e-9 && (max_y - 5.0).abs() < 1e-9);
     }
 
     #[test]
@@ -1529,7 +1541,28 @@ mod tests {
             .iter()
             .any(|seg| matches!(seg.curve, Curve2d::Arc { .. }));
         assert!(has_arc, "k=3 vertex must emit an exact arc");
-        // Verify exact continuity across the k=3 -> k=1 gap bridge.
+        // Verify exact continuity across every consecutive pair including the k=3 -> k=1 bridge.
+        for i in 0..s.segments.len() {
+            let (_, e) = s.segments[i].curve.endpoints().unwrap();
+            let (st, _) = s.segments[(i + 1) % s.segments.len()]
+                .curve
+                .endpoints()
+                .unwrap();
+            assert!(dist(e, st) < 1e-9, "gap at {i}: {e:?} vs {st:?}");
+        }
+        let bridge_idx = s
+            .segments
+            .iter()
+            .position(|seg| matches!(seg.curve, Curve2d::Arc { .. }))
+            .unwrap()
+            + 1;
+        match s.segments[bridge_idx].curve {
+            Curve2d::Line { start, end } => {
+                assert!(dist(start, [20.0, 2.0]) < 1e-9, "bridge start {start:?}");
+                assert!(dist(end, [20.0, 10.0]) < 1e-9, "bridge end {end:?}");
+            }
+            other => panic!("expected k=3 -> k=1 bridge line, got {other:?}"),
+        }
         for seg in &s.segments {
             assert!(seg.curve.to_planar_curve().is_some());
             assert!(seg.curve.to_drawing_curve().is_some());
@@ -1555,5 +1588,155 @@ mod tests {
         let s = parse_one(kind::POLYLINE, &p, 195);
         assert!(s.is_closed);
         assert_eq!(s.segments.len(), 3);
+    }
+
+    #[test]
+    fn polyline_open_b1_and_two_vertex_stay_open_and_flag_unverified() {
+        let ab = body_offset_rel(210);
+        let push_v =
+            |out: &mut Vec<u8>, x: f64, y: f64, k: u8, flags_lo: u32, rad: f64, ax: f64| {
+                push_yx(out, x, y);
+                let fl = (u32::from(k) << 8) | flags_lo;
+                out.extend_from_slice(&fl.to_le_bytes());
+                out.extend_from_slice(&rad.to_le_bytes());
+                out.extend_from_slice(&ax.to_le_bytes());
+            };
+
+        let mut two_b1 = vec![0_u8; ab];
+        two_b1.extend_from_slice(&[0, 1]);
+        two_b1.extend_from_slice(&2_u16.to_le_bytes());
+        push_v(&mut two_b1, 0.0, 0.0, 0, 0x80, 0.0, 0.0);
+        push_v(&mut two_b1, 15.0, 0.0, 0, 0x00, 0.0, 0.0);
+        let s = parse_one(kind::POLYLINE, &two_b1, 210);
+        assert!(!s.is_closed);
+        assert_eq!(s.segments.len(), 1);
+        assert_eq!(
+            s.segments[0].curve,
+            Curve2d::Line {
+                start: [0.0, 0.0],
+                end: [15.0, 0.0]
+            }
+        );
+        assert_ne!(s.unverified_flags & UNVERIFIED_PLINE_B1_OPEN, 0);
+
+        let mut four_alt = vec![0_u8; ab];
+        four_alt.extend_from_slice(&[0, 1]);
+        four_alt.extend_from_slice(&4_u16.to_le_bytes());
+        push_v(&mut four_alt, 0.0, 0.0, 0, 0xc0, 0.0, 0.0);
+        push_v(&mut four_alt, 10.0, 0.0, 0, 0x00, 0.0, 0.0);
+        push_v(&mut four_alt, 20.0, 0.0, 0, 0x80, 0.0, 0.0);
+        push_v(&mut four_alt, 30.0, 0.0, 0, 0x00, 0.0, 0.0);
+        let s_alt = parse_one(kind::POLYLINE, &four_alt, 210);
+        assert!(!s_alt.is_closed);
+        assert_eq!(s_alt.segments.len(), 3);
+        assert_ne!(s_alt.unverified_flags & UNVERIFIED_PLINE_B1_OPEN, 0);
+        assert_ne!(s_alt.unverified_flags & UNVERIFIED_PLINE_FLAG_040, 0);
+
+        let mut two_vis = vec![0_u8; ab];
+        two_vis.extend_from_slice(&[0, 0]);
+        two_vis.extend_from_slice(&2_u16.to_le_bytes());
+        push_v(&mut two_vis, 0.0, 0.0, 0, 0x80, 0.0, 0.0);
+        push_v(&mut two_vis, 5.0, 0.0, 0, 0x80, 0.0, 0.0);
+        let s_tv = parse_one(kind::POLYLINE, &two_vis, 210);
+        assert!(!s_tv.is_closed);
+        assert_eq!(s_tv.segments.len(), 1);
+        assert_ne!(s_tv.unverified_flags & UNVERIFIED_PLINE_CNT2_LAST_VIS, 0);
+    }
+
+    #[test]
+    fn polyline_k4_collinear_bridges_line_and_small_arc_stays_arc() {
+        let ab = body_offset_rel(210);
+        let push_v = |out: &mut Vec<u8>, x: f64, y: f64, k: u8, vis: bool, rad: f64, ax: f64| {
+            push_yx(out, x, y);
+            let fl = (u32::from(k) << 8) | if vis { 0x80 } else { 0 };
+            out.extend_from_slice(&fl.to_le_bytes());
+            out.extend_from_slice(&rad.to_le_bytes());
+            out.extend_from_slice(&ax.to_le_bytes());
+        };
+
+        let mut collinear = vec![0_u8; ab];
+        collinear.extend_from_slice(&[0, 0]);
+        collinear.extend_from_slice(&3_u16.to_le_bytes());
+        push_v(&mut collinear, 0.0, 0.0, 0, true, 0.0, 0.0);
+        push_v(&mut collinear, 5.0, 0.0, 4, true, 0.0, 0.0);
+        push_v(&mut collinear, 10.0, 0.0, 0, false, 0.0, 0.0);
+        let s = parse_one(kind::POLYLINE, &collinear, 210);
+        assert_eq!(s.segments.len(), 1);
+        assert_eq!(
+            s.segments[0].curve,
+            Curve2d::Line {
+                start: [0.0, 0.0],
+                end: [10.0, 0.0]
+            }
+        );
+
+        let mut tiny_arc = vec![0_u8; ab];
+        tiny_arc.extend_from_slice(&[0, 0]);
+        tiny_arc.extend_from_slice(&3_u16.to_le_bytes());
+        push_v(&mut tiny_arc, 0.0, 0.0, 0, true, 0.0, 0.0);
+        push_v(&mut tiny_arc, 0.001, 0.001, 4, true, 0.0, 0.0);
+        push_v(&mut tiny_arc, 0.002, 0.0, 0, false, 0.0, 0.0);
+        let s_tiny = parse_one(kind::POLYLINE, &tiny_arc, 210);
+        assert_eq!(s_tiny.segments.len(), 1);
+        assert!(
+            matches!(s_tiny.segments[0].curve, Curve2d::Arc { radius, .. } if (radius - 0.001).abs() < 1e-9)
+        );
+    }
+
+    #[test]
+    fn polyline_ignores_nonfinite_unused_radius_on_corner_only() {
+        let ab = body_offset_rel(210);
+        let layout = RecordHeaderLayout::for_format_version(210).unwrap();
+        let make = |k: u8, rad: f64, ax: f64| {
+            let mut p = vec![0_u8; ab];
+            p.extend_from_slice(&[0, 0]);
+            p.extend_from_slice(&2_u16.to_le_bytes());
+            push_yx(&mut p, 0.0, 0.0);
+            p.extend_from_slice(&(u32::from(k) << 8 | 0x80).to_le_bytes());
+            p.extend_from_slice(&rad.to_le_bytes());
+            p.extend_from_slice(&ax.to_le_bytes());
+            push_yx(&mut p, 10.0, 0.0);
+            p.extend_from_slice(&0_u32.to_le_bytes());
+            p.extend_from_slice(&0.0_f64.to_le_bytes());
+            p.extend_from_slice(&0.0_f64.to_le_bytes());
+            let bytes = build_record(layout, kind::POLYLINE, 1, 0, 0x1000, [1; 16], &p);
+            let arena = DecodeArena::new();
+            let (ctx, view) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+            let work = WorkBudget::new(1024);
+            let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+            let res = read_shape_2d(&tree, tree.get(0).unwrap(), 210, &work);
+            ctx.finish_session().unwrap();
+            res
+        };
+        assert!(make(0, f64::NAN, f64::INFINITY).unwrap().is_some());
+        assert_eq!(make(3, f64::NAN, 0.0), Err(ShapeError::NonFinite));
+        assert_eq!(make(2, 0.0, f64::NAN), Err(ShapeError::NonFinite));
+    }
+
+    #[test]
+    fn polygon_flag_gt1_and_arc_negative_sweep_set_unverified_flags() {
+        let ab = body_offset_rel(210);
+        let mut poly = vec![0_u8; ab];
+        poly.extend_from_slice(&[0, 20]);
+        poly.extend_from_slice(&2_u16.to_le_bytes());
+        push_yx(&mut poly, 0.0, 0.0);
+        push_yx(&mut poly, 5.0, 0.0);
+        let sp = parse_one(kind::POLYGON, &poly, 210);
+        assert!(!sp.is_closed);
+        assert_ne!(sp.unverified_flags & UNVERIFIED_POLY_FLAG_GT1, 0);
+
+        let r = 10.0_f64;
+        let angle_deg = 0.0_f64;
+        let sweep_deg = -90.0_f64;
+        let mut arc = vec![0_u8; ab + 4];
+        push_yx(&mut arc, 0.0, r);
+        push_yx(&mut arc, -r, 0.0);
+        push_yx(&mut arc, 0.0, 0.0);
+        arc.extend_from_slice(&angle_deg.to_le_bytes());
+        arc.extend_from_slice(&sweep_deg.to_le_bytes());
+        arc.extend_from_slice(&[0x03, 0x80]);
+        let sa = parse_one(kind::ARC, &arc, 210);
+        assert_ne!(sa.unverified_flags & UNVERIFIED_ARC_NEG_SWEEP, 0);
     }
 }

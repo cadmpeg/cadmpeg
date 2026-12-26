@@ -108,13 +108,16 @@ pub(crate) fn extract_section_19(raw: &[u8], tbl_offset: usize) -> Option<&[u8]>
             continue;
         }
         let start = tbl_offset.checked_add(rel)?;
-        let end = if i + 1 < active_len {
-            let next_rel = active[i + 1].1;
-            tbl_offset.checked_add(next_rel)?
-        } else {
-            end_limit
+        let next_rel = active[..active_len]
+            .iter()
+            .map(|&(_, r)| r)
+            .filter(|&r| r > rel)
+            .min();
+        let end = match next_rel {
+            Some(r) => tbl_offset.checked_add(r)?,
+            None => end_limit,
         };
-        if start <= end && end <= raw.len() {
+        if start <= end && end <= end_limit {
             return Some(&raw[start..end]);
         }
         return None;
@@ -494,7 +497,15 @@ pub(crate) fn decode_xt_stream(
     }
 
     if let Some(transform) = placement.filter(|t| *t != Transform::identity()) {
-        apply_placement(&mut decoded.ir.geometry, transform);
+        if let Err(reason) = apply_placement(&mut decoded.ir.geometry, transform) {
+            losses.push(
+                VwxLossCode::SolidBodyUnreadable
+                    .note(format!("{label}: failed to place body: {reason}")),
+            );
+            return Ok(DecodedXtBody {
+                body_ids: Vec::new(),
+            });
+        }
     }
 
     let body_ids: Vec<BodyId> = decoded
@@ -554,7 +565,6 @@ fn scale_topology(
 ) -> Result<Result<(), String>, CodecError> {
     let s = scale.get();
 
-    // Points.
     for point in &mut geometry.points {
         let Some(scaled) = point.position().scaled(scale) else {
             return Ok(Err("non-finite scaled point".to_owned()));
@@ -636,18 +646,20 @@ fn scale_topology(
         if let Some(scale_param) = param_scale {
             if let Some(ref mut range) = curve.parameter_range {
                 let [lo, hi] = range.endpoints();
-                if let (Some(new_lo), Some(new_hi)) = (
+                let (Some(new_lo), Some(new_hi)) = (
                     cadmpeg_ir::scalar::FiniteReal::new(lo * scale_param.get()),
                     cadmpeg_ir::scalar::FiniteReal::new(hi * scale_param.get()),
-                ) {
-                    if let Some(next) =
-                        cadmpeg_ir::topology::IncreasingParameterInterval::from_finite_endpoints(
-                            [new_lo, new_hi].into(),
-                        )
-                    {
-                        *range = next;
-                    }
-                }
+                ) else {
+                    return Ok(Err("non-finite scaled curve parameter range".to_owned()));
+                };
+                let Some(next) =
+                    cadmpeg_ir::topology::IncreasingParameterInterval::from_finite_endpoints(
+                        [new_lo, new_hi].into(),
+                    )
+                else {
+                    return Ok(Err("invalid scaled curve parameter range".to_owned()));
+                };
+                *range = next;
             }
         }
         curve_scales.insert(curve.id.clone(), param_scale);
@@ -676,7 +688,11 @@ fn scale_topology(
             if let Some(surface_id) = shell_surface_by_face.get(&loop_.face) {
                 if let Some(&scales) = surface_scales.get(surface_id) {
                     for puse in pcurves {
-                        pcurve_scales.entry(puse.pcurve.clone()).or_insert(scales);
+                        if let Err(msg) =
+                            record_pcurve_scale(&mut pcurve_scales, &puse.pcurve, scales)
+                        {
+                            return Ok(Err(msg));
+                        }
                     }
                 }
             }
@@ -693,7 +709,9 @@ fn scale_topology(
             continue;
         };
         for puse in &coedge.pcurves {
-            pcurve_scales.entry(puse.pcurve.clone()).or_insert(scales);
+            if let Err(msg) = record_pcurve_scale(&mut pcurve_scales, &puse.pcurve, scales) {
+                return Ok(Err(msg));
+            }
         }
     }
     for pcurve in &mut geometry.pcurves {
@@ -725,37 +743,49 @@ fn scale_topology(
                 ) else {
                     return Ok(Err("non-finite scaled edge interval".to_owned()));
                 };
-                if let Ok(next) = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                let next = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
                     [new_lo, new_hi].into(),
-                ) {
-                    *interval = next;
+                )
+                .map_err(|_| ())
+                .or(Err("invalid scaled edge interval".to_owned()));
+                match next {
+                    Ok(interval_next) => *interval = interval_next,
+                    Err(msg) => return Ok(Err(msg)),
                 }
             }
         }
-        scale_tolerance(&mut edge.tolerance, scale);
+        if let Err(msg) = scale_tolerance(&mut edge.tolerance, scale) {
+            return Ok(Err(msg));
+        }
     }
     for coedge in &mut geometry.coedges {
         if let Some(ref mut use_curve) = coedge.use_curve {
             if let Some(Some(param_scale)) = curve_scales.get(&use_curve.curve) {
                 let [lo, hi] = use_curve.parameter_range.endpoints();
-                if let (Some(new_lo), Some(new_hi)) = (
+                let (Some(new_lo), Some(new_hi)) = (
                     cadmpeg_ir::scalar::FiniteReal::new(lo * param_scale.get()),
                     cadmpeg_ir::scalar::FiniteReal::new(hi * param_scale.get()),
-                ) {
-                    if let Ok(next) = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
-                        [new_lo, new_hi].into(),
-                    ) {
-                        use_curve.parameter_range = next;
-                    }
-                }
+                ) else {
+                    return Ok(Err("non-finite scaled coedge curve range".to_owned()));
+                };
+                let Ok(next) = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                    [new_lo, new_hi].into(),
+                ) else {
+                    return Ok(Err("invalid scaled coedge curve range".to_owned()));
+                };
+                use_curve.parameter_range = next;
             }
         }
     }
     for vertex in &mut geometry.vertices {
-        scale_tolerance(&mut vertex.tolerance, scale);
+        if let Err(msg) = scale_tolerance(&mut vertex.tolerance, scale) {
+            return Ok(Err(msg));
+        }
     }
     for face in &mut geometry.faces {
-        scale_tolerance(&mut face.tolerance, scale);
+        if let Err(msg) = scale_tolerance(&mut face.tolerance, scale) {
+            return Ok(Err(msg));
+        }
     }
     for body in &mut geometry.bodies {
         if let Some(transform) = body.transform {
@@ -771,28 +801,61 @@ fn scale_topology(
     Ok(Ok(()))
 }
 
-fn scale_tolerance(tol: &mut Option<PositiveLength>, scale: PositiveReal) {
-    if let Some(value) = tol {
-        if let Some(next) = PositiveLength::new(value.get() * scale.get()) {
-            *value = next;
+fn record_pcurve_scale(
+    pcurve_scales: &mut BTreeMap<PcurveId, [f64; 2]>,
+    pcurve_id: &PcurveId,
+    scales: [f64; 2],
+) -> Result<(), String> {
+    use std::collections::btree_map::Entry;
+    match pcurve_scales.entry(pcurve_id.clone()) {
+        Entry::Vacant(slot) => {
+            slot.insert(scales);
+            Ok(())
+        }
+        Entry::Occupied(slot) => {
+            if *slot.get() == scales {
+                Ok(())
+            } else {
+                Err("pcurve shared across surfaces with conflicting parameter scales".to_owned())
+            }
         }
     }
+}
+
+fn scale_tolerance(tol: &mut Option<PositiveLength>, scale: PositiveReal) -> Result<(), String> {
+    if let Some(value) = tol {
+        let next = PositiveLength::new(value.get() * scale.get())
+            .ok_or_else(|| "non-finite or invalid scaled tolerance".to_owned())?;
+        *value = next;
+    }
+    Ok(())
 }
 
 fn scale_procedural_surface(
     procedural: &mut ProceduralSurface,
     scale: PositiveReal,
 ) -> Result<(), String> {
-    let mut unsupported = None;
+    let mut failure = None;
     procedural
         .edit_definition(|definition| {
             let s = scale.get();
             match definition {
                 ProceduralSurfaceDefinition::Extrusion(payload) => {
-                    if let Some(dir) = FiniteVector3::new(payload.direction().scale(s)) {
-                        payload.set_direction(dir);
-                    }
-                    let pos = payload.native_position().and_then(|p| p.scaled(scale));
+                    let Some(dir) = FiniteVector3::new(payload.direction().scale(s)) else {
+                        failure = Some("non-finite scaled extrusion direction".to_owned());
+                        return Ok(());
+                    };
+                    let pos = match payload.native_position() {
+                        Some(p) => match p.scaled(scale) {
+                            Some(scaled) => Some(scaled),
+                            None => {
+                                failure = Some("non-finite scaled extrusion position".to_owned());
+                                return Ok(());
+                            }
+                        },
+                        None => None,
+                    };
+                    payload.set_direction(dir);
                     payload.set_native_position(pos);
                 }
                 ProceduralSurfaceDefinition::LinearSweep(payload) => {
@@ -800,35 +863,43 @@ fn scale_procedural_surface(
                     d.x *= s;
                     d.y *= s;
                     d.z *= s;
-                    if let Some(dir) = DirectionAboveEpsilon::new(d) {
-                        payload.set_direction(dir);
-                    }
+                    let Some(dir) = DirectionAboveEpsilon::new(d) else {
+                        failure = Some("non-finite scaled linear sweep direction".to_owned());
+                        return Ok(());
+                    };
+                    payload.set_direction(dir);
                 }
                 ProceduralSurfaceDefinition::Revolution(payload) => {
                     let mut o = payload.axis_origin().get();
                     o.x *= s;
                     o.y *= s;
                     o.z *= s;
-                    if let Some(origin) = FinitePoint3::new(o) {
-                        payload.set_axis_origin(origin);
-                    }
+                    let Some(origin) = FinitePoint3::new(o) else {
+                        failure = Some("non-finite scaled revolution axis origin".to_owned());
+                        return Ok(());
+                    };
+                    payload.set_axis_origin(origin);
                 }
                 ProceduralSurfaceDefinition::AxisRevolution(payload) => {
                     let mut o = payload.axis_origin().get();
                     o.x *= s;
                     o.y *= s;
                     o.z *= s;
-                    if let Some(origin) = FinitePoint3::new(o) {
-                        payload.set_axis_origin(origin);
-                    }
+                    let Some(origin) = FinitePoint3::new(o) else {
+                        failure = Some("non-finite scaled axis-revolution origin".to_owned());
+                        return Ok(());
+                    };
+                    payload.set_axis_origin(origin);
                 }
                 ProceduralSurfaceDefinition::Sum(payload) => {
-                    if let Some(bp) = FiniteVector3::new(payload.basepoint().scale(s)) {
-                        payload.set_basepoint(bp);
-                    }
+                    let Some(bp) = FiniteVector3::new(payload.basepoint().scale(s)) else {
+                        failure = Some("non-finite scaled sum basepoint".to_owned());
+                        return Ok(());
+                    };
+                    payload.set_basepoint(bp);
                 }
                 _ => {
-                    unsupported = Some("procedural surface definition left unscaled".to_owned());
+                    failure = Some("procedural surface definition left unscaled".to_owned());
                 }
             }
             Ok(())
@@ -837,7 +908,7 @@ fn scale_procedural_surface(
     if let Err(err) = procedural.scale_cache_fit_tolerance(scale) {
         return Err(err.to_string());
     }
-    if let Some(msg) = unsupported {
+    if let Some(msg) = failure {
         return Err(msg);
     }
     Ok(())
@@ -907,7 +978,7 @@ fn curve_parameter_scale(
     })
 }
 
-pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) {
+pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> Result<(), String> {
     let can_bake = transform.is_proper_rigid()
         && geometry.procedural_surfaces.is_empty()
         && geometry.procedural_curves.is_empty()
@@ -916,13 +987,20 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) {
             .iter()
             .all(|body| body.transform.is_none_or(|t| t == Transform::identity()));
     if !can_bake {
-        for body in &mut geometry.bodies {
-            body.transform = match body.transform {
-                Some(existing) => transform.compose(existing).ok().or(Some(transform)),
-                None => Some(transform),
+        let mut next_transforms = Vec::with_capacity(geometry.bodies.len());
+        for body in &geometry.bodies {
+            let next = match body.transform {
+                Some(existing) => transform
+                    .compose(existing)
+                    .map_err(|e| format!("failed to compose body transform: {e:?}"))?,
+                None => transform,
             };
+            next_transforms.push(next);
         }
-        return;
+        for (body, next) in geometry.bodies.iter_mut().zip(next_transforms) {
+            body.transform = Some(next);
+        }
+        return Ok(());
     }
 
     let mut all_ok = true;
@@ -974,10 +1052,20 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) {
     }
 
     if !all_ok {
-        for body in &mut geometry.bodies {
-            body.transform = Some(transform);
+        let mut next_transforms = Vec::with_capacity(geometry.bodies.len());
+        for body in &geometry.bodies {
+            let next = match body.transform {
+                Some(existing) => transform
+                    .compose(existing)
+                    .map_err(|e| format!("failed to compose body transform: {e:?}"))?,
+                None => transform,
+            };
+            next_transforms.push(next);
         }
-        return;
+        for (body, next) in geometry.bodies.iter_mut().zip(next_transforms) {
+            body.transform = Some(next);
+        }
+        return Ok(());
     }
 
     for (point, placed) in geometry.points.iter_mut().zip(new_points) {
@@ -992,4 +1080,5 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) {
     for body in &mut geometry.bodies {
         body.transform = None;
     }
+    Ok(())
 }
