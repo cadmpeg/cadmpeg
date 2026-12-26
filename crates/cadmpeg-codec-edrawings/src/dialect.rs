@@ -5,9 +5,8 @@
 //! The discriminant is the stream version that the `eModel` comment line
 //! declares (docs/formats/edrawings.md section 2). [`classify`] pins one
 //! registry row per known version. A version outside the table is
-//! `edrawings:unknown`, and its stream is walked with the rules of
-//! `edrawings:hsf-19-10` using its parsed `(major, minor)` version pair (open
-//! item EDR-04). An `eModel` member whose comment line does not read is
+//! `edrawings:unknown`, and its stream is walked with the record
+//! rules of its parsed `(major, minor)` version pair (open item EDR-04). An `eModel` member whose comment line does not read is
 //! `edrawings:unknown` without a declared stream grammar and defaults to
 //! `19.10`. Both are charged [`EdrawingsLossCode::SourceDialectUnverified`].
 
@@ -91,7 +90,7 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> Classification {
             ),
             Some(EdrawingsLossCode::SourceDialectUnverified.note(format!(
                 "the eModel member declares the unknown stream version {}; its stream is read \
-                 with the rules of version {VERSION_19_10}",
+                 with the record rules of that version",
                 version.text()
             ))),
         ),

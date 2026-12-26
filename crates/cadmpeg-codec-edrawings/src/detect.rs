@@ -41,7 +41,7 @@ fn starts_with_prefix_head(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    if stream::has_comment(prefix) {
+    if stream::declared_version(View::over_retained(prefix)).is_some() {
         return Ok(Confidence::High);
     }
     let candidate = if starts_with_prefix_head(prefix) {
