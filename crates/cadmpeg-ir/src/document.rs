@@ -1711,7 +1711,9 @@ macro_rules! declare_arena_name {
         }
 
         impl ArenaName {
-            pub(crate) fn record_kind(home: &str, field: &str) -> Option<crate::schema::EntityKind> {
+            /// The kind of the records in the arena `field` of the home `home`.
+            #[must_use]
+            pub fn record_kind(home: &str, field: &str) -> Option<crate::schema::EntityKind> {
                 $(if home == stringify!($home) && field == stringify!($field) {
                     return Some(<$ty as crate::schema::ArenaRecord>::KIND);
                 })*
@@ -3134,7 +3136,7 @@ impl CadIr {
     /// Only the reserved product projection can enter through this route.
     ///
     /// ```compile_fail
-    /// use cadmpeg_ir::CadIr;
+    /// use crate::CadIr;
     /// let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     /// let raw = cadmpeg_core::json!({"id": "test:native:unknown#0", "extra": true});
     /// CadIr::empty().set_native_unknowns_from(&ctx, "test", [raw]).unwrap();

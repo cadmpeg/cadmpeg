@@ -1061,7 +1061,7 @@ impl IdentityNamespace {
 ///
 /// ```compile_fail
 /// # fn main() {
-/// let _ = cadmpeg_ir::identity_namespace!("bad#format", "scope", "kind");
+/// let _ = crate::identity_namespace!("bad#format", "scope", "kind");
 /// # }
 /// ```
 #[macro_export]

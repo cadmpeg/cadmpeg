@@ -605,8 +605,8 @@ pub type CodecDigests = BTreeMap<NonBlankString, Sha256Digest>;
 /// Retained identities are admitted only through checked insertion.
 ///
 /// ```compile_fail
-/// use cadmpeg_ir::hash::digest::Sha256Digest;
-/// let mut fidelity = cadmpeg_ir::SourceFidelity::new(Sha256Digest::digest(b"source"));
+/// use crate::hash::digest::Sha256Digest;
+/// let mut fidelity = crate::SourceFidelity::new(Sha256Digest::digest(b"source"));
 /// fidelity.retained_records().clear();
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

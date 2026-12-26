@@ -1370,19 +1370,19 @@ impl Serialize for SortedNative<'_> {
 /// that reads or writes a document.
 ///
 /// ```compile_fail,E0624
-/// use cadmpeg_ir::native::NativeToken;
-/// let _ = NativeToken::new(cadmpeg_ir::format_id!("step"));
+/// use crate::native::NativeToken;
+/// let _ = NativeToken::new(crate::format_id!("step"));
 /// ```
 ///
 /// ```compile_fail,E0451
-/// use cadmpeg_ir::native::NativeToken;
-/// let _ = NativeToken { format: cadmpeg_ir::format_id!("step") };
+/// use crate::native::NativeToken;
+/// let _ = NativeToken { format: crate::format_id!("step") };
 /// ```
 ///
 /// The map of all namespaces is private to this crate.
 ///
 /// ```compile_fail,E0616
-/// let ir = cadmpeg_ir::CadIr::empty();
+/// let ir = crate::CadIr::empty();
 /// let _ = &ir.native.0;
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

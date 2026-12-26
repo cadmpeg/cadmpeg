@@ -360,7 +360,7 @@ pub fn whole_range(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
         .map(IncreasingParameterInterval::endpoints)
 }
 
-pub(crate) fn seed_domain(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
+pub fn seed_domain(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
     let mut curve = curve;
     let mut visited = HashSet::new();
     while visited.insert(curve.id.as_str()) {

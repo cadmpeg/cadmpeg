@@ -36,7 +36,6 @@ use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
 use cadmpeg_ir::attributes::AttributeValue;
-use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::kept_source::{admitted, ReadFailure, ReadOnce};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
 use cadmpeg_ir::design::evaluation::StateDelta;
@@ -54,6 +53,7 @@ use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::Annotations;
+use cadmpeg_lower::capacity::{TextCapacity, TextUnit};
 use cadmpeg_parasolid::precision;
 
 use crate::SourceRecord;

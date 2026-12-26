@@ -14,23 +14,23 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::record_invalid;
-use crate::document::{CadIr, Topology};
-use crate::eval::admission::EvaluationAdmission;
-use crate::eval::edge_range::{
+use cadmpeg_ir::codec::write::record_invalid;
+use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::edge_range::{
     directed_range, forward_arc, is_full_turn, model_curve_period, seed_domain, whole_range,
 };
-use crate::eval::EvaluationFailure;
-use crate::geometry::legacy_cache::FitTolerance;
-use crate::geometry::SolvedCurveGeometry;
-use crate::ids::{EdgeId, VertexId};
-use crate::index::{ModelIndex, StandardIndex};
-use crate::math::Point3;
-use crate::report::loss::LossNote;
-use crate::scalar::PositiveLength;
-use crate::schema::EntityKind;
-use crate::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
-use crate::units::binding_allowance;
+use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::ids::{EdgeId, VertexId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::units::binding_allowance;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.
 #[derive(Debug, Clone, Default)]
@@ -329,10 +329,10 @@ pub fn unstated_edge_ranges(
                         return Ok(*value);
                     }
                     let value =
-                        crate::eval::model_curve_parameter_near_point_in_index_with_tolerance(
+                        cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
                             ctx, index, curve, point, seed, tolerance,
                         )?
-                        .map(crate::scalar::FiniteReal::get);
+                        .map(cadmpeg_ir::scalar::FiniteReal::get);
                     if cache.len() == 4 {
                         cache.clear();
                     }
@@ -350,7 +350,7 @@ pub fn unstated_edge_ranges(
                 )
             };
             let point_at = |parameter| -> Result<Option<Point3>, CodecError> {
-                match crate::eval::model_curve_point_by_id(
+                match cadmpeg_ir::eval::model_curve_point_by_id(
                     EvaluationAdmission::Write(ctx),
                     index,
                     curve,

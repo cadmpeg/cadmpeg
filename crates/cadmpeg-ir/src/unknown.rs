@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 /// will be added later during document assembly.
 ///
 /// ```compile_fail
-/// let mut record = cadmpeg_ir::NativeUnknownRecord {
+/// let mut record = crate::NativeUnknownRecord {
 ///     id: "test:source:unknown#0".try_into().unwrap(),
 ///     links: Vec::new(),
 /// };

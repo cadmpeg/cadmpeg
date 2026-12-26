@@ -3,12 +3,14 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use super::ParameterLine;
-use crate::eval::admission::EvaluationAdmission;
-use crate::geometry::analytic::{CircleCurve, CylinderSurface};
-use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::index::ModelIndex;
-use crate::math::{Point2, Point3, Vector3};
-use crate::topology::Sense;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::Sense;
 
 const Z: Vector3 = Vector3 {
     x: 0.0,
@@ -44,7 +46,7 @@ fn a_coedge_against_its_edge_starts_at_the_last_place() {
 
 #[test]
 fn a_line_follows_the_edge_that_its_image_covers() {
-    let ir = crate::CadIr::empty();
+    let ir = cadmpeg_ir::CadIr::empty();
     let index = ModelIndex::new_model_only(&ir);
     let cylinder = CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), Z, X, 2.0).unwrap();
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));

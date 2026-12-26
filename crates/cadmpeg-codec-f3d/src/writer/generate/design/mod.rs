@@ -49,7 +49,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, evaluation_stale, value_unwritable, ArenaDisposition,
     DesignArenaDispositions, MissingStateForm,
@@ -73,6 +72,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::lowering::{lowering_report, FreezeCut};
 
 use super::presentation::GeneratedDesignRegistry;
 use super::records::ParameterRecords;

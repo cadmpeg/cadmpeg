@@ -150,7 +150,7 @@ impl StreamName {
 ///
 /// ```compile_fail
 /// # fn main() {
-/// let _ = cadmpeg_ir::stream_name!("");
+/// let _ = crate::stream_name!("");
 /// # }
 /// ```
 #[macro_export]

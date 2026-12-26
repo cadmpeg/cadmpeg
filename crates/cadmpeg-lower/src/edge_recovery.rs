@@ -7,33 +7,33 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 
-use super::approximation::Approximator;
-use crate::document::CadIr;
-use crate::eval::admission::EvaluationAdmission;
-use crate::eval::composition_bounds::CompositionBound;
-use crate::eval::end_order::EndMisses;
-use crate::eval::{
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::approximation::Approximator;
+use cadmpeg_ir::eval::composition_bounds::CompositionBound;
+use cadmpeg_ir::eval::end_order::EndMisses;
+use cadmpeg_ir::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
     nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain, surface_isocurve,
     EvaluationFailure,
 };
-use crate::geometry::analytic::CircleCurve;
-use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3, SurfaceParameterAxis};
-use crate::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-use crate::geometry::procedural_curves::{
+use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::procedural_curves::{
     DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
 };
-use crate::geometry::surface_curves::SurfaceCurveFamily;
-use crate::geometry::{
+use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
-use crate::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
-use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
-use crate::math::{Point2, Point3, Vector3};
-use crate::report::loss::LossNote;
-use crate::scalar::FiniteReal;
-use crate::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
+use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
+use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
 // resource-cap: MAX_RECOVERY_WORK = N
 const MAX_RECOVERY_WORK: usize = 1 << 26;
@@ -217,7 +217,7 @@ fn recover_with_workers<'a>(
         }
         let fit_limit = edge
             .tolerance
-            .map_or(residual_limit, crate::scalar::PositiveLength::get);
+            .map_or(residual_limit, cadmpeg_ir::scalar::PositiveLength::get);
         let composition = match exact_curve(&candidate, &index, work) {
             Some((geometry, range)) => Composition::Solved(geometry, range),
             None => certified_composition(&candidate, fit_limit, &index, work),
@@ -531,7 +531,7 @@ fn existing_curve(
     let range = first_use.parameter_range.endpoints();
     let at = |t| {
         work.evaluate(|admission| model_curve_point_by_id(admission, index, &curve.id, t))
-            .map(crate::units::FinitePoint3::get)
+            .map(cadmpeg_ir::units::FinitePoint3::get)
     };
     let (first, last) = (at(range[0])?, at(range[1])?);
     match edge_direction([first, last], [start, end], tolerance)? {
@@ -573,7 +573,7 @@ fn candidate_point(
     work.evaluate(|admission| {
         model_surface_point_by_id(admission, index, &candidate.surface, uv.u, uv.v)
     })
-    .map(crate::units::FinitePoint3::get)
+    .map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
 fn coedge_curves_agree(
@@ -595,7 +595,7 @@ fn coedge_curves_agree(
         let mut range = use_.parameter_range.endpoints();
         let at = |t| {
             work.evaluate(|admission| model_curve_point_by_id(admission, index, &curve.id, t))
-                .map(crate::units::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
         };
         let (Some(first), Some(last)) = (at(range[0]), at(range[1])) else {
             return false;
@@ -762,7 +762,7 @@ fn certified_composition(
         work.evaluate(|admission| {
             decode::pcurve_uv(admission, candidate.geometry, parameter(fraction))
         })
-        .map(crate::units::FinitePoint2::get)
+        .map(cadmpeg_ir::units::FinitePoint2::get)
     };
     let mut breaks = vec![0.0];
     if let Some(bound) = &bound {
@@ -811,7 +811,7 @@ fn certified_composition(
                 let Some(first) = candidate_point(candidate, a, index, work) else {
                     return Composition::Refused;
                 };
-                crate::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
+                cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
                     work.context,
                     nurbs,
                     [at(a), at(b)],
@@ -918,7 +918,7 @@ fn exact_curve(
     work: &RecoveryEvaluation<'_>,
 ) -> Option<(SolvedCurveGeometry, [f64; 2])> {
     let surface = index.surfaces(candidate.surface.as_str(), StandardIndex)?;
-    let crate::geometry::SurfaceGeometry::Solved(solved) = &surface.geometry else {
+    let cadmpeg_ir::geometry::SurfaceGeometry::Solved(solved) = &surface.geometry else {
         return None;
     };
     let SolvedSurfaceGeometry::Plane(plane) = solved else {

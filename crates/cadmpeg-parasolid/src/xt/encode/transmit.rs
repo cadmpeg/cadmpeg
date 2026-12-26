@@ -29,7 +29,6 @@ use crate::xt::carrier::geometry_work::{
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -54,6 +53,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Color, Face, IncreasingParameterInterval, LoopBoundary, PcurveUse, Sense,
 };
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_lower::use_intervals::UseIntervals;
 
 pub(super) const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
 

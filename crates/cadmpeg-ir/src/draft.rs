@@ -289,18 +289,18 @@ impl ModelDraft {
     /// ```compile_fail
     /// let arena = cadmpeg_core::decode::DecodeArena::new();
     /// let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default()).unwrap();
-    /// let draft = cadmpeg_ir::draft::ModelDraft::new().with_accounting();
-    /// draft.commit_model(&mut cadmpeg_ir::CadIr::empty(), &ctx).unwrap();
+    /// let draft = crate::draft::ModelDraft::new().with_accounting();
+    /// draft.commit_model(&mut crate::CadIr::empty(), &ctx).unwrap();
     /// ```
     ///
     /// A commit session also requires a draft with no accounting:
     ///
     /// ```compile_fail
-    /// let draft = cadmpeg_ir::draft::ModelDraft::new().with_accounting();
-    /// let mut document = cadmpeg_ir::CadIr::empty();
+    /// let draft = crate::draft::ModelDraft::new().with_accounting();
+    /// let mut document = crate::CadIr::empty();
     /// let arena = cadmpeg_core::decode::DecodeArena::new();
     /// let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::default()).unwrap();
-    /// cadmpeg_ir::draft::CommitSession::new(&mut document, &ctx, None).unwrap().commit_model(draft).unwrap();
+    /// crate::draft::CommitSession::new(&mut document, &ctx, None).unwrap().commit_model(draft).unwrap();
     /// ```
     pub fn with_accounting(self) -> ModelDraft<DraftAccounting> {
         ModelDraft {

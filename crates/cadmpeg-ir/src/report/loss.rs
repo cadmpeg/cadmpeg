@@ -444,7 +444,7 @@ impl<'a> LossNamespace<'a> {
 /// Build a loss namespace from a literal checked during constant evaluation.
 ///
 /// ```compile_fail
-/// let _ = cadmpeg_ir::loss_namespace!("shared");
+/// let _ = crate::loss_namespace!("shared");
 /// ```
 #[macro_export]
 macro_rules! loss_namespace {

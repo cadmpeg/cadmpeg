@@ -332,7 +332,7 @@ pub struct Ruled<'a> {
 ///
 /// ```compile_fail
 /// # fn main() {
-/// let _ = cadmpeg_ir::rule_name!("Not A Rule");
+/// let _ = crate::rule_name!("Not A Rule");
 /// # }
 /// ```
 #[macro_export]
