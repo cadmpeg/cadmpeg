@@ -143,9 +143,23 @@ pub fn nurbs_surface_partials(
 /// millimetres, where that parameter has collapsed: the surface is one point
 /// along it, and the partial is rounding noise.
 const COLLAPSED_PARTIAL_MM: f64 = 1.0e-9;
-/// Share of a parameter domain that the normal at a collapsed point is read
-/// inward from it.
+/// Share of the knot span next to a collapsed point that the normal there is
+/// read inward from it.
 const COLLAPSED_STEP_FRACTION: f64 = 1.0e-6;
+/// Largest distance between two unit normals beside a collapsed point that
+/// have the same limit there.
+const LIMIT_NORMAL_TOLERANCE: f64 = 1.0e-4;
+
+/// The distinct knot spans of a B-spline parameter's domain, in order.
+fn domain_spans(degree: u32, knots: &[f64], count: usize) -> Option<Vec<[f64; 2]>> {
+    let domain = knots.get(usize::try_from(degree).ok()?..=count)?;
+    let spans: Vec<[f64; 2]> = domain
+        .windows(2)
+        .filter(|pair| pair[0] < pair[1])
+        .map(|pair| [pair[0], pair[1]])
+        .collect();
+    (!spans.is_empty()).then_some(spans)
+}
 
 /// The unit normal of `nurbs` at `uv`, where its first partials are `du` and
 /// `dv`, or `None` where the surface has none.
@@ -153,9 +167,10 @@ const COLLAPSED_STEP_FRACTION: f64 = 1.0e-6;
 /// Where one parameter has collapsed, `du × dv` has the direction of rounding
 /// noise. At an end of the other parameter's domain the normal is then the
 /// surface's own normal a short way inward along that parameter, its limit at
-/// the collapsed point. Between the ends, and where that parameter is
-/// periodic, the two sides of the point can have different limits, so the
-/// surface has no normal there.
+/// the collapsed point. The surface has no normal there where that limit
+/// changes along the collapsed parameter, as at the apex of a cone. It has
+/// none between the ends or where the other parameter is periodic either: the
+/// two sides of the point can have different limits.
 ///
 /// # Errors
 ///
@@ -173,17 +188,13 @@ fn nurbs_surface_normal(
             cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length)
         })
     };
-    let domain = |degree: u32, knots: &[f64], count: usize| {
-        let degree = usize::try_from(degree).ok()?;
-        Some((*knots.get(degree)?, *knots.get(count)?))
-    };
-    let (Some((u_start, u_end)), Some((v_start, v_end))) = (
-        domain(
+    let (Some(u_spans), Some(v_spans)) = (
+        domain_spans(
             nurbs.u_degree(),
             nurbs.u_knots().as_slice(),
             nurbs.u_count(),
         ),
-        domain(
+        domain_spans(
             nurbs.v_degree(),
             nurbs.v_knots().as_slice(),
             nurbs.v_count(),
@@ -191,39 +202,72 @@ fn nurbs_surface_normal(
     ) else {
         return Ok(None);
     };
-    let (u_span, v_span) = (u_end - u_start, v_end - v_start);
-    let collapsed = |partial: cadmpeg_ir::math::Vector3, span: f64| {
-        partial.norm() * span <= COLLAPSED_PARTIAL_MM
+    let collapsed = |partial: cadmpeg_ir::math::Vector3, spans: &[[f64; 2]]| {
+        let length = spans[spans.len() - 1][1] - spans[0][0];
+        partial.norm() * length <= COLLAPSED_PARTIAL_MM
     };
-    let inward = |periodic: bool, value: f64, start: f64, end: f64| {
-        let step = (end - start) * COLLAPSED_STEP_FRACTION;
+    // The step stays in the knot span at that end: the next span is another
+    // polynomial piece, with a normal of its own.
+    let inward = |periodic: bool, value: f64, spans: &[[f64; 2]]| {
+        let ([start, next], [previous, end]) = (spans[0], spans[spans.len() - 1]);
+        let (first, last) = (
+            (next - start) * COLLAPSED_STEP_FRACTION,
+            (end - previous) * COLLAPSED_STEP_FRACTION,
+        );
         if periodic {
             None
-        } else if value - start <= step {
-            Some(value + step)
-        } else if end - value <= step {
-            Some(value - step)
+        } else if value - start <= first {
+            Some(start + first)
+        } else if end - value <= last {
+            Some(end - last)
         } else {
             None
         }
     };
-    let inner = match (collapsed(du, u_span), collapsed(dv, v_span)) {
+    let (inner, along_u) = match (collapsed(du, &u_spans), collapsed(dv, &v_spans)) {
         (false, false) => return Ok(unit(du.cross(dv))),
-        (true, false) => inward(nurbs.v_periodic(), uv.1, v_start, v_end).map(|v| (uv.0, v)),
-        (false, true) => inward(nurbs.u_periodic(), uv.0, u_start, u_end).map(|u| (u, uv.1)),
-        (true, true) => None,
+        (true, false) => (inward(nurbs.v_periodic(), uv.1, &v_spans), true),
+        (false, true) => (inward(nurbs.u_periodic(), uv.0, &u_spans), false),
+        (true, true) => (None, false),
     };
-    let Some((u, v)) = inner else {
+    let Some(inner) = inner else {
         return Ok(None);
     };
-    let Some(partials) = nurbs_surface_partials(ctx, nurbs, u, v)? else {
+    let normal_at = |along: f64| -> Result<Option<cadmpeg_ir::math::Vector3>, CodecError> {
+        let (u, v) = if along_u {
+            (along, inner)
+        } else {
+            (inner, along)
+        };
+        let Some(partials) = nurbs_surface_partials(ctx, nurbs, u, v)? else {
+            return Ok(None);
+        };
+        let (du, dv) = (partials.du.get(), partials.dv.get());
+        if collapsed(du, &u_spans) || collapsed(dv, &v_spans) {
+            return Ok(None);
+        }
+        Ok(unit(du.cross(dv)))
+    };
+    let (at, degree, spans) = if along_u {
+        (uv.0, nurbs.u_degree(), &u_spans)
+    } else {
+        (uv.1, nurbs.v_degree(), &v_spans)
+    };
+    let Some(normal) = normal_at(at)? else {
         return Ok(None);
     };
-    let (du, dv) = (partials.du.get(), partials.dv.get());
-    if collapsed(du, u_span) || collapsed(dv, v_span) {
-        return Ok(None);
+    for [start, end] in spans {
+        for step in 0..=degree {
+            let along = start + (end - start) * f64::from(step) / f64::from(degree.max(1));
+            // A position that has no normal states no other limit.
+            if normal_at(along)?
+                .is_some_and(|other| (other - normal).norm() > LIMIT_NORMAL_TOLERANCE)
+            {
+                return Ok(None);
+            }
+        }
     }
-    Ok(unit(du.cross(dv)))
+    Ok(Some(normal))
 }
 
 // resource-cap: MAX_LOCAL_FOOT_STEPS = 4

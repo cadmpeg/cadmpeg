@@ -228,3 +228,77 @@ fn a_surface_foot_at_a_pinch_between_two_sheets_has_no_normal() {
     );
     assert!(found.is_none(), "{found:?}");
 }
+
+/// The normal at `uv` of the B-spline surface with these axes and rows along v.
+fn normal_at(
+    [u_axis, v_axis]: [cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis; 2],
+    rows: Vec<Vec<Point3>>,
+    weights: Option<Vec<Vec<f64>>>,
+    uv: (f64, f64),
+) -> Option<cadmpeg_ir::math::Vector3> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceLanes};
+    let lanes = NurbsSurfaceLanes::new(rows, weights);
+    let surface = NurbsSurface::from_lanes(u_axis, v_axis, lanes, false).unwrap();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let partials = super::nurbs_surface_partials(&ctx, &surface, uv.0, uv.1)
+        .unwrap()
+        .unwrap();
+    let (du, dv) = (partials.du.get(), partials.dv.get());
+    super::nurbs_surface_normal(&ctx, &surface, uv, du, dv).unwrap()
+}
+
+#[test]
+fn the_apex_of_a_cone_has_no_normal() {
+    use cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis;
+    // A quarter of the cone z = r, whose edge v = 0 collapses to its apex.
+    let apex = Point3::new(0.0, 0.0, 0.0);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let cone = |uv| {
+        normal_at(
+            [
+                NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            ],
+            vec![
+                vec![apex, Point3::new(3.0, 0.0, 3.0)],
+                vec![apex, Point3::new(3.0, 3.0, 3.0)],
+                vec![apex, Point3::new(0.0, 3.0, 3.0)],
+            ],
+            Some(vec![vec![1.0; 2], vec![half; 2], vec![1.0; 2]]),
+            uv,
+        )
+    };
+    for u in [0.0, 0.3, 0.5, 1.0] {
+        assert_eq!(cone((u, 0.0)), None, "{u}");
+        assert!(cone((u, 0.5)).is_some(), "{u}");
+    }
+}
+
+#[test]
+fn the_limit_normal_is_read_in_the_knot_span_at_the_collapsed_end() {
+    use cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis;
+    // The short span v < 1 lies in z = 0 and the long one after it turns up
+    // into y = 3.
+    let sheet = |pinch: bool, v: f64| {
+        let middle = |x: f64| Point3::new(if pinch { 0.0 } else { x }, 3.0, 0.0);
+        let first = |x: f64| Point3::new(if pinch { x } else { 0.0 }, 0.0, 0.0);
+        normal_at(
+            [
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0e6, 2.0e6], false),
+            ],
+            vec![
+                vec![first(0.0), middle(0.0), Point3::new(0.0, 3.0, 3.0)],
+                vec![first(3.0), middle(3.0), Point3::new(3.0, 3.0, 3.0)],
+            ],
+            None,
+            (0.5, v),
+        )
+    };
+    let normal = sheet(false, 0.0).expect("the limit in the first span");
+    assert!((normal.z - 1.0).abs() < 1e-9, "{normal:?}");
+    // A pinch between the two spans has a normal on each side.
+    assert_eq!(sheet(true, 1.0), None);
+}
