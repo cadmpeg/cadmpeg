@@ -133,6 +133,12 @@ fn a_text_file_that_stops_before_its_terminator_charges_the_stop() {
     let mut text = TRANSFERABLE_WIRE_TEXT.to_owned();
     text.truncate(text.find("29 12").unwrap());
     let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
+    assert!(decoded.ir().geometry.points.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()));
     assert!(decoded
         .report()
         .losses
