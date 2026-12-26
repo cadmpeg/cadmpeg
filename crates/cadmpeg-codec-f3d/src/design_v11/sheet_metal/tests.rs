@@ -1033,7 +1033,11 @@ fn a_contour_flange_under_a_rule_assumes_that_it_takes_the_radius_of_the_rule() 
         );
         assert!(ruled.noted(F3dLossCode::ContourRuleRadiusAssumed));
         assert_eq!(
-            ruled.noted(F3dLossCode::ContourMaterialScalarFactorAssumed),
+            noted_with(
+                &ruled,
+                F3dLossCode::ContourMaterialScalarFactorAssumed,
+                "rule 160 "
+            ),
             values_assumed
         );
         let own = document()
