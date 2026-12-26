@@ -251,6 +251,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-3dxml"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-alibre"
 version = "0.7.17"
 dependencies = [
@@ -497,6 +509,18 @@ dependencies = [
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-skp"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
  "zip",
 ]
 
@@ -756,6 +780,7 @@ name = "cadmpeg-registry"
 version = "0.7.17"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
@@ -771,6 +796,7 @@ dependencies = [
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-sat",
  "cadmpeg-codec-shapr3d",
+ "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
