@@ -252,10 +252,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                             ns.cache_fit_tolerance()
                                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                         );
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::CACHED_SURFACE_UNTYPED,
-                        );
+                        super::stats::count_cached_surface(&mut out.stats, surf_rec, token_table);
                     }
                     surface_geo.insert(
                         surf_ref,

@@ -11,7 +11,7 @@ use crate::nurbs::proc_curve::{
 };
 use crate::nurbs::proc_surface::{
     g2_side, nullable_embedded_pcurve, revision_surface_tail, DecodedProceduralSurface,
-    DecodedProceduralSurfaceDefinition, EmbeddedG2Side, EmbeddedRollingBall,
+    DecodedProceduralSurfaceDefinition, EmbeddedBlendSurface, EmbeddedG2Side, EmbeddedRollingBall,
     EmbeddedRollingBallThirdSide, EmbeddedVariableBlend, EmbeddedVertexBlend,
     EmbeddedVertexBlendBoundary, EmbeddedVertexBlendBoundaryGeometry, RevisionSurfaceTail,
 };
@@ -32,6 +32,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
 use cadmpeg_ir::units::FiniteVector3;
+
+mod cacheless_support;
 
 const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 
@@ -207,13 +209,13 @@ pub(super) fn rolling_ball_side(
         SupportCaches::Resolve(ctx, reference_context),
         SideLayout::Revision
     )?) {
-        SideRead::Carried(side) => Some(Ok(*side)),
+        SideRead::Carried(side) => solved_side(*side).map(Ok),
         SideRead::Uncached => None,
     }
 }
 
 enum SideRead {
-    Carried(Box<RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>>),
+    Carried(Box<RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>>),
     Uncached,
 }
 
@@ -223,7 +225,37 @@ pub(super) enum SupportCaches<'a, 'b> {
         &'a cadmpeg_core::decode::DecodeContext<'b>,
         Option<&'a SubtypeTable>,
     ),
+    ResolveExtrusions(
+        &'a cadmpeg_core::decode::DecodeContext<'b>,
+        &'a SubtypeTable,
+    ),
     Skip,
+}
+
+fn solved_side(
+    side: RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>,
+) -> Option<RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>> {
+    let surface = match side.surface {
+        Some(support) => {
+            let EmbeddedBlendSurface::Solved(surface) = support.surface else {
+                return None;
+            };
+            Some(RollingBallSupportSurface {
+                surface,
+                parameter_ranges: support.parameter_ranges,
+            })
+        }
+        None => None,
+    };
+    Some(RollingBallSide {
+        support_kind: side.support_kind,
+        surface,
+        curve: side.curve,
+        pcurve: side.pcurve,
+        location: side.location,
+        secondary_pcurve: side.secondary_pcurve,
+        extension: side.extension,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -308,6 +340,10 @@ fn read_rolling_ball_side(
 }
 
 pub(super) type ChartedSupport = (RollingBallSupportSurface<SurfaceGeometry>, SupportChart);
+type EmbeddedChartedSupport = (
+    RollingBallSupportSurface<EmbeddedBlendSurface>,
+    SupportChart,
+);
 
 pub(super) fn optional_rolling_ball_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -318,14 +354,26 @@ pub(super) fn optional_rolling_ball_surface(
         cur,
         SupportCaches::Resolve(ctx, reference_context)
     )?) {
-        SupportRead::Charted(support) => Some(Ok(Nullable::Value(*support))),
+        SupportRead::Charted(support) => {
+            let (support, chart) = *support;
+            let EmbeddedBlendSurface::Solved(surface) = support.surface else {
+                return None;
+            };
+            Some(Ok(Nullable::Value((
+                RollingBallSupportSurface {
+                    surface,
+                    parameter_ranges: support.parameter_ranges,
+                },
+                chart,
+            ))))
+        }
         SupportRead::Null => Some(Ok(Nullable::Null)),
         SupportRead::Uncached => None,
     }
 }
 
 enum SupportRead {
-    Charted(Box<ChartedSupport>),
+    Charted(Box<EmbeddedChartedSupport>),
     Null,
     Uncached,
 }
@@ -356,17 +404,20 @@ fn rolling_ball_surface(
             let ranges = surface_ranges(cur)?;
             return Some(Ok(SupportRead::Charted(Box::new((
                 RollingBallSupportSurface {
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                    surface: EmbeddedBlendSurface::Solved(SurfaceGeometry::Solved(
+                        SolvedSurfaceGeometry::Nurbs(surface),
+                    )),
                     parameter_ranges: ranges,
                 },
                 SupportChart::Canonical,
             )))));
         }
-        cur.take_bool()?;
+        let reversed = cur.take_bool()?;
         let scope = toks::subtype_span(toks, cur.pos())?;
         let surface = match caches {
             SupportCaches::Skip => None,
-            SupportCaches::Resolve(ctx, Some(table)) => {
+            SupportCaches::Resolve(ctx, Some(table))
+            | SupportCaches::ResolveExtrusions(ctx, table) => {
                 crate::nurbs::core::owned_surface_cache_resolving_refs(ctx, scope, table)
             }
             SupportCaches::Resolve(ctx, None) => {
@@ -377,12 +428,32 @@ fn rolling_ball_surface(
         let surface = propagate_resource!(surface);
         cur.set_pos(cur.pos() + scope.tokens().len());
         let ranges = surface_ranges(cur)?;
-        let Some(surface) = surface else {
-            return Some(Ok(SupportRead::Uncached));
+        let surface = match surface {
+            Some(surface) => EmbeddedBlendSurface::Solved(SurfaceGeometry::Solved(
+                SolvedSurfaceGeometry::Nurbs(surface),
+            )),
+            None => {
+                if reversed {
+                    return Some(Ok(SupportRead::Uncached));
+                }
+                let SupportCaches::ResolveExtrusions(_, table) = caches else {
+                    return Some(Ok(SupportRead::Uncached));
+                };
+                let Some(extrusion) = cyl_spl_sur(scope.tokens(), Some(table)) else {
+                    return Some(Ok(SupportRead::Uncached));
+                };
+                if !matches!(extrusion.definition(), DecodedProceduralSurfaceDefinition::Extrusion {
+                    revision_form: Some(form), ..
+                } if matches!(form.cache, cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::Parameterization(_)))
+                {
+                    return Some(Ok(SupportRead::Uncached));
+                }
+                EmbeddedBlendSurface::Extrusion(Box::new(extrusion))
+            }
         };
         return Some(Ok(SupportRead::Charted(Box::new((
             RollingBallSupportSurface {
-                surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                surface,
                 parameter_ranges: ranges,
             },
             SupportChart::Canonical,
@@ -392,7 +463,7 @@ fn rolling_ball_surface(
     embedded_surface_with_ranges(cur).map(|support| {
         Ok(SupportRead::Charted(Box::new((
             RollingBallSupportSurface {
-                surface: support.surface,
+                surface: EmbeddedBlendSurface::Solved(support.surface),
                 parameter_ranges: support.ranges,
             },
             support.chart,
@@ -432,6 +503,9 @@ pub(super) fn read_rolling_ball_curve(
                     SupportCaches::Resolve(ctx, table) => {
                         Some(propagate_resource!(support_curve_cache(ctx, scope, table)?))
                     }
+                    SupportCaches::ResolveExtrusions(ctx, table) => Some(propagate_resource!(
+                        support_curve_cache(ctx, scope, Some(table))?
+                    )),
                 };
                 cur.set_pos(cur.pos() + scope.tokens().len());
                 curve.map(|curve| CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
@@ -477,7 +551,7 @@ fn support_curve_cache(
 }
 
 struct BlendHead {
-    sides: Option<Box<[RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>; 2]>>,
+    sides: Option<Box<[RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>; 2]>>,
     slice: Option<RollingBallSupportCurve<CurveGeometry>>,
     offsets: [f64; 2],
 }
@@ -703,6 +777,16 @@ pub(super) fn var_blend_spl_sur(
     use cadmpeg_ir::geometry::variable_blends::{
         VariableBlendCrossSection, VariableBlendSurfaceSubtype,
     };
+    let owned = toks::OwnedDefs::collect(toks)?;
+    if owned
+        .as_slice()
+        .iter()
+        .filter(|(_, name)| VARIABLE_BLEND_NAMES.contains(name))
+        .count()
+        != 1
+    {
+        return None;
+    }
     let (start, name) = toks::find_owned_subtype_marker(toks, VARIABLE_BLEND_NAMES)?;
     let subtype = match name {
         "var_blend_spl_sur" | "varblendsplsur" => VariableBlendSurfaceSubtype::VariableBlend,
@@ -726,7 +810,14 @@ pub(super) fn var_blend_spl_sur(
         sides,
         slice,
         offsets,
-    } = propagate_resource!(blend_head(&mut cur, caches)?);
+    } = propagate_resource!(blend_head(
+        &mut cur,
+        match caches {
+            SupportCaches::Resolve(ctx, Some(table)) =>
+                SupportCaches::ResolveExtrusions(ctx, table),
+            caches => caches,
+        }
+    )?);
     let two_radii = match cur.take_enum()? {
         0 => false,
         1 => true,
@@ -849,7 +940,7 @@ pub(super) fn var_blend_spl_sur(
     };
     let current_cache_marker =
         matches!(cache, VariableBlendCache::Current { .. }).then_some(cache_marker);
-    let surface = sides
+    let mut surface = sides
         .zip(slice)
         .zip(secondary_curve)
         .filter(|_| v_upper.is_none())
@@ -882,6 +973,29 @@ pub(super) fn var_blend_spl_sur(
                 }),
             ))
         });
+    if let Some(decoded) = &surface {
+        if let DecodedProceduralSurfaceDefinition::VariableBlend(construction) =
+            decoded.definition()
+        {
+            if construction.sides.iter().any(|side| {
+                side.surface.as_ref().is_some_and(|support| {
+                    matches!(support.surface, EmbeddedBlendSurface::Extrusion(_))
+                })
+            }) {
+                let agrees = match current_cache_marker
+                    .and_then(|marker| surface_block(toks, marker))
+                {
+                    Some((cache, _)) => {
+                        propagate_resource!(cacheless_support::agrees(ctx, construction, &cache))
+                    }
+                    None => false,
+                };
+                if !agrees {
+                    surface = None;
+                }
+            }
+        }
+    }
     Some(Ok(ParsedVariableBlend {
         surface,
         current_cache_marker,
@@ -910,7 +1024,7 @@ fn zero_revision_variable_blend(
                 if side.curve.is_some() || side.pcurve.is_some() {
                     return None;
                 }
-                *surface = Some(side.surface?.surface);
+                *surface = Some(solved_side(*side)?.surface?.surface);
             }
             SideRead::Uncached => uncached = true,
         }
@@ -1258,7 +1372,9 @@ pub(super) fn full_rb_blend_spl_sur(
         &mut cur,
         SupportCaches::Resolve(ctx, Some(table))
     )?);
-    let (sides, slice) = (sides?, slice?);
+    let [first, second] = *sides?;
+    let sides = Box::new([solved_side(first)?, solved_side(second)?]);
+    let slice = slice?;
     let radius_selector = match cur.peek()? {
         Token::Enum(_) => {
             if cur.take_enum()? != -1 {
@@ -1434,3 +1550,6 @@ mod variable_blend_value_tests {
         assert_eq!(refusal.operation, "decode ASM variable blend value");
     }
 }
+
+#[cfg(test)]
+mod tests;

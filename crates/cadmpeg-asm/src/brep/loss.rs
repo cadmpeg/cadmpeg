@@ -100,6 +100,8 @@ pub enum AsmLoss<'a> {
     SurfaceCacheUntyped {
         /// The number of constructions.
         surfaces: usize,
+        /// Residual counts, including cached constructions keyed by subtype.
+        kinds: &'a Kinds,
     },
     /// Blend constructions are read without their native fields.
     SurfaceFieldsUnprojected {
@@ -204,10 +206,17 @@ impl fmt::Display for AsmLoss<'_> {
                 formatter,
                 "{faces} face(s) use zero-payload mesh_surface sentinels. Their exact surfaces are absent by definition; the emitted unknown surface preserves that distinction from tessellation attributes"
             ),
-            Self::SurfaceCacheUntyped { surfaces } => write!(
-                formatter,
-                "{surfaces} surface construction(s) are untyped; solved caches and source records retained"
-            ),
+            Self::SurfaceCacheUntyped { surfaces, kinds } => {
+                write!(formatter, "{surfaces} surface construction(s) are untyped; solved caches and source records retained. Construction kinds: ")?;
+                write_separated(
+                    formatter,
+                    kinds.iter().filter_map(|(key, count)| {
+                        stats::cached_surface_kind(key).map(|kind| (kind, count))
+                    }),
+                    ", ",
+                    |formatter, (kind, count)| write!(formatter, "{kind}={count}"),
+                )
+            }
             Self::SurfaceFieldsUnprojected { surfaces } => write!(
                 formatter,
                 "{surfaces} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
@@ -333,8 +342,11 @@ fn losses<'a>(
     let mut unread_extension_tails = 0;
     let mut unread_records = 0;
     for (kind, &count) in other_record_kinds {
+        if stats::cached_surface_kind(kind).is_some() {
+            cached_surfaces += count;
+            continue;
+        }
         match kind.as_str() {
-            stats::CACHED_SURFACE_UNTYPED => cached_surfaces = count,
             stats::SURFACE_FIELDS_UNPROJECTED => unprojected_surfaces = count,
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
@@ -369,6 +381,7 @@ fn losses<'a>(
     if cached_surfaces > 0 {
         losses.push(AsmLoss::SurfaceCacheUntyped {
             surfaces: cached_surfaces,
+            kinds: other_record_kinds,
         });
     }
     if unprojected_surfaces > 0 {

@@ -294,10 +294,7 @@ fn compute_surface_unit_inner(
             let ns = ns?;
             if untyped {
                 cached_unknown.insert(slot, ns.cache_fit_tolerance().map(FitTolerance::get));
-                count_kind(
-                    &mut stats.other_record_kinds,
-                    crate::brep::stats::CACHED_SURFACE_UNTYPED,
-                );
+                crate::brep::stats::count_cached_surface(&mut stats, surf_rec, token_table);
             }
             carriers.surface_geo.insert(
                 slot,
@@ -351,7 +348,10 @@ fn compute_surface_unit_inner(
             unqualified_surface_id,
             &mut carriers,
             &mut cached_unknown,
-            minter.format(),
+            super::super::emit::SurfaceEmitContext {
+                format: minter.format(),
+                token_table,
+            },
         )?;
         if emission == SurfaceEmission::Undecoded {
             undecoded_carrier = true;
