@@ -6901,6 +6901,30 @@ pub(crate) mod local_component_occurrence_prefix {
     pub(crate) const IDENTITY_FLAG: usize = 208;
 }
 
+/// Byte offsets for the `local_component_occurrence_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 219 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+/// ```
+pub(crate) mod local_component_occurrence_sourced_prefix {
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 196;
+}
+
+/// Byte offsets for the `local_component_occurrence_empty_attributes_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 223 B.
+///
+/// ```text
+/// The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+/// ```
+pub(crate) mod local_component_occurrence_empty_attributes_sourced_prefix {
+    /// Offset of `source_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_REFERENCE: usize = 200;
+}
+
 /// Byte offsets for the `local_component_occurrence_identity_tail` record.
 ///
 /// Spec §3.1. Record length 20 B.

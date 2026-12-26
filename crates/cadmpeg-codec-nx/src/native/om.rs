@@ -2171,7 +2171,7 @@ pub(super) struct PartColorDefinition {
     pub(super) name: String,
     /// Exact normalized components and their absolute file offsets.
     pub(super) components: [(ColorComponent, u64); 3],
-    /// Absolute file offset of the opening `05` marker.
+    /// Absolute file offset of the entry.
     pub(super) source_offset: u64,
 }
 
