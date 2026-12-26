@@ -110,7 +110,9 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                           | L2    | Geometry       | No    |
 | [SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
+| [3DXML (`.3dxml`)](docs/format-support.md#3dxml-3dxml)                                                               | L0    | Parsed         | No    |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
+| [SketchUp `.skp`](docs/format-support.md#sketchup-skp)                                                               | L0    | Parsed         | No    |
 | [Vectorworks `.vwx`](docs/format-support.md#vectorworks-vwx)                                                         | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->
