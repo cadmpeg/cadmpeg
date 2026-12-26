@@ -275,6 +275,39 @@ fn an_operand_that_took_its_body_from_a_tool_of_another_component_loses_it() {
     }
 }
 
+/// One operand reads its body in a state of its own, so the copy can come from it.
+#[test]
+fn a_copy_stays_beside_an_operand_that_reads_its_body_in_a_state() {
+    let with_tool_recipe = |record, state| {
+        let mut operand = operand(record, 1, CONTEXTS[1], 1);
+        operand.recipe_id = format!("recipe-{TOOL}");
+        operand.resolved_body_state_id = state;
+        operand
+    };
+    let mut operands = [
+        operand(TARGET, 1, CONTEXTS[0], 1),
+        operand(TOOL, 3, CONTEXTS[1], 1),
+        with_tool_recipe(301, None),
+        with_tool_recipe(401, Some(1)),
+    ];
+    let links: Links<'_> = &[(5, "1092", 7)];
+    bind_combine_tools(
+        &mut operands,
+        &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
+        &[combine()],
+        &components(),
+        &[
+            history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+            history("b", &[(7, links), (6, links)]),
+        ],
+        &mut Vec::new(),
+    );
+    let [_, tool, copy, stated] = operands;
+    assert!(tool.component_body.is_some());
+    assert_eq!(copy.resolved_body_slot, Some(1));
+    assert_eq!(stated.resolved_body_slot, Some(1));
+}
+
 fn components() -> [DesignComponentNamingSpace; 2] {
     [
         naming_space(10, CONTEXTS[0], &["a"]),
