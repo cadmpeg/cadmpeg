@@ -258,6 +258,21 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     let mut other_result = thread.clone();
     other_result.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#2").unwrap()];
     let unread = scope_at(DesignScopePayload::Thread(None), 50);
+    let mut earlier = thread.clone();
+    earlier
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let [hole_without_bodies, thread_without_bodies] = [&hole, &thread].map(|scope| {
+        let mut scope = scope.clone();
+        scope.output_bodies.clear();
+        scope
+    });
+    let mut second = thread.clone();
+    second.id = second.id.replace("#40", "#41");
+    second.record_index = 41;
     for (name, operation, scopes, suppressed, of_hole) in [
         ("no thread", &without_thread, &pair[..], [false; 2], false),
         (
@@ -287,6 +302,27 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
             "other result",
             &with_thread,
             &[&hole, &other_result],
+            [false; 2],
+            true,
+        ),
+        (
+            "other preceding state",
+            &with_thread,
+            &[&hole, &earlier],
+            [false; 2],
+            true,
+        ),
+        (
+            "no result bodies",
+            &with_thread,
+            &[&hole_without_bodies, &thread_without_bodies],
+            [false; 2],
+            true,
+        ),
+        (
+            "two threads",
+            &with_thread,
+            &[&hole, &thread, &second],
             [false; 2],
             true,
         ),
