@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output binding, history states, and sweep result modes.
 
-use super::body_index::CompleteBodyIndex;
 use super::brep_source::historical_brep_source;
 use crate::design::stored_results::Producer;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,

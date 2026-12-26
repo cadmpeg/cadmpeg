@@ -34,7 +34,7 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity};
-use crate::history::body_index::CompleteBodyIndex;
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4

@@ -135,7 +135,7 @@ pub(super) fn bodies_touching_faces(
     topology: &AsmHistoricalTopology,
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
-    let index = super::body_index::CompleteBodyIndex::new(topology);
+    let index = cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(topology);
     collect_queries_and_run(queries, |reach| index.walk_body_faces(reach))
 }
 

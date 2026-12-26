@@ -5,13 +5,13 @@ use super::binding_histories::{
     history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
 };
 use super::body_closures::{bodies_touching_faces, stable_ref};
-use super::body_index::CompleteBodyIndex;
 use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::{finalized_documents, projection_was_finalized, selection};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, unique_history_state_pair,

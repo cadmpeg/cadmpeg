@@ -2,15 +2,14 @@
 //! Prove complete body membership and solid topology completeness from one
 //! immutable historical topology.
 
-use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
-use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
-use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
-use cadmpeg_f3d_native::history_records::{
+use super::face_points::FaceBoundaries;
+use super::fast_map::{FastMap, FastSet};
+use super::keyed_rows::{sole_owners, KeyedRows};
+use super::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalRelation, AsmHistoricalTopology, PagedSlots, SharedVec,
 };
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::topology::BodyKind;
 use std::cell::OnceCell;
 
@@ -66,7 +65,7 @@ struct SolidRows<'a> {
     surface_cones: KeyedRows<'a, AsmHistoricalCone>,
 }
 
-pub(crate) struct CompleteBodyIndex<'a> {
+pub struct CompleteBodyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
     body_counts: OnceCell<FastMap<i64, usize>>,
     region_counts: OnceCell<FastMap<i64, usize>>,
@@ -79,7 +78,7 @@ pub(crate) struct CompleteBodyIndex<'a> {
 }
 
 impl<'a> CompleteBodyIndex<'a> {
-    pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+    pub fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             topology,
             body_counts: OnceCell::new(),
@@ -157,7 +156,7 @@ impl<'a> CompleteBodyIndex<'a> {
         Some(faces)
     }
 
-    pub(crate) fn faces(&self, body: i64) -> Option<Vec<i64>> {
+    pub fn faces(&self, body: i64) -> Option<Vec<i64>> {
         let shells = self.complete_shells(body)?;
         let mut seen_faces = FastSet::default();
         for shell in shells {
@@ -168,7 +167,7 @@ impl<'a> CompleteBodyIndex<'a> {
         (!faces.is_empty()).then_some(faces)
     }
 
-    pub(crate) fn sole_owner_body_faces(&self, body: i64) -> Option<Vec<i64>> {
+    pub fn sole_owner_body_faces(&self, body: i64) -> Option<Vec<i64>> {
         let mut faces = Vec::new();
         for &region in self.body_regions.members(body)? {
             if self.body_regions.sole_owner(region) != Some(body) {
@@ -189,11 +188,7 @@ impl<'a> CompleteBodyIndex<'a> {
         Some(faces)
     }
 
-    pub(crate) fn relation_faces(
-        &self,
-        kind: AsmHistoricalEntityKind,
-        local_id: i64,
-    ) -> Option<Vec<i64>> {
+    pub fn relation_faces(&self, kind: AsmHistoricalEntityKind, local_id: i64) -> Option<Vec<i64>> {
         let mut shells = Vec::new();
         match kind {
             AsmHistoricalEntityKind::Body => {
@@ -216,7 +211,7 @@ impl<'a> CompleteBodyIndex<'a> {
         (!faces.is_empty()).then_some(faces)
     }
 
-    pub(crate) fn walk_body_faces(&self, mut reach: impl FnMut(i64, i64)) -> Option<()> {
+    pub fn walk_body_faces(&self, mut reach: impl FnMut(i64, i64)) -> Option<()> {
         for &body in &self.topology.bodies {
             reach(body, body);
             for &region in self.body_regions.members(body)? {
@@ -232,7 +227,7 @@ impl<'a> CompleteBodyIndex<'a> {
         Some(())
     }
 
-    pub(crate) fn is_faceless(&self, body: i64) -> bool {
+    pub fn is_faceless(&self, body: i64) -> bool {
         let Some(regions) = self.body_regions.members(body) else {
             return false;
         };
@@ -334,7 +329,7 @@ impl<'a> CompleteBodyIndex<'a> {
         true
     }
 
-    pub(crate) fn complete_solid_kind(&self, body: i64) -> Option<BodyKind> {
+    pub fn complete_solid_kind(&self, body: i64) -> Option<BodyKind> {
         let shells = self.complete_solid_shells(body)?;
         Some(if self.shells_are_closed(&shells) {
             BodyKind::Solid

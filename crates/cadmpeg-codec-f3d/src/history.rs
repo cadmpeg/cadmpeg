@@ -64,7 +64,6 @@ pub(crate) mod binding;
 mod blend_spine;
 
 pub(crate) mod body_history_tail;
-pub(crate) mod body_index;
 pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
 pub(crate) mod brep_source;

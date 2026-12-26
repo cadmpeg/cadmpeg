@@ -2,7 +2,6 @@
 //! Draft, pattern, split, thread, and legacy face resolution.
 
 use super::body_closures::stable_ref;
-use super::body_index::CompleteBodyIndex;
 use super::brep_source::{
     active_brep_face_matches_source, entity_in_brep_source, historical_brep_source,
 };
@@ -11,6 +10,7 @@ use super::topology_cache::TopologyQueryCache;
 use super::{
     EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9,
 };
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashSet};
 

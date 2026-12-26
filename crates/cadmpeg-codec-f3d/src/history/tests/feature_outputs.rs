@@ -396,7 +396,8 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
     let closed_solid =
         solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0));
     assert_eq!(
-        super::super::body_index::CompleteBodyIndex::new(&closed_solid).complete_solid_kind(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&closed_solid)
+            .complete_solid_kind(1),
         Some(cadmpeg_ir::topology::BodyKind::Solid)
     );
 
@@ -442,7 +443,8 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
         ..AsmHistoricalTopology::default()
     };
     assert_ne!(
-        super::super::body_index::CompleteBodyIndex::new(&open_sheet).complete_solid_kind(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&open_sheet)
+            .complete_solid_kind(1),
         Some(cadmpeg_ir::topology::BodyKind::Solid)
     );
 }

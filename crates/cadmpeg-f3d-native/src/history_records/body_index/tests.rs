@@ -3,8 +3,8 @@ use super::CompleteBodyIndex;
 
 #[test]
 fn historical_region_faces_follow_complete_ownership_hierarchy() {
-    use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let topology = AsmHistoricalTopology {
         body_regions: vec![AsmHistoricalRelation {
