@@ -1176,13 +1176,8 @@ fn validate_plane(value: Plane, offset: usize) -> Result<OrthonormalFrame3, Geom
     let x = vector(value.xaxis.get());
     let y = vector(value.yaxis.get());
     let z = vector(value.zaxis.get());
-    if (x.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (y.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (z.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(y).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || y.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || !crate::wire::close_vector(x.cross(y), z, EPS_SURFACE_DEGENERATE)
+    if !crate::wire::orthonormal(&[x, y, z])
+        || !crate::wire::close_vector(x.cross(y), z, crate::wire::EPS_FRAME)
     {
         return Err(error(
             offset,

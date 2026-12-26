@@ -3162,18 +3162,13 @@ fn check_frame(
     frame: cadmpeg_ir::units::OrthonormalFrame3,
     family: &str,
 ) -> Result<(), CodecError> {
-    let normal = frame.axis().as_raw();
-    let x = frame.reference().as_raw();
-    let dot = normal.x * x.x + normal.y * x.y + normal.z * x.z;
-    if (normal.norm() - 1.0).abs() > EPS_WRITE_DEGENERATE
-        || (x.norm() - 1.0).abs() > EPS_WRITE_DEGENERATE
-        || dot.abs() > EPS_WRITE_DEGENERATE
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "{family} {id} frame is not orthonormal to Rhino's tighter bound {EPS_WRITE_DEGENERATE}"
-        )));
+    if crate::wire::orthonormal(&[*frame.axis().as_raw(), *frame.reference().as_raw()]) {
+        return Ok(());
     }
-    Ok(())
+    Err(CodecError::NotImplemented(format!(
+        "{family} {id} frame is not orthonormal to Rhino's tighter bound {}",
+        crate::wire::EPS_FRAME
+    )))
 }
 
 /// Admits a NURBS surface the Rhino archive can state, returning its pole
