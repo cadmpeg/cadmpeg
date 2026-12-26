@@ -16,6 +16,7 @@ mod owner_scoped;
 mod recipe;
 mod relations;
 mod sketch_relation_bounds;
+mod tangent;
 
 const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 
@@ -58,7 +59,7 @@ fn project_spatial_dimension_constraints(
 
 fn presentation_frame(
     id: String,
-    operands: [u32; 2],
+    operands: impl IntoIterator<Item = u32>,
 ) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame {
     let class = |tag: &str| {
         cadmpeg_f3d_native::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap()

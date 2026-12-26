@@ -1804,3 +1804,136 @@ fn legacy_draft_array_projects_bound_dynamic_scalar_as_scope_parameter() {
         Some("Array.NumberZ")
     );
 }
+
+#[test]
+fn legacy_draft_array_with_shape_projects_polar_and_ortho_patterns_and_boolean_operand() {
+    use cadmpeg_ir::design::dimension::Dimension;
+
+    let edge_brep = "CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 1
+1 0 0 0 1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 3
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 10 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 10 0 1001000 +3 0 -2 0 *
++1 0 *";
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="6">
+ <Object type="Spreadsheet::Sheet" name="Sheet"/>
+ <Object type="Part::Cone" name="Cone"/>
+ <Object type="Part::Cylinder" name="Cyl"/>
+ <Object type="Part::FeaturePython" name="PolarArray"/>
+ <Object type="Part::MultiFuse" name="Fusion"/>
+ <Object type="Part::FeaturePython" name="OrthoArray"/>
+</Objects>
+<ObjectData Count="6">
+ <Object name="Sheet"><Properties Count="1">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1"><Cell address="A1" content="5"/></Cells></Property>
+ </Properties></Object>
+ <Object name="Cone"><Properties Count="4">
+  <Property name="Radius1" type="App::PropertyLength"><Float value="2"/></Property>
+  <Property name="Radius2" type="App::PropertyLength"><Float value="1"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="5"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Cyl"><Properties Count="3">
+  <Property name="Radius" type="App::PropertyLength"><Float value="3"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="PolarArray"><Properties Count="9">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkFycmF5Ig==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="1"/></Property>
+  <Property name="Base" type="App::PropertyLink" group="Draft" doc="" attr="0" ro="0" hide="0"><Link value="Cone"/></Property>
+  <Property name="NumberPolar" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="4"/></Property>
+  <Property name="Angle" type="App::PropertyAngle" group="Draft" doc="" attr="0" ro="0" hide="0"><Float value="360"/></Property>
+  <Property name="Axis" type="App::PropertyVector" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+  <Property name="Center" type="App::PropertyVector" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property>
+  <Property name="Fuse" type="App::PropertyBool" group="Draft" doc="" attr="0" ro="0" hide="0"><Bool value="false"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Polar.brp"/></Property>
+ </Properties></Object>
+ <Object name="Fusion"><Properties Count="2">
+  <Property name="Shapes" type="App::PropertyLinkList"><LinkList count="2"><Link value="Cyl"/><Link value="PolarArray"/></LinkList></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Fusion.brp"/></Property>
+ </Properties></Object>
+ <Object name="OrthoArray"><Properties Count="11">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="IkFycmF5Ig==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="0"/></Property>
+  <Property name="Base" type="App::PropertyLink" group="Draft" doc="" attr="0" ro="0" hide="0"><Link value="Cone"/></Property>
+  <Property name="NumberX" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="1"/></Property>
+  <Property name="NumberY" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="1"/></Property>
+  <Property name="NumberZ" type="App::PropertyInteger" group="Draft" doc="" attr="0" ro="0" hide="0"><Integer value="5"/></Property>
+  <Property name="IntervalX" type="App::PropertyVectorDistance" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
+  <Property name="IntervalY" type="App::PropertyVectorDistance" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>
+  <Property name="IntervalZ" type="App::PropertyVectorDistance" group="Draft" doc="" attr="0" ro="0" hide="0"><PropertyVector valueX="0" valueY="0" valueZ="-28"/></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="NumberZ" expression="Sheet.A1"/></ExpressionEngine></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Ortho.brp"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = crate::test_support::test_archive::decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Polar.brp", edge_brep.as_bytes()),
+        ("Fusion.brp", edge_brep.as_bytes()),
+        ("Ortho.brp", edge_brep.as_bytes()),
+    ])
+    .unwrap();
+    let ir = decoded.ir();
+    crate::test_support::test_archive::assert_valid_document(ir);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "feature.operand-not-transferred"),
+        "{:?}",
+        decoded.report().losses
+    );
+    let feature = |name: &str| {
+        ir.design
+            .features
+            .iter()
+            .find(|f| f.id.as_str() == format!("fcstd:design:feature#{name}"))
+            .unwrap()
+    };
+    let FeatureOperation::Pattern(polar) = &feature("PolarArray").definition.operation else {
+        panic!("{:?}", feature("PolarArray").definition.operation);
+    };
+    assert!(matches!(
+        polar.seeds,
+        cadmpeg_ir::design::ops::body::PatternSeeds::Bodies {
+            join: Some(false),
+            ..
+        }
+    ));
+    assert!(matches!(
+        polar.layout,
+        cadmpeg_ir::design::ops::shared::PatternLayout::Circular(ref c)
+            if matches!(
+                c.angular.spacing,
+                cadmpeg_ir::design::ops::shared::Spacing::Fit {
+                    count: Some(Dimension::Literal(4))
+                }
+            )
+    ));
+    let FeatureOperation::Pattern(ortho) = &feature("OrthoArray").definition.operation else {
+        panic!("{:?}", feature("OrthoArray").definition.operation);
+    };
+    assert!(matches!(
+        ortho.layout,
+        cadmpeg_ir::design::ops::shared::PatternLayout::Linear(ref l)
+            if matches!(
+                &l.first.run.spacing,
+                cadmpeg_ir::design::ops::shared::Spacing::Pitch {
+                    count: Some(Dimension::Parameter(id)),
+                    pitch: Some(Dimension::Literal(p)),
+                } if id.as_str() == "fcstd:design:parameter#OrthoArray:NumberZ"
+                    && (p.get() - 28.0).abs() < 1e-9
+            )
+    ));
+}

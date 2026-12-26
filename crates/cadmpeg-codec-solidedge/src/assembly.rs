@@ -30,6 +30,7 @@
 
 mod attachments;
 pub(crate) mod collection;
+mod mirror;
 mod pattern;
 mod visibility;
 
@@ -774,6 +775,7 @@ pub(crate) fn project(
             id,
             relations::Placed {
                 occurrence: occurrence_id(id),
+                site: stored.site,
                 transform: stored.transform,
                 grounded: stored.grounded,
             },
@@ -845,7 +847,16 @@ pub(crate) fn project(
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
     pattern::project(cluster, types, &stated, root, ir, losses);
-    relations::project(ctx, token, (cluster, types), &placements, root, ir, losses)
+    let mirrored_copies = mirror::project(cluster, types, &placements, root, ir);
+    relations::project(
+        ctx,
+        token,
+        (cluster, types),
+        (&placements, &mirrored_copies),
+        root,
+        ir,
+        losses,
+    )
 }
 
 #[cfg(test)]

@@ -397,10 +397,22 @@ impl Read<'_> {
             .map_or(&[], |(lane, span)| exact.curve_contacts(&lane.id, &span))
     }
 
+    /// The bodies that the object of `record` selects, each by a face of it.
+    /// The form, the tools and the faces of the split line `record`.
+    pub(in crate::design_v11) fn split_line(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedSplitLine> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.split_line(&lane.id, feature))
+    }
+
     pub(in crate::design_v11) fn walked_bodies(
         &self,
         record: &records::Feature,
-    ) -> Option<Vec<&Vec<u32>>> {
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.bodies(&lane.id, &span)

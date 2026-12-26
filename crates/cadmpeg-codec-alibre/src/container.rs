@@ -18,8 +18,9 @@ pub(crate) const STEP_STREAM: &str = "STEP_DATA";
 pub(crate) const PARAMETER_STREAM: &str = "DESIGN_PARAMETER_DATA";
 pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
 pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
+pub(crate) const LIGHT_CONFIGURATION_STREAM: &str = "LIGHT_CONFIGURATION_DATA";
 const GLOBAL_CACHE_STREAM: &str = "GLOBAL_PARAMETER_DATA_CACHE";
-const PROPERTIES_STREAM: &str = "PROP_DATA";
+pub(crate) const PROPERTIES_STREAM: &str = "PROP_DATA";
 pub(crate) const VERSION_STREAM: &str = "VERSION";
 
 const fn padded<const N: usize>(head: &[u8]) -> [u8; N] {
@@ -141,13 +142,13 @@ impl<'a> AlibreContainer<'a> {
     pub(crate) fn undecoded_streams_loss(
         &self,
         ctx: &DecodeContext<'a>,
-        parameters_carried: bool,
+        carried: &[&str],
     ) -> Option<LossNote> {
         let names = self.unread_streams(ctx, |name| {
             [SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM]
                 .iter()
+                .chain(carried.iter())
                 .any(|read| name.eq_ignore_ascii_case(read))
-                || (parameters_carried && name.eq_ignore_ascii_case(PARAMETER_STREAM))
         });
         (!names.is_empty()).then(|| {
             AlibreLossCode::SourceStreamsUndecoded
@@ -158,11 +159,13 @@ impl<'a> AlibreContainer<'a> {
     pub(crate) fn undecoded_assembly_streams_loss(
         &self,
         ctx: &DecodeContext<'a>,
-        constituents_read: bool,
+        carried: &[&str],
     ) -> Option<LossNote> {
         let names = self.unread_streams(ctx, |name| {
-            name.eq_ignore_ascii_case(STEP_STREAM)
-                || (constituents_read && name.eq_ignore_ascii_case(CONSTITUENTS_STREAM))
+            [STEP_STREAM]
+                .iter()
+                .chain(carried.iter())
+                .any(|read| name.eq_ignore_ascii_case(read))
         });
         (!names.is_empty()).then(|| {
             AlibreLossCode::SourceStreamsUndecoded
