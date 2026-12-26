@@ -29,7 +29,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
-use super::{AsmBrep, FastMap};
+use super::AsmBrep;
+use crate::fast_hash::FastMap;
 
 pub(super) const EPS_KNOT_SPAN: f64 = 1.0e-9;
 /// Share of the largest coordinate that binary64 evaluation can leave on a

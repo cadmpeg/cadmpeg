@@ -34,15 +34,6 @@ pub fn scan_design_as(
     forced.scan_with_budget(input, &budget)
 }
 
-pub(crate) fn no_design_scan(format: &str, budget: &ScanBudget<'_>) -> DesignScan {
-    let mut scan = DesignScan::new(Some(format));
-    scan.finish(
-        budget,
-        Err(StopReason::Unsupported("reader has no design scan".into())),
-    );
-    scan
-}
-
 impl InputCatalog {
     /// Detects a reader and scans its listing while preserving a bounded prefix.
     #[doc(hidden)]

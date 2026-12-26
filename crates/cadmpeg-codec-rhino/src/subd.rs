@@ -20,7 +20,7 @@ use crate::chunks::{
     chunk_at, finish_anonymous_chunk, warn_unread_bytes, ArchiveVersion, BoundedReader,
     FramingError,
 };
-use crate::objects::ClassUserdata;
+use crate::class_wrapper::ClassUserdata;
 use crate::settings::MillimeterScale;
 
 /// The cage under `placement`. A symmetry whose plane is not a symmetry plane
@@ -83,7 +83,7 @@ fn plane_frame(equation: [f64; 4], scale: MillimeterScale) -> Option<SubdPlaneFr
     let [x, y, z, offset] = equation;
     let (unit, length) =
         cadmpeg_ir::units::UnitVector3::normalized_with_length(Vector3::new(x, y, z))?;
-    let distance = crate::wire::scaled_coordinate(-offset / length.get(), scale)
+    let distance = crate::settings::scaled_coordinate(-offset / length.get(), scale)
         .ok()?
         .get();
     let [first, second] = unit.derived_basis().map(Vector3::from);
@@ -1352,19 +1352,19 @@ fn materialize(
         let point = vertex.point.get();
         vertices.push(SubdVertex::from_parts(
             FinitePoint3::from_coordinates(
-                crate::wire::scaled_coordinate(point.x, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.x, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",
                     ))
                 })?,
-                crate::wire::scaled_coordinate(point.y, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.y, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",
                     ))
                 })?,
-                crate::wire::scaled_coordinate(point.z, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.z, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",

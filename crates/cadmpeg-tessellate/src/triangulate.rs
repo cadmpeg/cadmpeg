@@ -7,8 +7,8 @@
 
 use cadmpeg_ir::math::Point3;
 
-use crate::face::Refusal;
 use crate::plane::{cross, cross2, signed_area, sub, Uv};
+use crate::refusal::Refusal;
 
 /// Share of the area of a polygon that its triangles may cover twice, for the
 /// rounding of collinear vertices.

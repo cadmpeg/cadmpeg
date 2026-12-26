@@ -29,11 +29,13 @@ mod ordered;
 mod pcurve;
 mod plane;
 mod refine;
+mod refusal;
 mod surface;
 mod triangulate;
 
-pub use face::{CoedgeTrace, FaceMesh, Refusal};
+pub use face::{CoedgeTrace, FaceMesh};
 pub use pcurve::DerivedPcurve;
+pub use refusal::Refusal;
 pub use triangulate::polygon;
 
 use std::collections::{HashMap, HashSet};
