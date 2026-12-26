@@ -79,7 +79,7 @@ fn stored_frame_replaces_derived_axes_but_refuses_competing_records() {
     reconcile(&mut transforms, &[definition], &EMPTY, &[], &mut losses);
     assert!(transforms.is_empty());
     assert_eq!(
-        losses.first().map(|loss| &loss.kind),
+        losses.first().map(|loss| &loss.code),
         Some(&CreoLossCode::SectionFrameUnresolved.kind())
     );
 }
@@ -138,7 +138,7 @@ fn stored_datum_frame_places_section_and_conflicting_location_refuses_it() {
     );
     assert!(transforms.is_empty());
     assert_eq!(
-        losses.first().map(|loss| &loss.kind),
+        losses.first().map(|loss| &loss.code),
         Some(&CreoLossCode::SectionFrameUnresolved.kind())
     );
 }
@@ -193,7 +193,7 @@ fn plane_only_and_left_handed_locations_cannot_keep_a_derived_placement() {
         reconcile(&mut transforms, &[definition], &EMPTY, &[], &mut losses);
         assert!(transforms.is_empty());
         assert_eq!(
-            losses.first().map(|loss| &loss.kind),
+            losses.first().map(|loss| &loss.code),
             Some(&CreoLossCode::SectionFrameUnresolved.kind())
         );
     }
@@ -232,7 +232,7 @@ fn hidden_plane_chart_must_confirm_the_section_origin_and_axes() {
     );
     assert!(transforms.is_empty());
     assert_eq!(
-        losses.first().map(|loss| &loss.kind),
+        losses.first().map(|loss| &loss.code),
         Some(&CreoLossCode::SectionFrameUnresolved.kind())
     );
 }
@@ -257,7 +257,7 @@ fn unrelated_local_system_and_feature_transform_cannot_supply_section_location()
     reconcile(&mut transforms, &[sketch], &EMPTY, &[], &mut losses);
     assert!(transforms.is_empty());
     assert_eq!(
-        losses.first().map(|loss| &loss.kind),
+        losses.first().map(|loss| &loss.code),
         Some(&CreoLossCode::SectionFrameUnresolved.kind())
     );
 }
