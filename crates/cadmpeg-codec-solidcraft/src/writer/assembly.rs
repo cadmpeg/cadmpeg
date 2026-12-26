@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly presentation records.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::{json, CodecError};
+use cadmpeg_ir::appearance::AppearanceBinding;
 use cadmpeg_ir::codec::write::ArenaDisposition;
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -37,7 +39,6 @@ const MAX_OCCURRENCE_PATHS: usize = 100_000;
 struct OccurrenceEdge {
     id: u64,
     component: u64,
-    hidden: bool,
 }
 
 pub(super) struct AssemblyPlan {
@@ -77,15 +78,18 @@ fn refuse_configured_suppression(ir: &CadIr) -> Result<(), CodecError> {
     Ok(())
 }
 
+/// The paths from the root of what the occurrences in `hides` hide. Each hides
+/// what the paths below it say, itself where such a path is empty, and does so
+/// in each placement of the component that holds it.
 fn hidden_occurrence_paths(
     edges_by_parent: &BTreeMap<u64, Vec<OccurrenceEdge>>,
-    hidden_count: usize,
+    hides: &BTreeMap<u64, Vec<Vec<u64>>>,
 ) -> Result<Vec<Vec<u64>>, CodecError> {
-    if hidden_count == 0 {
+    if hides.is_empty() {
         return Ok(Vec::new());
     }
-    let mut found = std::collections::BTreeSet::new();
-    let mut paths = Vec::new();
+    let mut found = BTreeSet::new();
+    let mut paths = BTreeSet::new();
     let mut stack = vec![(0_u64, Vec::new())];
     let mut placements = 0;
     while let Some((parent, path)) = stack.pop() {
@@ -108,22 +112,28 @@ fn hidden_occurrence_paths(
             }
             let mut child_path = path.clone();
             child_path.push(edge.id);
-            if edge.hidden {
+            for below in hides.get(&edge.id).into_iter().flatten() {
                 found.insert(edge.id);
-                paths.push(child_path.clone());
+                if child_path.len() + below.len() > MAX_OCCURRENCE_PATH_DEPTH
+                    || paths.len() == MAX_OCCURRENCE_PATHS
+                {
+                    return Err(CodecError::NotImplemented(
+                        "hidden occurrence paths exceed the placement limits".into(),
+                    ));
+                }
+                paths.insert([child_path.as_slice(), below].concat());
             }
             if edges_by_parent.contains_key(&edge.component) {
                 stack.push((edge.component, child_path));
             }
         }
     }
-    if found.len() != hidden_count {
+    if found.len() != hides.len() {
         return Err(CodecError::NotImplemented(
             "hidden occurrence is unreachable from the assembly root".into(),
         ));
     }
-    paths.sort_unstable();
-    Ok(paths)
+    Ok(paths.into_iter().collect())
 }
 
 impl AssemblyPlan {
@@ -251,11 +261,7 @@ impl AssemblyPlan {
             edges_by_parent
                 .entry(parent)
                 .or_default()
-                .push(OccurrenceEdge {
-                    id,
-                    component,
-                    hidden: occurrence.visible == Some(false),
-                });
+                .push(OccurrenceEdge { id, component });
             let rows = occurrence.transform.unwrap_or_default().affine_rows();
             let matrix = [0, 1, 2, 3].map(|column| {
                 [
@@ -269,30 +275,30 @@ impl AssemblyPlan {
             has_grounded_occurrence |= grounded;
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
-        let hidden_count = written()
-            .filter(|occurrence| occurrence.visible == Some(false))
-            .count();
-        let mut hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, hidden_count)?;
+        let mut hides = BTreeMap::<u64, Vec<Vec<u64>>>::new();
         for occurrence in written() {
+            let unwritten = || {
+                CodecError::NotImplemented(format!(
+                    "occurrence {} hides an occurrence that is not written",
+                    occurrence.id
+                ))
+            };
+            let id = |occurrence: &OccurrenceId| {
+                occurrences.get(occurrence).copied().ok_or_else(unwritten)
+            };
+            if occurrence.visible == Some(false) {
+                hides.entry(id(&occurrence.id)?).or_default().push(vec![]);
+            }
             for nested in &occurrence.overrides {
-                let path =
-                    std::iter::once(&occurrence.id)
-                        .map(Some)
-                        .chain(nested.path.0.iter().map(|step| match &step.occurrence {
-                            StepRef::Occurrence(id) => Some(id),
-                            StepRef::Native(_) => None,
-                        }));
-                let path = path.map(|step| occurrences.get(step?).copied());
-                hidden_occurrences.push(path.collect::<Option<_>>().ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "occurrence {} hides an occurrence that is not written",
-                        occurrence.id
-                    ))
-                })?);
+                let steps = nested.path.0.iter().map(|step| match &step.occurrence {
+                    StepRef::Occurrence(step) => id(step),
+                    StepRef::Native(_) => Err(unwritten()),
+                });
+                let below = steps.collect::<Result<_, _>>()?;
+                hides.entry(id(&occurrence.id)?).or_default().push(below);
             }
         }
-        hidden_occurrences.sort_unstable();
-        hidden_occurrences.dedup();
+        let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, &hides)?;
         let component_records = ir.model.product_definitions.iter().filter_map(|product| {
             let id = *components.get(&product.id)?;
             if id == 0 || omitted_components.contains(&product.id) { return None; }
@@ -338,13 +344,10 @@ impl AssemblyPlan {
             FeatureOperation::Joint(joint) => {
                 let mut named = BTreeSet::new();
                 string_values(&**joint, &mut |name| {
-                    named.extend(
-                        self.omitted_occurrences
-                            .iter()
-                            .find(|id| id.as_str() == name),
-                    );
+                    named.insert(name.to_owned());
                 })?;
-                Ok(named.into_iter().next())
+                let mut omitted = self.omitted_occurrences.iter();
+                Ok(omitted.find(|id| named.contains(id.as_str())))
             }
             _ => Ok(None),
         }
@@ -602,10 +605,19 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
         Some(json!({"name": name, "color": [r, g, b], "opacity": color.a.get()}))
     };
     let mut omitted = Vec::new();
+    // Whether the written look of the record says all that is bound to it.
+    let says_all = |bindings: &[&AppearanceBinding]| match bindings {
+        [] => true,
+        [only] => display.shows(only) && only.channels.is_empty() && only.visible.is_none(),
+        _ => false,
+    };
     let mut bindings = 0;
+    let mut complete = true;
     let mut bodies = Map::new();
     for body in &ir.geometry.bodies {
-        bindings += display.bindings(&body.id).len();
+        let bound = display.bindings(&body.id);
+        bindings += bound.len();
+        complete &= says_all(bound);
         let Some(look) = display.look(&body.id).and_then(|look| look_record(&look)) else {
             continue;
         };
@@ -616,11 +628,15 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
             None => omitted.push(body.id.as_str()),
         }
     }
-    let surfaces = ir.geometry.surfaces.iter();
-    let surfaces = surfaces.map(|surface| (&surface.id, surface)).collect();
+    let surfaces = LazyCell::new(|| -> BTreeMap<_, _> {
+        let surfaces = ir.geometry.surfaces.iter();
+        surfaces.map(|surface| (&surface.id, surface)).collect()
+    });
     let mut faces = Vec::new();
     for face in &ir.geometry.faces {
-        bindings += display.bindings(&face.id).len();
+        let bound = display.bindings(&face.id);
+        bindings += bound.len();
+        complete &= says_all(bound);
         let Some(look) = display.stated(&face.id).and_then(|look| look_record(&look)) else {
             continue;
         };
@@ -635,9 +651,16 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
     if !faces.is_empty() {
         record["faces"] = json!(faces);
     }
-    let colors_only = bindings == ir.model.appearance_bindings.len()
-        && (ir.model.appearances.iter())
-            .all(|look| look.properties.is_empty() && look.textures.is_empty());
+    let used: BTreeSet<_> = (ir.model.appearance_bindings.iter())
+        .map(|binding| &binding.appearance)
+        .collect();
+    complete &= bindings == ir.model.appearance_bindings.len()
+        && ir.model.appearances.iter().all(|look| {
+            used.contains(&look.id)
+                && look.properties.is_empty()
+                && look.textures.is_empty()
+                && look.physical_token.is_none()
+        });
     let loss = omitted.first().map(|first| {
         SolidcraftLossCode::WriterLookOmitted.note(format!(
             "The writer omits the looks of {} bodies and faces, {first} first. No written feature names them.",
@@ -645,7 +668,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
         ))
     });
     let coverage = match &loss {
-        _ if !colors_only => ArenaDisposition::Omitted,
+        _ if !complete => ArenaDisposition::Omitted,
         Some(_) => ArenaDisposition::Reported,
         None => ArenaDisposition::Written,
     };
