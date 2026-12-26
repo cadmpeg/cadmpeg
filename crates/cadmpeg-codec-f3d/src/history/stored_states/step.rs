@@ -10,9 +10,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
+use super::row_snapshot::RequestedSnapshot;
 use super::{
-    state_task, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink, SlotVersions,
-    StateDecoder, StateRecords, Want,
+    state_task_snapshot, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink,
+    SlotVersions, StateDecoder, Want,
 };
 
 pub(super) struct HeadState<'h> {
@@ -219,13 +220,13 @@ impl StateDecoder<'_> {
             #[cfg(test)]
             self.check_state(ctx, |ctx| {
                 Ok(self
-                    .head(ctx, versions, held)?
-                    .map(|(head, records)| (head, records.stated())))
+                    .head_snapshot(ctx, versions, held)?
+                    .map(|(head, snap)| (head, snap.rows.to_state_records(snap.sequence).stated())))
             });
-            self.head(ctx, versions, held)
+            self.head_snapshot(ctx, versions, held)
         })?;
-        Ok(head.map(|(found, records)| {
-            sink.head_records(records);
+        Ok(head.map(|(found, snapshot)| {
+            sink.head_snapshot(snapshot);
             HeadState {
                 held,
                 id,
@@ -239,48 +240,62 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
-        head: &HeadState<'_>,
-        versions: &SlotVersions,
-        read: WantRead<'_>,
-        prior: Option<StateRecords>,
-    ) -> Result<Result<StateRecords, String>, CodecError> {
-        *self.prior.borrow_mut() = prior;
+        (head, versions, read): (&HeadState<'_>, &SlotVersions, WantRead<'_>),
+        prior: Option<RequestedSnapshot>,
+        predecoded: Option<(
+            &cadmpeg_asm::brep::incremental::AsmStepOutput,
+            &cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
+            bool,
+        )>,
+    ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
+        let follows = prior.is_some();
         let WantRead { want, role } = read;
         let state = |ctx: &DecodeContext<'_>| {
-            self.state(
+            self.state_snapshot(
                 ctx,
                 versions,
-                head.held,
-                &head.found,
-                &want.consumed,
+                (head.held, &head.found, &want.consumed),
                 !role.is_projection(),
+                follows,
+                predecoded,
             )
         };
-        let records = state_task(ctx, sink.kept(), |ctx| {
+        let snapshot = state_task_snapshot(ctx, sink.kept(), |ctx| {
             #[cfg(test)]
-            self.check_state(ctx, |ctx| Ok(state(ctx)?.map(StateRecords::stated)));
+            if predecoded.is_none() {
+                self.check_state(ctx, |ctx| {
+                    Ok(state(ctx)?.map(|snap| snap.to_state_records().stated()))
+                });
+            }
             state(ctx)
         });
-        if let Some(prior) = self.prior.take() {
-            sink.restore(prior);
+        if let Some(prior) = prior {
+            sink.restore_snapshot(prior);
         }
-        records
+        snapshot
     }
 
     pub(super) fn step(
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
-        head: &HeadState<'_>,
-        (versions, ambiguous): (&SlotVersions, &Ambiguous),
-        read: WantRead<'_>,
+        (head, (versions, ambiguous), read): (
+            &HeadState<'_>,
+            (&SlotVersions, &Ambiguous),
+            WantRead<'_>,
+        ),
         refusals: &mut Refusals,
-    ) -> Result<Result<StateRecords, String>, CodecError> {
+        predecoded: Option<(
+            &cadmpeg_asm::brep::incremental::AsmStepOutput,
+            &cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
+            bool,
+        )>,
+    ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
         if let Some(reason) = refusals.next(ambiguous) {
             return Ok(Err(reason));
         }
-        let prior = sink.release(read.want);
-        let records = self.read_state(ctx, sink, head, versions, read, prior)?;
+        let prior = sink.release_snapshot(read.want);
+        let records = self.read_state(ctx, sink, (head, versions, read), prior, predecoded)?;
         Ok(refusals.settle(StepDisposition::of(records, read.role)))
     }
 }

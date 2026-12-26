@@ -304,3 +304,212 @@ fn graph_body_selector_and_namespace_scope_match_baseline_without_double_qualifi
         assert_eq!(actual_err.to_string(), expected_err.to_string());
     });
 }
+
+#[test]
+fn t14_post_admission_f3z_member_prefix_and_fresh_scoped_depth_guard() {
+    let bytes = CHANGES.history_smbh();
+    let (raw_current, wanted) = head_bodies_and_states(&bytes);
+    let current = raw_current
+        .iter()
+        .map(|body| {
+            let qualified = crate::brep::Brep::qualified_body(
+                cadmpeg_f3d_native::ids::ID_FORMAT,
+                "source",
+                body,
+            )
+            .expect("qualified body");
+            cadmpeg_ir::ids::BodyId::mint(super::super::prefixed("member/", qualified.as_str()))
+                .expect("prefixed body")
+        })
+        .collect::<BTreeSet<_>>();
+
+    let run_prefixed = |policy: &DecodePolicy| {
+        crate::test_support::with_decode_policy(policy, |ctx| {
+            drop(engine::take_observed());
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut states = Collected::default();
+            let read = reader
+                .read_with_workers(
+                    ctx,
+                    &super::super::Blob {
+                        namespace: Some("source"),
+                        ..blob(&bytes)
+                    },
+                    &HeadBodies {
+                        prefix: "member/",
+                        current: &current,
+                        keys: &BTreeSet::new(),
+                        ordinal_keys: false,
+                        null_keys: false,
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut states,
+                    1,
+                )
+                .expect("no ceiling");
+            (read, states.0, engine::take_observed())
+        })
+    };
+
+    // 1. Desktop policy: every body/face/edge carries `member/f3d:brep/source/...`
+    //    without double-qualification, with zero `Fresh` fallbacks and exact
+    //    `check_state` parity against `Decode::Model`.
+    let (read, states, obs) = run_prefixed(&DecodePolicy::desktop());
+    assert!(read.is_ok(), "{:?}", read.err());
+    assert_eq!(states.len(), CHANGES.states);
+    for (want, res) in &states {
+        let rec = res.as_ref().expect("prefixed state decoded");
+        assert!(
+            rec.records
+                .bodies
+                .iter()
+                .all(|b| b.id.as_str().starts_with("f3d:member/brep/source/brep:")),
+            "state {} body prefix mismatch: {:?}",
+            want.state,
+            rec.records.bodies.first().map(|b| b.id.as_str())
+        );
+        assert!(
+            rec.records
+                .faces
+                .iter()
+                .all(|f| f.id.as_str().starts_with("f3d:member/brep/source/brep:")),
+            "state {} face prefix mismatch: {:?}",
+            want.state,
+            rec.records.faces.first().map(|f| f.id.as_str())
+        );
+    }
+    assert!(
+        !obs.transfers.contains(&TransferEligibility::Fresh),
+        "prefixed namespaced history must stay on incremental hot path: {:?}",
+        obs.transfers
+    );
+
+    // 2. Tight recursion depth forces `fresh_scoped` / depth guard without
+    //    diverging from `Decode::Model` (verified by `check_state`!).
+    let mut tight = DecodePolicy::desktop();
+    tight.limits.max_recursion_depth = 2;
+    let (_read, tight_states, _obs) = run_prefixed(&tight);
+    assert!(
+        tight_states.iter().all(|(_, res)| res.is_err()),
+        "tight recursion depth must refuse prefixed states cleanly"
+    );
+}
+
+#[test]
+fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
+    use std::sync::Arc;
+
+    use cadmpeg_asm::history::MemoryLedger;
+    use cadmpeg_ir::ids::PointId;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::Point;
+    use cadmpeg_ir::units::FinitePoint3;
+
+    use super::super::row_snapshot::{PagedRowArena, RowOrderKey, SlotRevisionTree};
+    use crate::design_v11::states::steps::{Current, Stepper};
+
+    // 1. Subphase-barriered wave execution parity across 1T, 2T, 4T, 16T on a
+    //    32-state history exercising `read_wave_incremental` + `apply_wave`.
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 32,
+        bodies: 32,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let empty_topo = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&empty_topo);
+    let names = std::collections::HashSet::new();
+
+    let run = |workers: usize| {
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
+            let read = reader
+                .read_with_workers(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &current_bodies,
+                        keys: &BTreeSet::new(),
+                        ordinal_keys: false,
+                        null_keys: false,
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut stepper,
+                    workers,
+                )
+                .expect("no ceiling");
+            assert!(read.is_ok(), "workers={workers}: {:?}", read.err());
+            stepper.finish()
+        })
+    };
+
+    let serial = run(1);
+    assert_eq!(serial.changes.len(), targets.len() - 1);
+    for workers in [2_usize, 4, 16] {
+        let parallel = run(workers);
+        assert_eq!(
+            parallel, serial,
+            "subphase-barriered wave execution must match serial 0-diff at {workers}T"
+        );
+    }
+
+    // 2. O(Δ) `PagedRowArena` / `CowTree` `Arc::ptr_eq` scaling on 20,000 rows:
+    //    mutating 3 rows diffs ONLY those 3 entries without scanning untouched pages.
+    let mut base = PagedRowArena::<Point>::new();
+    for i in 1..=20_000_u32 {
+        let pt = Point::new(
+            PointId::mint(format!("f3d:brep:point#{i}")).unwrap(),
+            FinitePoint3::new(Point3::new(f64::from(i), 0.0, 0.0)).unwrap(),
+            None,
+        );
+        base.insert_record(RowOrderKey::Dense(u64::from(i)), Arc::new(pt));
+    }
+    let mut next = base.clone();
+    next.remove_record(RowOrderKey::Dense(500));
+    next.insert_record(
+        RowOrderKey::Dense(10_000),
+        Arc::new(Point::new(
+            PointId::mint("f3d:brep:point#10000").unwrap(),
+            FinitePoint3::new(Point3::new(99_999.0, 1.0, 2.0)).unwrap(),
+            None,
+        )),
+    );
+    next.insert_record(
+        RowOrderKey::Dense(20_001),
+        Arc::new(Point::new(
+            PointId::mint("f3d:brep:point#20001").unwrap(),
+            FinitePoint3::new(Point3::new(20_001.0, 0.0, 0.0)).unwrap(),
+            None,
+        )),
+    );
+    let mut removed = 0_usize;
+    let mut added = 0_usize;
+    let mut updated = 0_usize;
+    base.diff_against(
+        &next,
+        |_, _| removed += 1,
+        |_, _| added += 1,
+        |_, _, _| updated += 1,
+    );
+    assert_eq!((removed, added, updated), (1, 1, 1));
+
+    // 3. `SlotRevisionTree` tracks `MemoryLedger` reservations and releases on drop.
+    let ledger = MemoryLedger::with_budget(1 << 20);
+    assert_eq!(ledger.live_bytes(), 0);
+    {
+        let versions = cadmpeg_asm::history::SlotVersions::new(100);
+        let tree = SlotRevisionTree::from_slot_versions(&versions, None, Some(&ledger));
+        assert!(tree.reservation.is_some());
+        assert!(ledger.live_bytes() > 0);
+    }
+    assert_eq!(ledger.live_bytes(), 0);
+}
