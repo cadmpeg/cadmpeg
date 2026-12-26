@@ -508,8 +508,9 @@ fn t26_zero_copy_root_and_outer_f3z_arc_parity_and_evictable_member_entry_buffer
     let mut outer_scan = crate::container::scan(&outer_ctx, outer_root).unwrap();
     // Install a tight pool budget (~2 entries worth) so 8 compressed histories MUST evict individually!
     let tight_budget = u64::try_from(smbh_payload.len() * 2 + 1024).unwrap();
-    let tight_pool =
-        Arc::new(crate::history::archive_pool::HistoryArchivePool::with_budget(tight_budget));
+    let tight_pool = Arc::new(crate::archive_pool::HistoryArchivePool::with_budget(
+        tight_budget,
+    ));
     outer_scan.history_pool = Arc::clone(&tight_pool);
     let archive_session =
         crate::f3z::archive::classify_members(&outer_ctx, &outer_scan, &BTreeMap::new(), false)
@@ -537,7 +538,7 @@ fn t26_zero_copy_root_and_outer_f3z_arc_parity_and_evictable_member_entry_buffer
                 })?;
             }
             assert!(
-                !tight_pool.is_raw_resident(&crate::history::archive_pool::RawBufferKey::new(
+                !tight_pool.is_raw_resident(&crate::archive_pool::RawBufferKey::new(
                     "part.f3d", &names[0]
                 )),
                 "earliest member history entry must have been evicted individually from Tier 1"
