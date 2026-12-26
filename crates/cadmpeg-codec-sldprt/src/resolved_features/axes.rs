@@ -23,7 +23,7 @@ use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
@@ -1032,11 +1032,29 @@ impl RevolutionInputs<'_> {
                         .filter(|offset| *offset > start)
                         .min();
                     let end = next.unwrap_or(lane.native_payload.len());
-                    let span = start..end;
-                    let (line, others) = exact.lines(&lane.id, &span).split_first()?;
-                    several |= others.iter().any(|other| other.held != line.held);
-                    let sense = turn_sense(&lane.native_payload, start, end)
-                        .or_else(|| exact.surface_turn(&lane.id, &span));
+                    let after = |at: usize| {
+                        let others = history.features.iter();
+                        let starts = others.filter_map(|other| names.start(other));
+                        let next = starts.filter(|start| *start > at).min();
+                        next.unwrap_or(lane.native_payload.len())
+                    };
+                    let spans = match feature.source_value() {
+                        Some(source) => exact.own_spans(&lane.id, source, start..end, after),
+                        None => std::iter::once(start..end).collect(),
+                    };
+                    let mut lines = spans.iter().flat_map(|span| exact.lines(&lane.id, span));
+                    let line = lines.next()?;
+                    several |= lines.any(|other| other.held != line.held);
+                    let stored = spans
+                        .iter()
+                        .filter_map(|span| turn_sense(&lane.native_payload, span.start, span.end))
+                        .collect::<Vec<_>>();
+                    let sense = if stored.is_empty() {
+                        let turns = spans.iter();
+                        sole(turns.filter_map(|span| exact.surface_turn(&lane.id, span)))
+                    } else {
+                        sole(stored)
+                    };
                     Some((*line, sense))
                 });
                 if let Some(input) = walked_input(votes) {

@@ -1338,6 +1338,14 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     });
     let face = one
         .and_then(|face| reader.faces(std::slice::from_ref(face)))
+        .or_else(|| {
+            let named = context.read.walked_components(reader.record)?;
+            let mut faces = named.into_iter().filter(|entity| entity.names_face());
+            let face = faces.next()?;
+            let sole = faces.all(|other| other == face);
+            let face = super::picks::named(std::iter::once(reader.entity(face)))?;
+            sole.then(|| reader.selection(face))
+        })
         .unwrap_or_else(|| reader.unread_picks("the face of a thread"));
     FeatureOperation::Thread(Box::new(Thread {
         face,
