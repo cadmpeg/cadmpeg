@@ -23,6 +23,9 @@ use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegion
 use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMemberDraft,
 };
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
@@ -31,6 +34,7 @@ const LEFT: u64 = 112;
 const DIVIDER: u64 = 115;
 const UNLISTED: u64 = 118;
 const CONSTRUCTION: u64 = 121;
+const ELLIPSE: u64 = 133;
 
 type Segment = (u64, (f64, f64), (f64, f64));
 type Member = (u64, [u32; 2]);
@@ -79,6 +83,9 @@ enum After {
     InsertedCap,
     /// A Cut takes the material between x 8 and 12 out of a body.
     CutAway,
+    /// A Cut takes the material beyond x 8 out of a body, and an ellipse whose
+    /// center lies at this x is no curve of the arrangement.
+    CutAtEllipse(f64),
     /// A new body over `RECTANGLE`, whose Sketch lies in another component.
     PlacedBody,
 }
@@ -89,6 +96,12 @@ struct Bound {
     profile: ProfileRef,
     inferred: bool,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+impl After {
+    fn cuts(self) -> bool {
+        matches!(self, Self::CutAway | Self::CutAtEllipse(_))
+    }
 }
 
 impl Bound {
@@ -137,7 +150,7 @@ fn bind_with_work(
         .zip(segments)
         .map(|(record, (id, ..))| stream_sketch_curve(record, *id, secondary(*id)))
         .collect::<Vec<_>>();
-    let entities = segments
+    let mut entities = segments
         .iter()
         .map(|(id, start, end)| {
             let mut entity = SketchEntity::new(
@@ -150,6 +163,18 @@ fn bind_with_work(
             entity
         })
         .collect::<Vec<_>>();
+    if let After::CutAtEllipse(x) = after {
+        entities.push(SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, ELLIPSE, 0),
+            sketch_id.clone(),
+            SketchGeometry::Curve(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(x, 5.0)).unwrap(),
+                major: UnitVector2::new([1.0, 0.0]).unwrap(),
+                radii: [3.0, 2.0].map(|radius| PositiveLength::new(radius).unwrap()),
+                range: None,
+            }),
+        ));
+    }
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
@@ -246,10 +271,10 @@ fn bind_with_work(
             bottom: -1.0,
             tops: [2.0, 2.0],
         };
-        let topology = if after == After::CutAway {
-            body(&[block(11, [0.0, 8.0]), block(12, [12.0, 20.0])])
-        } else {
-            topology
+        let topology = match after {
+            After::CutAway => body(&[block(11, [0.0, 8.0]), block(12, [12.0, 20.0])]),
+            After::CutAtEllipse(_) => body(&[block(11, [0.0, 8.0])]),
+            _ => topology,
         };
         let inserted = after != After::Cap;
         let mut state = crate::test_support::history::linked_state(2, inserted.then_some(1));
@@ -257,7 +282,7 @@ fn bind_with_work(
         let mut states = vec![state];
         if inserted {
             let mut older = crate::test_support::history::linked_state(1, None);
-            if after == After::CutAway {
+            if after.cuts() {
                 older.1 = Some(body(&[block(10, [0.0, 20.0])]));
             }
             states.push(older);
@@ -285,12 +310,12 @@ fn bind_with_work(
     }
     let selection_groups = [DesignExtrudeSelectionGroup::try_from(selection_group).unwrap()];
     let initial = match groups.first() {
-        Some(group) if after == After::CutAway => PlanarProfileRef::Native(group.id.clone()),
+        Some(group) if after.cuts() => PlanarProfileRef::Native(group.id.clone()),
         _ => PlanarProfileRef::Sketch(sketch_id),
     };
     let mut extrusion =
         crate::test_support::extrusion::new_body(&scope, ProfileRef::Planar(initial));
-    if after == After::CutAway {
+    if after.cuts() {
         extrusion.travel = crate::test_support::extrusion::travel(
             DesignExtrudeOperation::Cut,
             TravelSides::One(TravelEnd::ThroughAll),
@@ -852,6 +877,34 @@ fn a_ring_that_names_a_curve_off_the_removed_material_keeps_its_native_pick() {
             &bound.profile,
             ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
         ));
+    }
+}
+
+#[test]
+fn a_profile_carries_the_assumptions_of_its_own_reading() {
+    let members = [
+        (BOTTOM, [2, 2]),
+        (RIGHT, [1, 1]),
+        (TOP, [1, 2]),
+        (LOST, [1, 1]),
+    ];
+    let mut segments = RECTANGLE.to_vec();
+    segments.push(DIVIDED);
+    // The cap that the Cut leaves is the part from x 0 to 8. The ellipse meets
+    // the outline of this part, then the one of the part that the Cut removes.
+    for (x, assumptions) in [(0.0, 0), (20.0, 1)] {
+        let work = ProfileGeometryWork::new();
+        let bound = bind_with_work(
+            &work,
+            Form::Group,
+            &segments,
+            &[&RECTANGLE],
+            &[(0, false, &members)],
+            (None, After::CutAtEllipse(x)),
+        );
+        assert_eq!(bound.regions().len(), 1);
+        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert_eq!(work.assumptions(), assumptions, "ellipse at {x}");
     }
 }
 

@@ -142,6 +142,26 @@ fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions(
 }
 
 #[test]
+fn a_selection_holds_the_assumptions_of_a_reading_that_it_takes() {
+    let selections = |takes: bool| {
+        let work = super::local_profile_work();
+        work.note_polyline_side_assumed();
+        work.record_region_hole_profile_inferred();
+        let ((), assumptions) = work.reading(|| {
+            work.note_island_absence_assumed();
+            work.record_region_hole_profile_inferred();
+        });
+        if takes {
+            work.assume(assumptions);
+        }
+        work.finish_selection();
+        work.assumptions()
+    };
+    assert_eq!(selections(false), 2);
+    assert_eq!(selections(true), 4);
+}
+
+#[test]
 fn island_assumptions_report_one_loss_per_selection() {
     let work = super::local_profile_work();
     work.note_island_absence_assumed();
