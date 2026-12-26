@@ -10,10 +10,13 @@
 //!   reading payloads through `cadmpeg_core::tagged`.
 //! - `#[derive(StructuralOrd)]` derives
 //!   `cadmpeg_ir::structural_order::StructuralOrd` from the type declaration.
+//! - `#[derive(New)]` generates the constructor `new`, which takes the fields
+//!   that a record must state and leaves each optional field unstated.
 
 use proc_macro::{Delimiter, LexError, TokenStream, TokenTree};
 
 mod attrs;
+mod new;
 mod structural;
 mod tagged;
 
@@ -52,6 +55,34 @@ pub fn structural_ord(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(OneZero, attributes(one_zero))]
 pub fn one_zero(input: TokenStream) -> TokenStream {
     tokens(structural::derive_one_zero(input))
+}
+
+/// Derives `new`, which takes each required field in declared order and leaves
+/// each optional one unstated.
+///
+/// ```
+/// #[derive(cadmpeg_derive::New)]
+/// struct Edge {
+///     id: u32,
+///     name: Option<String>,
+///     uses: Vec<u32>,
+/// }
+///
+/// let edge = Edge { uses: vec![1], ..Edge::new(7) };
+/// assert_eq!((edge.id, edge.name, edge.uses), (7, None, vec![1]));
+/// ```
+///
+/// A record without an optional field has no use for it:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::New)]
+/// struct Point {
+///     x: f64,
+/// }
+/// ```
+#[proc_macro_derive(New)]
+pub fn new_record(input: TokenStream) -> TokenStream {
+    tokens(new::derive(input))
 }
 
 fn tokens(expanded: Result<String, String>) -> TokenStream {

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::codec::write::edits::dropped_edits;
 use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::expr::{parse, Expression, Neutral};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_lower::edits::dropped_edits;
 
 use super::*;
 use crate::integration_tests::configuration_wire::{fixture, length_override, named_mut};

@@ -25,6 +25,7 @@ use crate::budget::{ItemBudget, ItemKind, PassAllowance, WorkProfile};
 use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::canonical::Carrier;
+use crate::checked_fit::CheckedFit;
 use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
 use crate::face::{FaceInput, FaceResult, Verdict};
@@ -350,29 +351,25 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         let rows = self.resolve_rows(selection)?;
         let mut sampled = std::collections::BTreeMap::new();
         let mut approximator =
-            cadmpeg_ir::codec::write::approximation::Approximator::new(self.input.ir, ctx);
+            cadmpeg_ir::eval::approximation::Approximator::new(self.input.ir, ctx);
         for id in self.procedural_carriers(&rows, selection)? {
-            let free_before = approximator.free_form_blend_fits().0;
-            let analytic_before = approximator.analytic_blend_fits().0;
-            if let Some(geometry) = approximator.surface(id) {
-                let fit = if approximator.free_form_blend_fits().0 > free_before {
-                    approximator.free_form_blend_fits().1
-                } else if approximator.analytic_blend_fits().0 > analytic_before {
-                    approximator.analytic_blend_fits().1
-                } else {
-                    approximator.residual_limit()
-                };
-                let geometry = match self.owners.surface(id) {
-                    Some(surface) => crate::canonical::domain::sampled_blend_facing_away(
-                        ctx,
-                        &self.owners,
-                        surface,
-                        geometry,
-                    )?,
-                    None => geometry,
-                };
-                sampled.insert(id.to_owned(), (geometry, fit));
-            }
+            let Some(surface) = self.owners.surface(id) else {
+                continue;
+            };
+            let Some(fit) =
+                CheckedFit::of(ctx, &self.owners.index, &mut approximator, &surface.id)?
+            else {
+                continue;
+            };
+            let fit = fit.reparameterized(|geometry| {
+                crate::canonical::domain::sampled_blend_facing_away(
+                    ctx,
+                    &self.owners,
+                    surface,
+                    geometry,
+                )
+            })?;
+            sampled.insert(id.to_owned(), fit);
         }
         if let Some(limit) = approximator.resource_limit() {
             return Err(limit.into());

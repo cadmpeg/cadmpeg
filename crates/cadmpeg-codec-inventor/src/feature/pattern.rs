@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular-pattern operands and bounded neutral projection.
 
+use super::result::FeatureResult;
 use super::{
-    charge_history_feature, history, history_feature_id, length_reference, resolve_property,
-    result::FeatureResult, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
+    charge_history_feature, history, length_reference, resolve_property, result_from_collection,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature,
+    ProjectionIndex,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -17,7 +18,9 @@ use crate::layout::{
 };
 use crate::pmdc::{content_header, state_content_header};
 use crate::reader::Cursor;
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
+use crate::sketch::spatial::WORK_AXIS_TYPE;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;

@@ -1265,7 +1265,8 @@ pub struct DesignParameterScope {
     /// What the scope reads of the history states before its feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input_states: Vec<super::input_state::DesignInputState>,
-    /// What the records that a datum takes as its inputs select.
+    /// What the input records of a datum, or the point limits of an Extrude,
+    /// select.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     /// The bodies that the feature makes or changes.

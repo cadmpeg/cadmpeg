@@ -62,13 +62,21 @@ pub(super) fn transfer_topology_colors(
             "color list references missing entry {entry_name}"
         ))
     })?;
-    let colors = parse_color_list(view, entry_name, requires_alpha_conversion)?;
+    let mut colors = parse_color_list(view, entry_name, requires_alpha_conversion)?;
     let count = colors.len();
     if count == 0 {
         return Ok(());
     }
     let subelements = Subelements::of(object_id, kind, lookups)?;
-    let spread = subelements.spread(count);
+    let spread = match subelements.spread(count) {
+        Spread::Mismatch { mapped }
+            if mapped > 0 && count > 1 && colors[1..].iter().all(|&color| color == colors[0]) =>
+        {
+            colors.truncate(1);
+            Spread::Whole
+        }
+        other => other,
+    };
     match spread {
         Spread::Whole | Spread::Each => {}
         Spread::NoShape => return Ok(()),

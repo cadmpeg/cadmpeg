@@ -31,7 +31,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use crate::container::ContainerScan;
 
 use super::native::annotate;
-use super::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
 fn apex_cone(
     frame: &crate::surface::PositionalFrame,
@@ -423,7 +423,7 @@ pub(super) fn transfer_fc05_cap_circles(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for circle in &scan.curves.fc05_circles {
-        let Some(topology) = crate::decode::uniqueness::exactly_one(
+        let Some(topology) = crate::uniqueness::exactly_one(
             scan.curves
                 .topology_rows
                 .iter()
@@ -431,18 +431,16 @@ pub(super) fn transfer_fc05_cap_circles(
         ) else {
             continue;
         };
-        let cap_plane = crate::decode::uniqueness::exactly_one(
-            topology.bounded_face_ids().filter_map(|face| {
+        let cap_plane =
+            crate::uniqueness::exactly_one(topology.bounded_face_ids().filter_map(|face| {
                 crate::surface::unique_surface_row(&scan.surfaces.rows, face)
                     .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)?;
                 crate::surface::unique_outline_plane(&scan.planes.outlines, face)
-            }),
-        );
-        let cylinder =
-            crate::decode::uniqueness::exactly_one(topology.bounded_face_ids().filter(|face| {
-                crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
             }));
+        let cylinder = crate::uniqueness::exactly_one(topology.bounded_face_ids().filter(|face| {
+            crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
+                .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
+        }));
         let (Some(cap), Some(cylinder_id), Some(_)) =
             (cap_plane, cylinder, circle.cap_ordinate_row_frame)
         else {

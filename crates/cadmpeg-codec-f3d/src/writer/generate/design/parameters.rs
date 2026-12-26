@@ -18,7 +18,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression, ParameterTable};
 use cadmpeg_ir::codec::write::{
     dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
     record_residual_unavailable, value_unwritable,
@@ -37,6 +36,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::parameter_table::{parameter_table, NoExpression, ParameterTable};
 
 use super::expression;
 use crate::design::configurations::CellValue;

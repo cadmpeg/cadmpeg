@@ -22,7 +22,7 @@ mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
 mod snapshot;
-pub(super) mod solved;
+mod solved;
 mod sweep;
 mod thin;
 pub(super) mod topology;
@@ -33,15 +33,12 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use archive::Bundle;
+use archive::{microversion, Bundle, ROWS};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
-pub(super) const ROWS: usize = 10_000;
-// resource-cap: MAX_REFERENCE_DEPTH = 2
-pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
 
 fn text<'a>(row: &'a Value, key: &str) -> Mapping<&'a str> {
     row.get(key)
@@ -78,20 +75,6 @@ fn optional_rows<'a>(row: &'a Value, key: &str) -> Mapping<&'a [Value]> {
     } else {
         rows(row, key)
     }
-}
-
-pub(super) fn microversion(row: &Value, key: &str, expected: &str) -> Mapping<()> {
-    if let Some(value) = row.get(key) {
-        let actual = value
-            .as_str()
-            .or_else(|| value.get("theId").and_then(Value::as_str));
-        if actual != Some(expected) {
-            return Err(format!(
-                "{key} does not match the pinned microversion; fetch a new bundle"
-            ));
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn id(kind: &str, native: &str) -> String {
@@ -500,9 +483,9 @@ pub(super) fn read(
     for key in ["sourceMicroversion", "microversionId"] {
         microversion(manifest, key, &mid).map_err(Error::Decode)?;
     }
-    bundle.admit_microversions(ctx, &mid, report)?;
-    bundle.admit_topology(ctx, report)?;
-    bundle.apply_solved_sketches(report);
+    bundle.admit_microversions(ctx, &mid, &mut report.notes, &mut report.parts)?;
+    bundle.admit_topology(ctx, &mut report.notes, &mut report.parts)?;
+    solved::apply_to_bundle(&mut bundle, report);
     let manifest = bundle.json("manifest.json")?;
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;
     let studio = studio_root(manifest, elements)?;

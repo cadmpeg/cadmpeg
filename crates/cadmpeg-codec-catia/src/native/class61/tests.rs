@@ -1,4 +1,5 @@
-use super::{records, singleton_face_orientation_bit, CatiaConsolidatedClass61Record};
+use super::{records, CatiaConsolidatedClass61Record};
+use crate::families::b2::records::singleton_face_orientation_bit;
 use cadmpeg_core::serde_erase::json;
 
 fn framed(payload: &[u8]) -> Vec<u8> {

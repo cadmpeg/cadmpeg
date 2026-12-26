@@ -291,6 +291,7 @@ impl ModelProjection {
                             record.payload(),
                             &ext_links,
                             tables,
+                            length_scale,
                             tolerances,
                         ) {
                             projection.mirrors.insert(label_offset, mirror);

@@ -13,7 +13,7 @@ use crate::topology::Color;
 use crate::units::{FinitePoint3, FiniteVector3};
 
 /// One point cloud.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PointCloud {
@@ -57,7 +57,7 @@ pub struct PointCloud {
 
 /// One named per-point scalar, such as intensity, confidence, or a
 /// classification code.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PointChannel {

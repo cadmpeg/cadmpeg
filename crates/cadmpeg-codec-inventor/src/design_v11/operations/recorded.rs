@@ -484,6 +484,7 @@ fn project(
         | Operation::Wall { .. }
         | Operation::WallWithUnreadAttachment { .. }
         | Operation::BendWithUnreadLine { .. }
+        | Operation::UnchangedBend { .. }
         | Operation::AttachedPlate { .. }
         | Operation::Bend(_)
         | Operation::CornerSeam { .. }
