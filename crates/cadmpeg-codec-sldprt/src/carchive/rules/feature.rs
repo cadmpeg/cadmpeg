@@ -1526,7 +1526,9 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
         if plane && ref_plane::plndata_at(reader, reader.p)? {
+            let datum = reader.closed_datum();
             reader.ptr(None)?;
+            reader.extend_datum(datum);
         }
         while class == "moFoldUpDownSketchFolder_c"
             && cursor + 1 < count

@@ -9,6 +9,7 @@ use super::{
     next_named_object, objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT,
     PMARK, REVOLVE_HEAD_REACH,
 };
+use crate::carchive::reader::WalkedEntity;
 use crate::carchive::reader::{
     bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, WalkedMirror, V,
 };
@@ -475,6 +476,41 @@ fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
     Ok(())
 }
 
+/// The feature whose temporary axis `reference` names, a reference that stands at `at` and was the
+/// last object that `reader` read. A component in a context names a feature of another part.
+pub(super) fn own_turned_axis(
+    reader: &Reader<'_>,
+    at: usize,
+    reference: &Ptr,
+) -> Option<WalkedEntity> {
+    let read = reader.trace.iter().rev();
+    let mut read = read.take_while(|object| object.at > at);
+    if read.any(|object| &*object.class == "moContextChainComponent_c") {
+        return None;
+    }
+    turned_axis(reference)
+}
+
+/// The feature whose temporary axis the reference `reference` (`moTempAxisRef_w`) names.
+pub(super) fn turned_axis(reference: &Ptr) -> Option<WalkedEntity> {
+    if reference.obj_class() != Some("moTempAxisRef_w") {
+        return None;
+    }
+    let value = reference.value()?;
+    let component = match value.as_list() {
+        Some(values) => values.first()?,
+        None => value,
+    };
+    let V::Ptr(component) = component else {
+        return None;
+    };
+    if component.obj_class() != Some("moCompBodyFeature_c") {
+        return None;
+    }
+    let feature = component.value()?.get("fid").as_int()?;
+    u32::try_from(feature).ok().map(WalkedEntity::Axis)
+}
+
 fn pattern_fields(
     reader: &mut Reader<'_>,
     class: &str,
@@ -488,7 +524,9 @@ fn pattern_fields(
         reader.note_pattern_reverse(flags);
         let first = reader.p;
         let d1 = reader.ptr(None)?;
-        let entity = reader.entity_from(first);
+        let entity = reader
+            .entity_from(first)
+            .or_else(|| own_turned_axis(reader, first, &d1));
         reader.note_pattern_direction(0, entity);
         item1(reader, &d1)?;
         axistail(reader)?;
@@ -498,7 +536,9 @@ fn pattern_fields(
         let second = reader.p;
         let d2 = reader.ptr(None)?;
         if d2.is_obj() {
-            let entity = reader.entity_from(second);
+            let entity = reader
+                .entity_from(second)
+                .or_else(|| own_turned_axis(reader, second, &d2));
             reader.note_pattern_direction(1, entity);
             axistail(reader)?;
         }
