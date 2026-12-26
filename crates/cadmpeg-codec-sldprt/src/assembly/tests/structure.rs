@@ -59,7 +59,7 @@ fn the_component_tree_records_native_structure_and_projects_it() {
     assert_eq!(placements[0].name(), Some("Sub-1"));
     match placements[1].prototype() {
         crate::assembly::native::NativePrototype::External { document, object } => {
-            assert_eq!(document, r"C:\work\Pin.SLDPRT");
+            assert_eq!(&**document, r"C:\work\Pin.SLDPRT");
             assert_eq!(object.as_deref(), Some("Long"));
         }
         other => panic!("the pin is an external placement, got {other:?}"),

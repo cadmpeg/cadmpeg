@@ -13,6 +13,9 @@
 //!
 //! `swTransform` is a 4x4 matrix for row vectors (`p' = p M`) in metres, and
 //! it places the instance relative to the assembly model that contains it.
+//!
+//! A document without this section can list its components in its configuration
+//! stream ([`listed`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,6 +49,7 @@ use self::native::{
 use self::solved::{Arrangement, DisplayPlacements};
 
 mod joints;
+mod listed;
 mod mates;
 mod mirror;
 pub(crate) mod native;
@@ -425,6 +429,8 @@ pub(crate) fn read(
             }
         } else if unwrapped == KEYWORDS_SECTION {
             keywords.get_or_insert(section.payload());
+        } else if unwrapped == listed::MANAGER_SECTION {
+            keep_payload(&mut configuration_payloads, unwrapped, section.payload());
         } else if let Some(index) = mate_list_index(unwrapped) {
             is_assembly = true;
             if contains(section.payload(), MATE_CLASS_TOKEN) {
@@ -436,9 +442,19 @@ pub(crate) fn read(
     if displays_differ {
         display = None;
     }
+    is_assembly |= configuration_payloads.iter().any(|(name, payload)| {
+        name.strip_prefix(CONFIG_PREFIX)
+            .and_then(decimal_number::<u32>)
+            .is_some()
+            && payload.is_some_and(listed::is_assembly_stream)
+    });
     if !is_assembly {
         return Ok(None);
     }
+    let listed = tree
+        .is_none()
+        .then(|| sole_assembly_stream(&configuration_payloads))
+        .flatten();
     let unreadable = format!(
         "The assembly document has no readable `{TREE_SECTION}` section. No occurrence, \
          placement, or component reference is transferred."
@@ -457,7 +473,17 @@ pub(crate) fn read(
         Some(None) => {
             NativeAssembly::structure_given_up(ctx, &trees, Cause::Unreadable, &unreadable)?
         }
-        None => NativeAssembly::structure_lost(unreadable),
+        None => match listed {
+            Some(payload) => {
+                let manager = configuration_payloads
+                    .get(listed::MANAGER_SECTION)
+                    .copied()
+                    .flatten();
+                listed::read(ctx, payload, manager)?
+            }
+            None => None,
+        }
+        .unwrap_or_else(|| NativeAssembly::structure_lost(unreadable)),
     };
     if !embedded.is_empty() {
         native.push_loss(
@@ -551,6 +577,16 @@ pub(crate) fn read(
         );
     }
     Ok(Some(projection))
+}
+
+/// The configuration stream of an assembly document that has one configuration.
+fn sole_assembly_stream<'a>(payloads: &NamedPayloads<'a>) -> Option<&'a [u8]> {
+    let mut streams = payloads.iter().filter_map(|(name, payload)| {
+        decimal_number::<u32>(name.strip_prefix(CONFIG_PREFIX)?)?;
+        *payload
+    });
+    let first = streams.next()?;
+    (streams.next().is_none() && listed::is_assembly_stream(first)).then_some(first)
 }
 
 fn sole_index(sections: &[(u32, &[u8])]) -> Option<u32> {
