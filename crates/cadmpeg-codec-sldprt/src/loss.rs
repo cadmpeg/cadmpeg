@@ -270,6 +270,8 @@ pub(crate) enum SldprtLossCode {
     TopologyEdgeIntervalReanchored,
     TopologyEdgeIntervalOffChart,
     TopologyEdgeIntervalDropped,
+    TopologyRingEdgeStartConflict,
+    TopologyPcurveIntervalDropped,
     /// A neutral carrier uses an approximate intersection or fitted cache
     /// coarser than the linear resolution (`sldprt.md` §7).
     GeometryCarrierApproximated,
@@ -782,6 +784,8 @@ impl SldprtLossCode {
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
             Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
             Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
+            Self::TopologyRingEdgeStartConflict => "topology.ring-edge-start-conflict",
+            Self::TopologyPcurveIntervalDropped => "topology.pcurve-interval-dropped",
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
@@ -1277,6 +1281,8 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
@@ -1733,6 +1739,8 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred
@@ -2151,6 +2159,8 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
+                "topology.ring-edge-start-conflict",
+                "topology.pcurve-interval-dropped",
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
