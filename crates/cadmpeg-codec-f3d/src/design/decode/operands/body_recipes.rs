@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body recipe operands and frames.
 
+use crate::bytes::{is_guid_relaxed, lp_utf16_bounded};
 use crate::container::ContainerScan;
+use crate::design::decode::body_recipe_table;
 use crate::design::decode::dimension_frames::RecipeTags;
 use crate::design::decode::text::design_record_id;
 use crate::layout::{
-    body_recipe_family_name_frame as body_recipe_end, body_recipe_single_entry as recipe_record,
+    body_recipe_family_name_frame as body_recipe_end,
     indexed_design_record_header as indexed_header,
 };
 use crate::metastream::{
@@ -417,7 +419,10 @@ pub(super) fn body_recipe_operand_end_with_index(
         return Some((successor, records.first_at_or_after(recipe_at, successor)?));
     }
     let recipe_end = recipe_at.checked_add(body_recipe_end::LEN)?;
-    if family_name_after_entries(bytes, prologue_end) == Some(recipe_at) {
+    let table = prologue_end
+        .checked_sub(indexed_header::LEN)
+        .and_then(|record| body_recipe_table::read(bytes, record));
+    if table.is_some_and(|table| table.name_at == recipe_at) {
         let close = indexed_record_header_at(bytes, recipe_end)?;
         return Some((close.record_index, recipe_end));
     }
@@ -431,25 +436,6 @@ pub(super) fn body_recipe_operand_end_with_index(
         View::u32_le_at(bytes, close_at.checked_add(indexed_header::RECORD_INDEX)?)?,
         close_at,
     ))
-}
-
-fn family_name_after_entries(bytes: &[u8], prologue_end: usize) -> Option<usize> {
-    let record = prologue_end.checked_sub(indexed_header::LEN)?;
-    let entry_count = View::u32_le_at(bytes, record.checked_add(recipe_record::ENTRY_COUNT)?)?;
-    let mut cursor = record.checked_add(recipe_record::IDENTITY_TEXT_LENGTH)?;
-    for _ in 0..entry_count {
-        let (_, key) = lp_ascii_filtered_view(bytes, cursor, 1..=20, u8::is_ascii_digit)?;
-        let zeros = key.checked_add(4)?;
-        cursor = zeros.checked_add(8)?;
-        if bytes.get(zeros..cursor)? != [0; 8] {
-            return None;
-        }
-    }
-    let name_length = cursor.checked_add(4)?;
-    if View::u32_le_at(bytes, cursor)? != 0 || View::u32_le_at(bytes, name_length)? != 16 {
-        return None;
-    }
-    name_length.checked_add(4)
 }
 
 #[cfg(test)]
@@ -524,10 +510,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             next_index,
             next_at,
         } => {
-            if recipe_at < prologue_end
-                || recipe_at.checked_add(body_recipe_end::LEN)? != next_at
-                || recipe.design.as_ref()?.selector?.value != next_index
-            {
+            if recipe_at < prologue_end || recipe_at.checked_add(body_recipe_end::LEN)? != next_at {
                 return None;
             }
             (2, next_index, next_at)
