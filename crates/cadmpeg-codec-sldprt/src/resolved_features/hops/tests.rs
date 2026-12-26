@@ -169,6 +169,53 @@ fn of_two_tags_that_join_one_class_only_the_one_that_the_order_allows_has_it() {
     assert!(read.contradicted.is_empty());
 }
 
+/// The classes of four tags from `0x140` to `0x170` in a lane whose classes
+/// `Config-N` declares: the first two tags join only the class of `first`, the
+/// last two only that of `last`.
+fn contested(
+    declared: &[&'static str],
+    first: (&[u32], &[u32]),
+    last: (&[u32], &[u32]),
+) -> Vec<Option<&'static str>> {
+    const TAGS: [u16; 4] = [0x140, 0x150, 0x160, 0x170];
+    let mut lane = EdgeLane::new();
+    for (tag, own) in TAGS.into_iter().zip([first.1, first.1, last.1, last.1]) {
+        lane.vector("record", None, &[1], &[Some((Tag(tag), [9, 100], own))]);
+    }
+    let lane = lane.lane();
+    let faces = [first.0, last.0].into_iter();
+    let read = selection_hops(&lane, declared.iter().copied(), faces);
+    assert!(read.contradicted.is_empty());
+    TAGS.iter()
+        .map(|tag| read.classes.get(tag).copied())
+        .collect()
+}
+
+#[test]
+fn several_contested_classes_are_settled_together_or_not_at_all() {
+    const DRAFT: &str = "moDraftSurfIdRep_c";
+    const SIMPLE: &str = "moSimpleSurfIdRep_c";
+    const RADIATE: &str = "moRadiateSurfIdRep_c";
+    const THIN: &str = "moThinOffsetSurfIdRep_c";
+    let draft: (&[u32], &[u32]) = (&[70, 9, 100, 0, 4], &[4]);
+    let end: (&[u32], &[u32]) = (&[40, 9, 100, 0, 2, 0], &[2, 0]);
+    // Each class alone has one possible tag, but the two tags stand in the
+    // wrong order for the declarations.
+    let crossed = [FILLET, SIMPLE, END, DRAFT, RADIATE, THIN];
+    assert_eq!(contested(&crossed, draft, end), [None; 4]);
+    // Each of the two tags of a class can have it.
+    let open = [FILLET, SIMPLE, DRAFT, END, RADIATE, THIN];
+    assert_eq!(contested(&open, draft, end), [None; 4]);
+    // No tag can have a class, because the classes are fewer than the tags.
+    assert_eq!(contested(&[DRAFT, END], draft, end), [None; 4]);
+    // One tag of each class can have it, and both together.
+    let settled = [DRAFT, FILLET, END, RADIATE, THIN];
+    assert_eq!(
+        contested(&settled, draft, end),
+        [Some(DRAFT), Some(FILLET), Some(END), None]
+    );
+}
+
 #[test]
 fn a_tag_without_a_map_index_opens_no_hop() {
     let lane = lane(&[

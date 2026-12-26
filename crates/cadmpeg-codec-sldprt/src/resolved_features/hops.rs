@@ -415,9 +415,10 @@ impl<'a> Vectors<'a> {
     /// with a face names takes that class. A tag to which every such
     /// assignment gives one class has that class; any other has the class of
     /// its join, where it has one. Where several tags join only the same class,
-    /// the join is that of the one tag to which an assignment can give it. If no
-    /// assignment exists, only singleton joins constrain the declaration-order
-    /// assignment.
+    /// the join is that of the one tag to which an assignment can give it. Each
+    /// such class is judged without the others, and all of these joins drop
+    /// where no assignment holds them together. If no assignment exists, only
+    /// singleton joins constrain the declaration-order assignment.
     fn classes<'c>(
         &self,
         declared: impl Iterator<Item = &'c str>,
@@ -459,16 +460,19 @@ impl<'a> Vectors<'a> {
                 fits(joined, t, d, false)
             })
         };
+        let mut settled = joined.clone();
         for (name, tags) in contested {
-            let held = |tag| {
+            let possible = tags.into_iter().filter(|&tag| {
                 let mut held = joined.clone();
                 held.insert(tag, BTreeSet::from([name]));
-                held
-            };
-            let possible = tags.into_iter().map(held).filter(|held| assigned(held));
-            if let Some(held) = crate::sole::sole(possible) {
-                joined = held;
+                assigned(&held)
+            });
+            if let Some(tag) = crate::sole::sole(possible) {
+                settled.insert(tag, BTreeSet::from([name]));
             }
+        }
+        if assigned(&settled) {
+            joined = settled;
         }
         let fallback = !assigned(&joined);
         let only = only_assignments(tokens.len(), declarations.len(), |t, d| {
