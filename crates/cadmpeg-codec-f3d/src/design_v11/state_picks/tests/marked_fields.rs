@@ -59,7 +59,7 @@ pub(super) fn resolve_with_head_consumed(
 #[track_caller]
 fn assert_marks_name_fields(ir: &CadIr, marks: &[Mark]) {
     let mut annotations = Annotations::default();
-    annotate(ir, &mut annotations, marks.to_vec()).unwrap();
+    annotate(ir, &mut annotations, marks.to_vec(), &BTreeSet::new()).unwrap();
     let design = &ir.design;
     let features = design
         .features

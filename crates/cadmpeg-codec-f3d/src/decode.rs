@@ -3333,6 +3333,7 @@ fn project_document(
         },
     )?
     .unwrap_or_default();
+    projected.stated_outputs.note(&mut decoded.body.losses);
     decoded.source_fidelity.annotations = annotations;
     if projected.modeling_history_omitted {
         decoded.body.omit(Product::ModelingHistory);
@@ -3360,6 +3361,7 @@ fn project_document(
         &decoded.ir,
         &mut decoded.source_fidelity.annotations,
         projected.marks,
+        &projected.chosen_names,
     )?;
     release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();
