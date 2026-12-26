@@ -1330,5 +1330,5 @@ scalar replacements, bounded repeats, complete named frames, and the next
 counted row. Refusal cases cover missing fields and closes, malformed
 references, invalid frames, domains, radii and angles, nonfinite values, and
 inconsistent extents. Exact extents incur no assumption note. A single
-shortened extent charges `geometry.revolved-row-extent-assumed`; GS-40 tracks
+shortened extent charges `geometry.revolved-row-extent-assumed`; GS-4066 tracks
 the unresolved shortening rule. Tests check both paths at decode.

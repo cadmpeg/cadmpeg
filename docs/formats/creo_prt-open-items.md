@@ -658,12 +658,12 @@ lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`). It accepts
 
 The complete row in §3.2 reads its envelope, local system, and both radii
 with one scalar lane. It precedes the partial forms above. A complete row
-with one shortened extent uses the assumption in GS-40.
+with one shortened extent uses the assumption in GS-4066.
 
 **Need.** Type-26 positional rows that the complete row and all three partial forms reject, with
 independently known center, axis, and radii.
 
-### GS-40. Shortened extent in a complete revolved row
+### GS-4066. Shortened extent in a complete revolved row
 
 **Question.** Which stored field defines the shortening of one model-space
 extent in a complete cone, torus, or sphere row?
