@@ -500,6 +500,9 @@ pub enum TolerantCoedgeExtension {
         /// Nullable record reference preceding the zero selector.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
         target: Option<i64>,
+        /// Nonzero final LONG of save format 225 and later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trailing_field: Option<i64>,
     },
     /// A one selector inlines one balanced tolerant-curve payload.
     EmbeddedCurve {
@@ -513,6 +516,9 @@ pub enum TolerantCoedgeExtension {
         /// Optional parameter interval following the embedded subtype.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
         parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
+        /// Nonzero final LONG of save format 225 and later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trailing_field: Option<i64>,
     },
 }
 
@@ -795,6 +801,7 @@ mod tests {
             curve_reversed: true,
             payload_token_count: 0,
             parameter_range: None,
+            trailing_field: None,
         };
         let wire = serde_value::to_value(&extension).unwrap();
         assert_eq!(

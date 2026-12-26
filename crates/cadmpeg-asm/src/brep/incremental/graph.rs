@@ -234,10 +234,28 @@ pub(crate) struct Subphase0Delta {
     pub(crate) face_surface_count_deltas: BTreeMap<i64, i64>,
 }
 
+fn has_extended_use_curve(record: &Record) -> bool {
+    let selector = crate::brep::geometry::tolerant_coedge_parameter_start(record) + 3;
+    matches!(record.chunk(selector), Some(Token::Long(1)))
+        && matches!(record.chunks().next_back(), Some(Token::Long(value)) if *value > 0)
+}
+
 impl LiveSlotGraph {
     #[inline]
     pub(crate) fn record(&self, slot: i64) -> Option<&Record> {
         self.records.get(slot).map(SlotRecord::as_record)
+    }
+
+    /// Coedges whose extension is read against the curve of `edge`.
+    pub(super) fn curve_dependent_coedges(&self, edge: i64) -> impl Iterator<Item = i64> + '_ {
+        self.edge_coedges_rev
+            .get(edge)
+            .into_iter()
+            .flat_map(SmallRevSet::iter)
+            .filter(move |&slot| {
+                self.kind(slot) == Some(RecordKind::TCoedge)
+                    && self.record(slot).is_some_and(has_extended_use_curve)
+            })
     }
 
     #[inline]
@@ -828,6 +846,9 @@ impl LiveSlotGraph {
                 if let Some(edges) = self.curve_edges_rev.get(slot) {
                     for e in edges.iter() {
                         delta.dirty_edges.insert(e);
+                        for ce in self.curve_dependent_coedges(e) {
+                            delta.dirty_coedges.insert(ce);
+                        }
                     }
                 }
                 if let Some(pcurves) = self.intcurve_pcurves_rev.get(slot) {

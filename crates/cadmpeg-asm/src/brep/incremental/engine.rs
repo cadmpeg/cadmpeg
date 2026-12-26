@@ -1309,6 +1309,9 @@ impl AsmIncrementalEngine {
                 if let Some(edges) = plan0.graph.curve_edges_rev.get(*cv_slot) {
                     for e in edges.iter() {
                         plan0.delta.dirty_edges.insert(e);
+                        for ce in plan0.graph.curve_dependent_coedges(e) {
+                            plan0.delta.dirty_coedges.insert(ce);
+                        }
                     }
                 }
             }
@@ -1392,6 +1395,7 @@ impl AsmIncrementalEngine {
                     k,
                     ce,
                     Arc::new(compute_coedge_unit(
+                        lctx,
                         g,
                         ce,
                         pc_unit,
@@ -4086,6 +4090,9 @@ impl AsmIncrementalEngine {
             if let Some(edges) = self.state.graph.curve_edges_rev.get(cv_slot) {
                 for e in edges.iter() {
                     delta.dirty_edges.insert(e);
+                    for ce in self.state.graph.curve_dependent_coedges(e) {
+                        delta.dirty_coedges.insert(ce);
+                    }
                 }
             }
             if let Some(step) = wave_step {
@@ -4197,8 +4204,11 @@ impl AsmIncrementalEngine {
                     .and_then(|cv| curve_units.get(cv).map(Arc::as_ref));
                 Ok((e, compute_edge_unit(graph, e, cv_unit, minter_ref)?))
             })?;
-            let coedges =
-                parallel_map(&dirty_coedges, effective_workers, &checkpoint, |_, &ce| {
+            let coedges = parallel_map(
+                &dirty_coedges,
+                effective_workers,
+                &checkpoint,
+                |lctx, &ce| {
                     let pc_unit = graph
                         .record(ce)
                         .and_then(coedge_pcurve_ref)
@@ -4206,6 +4216,7 @@ impl AsmIncrementalEngine {
                     Ok((
                         ce,
                         compute_coedge_unit(
+                            lctx,
                             graph,
                             ce,
                             pc_unit,
@@ -4214,7 +4225,8 @@ impl AsmIncrementalEngine {
                             minter_ref,
                         )?,
                     ))
-                })?;
+                },
+            )?;
             let loops = parallel_map(&dirty_loops, effective_workers, &checkpoint, |_, &lp| {
                 Ok((lp, compute_loop_unit(graph, lp, minter_ref)))
             })?;

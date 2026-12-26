@@ -65,15 +65,22 @@ pub(super) fn native_tolerant_coedge_extension(
 ) -> Result<(), CodecError> {
     let parameters = index.tolerant_coedges.get(coedge.as_str()).copied();
     match parameters.map(|parameters| (&parameters.extension, parameters.parameter_range)) {
-        None
-        | Some((
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {}
-            | cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: None },
+        None | Some((cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {}, _)) => {
+            native_ref(records, -1);
+            native_i64(records, 0);
+            native_i64(records, 0);
+            Ok(())
+        }
+        Some((
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty {
+                target: None,
+                trailing_field,
+            },
             _,
         )) => {
             native_ref(records, -1);
             native_i64(records, 0);
-            native_i64(records, 0);
+            native_i64(records, trailing_field.unwrap_or(0));
             Ok(())
         }
         Some((
@@ -81,6 +88,7 @@ pub(super) fn native_tolerant_coedge_extension(
                 target: None,
                 curve_reversed,
                 parameter_range,
+                trailing_field,
                 ..
             },
             record_range,
@@ -134,7 +142,7 @@ pub(super) fn native_tolerant_coedge_extension(
             } else {
                 records.extend_from_slice(&[0x0b, 0x0b]);
             }
-            native_i64(records, 0);
+            native_i64(records, trailing_field.unwrap_or(0));
             Ok(())
         }
         _ => Err(CodecError::NotImplemented(format!(

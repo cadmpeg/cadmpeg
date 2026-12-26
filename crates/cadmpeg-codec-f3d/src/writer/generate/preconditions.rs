@@ -745,7 +745,8 @@ pub(super) fn unwritable_tolerant_coedges(
             .or_default()
             .push(parameters);
         match &parameters.extension {
-            TolerantCoedgeExtension::None {} | TolerantCoedgeExtension::Empty { target: None } => {}
+            TolerantCoedgeExtension::None {}
+            | TolerantCoedgeExtension::Empty { target: None, .. } => {}
             TolerantCoedgeExtension::EmbeddedCurve {
                 target: None,
                 parameter_range,
@@ -771,7 +772,9 @@ pub(super) fn unwritable_tolerant_coedges(
                     other_range.insert(id);
                 }
             }
-            TolerantCoedgeExtension::Empty { target: Some(_) }
+            TolerantCoedgeExtension::Empty {
+                target: Some(_), ..
+            }
             | TolerantCoedgeExtension::Reference { .. }
             | TolerantCoedgeExtension::EmbeddedCurve {
                 target: Some(_), ..
