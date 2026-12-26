@@ -548,6 +548,8 @@ pub(crate) struct WalkedSweep {
     pub(crate) section: Option<u32>,
     pub(crate) path: Option<u32>,
     pub(crate) chain: Option<Vec<u32>>,
+    /// Whether the path has a contour chooser or a chain, so that it can be a part of its sketch.
+    pub(crate) partial: bool,
     pub(crate) options: Option<WalkedSweepOptions>,
     pub(crate) curve: WalkedSweepCurve,
 }
@@ -633,6 +635,8 @@ pub(crate) struct NestedFeature {
     pub(crate) at: usize,
     /// Where it ends.
     pub(crate) end: usize,
+    /// Whether the object holds only the head of its feature, whose other bytes follow it.
+    pub(crate) headed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -664,6 +668,19 @@ pub(crate) struct WalkedSplitLine {
     pub(crate) faces: Vec<Option<WalkedEntity>>,
 }
 
+/// The operands of a wrap that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedWrap {
+    /// The number of its feature.
+    pub(crate) feature: u32,
+    /// The depth, in metres.
+    pub(crate) depth_m: f64,
+    /// The byte of the kind.
+    pub(crate) kind: u8,
+    /// The face that the sketch is wrapped onto.
+    pub(crate) face: Option<WalkedEntity>,
+}
+
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
 /// `FACE_ID_2001` list.
 #[derive(Debug, Clone, PartialEq)]
@@ -675,6 +692,8 @@ pub(crate) enum WalkedEntity {
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
     Body(Option<Vec<u32>>),
+    /// The temporary axis of the feature with this number.
+    Axis(u32),
     /// A body, by the identity of the face that its component names, which has no list.
     BodyBy(Box<WalkedFaceHop>),
     /// A point of the sketch whose feature has the number `sketch`, its position in the list of
@@ -697,8 +716,6 @@ impl WalkedEntity {
         }
     }
 }
-
-const CHAMFER_CLASS: &str = "Chamfer_c";
 
 /// One chain of the curves of a sketch (`moSketchChain_c`).
 #[derive(Debug, Clone, PartialEq)]
@@ -863,7 +880,7 @@ pub(crate) struct WalkedRadius {
     pub(crate) edge: Option<WalkedEntity>,
 }
 
-const FILLET_CLASSES: &[&str] = &["Fillet_c", "VarFillet_c"];
+const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedChamfer {
@@ -967,6 +984,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
     pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// What the face reference in the end of each revolution that ends at a face names, by where
+    /// that end starts.
+    pub(crate) turn_faces: Vec<(usize, Option<WalkedEntity>)>,
     /// Where each `moRevolvSurfData_c` body read starts, and its reverse byte, in stream order.
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) chamfers: Vec<WalkedChamfer>,
@@ -982,6 +1002,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) loft_merges: Vec<(String, u32)>,
     /// The split lines read, in stream order.
     pub(crate) split_lines: Vec<WalkedSplitLine>,
+    /// The wraps read, in stream order.
+    pub(crate) wraps: Vec<WalkedWrap>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1128,6 +1150,7 @@ pub(crate) struct Snapshot {
     thin_walls: usize,
     body_moves: usize,
     turn_ends: usize,
+    turn_faces: usize,
     surface_turns: usize,
     chamfers: usize,
     mesh_sources: usize,
@@ -1140,6 +1163,7 @@ pub(crate) struct Snapshot {
     curve_contacts: usize,
     loft_merges: usize,
     split_lines: usize,
+    wraps: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1229,6 +1253,7 @@ impl<'b> Reader<'b> {
             thin_walls: Vec::new(),
             body_moves: Vec::new(),
             turn_ends: Vec::new(),
+            turn_faces: Vec::new(),
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
@@ -1241,6 +1266,7 @@ impl<'b> Reader<'b> {
             curve_contacts: Vec::new(),
             loft_merges: Vec::new(),
             split_lines: Vec::new(),
+            wraps: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1371,6 +1397,7 @@ impl<'b> Reader<'b> {
             thin_walls: self.thin_walls.len(),
             body_moves: self.body_moves.len(),
             turn_ends: self.turn_ends.len(),
+            turn_faces: self.turn_faces.len(),
             surface_turns: self.surface_turns.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
@@ -1383,6 +1410,7 @@ impl<'b> Reader<'b> {
             curve_contacts: self.curve_contacts.len(),
             loft_merges: self.loft_merges.len(),
             split_lines: self.split_lines.len(),
+            wraps: self.wraps.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1461,6 +1489,7 @@ impl<'b> Reader<'b> {
         self.thin_walls.truncate(snapshot.thin_walls);
         self.body_moves.truncate(snapshot.body_moves);
         self.turn_ends.truncate(snapshot.turn_ends);
+        self.turn_faces.truncate(snapshot.turn_faces);
         self.surface_turns.truncate(snapshot.surface_turns);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
@@ -1473,6 +1502,7 @@ impl<'b> Reader<'b> {
         self.curve_contacts.truncate(snapshot.curve_contacts);
         self.loft_merges.truncate(snapshot.loft_merges);
         self.split_lines.truncate(snapshot.split_lines);
+        self.wraps.truncate(snapshot.wraps);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -2258,16 +2288,40 @@ impl<'b> Reader<'b> {
     /// object of another feature.
     fn note_nested(&mut self, class: &str, at: usize) {
         let numbers = &self.feature_numbers;
-        if !numbers.contains_key(&at) || HEADED_DATUMS.contains(&class) {
+        if !numbers.contains_key(&at) {
             return;
         }
-        let holder = self.open.last().and_then(|(_, holder)| numbers.get(holder));
+        let mut holders = self.open.iter().rev();
+        let holder = holders.find_map(|(_, holder)| numbers.get(holder));
         if let Some(parent) = holder.copied() {
             self.nested_features.push(NestedFeature {
                 parent,
                 at,
                 end: self.p,
+                headed: HEADED_DATUMS.contains(&class),
             });
+        }
+    }
+
+    /// The place in `nested_features` of the datum in place whose object ends here.
+    pub(crate) fn closed_datum(&self) -> Option<usize> {
+        let last = self.nested_features.last()?;
+        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    }
+
+    /// Let the datum `datum` hold what the walk read after its object: its data and the features
+    /// in place there.
+    pub(crate) fn extend_datum(&mut self, datum: Option<usize>) {
+        let held = datum.and_then(|datum| self.nested_features.get_mut(datum..));
+        let Some([datum, after @ ..]) = held else {
+            return;
+        };
+        datum.end = self.p;
+        if let Some(number) = self.feature_numbers.get(&datum.at) {
+            let holder = datum.parent;
+            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+                inner.parent = *number;
+            }
         }
     }
 
@@ -2437,19 +2491,24 @@ impl<'b> Reader<'b> {
         self.entities.get(&at).cloned().flatten()
     }
 
-    pub(crate) fn starts_fillet_list(&mut self) -> bool {
-        let [owners @ .., (_, at)] = &self.open[..] else {
-            return false;
+    /// The class of the feature that the object list being read belongs to. The mark record of the
+    /// feature writes its first list.
+    pub(crate) fn list_owner(&self) -> Option<&str> {
+        let [owners @ .., _] = &self.open[..] else {
+            return None;
         };
         let mut owners = owners.iter().rev().map(|(class, _)| &**class);
-        let owner = owners.find(|class| *class != "moPMarkRecord_c");
-        let fillet =
-            owner.is_some_and(|class| FILLET_CLASSES.contains(&class) || class == CHAMFER_CLASS);
-        if fillet {
-            self.fillet_lists.push(WalkedList {
-                at: *at,
-                members: Vec::new(),
-            });
+        owners.find(|class| *class != "moPMarkRecord_c")
+    }
+
+    /// Whether the object list being read belongs to a fillet, a chamfer or a shell. Its
+    /// members are then kept.
+    pub(crate) fn starts_fillet_list(&mut self) -> bool {
+        let fillet = self
+            .list_owner()
+            .is_some_and(|class| LIST_OWNERS.contains(&class));
+        if let (true, Some(&(_, at))) = (fillet, self.open.last()) {
+            self.note_empty_list(at);
         }
         fillet
     }
@@ -2483,6 +2542,14 @@ impl<'b> Reader<'b> {
     /// Keep the number of the contour that the component profile being read takes.
     pub(crate) fn note_contour(&mut self, contour: u32) {
         self.contours.push((self.p, contour));
+    }
+
+    /// Keep an object list at `at` of a feature whose lists are kept, with no members.
+    pub(crate) fn note_empty_list(&mut self, at: usize) {
+        self.fillet_lists.push(WalkedList {
+            at,
+            members: Vec::new(),
+        });
     }
 
     pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {

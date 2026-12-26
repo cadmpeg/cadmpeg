@@ -143,6 +143,10 @@ fn sketch_placement_decodes_compact_identity_and_explicit_affine_frame() {
 
 #[test]
 fn entity_genesis_placement_origin_scales_to_neutral_units() {
+    use cadmpeg_f3d_native::records::sketch_placement::{
+        DesignSketchFrameForm, SketchPlacementMatrix,
+    };
+
     let placement =
         |form: fn(
             cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
@@ -248,23 +252,28 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
         cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketches[0].id, 21)
     );
 
-    let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
-        project_sketch_design(
-            decode_ctx,
-            &SketchProjectInputs::new(
-                &[placement(
-                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit,
-                )],
-                &[point],
-                &[],
-                &[],
-                &[],
-            ),
-            1.0e-6,
-        )
-    })
-    .expect("sketch lanes pair");
-    assert_eq!(sketches[0].frame.origin.get(), Point3::new(260.0, 0.0, 0.0));
+    let forms: [fn(SketchPlacementMatrix) -> DesignSketchFrameForm; 3] = [
+        DesignSketchFrameForm::ScopeExplicit,
+        DesignSketchFrameForm::ScopeLegacy305,
+        DesignSketchFrameForm::ScopeLegacy325,
+    ];
+    for form in forms {
+        let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
+            project_sketch_design(
+                decode_ctx,
+                &SketchProjectInputs::new(
+                    &[placement(form)],
+                    std::slice::from_ref(&point),
+                    &[],
+                    &[],
+                    &[],
+                ),
+                1.0e-6,
+            )
+        })
+        .expect("sketch lanes pair");
+        assert_eq!(sketches[0].frame.origin.get(), Point3::new(260.0, 0.0, 0.0));
+    }
 }
 
 #[test]

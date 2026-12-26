@@ -246,10 +246,33 @@ fn a_cylindrical_joint_with_two_ranges_states_both() {
         (
             JointMotion::Cylindrical { axis: FrameAxis::Z },
             vec![
-                rotation(FrameAxis::Z, -0.5, 1.25, 0.25),
-                translation(FrameAxis::Z, -2.5, 7.5, 5.0),
+                rotation(FrameAxis::Z, -1.25, 0.5, -0.25),
+                translation(FrameAxis::Z, -7.5, 2.5, -5.0),
             ]
         )
+    );
+}
+
+#[test]
+fn a_pin_slot_joint_with_two_ranges_states_the_slide_as_stored_and_charges_it() {
+    let (motion, limits, losses) = projected(&[LIMITED_ROTATION, limited_translation(6)]);
+    assert_eq!(
+        motion,
+        JointMotion::PinSlot {
+            axis: FrameAxis::Z,
+            slide: FrameAxis::X,
+        }
+    );
+    assert_eq!(
+        limits,
+        [
+            rotation(FrameAxis::Z, -1.25, 0.5, -0.25),
+            translation(FrameAxis::X, -2.5, 7.5, 5.0),
+        ]
+    );
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
     );
 }
 
@@ -420,7 +443,7 @@ fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
     let JointKind::Motion { limits, .. } = kind else {
         panic!("a motion")
     };
-    assert_eq!(limits[0], rotation(FrameAxis::Z, -0.5, 1.25, 0.25));
+    assert_eq!(limits[0], rotation(FrameAxis::Z, -1.25, 0.5, -0.25));
     assert_eq!(
         crate::test_support::loss_codes(&losses),
         [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
@@ -554,8 +577,8 @@ fn limits_that_stay_native_charge_one_loss_and_keep_the_stated_range() {
         let bounds = expected.map(|(minimum, maximum)| AxisLimits::Rotation {
             axis: FrameAxis::Z,
             limits: Some(Bounds {
-                min: Some(Dimension::Literal(Angle::new(minimum).unwrap())),
-                max: Some(Dimension::Literal(Angle::new(maximum).unwrap())),
+                min: Some(Dimension::Literal(Angle::new(-maximum).unwrap())),
+                max: Some(Dimension::Literal(Angle::new(-minimum).unwrap())),
             }),
             rest: None,
         });
@@ -578,7 +601,7 @@ fn limits_that_stay_native_charge_one_loss_and_keep_the_stated_range() {
 #[test]
 fn a_refused_rest_keeps_the_kind_and_the_range_of_a_slider() {
     let slider = limited_translation(8);
-    let AxisLimits::Translation { limits, .. } = translation(FrameAxis::Z, -2.5, 7.5, 0.0) else {
+    let AxisLimits::Translation { limits, .. } = translation(FrameAxis::Z, -7.5, 2.5, 0.0) else {
         panic!("a translation")
     };
     for refused in [
@@ -615,7 +638,7 @@ fn a_refused_lane_keeps_the_kind_and_the_other_range() {
     };
     let (motion, limits, losses) = projected(&[LIMITED_ROTATION, refused]);
     assert_eq!(motion, JointMotion::Cylindrical { axis: FrameAxis::Z });
-    assert_eq!(limits, [rotation(FrameAxis::Z, -0.5, 1.25, 0.25)]);
+    assert_eq!(limits, [rotation(FrameAxis::Z, -1.25, 0.5, -0.25)]);
     assert_eq!(
         crate::test_support::loss_codes(&losses),
         [F3dLossCode::AssemblyJointLimitsUnread.kind()]
